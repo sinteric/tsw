@@ -10,7 +10,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::generics::GenCx;
-use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_SRET, F_WB, G_FNS, ma};
+use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_SRET, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err};
@@ -544,9 +544,7 @@ impl<'s> Cx<'s> {
             I::I32Const(2),
             I::I32Shl,
             I::I32Add,
-            I::LocalTee(1),
-            I::LocalGet(0),
-            I::Call(self.fb + F_WB),
+            I::LocalSet(1),
             I::LocalGet(1),
             I::LocalGet(0),
             I::I32Store(ma(0, 2)),

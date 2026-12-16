@@ -11,7 +11,7 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, STR_HEAD, TID_RAW, ma};
+use crate::layout::{F_LIFT_STR, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, MAX_TYPE_DEPTH, ResDef, Ro, StructDef,
     Ty, UnionDef,
@@ -41,7 +41,6 @@ pub(crate) struct Cx<'s> {
     pub(crate) fb: u32,
     pub(crate) keep_idx: Option<u32>,
     pub(crate) tids: Vec<Ty>,
-    pub(crate) stage_scope: Vec<usize>,
     pub(crate) classes: Vec<ClassDef>,
     pub(crate) cur_class: Option<usize>,
     pub(crate) in_ctor: bool,
@@ -163,7 +162,6 @@ impl<'s> Cx<'s> {
             fb: 0,
             keep_idx: None,
             tids: vec![],
-            stage_scope: vec![],
             classes: vec![],
             cur_class: None,
             in_ctor: false,
@@ -268,16 +266,6 @@ impl<'s> Cx<'s> {
             }
         };
         1 + pos as i32
-    }
-
-    pub(crate) fn barrier(&mut self, t: &Ty, target: u32) {
-        if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) {
-            let v = self.tmp(ValType::I32);
-            self.e(I::LocalTee(v));
-            self.e(I::LocalGet(target));
-            self.e(I::LocalGet(v));
-            self.e(I::Call(self.fb + F_WB));
-        }
     }
 
     pub(crate) fn type_idx(&mut self, p: Vec<ValType>, r: Vec<ValType>) -> u32 {

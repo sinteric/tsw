@@ -1,1 +1,1 @@
-2:3: only the `stage:` label is supported
+2:3: labels are not supported: `break` and `continue` act on the nearest loop; to leave an outer loop, move the inner loop into a function and return

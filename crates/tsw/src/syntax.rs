@@ -127,10 +127,7 @@ pub(crate) fn always_returns(s: &Statement) -> bool {
 }
 
 pub(crate) fn builtin(n: &str) -> bool {
-    matches!(
-        n,
-        "toF64" | "toI64" | "idiv" | "drop" | "open" | "close" | "text" | "number" | "assert"
-    )
+    matches!(n, "toF64" | "toI64" | "idiv" | "drop" | "assert")
 }
 
 pub(crate) fn is_await_stmt(s: &Statement) -> bool {

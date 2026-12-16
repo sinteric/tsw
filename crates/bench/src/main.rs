@@ -981,7 +981,7 @@ fn code_sizes(name: &str, wasm: &[u8], funcs: &[&str]) {
         }
     }
     let total: usize = bodies.iter().sum();
-    let helpers: usize = bodies[..15].iter().sum();
+    let helpers: usize = bodies[..tsw::RUNTIME_HELPERS].iter().sum();
     let mut parts = vec![];
     for f in funcs {
         let mut s = 0;

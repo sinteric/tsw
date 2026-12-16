@@ -1,7 +1,5 @@
 use std::time::Instant;
 
-use wasmtime::{Engine, Linker, Module, Store, TypedFunc};
-
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/sorting.ts");
 const RUNS: usize = 9;
 
@@ -48,43 +46,76 @@ fn time(f: &mut impl FnMut() -> i64) -> (f64, i64) {
     (ms, out)
 }
 
+macro_rules! engine {
+    ($name:ident, $crate_:ident, $instantiate:ident) => {
+        mod $name {
+            use $crate_::{Engine, Linker, Module, Store, TypedFunc};
+
+            pub(crate) struct Sorter {
+                store: Store<()>,
+                reset: TypedFunc<(), ()>,
+                fns: [TypedFunc<i64, i64>; 3],
+            }
+
+            impl Sorter {
+                pub(crate) fn new(wasm: &[u8]) -> Self {
+                    let engine = Engine::default();
+                    let module = Module::new(&engine, wasm).unwrap();
+                    let mut store = Store::new(&engine, ());
+                    let inst = Linker::new(&engine)
+                        .$instantiate(&mut store, &module)
+                        .unwrap();
+                    let reset = inst.get_typed_func(&mut store, "__reset").unwrap();
+                    let fns = ["unsorted", "builtin", "byHand"]
+                        .map(|name| inst.get_typed_func(&mut store, name).unwrap());
+                    Sorter { store, reset, fns }
+                }
+
+                pub(crate) fn times(&mut self, n: i64) -> [(f64, i64); 3] {
+                    let Sorter { store, reset, fns } = self;
+                    fns.clone().map(|f| {
+                        super::time(&mut || {
+                            let r = f.call(&mut *store, n).unwrap();
+                            reset.call(&mut *store, ()).unwrap();
+                            r
+                        })
+                    })
+                }
+            }
+        }
+    };
+}
+
+engine!(jit, wasmtime, instantiate);
+engine!(interp, wasmi, instantiate_and_start);
+
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
     let wasm = tsw::compile(&src).unwrap().wasm;
-    let engine = Engine::default();
-    let module = Module::new(&engine, &wasm).unwrap();
-    let mut store = Store::new(&engine, ());
-    let inst = Linker::new(&engine)
-        .instantiate(&mut store, &module)
-        .unwrap();
-    let reset: TypedFunc<(), ()> = inst.get_typed_func(&mut store, "__reset").unwrap();
-    let mut export =
-        |name: &str| -> TypedFunc<i64, i64> { inst.get_typed_func(&mut store, name).unwrap() };
-    let (unsorted, builtin, by_hand) = (export("unsorted"), export("builtin"), export("byHand"));
-    println!("== sorting {SAMPLE}: rows sorted by hours, median of {RUNS} runs");
+    let mut interp = interp::Sorter::new(&wasm);
+    let mut jit = jit::Sorter::new(&wasm);
+    println!("== sorting {SAMPLE}: rows sorted by hours, ms, median of {RUNS} runs");
+    println!(
+        "{:<10}{:>24}{:>24}{:>16}",
+        "", "wasmi", "wasmtime", "native Rust"
+    );
+    println!(
+        "{:<10}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>16}",
+        "rows", "make", "sort", "by hand", "make", "sort", "by hand", "sort_by_key"
+    );
     for n in [1_000, 10_000, 100_000] {
-        let mut run = |f: &TypedFunc<i64, i64>| {
-            time(&mut || {
-                let r = f.call(&mut store, n).unwrap();
-                reset.call(&mut store, ()).unwrap();
-                r
-            })
-        };
-        let (base, _) = run(&unsorted);
-        let (b, rb) = run(&builtin);
-        let (h, rh) = run(&by_hand);
         let (native, rn) = time(&mut || {
             let mut ts = rows(n);
             ts.sort_by_key(|t| t.hours);
             digest(&ts)
         });
         let (native_base, _) = time(&mut || digest(&rows(n)));
-        assert_eq!((rb, rh), (rn, rn), "results differ from native at n = {n}");
-        println!(
-            "n = {n}: making the rows {base:.2} ms; sort {:.2} ms, hand-written merge sort {:.2} ms, native Rust sort_by_key {:.2} ms",
-            b - base,
-            h - base,
-            native - native_base
-        );
+        let mut cells = vec![];
+        for [(base, _), (b, rb), (h, rh)] in [interp.times(n), jit.times(n)] {
+            assert_eq!((rb, rh), (rn, rn), "results differ from native at n = {n}");
+            cells.extend([base, b - base, h - base]);
+        }
+        let cells: String = cells.iter().map(|c| format!("{c:>8.2}")).collect();
+        println!("{n:<10}{cells}{:>16.2}", native - native_base);
     }
 }
