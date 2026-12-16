@@ -25,6 +25,8 @@ is a program in several files, and its first file is the main file.
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
+- A union of string literals, `type Size = "small" | "large"`, see
+  [String unions](#string-unions).
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
@@ -333,6 +335,131 @@ export function letters(word: string): i64 {
 ```ts fix for-of-arrays
 export function letters(word: string): i64 {
   return word.length;
+}
+```
+
+## String unions
+
+- `type Size = "small" | "medium" | "large"` is a type whose values are
+  those strings and no others. A field or parameter may write the union in
+  place: `state: "todo" | "done"`. A union of string literals takes only
+  string literals; other unions are `T | null` or tagged by `kind`, see
+  [Result unions](#result-unions).
+- A string literal where a union is wanted must be one of its members, and
+  the compiler names the nearest member when it is not.
+- A union value is a string wherever a string goes: `const s: string = size`,
+  a template, `===` against a string, `.length` and the other string
+  methods. A `string` is not a union value: compare it with each literal and
+  use the literal.
+- A union fits another union that has all its members: a value of
+  `"left" | "right"` goes where `"left" | "right" | "up"` is wanted.
+- `switch` on a union value has a case for every member, or a `default`,
+  and no case twice. In an `async` function the value switched on is a
+  variable.
+- `Size | null` is read with `??` and narrowed with `!== null`, like any
+  `T | null`. A field cannot be a nullable union yet, as it cannot be a
+  nullable number.
+- Inside the program a union value is the position of its member, so `===`
+  and `switch` do not read text. To the host a named union is a WIT `enum`,
+  see [Values that cross to the host](#values-that-cross-to-the-host).
+
+```ts example
+type Size = "small" | "medium" | "large";
+type Task = { title: string; size: Size; state: "todo" | "doing" | "done" };
+
+function points(s: Size): i64 {
+  switch (s) {
+    case "small":
+      return 1;
+    case "medium":
+      return 3;
+    case "large":
+      return 8;
+  }
+}
+
+export function left(n: i64): string {
+  const ts: Task[] = [
+    { title: "a", size: "small", state: "done" },
+    { title: "b", size: n > 0 ? "large" : "medium", state: "todo" },
+  ];
+  let p = 0;
+  let last: Size = "small";
+  for (const t of ts) {
+    if (t.state !== "done") {
+      p = p + points(t.size);
+      last = t.size;
+    }
+  }
+  return `${p} ${last.toUpperCase()}`;
+}
+```
+
+### `known-literal`
+
+A literal that is not a member is a typo, and a `string` is not a member
+until it is compared with one.
+
+```ts reject known-literal
+type Size = "small" | "large";
+
+export function f(n: i64): i64 {
+  const s: Size = n > 0 ? "large" : "smal";
+  return s === "large" ? 1 : 0;
+}
+```
+
+```ts fix known-literal
+type Size = "small" | "large";
+
+export function f(n: i64): i64 {
+  const s: Size = n > 0 ? "large" : "small";
+  return s === "large" ? 1 : 0;
+}
+```
+
+### `literals-only-union`
+
+A union of string literals takes only string literals. A value that is one
+of several shapes is a union tagged by `kind`.
+
+```ts reject literals-only-union
+type Id = "none" | i64;
+
+export function f(n: i64): i64 {
+  const id: Id = n;
+  return 0;
+}
+```
+
+```ts fix literals-only-union
+type Id = { kind: "none" } | { kind: "id"; id: i64 };
+
+export function f(n: i64): i64 {
+  const id: Id = n > 0 ? { kind: "id", id: n } : { kind: "none" };
+  if (id.kind === "none") {
+    return 0;
+  }
+  return id.id;
+}
+```
+
+### `name-unions-across`
+
+A string union crosses to the host as a WIT `enum`, and an `enum` has a
+name, so a union that crosses has a `type` name.
+
+```ts reject name-unions-across
+export function weight(s: "small" | "large"): i64 {
+  return s === "small" ? 1 : 5;
+}
+```
+
+```ts fix name-unions-across
+type Size = "small" | "large";
+
+export function weight(s: Size): i64 {
+  return s === "small" ? 1 : 5;
 }
 ```
 
@@ -1792,7 +1919,8 @@ a host Promise.
 - Each type is one WIT type: `i64` is `s64`, `f64` is `f64`, `boolean` is
   `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
   object type is a `record` with the same fields in the same order, `T | null`
-  is `option<T>`, and a resource is its handle. `Output::interface` lists
+  is `option<T>`, a named string union is an `enum` whose cases are its
+  members in order, and a resource is its handle. `Output::interface` lists
   every import and export of the module with these types.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
@@ -1801,7 +1929,8 @@ a host Promise.
   `s.get()` gives a new copy each time, and changing that copy changes nothing
   in the signal until `s.set(...)`.
 - Flat values: a record is its fields' flat values in order, a list is a
-  pointer and a count, and `T | null` is an `i32`, 0 for `null` and 1 for a
+  pointer and a count, an `enum` is one `i32`, the position of its case, and
+  `T | null` is an `i32`, 0 for `null` and 1 for a
   value, followed by the flat values of `T` (zeros for `null`). When a
   function's parameters come to more than 16 flat values, the caller writes
   them to memory as a record of the parameters and passes one `i32` pointer
@@ -1813,12 +1942,14 @@ a host Promise.
   (bytes for a string, elements for a list), aligned to 4; a handle 4 bytes; a
   record its fields in order, each at its own alignment, the record aligned to
   its widest field and its size rounded up to that; `option<T>` one byte, then
-  `T` at its alignment.
+  `T` at its alignment; an `enum` one byte, or two aligned to 2 past 256
+  cases.
 - The host makes the elements of a list, and the block for parameters that
   go through memory, with `cabi_realloc(0, 0, align, size)`, as it makes the
   bytes of a string. The program checks every list that comes in: a pointer
   and a count that `cabi_realloc` did not give out together stop the program,
-  and so does an option byte other than 0 or 1. Strings inside records and
+  and so do an option byte other than 0 or 1 and an `enum` position past its
+  last case. Strings inside records and
   lists are checked as every string is.
 - What the program writes for the host, an argument or a result, stays valid
   until the host function returns, and an export's result until the next call
@@ -2032,7 +2163,8 @@ export function value(n: i64): i64 {
 
 ### `every-case`
 
-A `switch` on `kind` has a case for every kind.
+A `switch` on `kind` has a case for every kind. A `switch` on a string union
+has a case for every member, or a `default`.
 
 ```ts reject every-case
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };

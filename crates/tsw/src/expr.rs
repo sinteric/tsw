@@ -90,6 +90,8 @@ impl<'s> Cx<'s> {
                     !*f && a == b
                 }
             }
+            (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
+            (Ty::Lits(_), Ty::Str) => true,
             (Ty::NullLit, Ty::Null(_)) => true,
             (Ty::Null(a), Ty::Null(b)) => self.assignable(a, b),
             (f, Ty::Null(t)) => self.assignable(f, t),
@@ -107,6 +109,33 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn coerce(&mut self, from: &Ty, to: &Ty) {
         match (from, to) {
+            (Ty::Lits(a), Ty::Lits(b)) => self.remap(*a, *b),
+            (Ty::Lits(a), Ty::Str) => self.widen(*a),
+            (Ty::Null(x), Ty::Null(y)) if x.plain_lits().is_some() => {
+                let (x, y) = ((**x).clone(), (**y).clone());
+                let tag = self.tmp(ValType::I32);
+                self.e(I::LocalSet(tag));
+                match (&x, &y) {
+                    (Ty::Lits(a), Ty::Lits(b)) => {
+                        self.remap(*a, *b);
+                        self.e(I::LocalGet(tag));
+                    }
+                    (Ty::Lits(a), Ty::Str) => {
+                        self.widen(*a);
+                        self.e(I::I32Const(0));
+                        self.e(I::LocalGet(tag));
+                        self.e(I::Select);
+                    }
+                    _ => self.e(I::LocalGet(tag)),
+                }
+            }
+            (Ty::Lits(a), Ty::Null(t)) => {
+                let t = (**t).clone();
+                self.coerce(&Ty::Lits(*a), &t);
+                if !t.is_ptr() {
+                    self.e(I::I32Const(1));
+                }
+            }
             (Ty::NullLit, Ty::Null(t)) => {
                 if !t.is_ptr() {
                     match t.scalar_vt().unwrap() {
@@ -138,6 +167,9 @@ impl<'s> Cx<'s> {
         if !self.assignable(&got, want) {
             if self.assignable(&got.plain(), &want.plain()) {
                 return self.ro_mismatch(&got, want, span, fixable);
+            }
+            if let Some(e) = self.lits_mismatch(&got, want, span) {
+                return Err(e);
             }
             let hint = match (&got, want) {
                 (Ty::Null(inner), w) if self.assignable(inner, w) => {
@@ -382,6 +414,11 @@ impl<'s> Cx<'s> {
         let ot = self.expr(&m.object, None)?;
         let name = m.property.name.as_str();
         if name == "length" {
+            if let Ty::Lits(set) = ot {
+                self.widen(set);
+                self.str_len();
+                return Ok(Ty::I64);
+            }
             if ot == Ty::Str {
                 self.str_len();
                 return Ok(Ty::I64);
@@ -530,7 +567,10 @@ impl<'s> Cx<'s> {
                 }
                 _ => Ok(Ty::NullLit),
             },
-            Expression::StringLiteral(s) => self.literal(s.value.as_str(), s.span),
+            Expression::StringLiteral(s) => match exp.map(Ty::plain_lits) {
+                Some(Some(set)) => self.lit_const(set, s.value.as_str().unwrap_or(""), s.span),
+                _ => self.literal(s.value.as_str(), s.span),
+            },
             Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => self.ident_value(id),
             Expression::UnaryExpression(u) => self.unary_expr(u, exp),
@@ -649,7 +689,7 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
-        if ot == Ty::Str {
+        if ot == Ty::Str || matches!(ot, Ty::Lits(_)) {
             return self.string_method(&m.object, method, args, c.span);
         }
         if method == "join" && matches!(ot, Ty::Array(..)) {

@@ -67,6 +67,11 @@ trap. The host can set a lower limit of its own, such as wasmtime's
   files that import each other; `generated.rs` and the differential fuzz
   target run some programs that way, and a split program must compile to the
   same wasm as the program in one file.
+- `crates/harness/tests/string_unions.rs`: string literal unions compared
+  with Node, and their errors. `crates/harness/tests/enum_abi.rs` calls
+  exports that take and return a named union as a WIT `enum`, in records,
+  lists and options, and checks that a case past the last one stops the
+  program. Generated programs use a `Size` union too.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:

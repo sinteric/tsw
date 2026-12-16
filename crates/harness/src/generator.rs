@@ -66,6 +66,40 @@ const FLOATS: [&str; 11] = [
     "0.0", "1.5", "-2.25", "10.0", "0.1", "1e300", "3.0", "-0.5", "0", "2", "100",
 ];
 
+const SIZES: &str = "type Size = \"s\" | \"m\" | \"l\";
+
+function sizeOf(n: i64): Size {
+  if (n < 0) {
+    return \"s\";
+  }
+  if (n < 100) {
+    return \"m\";
+  }
+  return \"l\";
+}
+
+function rank(s: Size): i64 {
+  switch (s) {
+    case \"s\":
+      return 1;
+    case \"m\":
+      return 2;
+    case \"l\":
+      return 3;
+  }
+}
+
+function grow(s: Size): Size {
+  switch (s) {
+    case \"s\":
+      return \"m\";
+    default:
+      return \"l\";
+  }
+}
+
+";
+
 pub fn generate(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
@@ -147,6 +181,7 @@ impl Gen<'_> {
         self.w("type Box<T> = { v: T };\n\n");
         self.w("function unbox<T>(b: Box<T>): T {\n  return b.v;\n}\n\n");
         self.w("function pick<T>(c: boolean, a: T, b: T): T {\n  return c ? a : b;\n}\n\n");
+        self.w(SIZES);
         for _ in 0..self.pick(4) {
             self.module_const();
         }
@@ -730,6 +765,11 @@ impl Gen<'_> {
                 self.leaf(Ty::I64);
                 self.w(")");
             }
+            15 => {
+                self.w("rank(");
+                self.size_expr(d + 1);
+                self.w(")");
+            }
             19 => {
                 self.w("total(echoRows([{ id: ");
                 self.expr(Ty::I64, d + 1);
@@ -768,7 +808,7 @@ impl Gen<'_> {
     }
 
     fn bool_expr(&mut self, d: u32) {
-        match self.pick(9) {
+        match self.pick(10) {
             0 | 1 => {
                 let t = if self.chance(70) { Ty::I64 } else { Ty::F64 };
                 let op = ["<", "<=", ">", ">=", "===", "!=="][self.pick(6)];
@@ -800,6 +840,19 @@ impl Gen<'_> {
                 let m = ["some", "every"][self.pick(2)];
                 let _ = write!(self.out, "{a}.{m}(");
                 self.lambda(&[Ty::I64], Ty::Bool, d);
+                self.w(")");
+            }
+            9 => {
+                self.w("(sizeOf(");
+                self.expr(Ty::I64, d + 1);
+                let op = if self.chance(50) { ") === " } else { ") !== " };
+                self.w(op);
+                if self.chance(70) {
+                    let lit = ["\"s\"", "\"m\"", "\"l\""][self.pick(3)];
+                    self.w(lit);
+                } else {
+                    self.size_expr(d + 1);
+                }
                 self.w(")");
             }
             _ => self.leaf(Ty::Bool),
@@ -890,11 +943,45 @@ impl Gen<'_> {
                 self.w(text);
             }
             self.w("${");
-            let t = self.ty();
-            self.expr(t, d + 1);
+            if self.chance(15) {
+                self.w("sizeOf(");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            } else {
+                let t = self.ty();
+                self.expr(t, d + 1);
+            }
             self.w("}");
         }
         self.w("`");
+    }
+
+    fn size_expr(&mut self, d: u32) {
+        match self.pick(if d > 4 { 2 } else { 4 }) {
+            0 => {
+                let lit = ["\"s\"", "\"m\"", "\"l\""][self.pick(3)];
+                self.w(lit);
+            }
+            1 => {
+                self.w("sizeOf(");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            }
+            2 => {
+                self.w("grow(");
+                self.size_expr(d + 1);
+                self.w(")");
+            }
+            _ => {
+                self.w("(");
+                self.expr(Ty::Bool, d + 1);
+                self.w(" ? ");
+                self.size_expr(d + 1);
+                self.w(" : ");
+                self.size_expr(d + 1);
+                self.w(")");
+            }
+        }
     }
 
     fn cond(&mut self, t: Ty, d: u32) {

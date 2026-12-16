@@ -13,10 +13,11 @@ use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::TID_RAW;
+use crate::lits::is_lit_union;
 use crate::typepass::TypePass;
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, MAX_TYPE_DEPTH, ResDef, Ro, StructDef,
-    Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
+    StructDef, Ty, UnionDef,
 };
 use crate::{R, err};
 
@@ -25,6 +26,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
     pub(crate) structs: Vec<Rc<StructDef>>,
     pub(crate) unions: Vec<UnionDef>,
+    pub(crate) lits: Vec<LitSet>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     alias_depth: usize,
     pub(crate) fns: Rc<HashMap<&'s str, FnSig>>,
@@ -125,6 +127,7 @@ impl<'s> Cx<'s> {
             src,
             structs: vec![],
             unions: vec![],
+            lits: vec![],
             aliases: HashMap::new(),
             alias_depth: 0,
             fns: Rc::default(),
@@ -221,6 +224,7 @@ impl<'s> Cx<'s> {
             }
             Ty::Null(t) => format!("{} | null", self.ty_name(t)),
             Ty::Res(i) => self.resources[*i].name.clone(),
+            Ty::Lits(i) => self.lits_name(*i),
             Ty::Fn(k) => {
                 let ps: Vec<String> = self.fn_types[*k]
                     .params
@@ -339,6 +343,9 @@ impl<'s> Cx<'s> {
     }
 
     fn resolve_union(&mut self, u: &'s TSUnionType<'s>) -> R<Ty> {
+        if let Some(t) = self.resolve_lits(u)? {
+            return Ok(t);
+        }
         let mut has_null = false;
         let mut rest = vec![];
         for m in &u.types {
@@ -395,6 +402,7 @@ impl<'s> Cx<'s> {
                 Some(Alias::Res(i)) => Ty::Res(*i),
                 Some(Alias::Plain(t)) => {
                     let t: &'s TSType<'s> = t;
+                    let named = is_lit_union(t);
                     if self.alias_depth >= MAX_TYPE_DEPTH {
                         return err(
                             r.span,
@@ -406,7 +414,11 @@ impl<'s> Cx<'s> {
                     self.alias_depth += 1;
                     let t = self.resolve(t);
                     self.alias_depth -= 1;
-                    t?
+                    let t = t?;
+                    if named {
+                        self.name_lits(&t, n);
+                    }
+                    t
                 }
                 None => return err(r.span, format!("unknown type `{n}`")),
             },
@@ -442,6 +454,7 @@ impl<'s> Cx<'s> {
                 }
             }
             TSType::TSUnionType(u) => self.resolve_union(u)?,
+            TSType::TSLiteralType(l) => self.single_lit(l)?,
             TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
             TSType::TSTypeLiteral(l) => {
@@ -563,7 +576,7 @@ impl<'s> Cx<'s> {
             {
                 return err(
                     p.span,
-                    "nullable number/boolean fields are not supported yet",
+                    "nullable number, boolean and string-union fields are not supported yet",
                 );
             }
             if out.iter().any(|(n, _)| n == name) {

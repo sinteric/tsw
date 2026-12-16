@@ -17,7 +17,7 @@ use crate::syntax::{
     or_isnull, unparen,
 };
 use crate::types::{Label, Local, Ro, Ty};
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 impl<'s> Cx<'s> {
     pub(crate) fn new_expr(&mut self, x: &'s NewExpression<'s>) -> R<Ty> {
@@ -571,28 +571,47 @@ impl<'s> Cx<'s> {
         }
     }
 
-    fn switch_missing(&self, sw: &'s SwitchStatement<'s>, u: usize, seen: &[usize]) -> R<()> {
-        let missing: Vec<String> = self.unions[u]
-            .variants
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !seen.contains(i))
-            .map(|(_, v)| format!("\"{}\"", v.kind))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
+    fn lits_switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<Option<usize>> {
+        let disc = unparen(&sw.discriminant);
+        if let Expression::StaticMemberExpression(m) = disc
+            && m.property.name.as_str() == "kind"
+            && let Some(name) = ident_of(&m.object)
+            && let Some(l) = self.lookup(name)
+            && matches!(l.ty, Ty::Union(..))
+        {
+            return Ok(None);
         }
-        err(
-            sw.span,
-            format!("switch is not exhaustive: missing {}", missing.join(", ")),
-        )
+        let Ok(Ty::Lits(set)) = self.expr_type_of_code(disc) else {
+            return Ok(None);
+        };
+        if self.asy.is_some() && ident_of(disc).is_none() {
+            return err(
+                disc.span(),
+                "in an async function, switch on a const or a parameter: `const k = ...;` then `switch (k)`",
+            );
+        }
+        Ok(Some(set))
     }
 
     pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<()> {
-        let (name, l, u, ro) = self.switch_on(sw)?;
+        let lits = self.lits_switch(sw)?;
+        let (name, l, u, ro) = match lits {
+            Some(_) => ("", None, 0, Ro::Mut),
+            None => {
+                let (name, l, u, ro) = self.switch_on(sw)?;
+                (name, Some(l), u, ro)
+            }
+        };
         let tag = self.tmp(ValType::I32);
-        self.e(I::LocalGet(l.idx));
-        self.e(I::I32Load(ma(0, 2)));
+        match &l {
+            Some(l) => {
+                self.e(I::LocalGet(l.idx));
+                self.e(I::I32Load(ma(0, 2)));
+            }
+            None => {
+                self.expr(&sw.discriminant, None)?;
+            }
+        }
         self.e(I::LocalSet(tag));
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
@@ -611,7 +630,10 @@ impl<'s> Cx<'s> {
                 }
                 None => has_default = true,
                 Some(t) => {
-                    let v = self.case_kind(u, t, &seen)?;
+                    let v = match lits {
+                        Some(set) => self.lit_case(set, t, &seen)?,
+                        None => self.case_kind(u, t, &seen)?,
+                    };
                     seen.push(v);
                     group.push(v);
                 }
@@ -627,7 +649,7 @@ impl<'s> Cx<'s> {
             self.e(I::If(BlockType::Empty));
             self.labels.push(Label::Other);
             self.scopes.push(HashMap::new());
-            if group.len() == 1 {
+            if let (1, Some(l)) = (group.len(), &l) {
                 let nl = Local {
                     ty: Ty::Variant(u, group[0], ro),
                     ..l.clone()
@@ -644,7 +666,15 @@ impl<'s> Cx<'s> {
             return err(sw.span, "trailing case without a body");
         }
         if !has_default {
-            self.switch_missing(sw, u, &seen)?;
+            let all: Vec<String> = match lits {
+                Some(set) => self.lits[set].members.clone(),
+                None => self.unions[u]
+                    .variants
+                    .iter()
+                    .map(|v| v.kind.clone())
+                    .collect(),
+            };
+            switch_missing(sw, &all, &seen)?;
         }
         self.labels.pop();
         self.e(I::End);
@@ -974,4 +1004,21 @@ impl<'s> Cx<'s> {
         }
         self.arith(op, t, span)
     }
+}
+
+fn switch_missing(sw: &SwitchStatement<'_>, all: &[String], seen: &[usize]) -> R<()> {
+    let missing: Vec<String> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !seen.contains(i))
+        .map(|(_, k)| format!("\"{k}\""))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    err_rule(
+        sw.span,
+        "every-case",
+        format!("switch is not exhaustive: missing {}", missing.join(", ")),
+    )
 }

@@ -23,6 +23,7 @@ pub enum Wit {
     Option(Box<Wit>),
     Handle(String),
     Func,
+    Enum(String, Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,7 @@ impl<'s> Cx<'s> {
                     .collect::<Option<_>>()?,
             ),
             Ty::Res(i) => Wit::Handle(self.resources[*i].name.clone()),
+            Ty::Lits(i) => Wit::Enum(self.lits_name(*i), self.lits[*i].members.clone()),
             Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) => Wit::Func,
         })
     }
@@ -132,6 +134,10 @@ impl<'s> Cx<'s> {
             Ty::Void | Ty::NullLit => (0, 1),
             Ty::I64 | Ty::F64 => (8, 8),
             Ty::Bool => (1, 1),
+            Ty::Lits(i) => {
+                let w = self.enum_width(*i);
+                (w, w)
+            }
             Ty::Str | Ty::Array(..) => (8, 4),
             Ty::Struct(i, _) => {
                 let (mut s, mut a) = (0, 1);
@@ -196,6 +202,7 @@ impl<'s> Cx<'s> {
                 self.crossing_in(el, span, seen)
             }
             Ty::Null(x) => self.crossing_in(x, span, seen),
+            Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
             Ty::Union(..) | Ty::Variant(..) => err_rule(
                 span,
@@ -241,6 +248,39 @@ impl<'s> Cx<'s> {
         }
         seen.pop();
         Ok(())
+    }
+
+    fn enum_width(&self, i: usize) -> u32 {
+        if self.lits[i].members.len() <= 256 {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn enum_store(&mut self, i: usize, off: u32) {
+        if self.enum_width(i) == 1 {
+            self.e(I::I32Store8(ma(off, 0)));
+        } else {
+            self.e(I::I32Store16(ma(off, 1)));
+        }
+    }
+
+    fn enum_load(&mut self, i: usize, off: u32) {
+        if self.enum_width(i) == 1 {
+            self.e(I::I32Load8U(ma(off, 0)));
+        } else {
+            self.e(I::I32Load16U(ma(off, 1)));
+        }
+    }
+
+    fn check_enum(&mut self, i: usize) {
+        let v = self.tmp(ValType::I32);
+        self.e(I::LocalTee(v));
+        self.e(I::I32Const(self.lits[i].members.len() as i32));
+        self.e(I::I32GeU);
+        self.trap_if();
+        self.get(v);
     }
 
     fn get(&mut self, l: u32) {
@@ -300,6 +340,11 @@ impl<'s> Cx<'s> {
                 self.get(addr);
                 self.get(v);
                 self.e(I::I32Store8(ma(off, 0)));
+            }
+            Ty::Lits(i) => {
+                self.get(addr);
+                self.get(v);
+                self.enum_store(*i, off);
             }
             Ty::Str => {
                 self.get(addr);
@@ -433,6 +478,11 @@ impl<'s> Cx<'s> {
                 self.e(I::I32Load8U(ma(off, 0)));
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);
+            }
+            Ty::Lits(i) => {
+                self.get(addr);
+                self.enum_load(*i, off);
+                self.check_enum(*i);
             }
             Ty::Str => {
                 self.uses_inbox = true;
@@ -579,6 +629,10 @@ impl<'s> Cx<'s> {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
             }
+            Ty::Lits(i) => {
+                self.get(addr);
+                self.enum_load(*i, off);
+            }
             Ty::Str | Ty::Array(..) => {
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
@@ -631,6 +685,10 @@ impl<'s> Cx<'s> {
         let l = flat.next().expect("one flat value per word");
         self.get(addr);
         self.get(l);
+        if let Ty::Lits(i) = t {
+            self.enum_store(*i, off);
+            return;
+        }
         self.e(match t {
             Ty::I64 => I::I64Store(ma(off, 3)),
             Ty::F64 => I::F64Store(ma(off, 3)),
@@ -652,10 +710,12 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn lower_args(&mut self, params: &[Ty]) {
-        if params
-            .iter()
-            .all(|t| matches!(t, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_) | Ty::Fn(_)))
-        {
+        if params.iter().all(|t| {
+            matches!(
+                t,
+                Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
+            )
+        }) {
             return;
         }
         let mut spilled = vec![];
@@ -722,6 +782,9 @@ impl<'s> Cx<'s> {
             self.lift_flat(ret, &rf);
         } else {
             self.e(I::Call(idx));
+            if let Ty::Lits(i) = ret {
+                self.check_enum(*i);
+            }
         }
     }
 
@@ -750,6 +813,9 @@ impl<'s> Cx<'s> {
         } else {
             for j in 0..flat.len() as u32 {
                 self.get(at + j);
+            }
+            if let Ty::Lits(i) = t {
+                self.check_enum(*i);
             }
         }
     }

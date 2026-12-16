@@ -136,7 +136,7 @@ pub fn flat(w: &Wit) -> Vec<ValType> {
             v.extend(flat(x));
             v
         }
-        Wit::Bool | Wit::Handle(_) | Wit::Func => vec![ValType::I32],
+        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => vec![ValType::I32],
     }
 }
 
@@ -144,6 +144,8 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::F64 => (8, 8),
         Wit::Bool => (1, 1),
+        Wit::Enum(_, cs) if cs.len() <= 256 => (1, 1),
+        Wit::Enum(..) => (2, 2),
         Wit::String | Wit::List(_) => (8, 4),
         Wit::Record(fs) => {
             let (mut s, mut a) = (0, 1);
@@ -194,6 +196,11 @@ pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
             Val::F64(f64::from_le_bytes(b.try_into().map_err(|_| bad("short"))?))
         }
         Wit::Bool => Val::Bool(g.read(at, 1)?[0] != 0),
+        Wit::Enum(_, cs) => {
+            let b = g.read(at, size_align(w).0)?;
+            let i = b.iter().rev().fold(0usize, |a, x| a << 8 | usize::from(*x));
+            case(cs, i)?
+        }
         Wit::String => {
             let (p, n) = pair(g, at)?;
             string(g, p, n)?
@@ -243,6 +250,11 @@ pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
         (Wit::S64, Val::S64(x)) => g.write(at, &x.to_le_bytes()),
         (Wit::F64, Val::F64(x)) => g.write(at, &x.to_le_bytes()),
         (Wit::Bool, Val::Bool(b)) => g.write(at, &[u8::from(*b)]),
+        (Wit::Enum(_, cs), Val::Str(x)) => {
+            let i = case_index(cs, x)?;
+            let n = size_align(w).0 as usize;
+            g.write(at, &i.to_le_bytes()[..n])
+        }
         (Wit::String, Val::Str(s)) => {
             let (p, n) = put_str(g, s)?;
             g.write(at, &p.to_le_bytes())?;
@@ -322,6 +334,7 @@ pub fn to_flat(g: &mut impl Guest, w: &Wit, v: &Val, out: &mut Vec<W>) -> Res<()
         (Wit::S64, Val::S64(x)) => out.push(W::I64(*x)),
         (Wit::F64, Val::F64(x)) => out.push(W::F64(x.to_bits())),
         (Wit::Bool, Val::Bool(b)) => out.push(W::I32(i32::from(*b))),
+        (Wit::Enum(_, cs), Val::Str(x)) => out.push(W::I32(case_index(cs, x)? as i32)),
         (Wit::String, Val::Str(s)) => {
             let (p, n) = put_str(g, s)?;
             out.extend([W::I32(p as i32), W::I32(n as i32)]);
@@ -373,6 +386,7 @@ pub fn from_flat<'a>(
         Wit::S64 => Val::S64(next(it)?.i64().ok_or_else(|| bad("want i64"))?),
         Wit::F64 => Val::F64(next(it)?.f64().ok_or_else(|| bad("want f64"))?),
         Wit::Bool => Val::Bool(i32_of(next(it)?)? != 0),
+        Wit::Enum(_, cs) => case(cs, i32_of(next(it)?)? as usize)?,
         Wit::String => {
             let p = i32_of(next(it)?)?;
             let n = i32_of(next(it)?)?;
@@ -480,4 +494,17 @@ pub fn take_result(g: &mut impl Guest, w: Option<&Wit>, results: &[W]) -> Res<Op
         return load(g, w, p).map(Some);
     }
     from_flat(g, w, &mut results.iter()).map(Some)
+}
+
+fn case(cs: &[String], i: usize) -> Res<Val> {
+    cs.get(i)
+        .map(|c| Val::Str(c.clone()))
+        .ok_or_else(|| bad(format!("enum case {i} of {}", cs.len())))
+}
+
+fn case_index(cs: &[String], x: &str) -> Res<u32> {
+    cs.iter()
+        .position(|c| c == x)
+        .map(|i| i as u32)
+        .ok_or_else(|| bad(format!("{x:?} is not one of {cs:?}")))
 }

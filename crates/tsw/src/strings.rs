@@ -62,6 +62,7 @@ impl<'s> Cx<'s> {
         let t = self.expr(e, None)?;
         match t {
             Ty::Str => {}
+            Ty::Lits(set) => self.widen(set),
             Ty::I64 => self.e(I::Call(self.fb + F_ITOS)),
             Ty::F64 => {
                 self.uses_ftos = true;

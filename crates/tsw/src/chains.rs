@@ -113,6 +113,9 @@ impl<'s> Cx<'s> {
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, lt: Ty) -> R<Ty> {
         let rt = self.expr(&n.right, Some(&lt))?;
+        if is_eq(n.operator) && (matches!(lt, Ty::Lits(_)) || matches!(rt, Ty::Lits(_))) {
+            return self.lits_eq(n, &lt, &rt);
+        }
         if n.operator == B::Addition {
             self.mixed_add(&lt, &rt, n.span)?;
         }
@@ -176,6 +179,17 @@ impl<'s> Cx<'s> {
             }
             _ => None,
         };
+        let pair = match pair {
+            Some((m, lit))
+                if matches!(
+                    self.expr_type_of_code(&m.object)?,
+                    Ty::Union(..) | Ty::Variant(..)
+                ) =>
+            {
+                Some((m, lit))
+            }
+            _ => None,
+        };
         if let Some((m, lit)) = pair {
             let ot = self.expr(&m.object, None)?;
             let u = match ot {
@@ -231,6 +245,38 @@ impl<'s> Cx<'s> {
             self.e(I::I32Ne);
         }
         Ok(Some(Ty::Bool))
+    }
+
+    fn lits_eq(&mut self, n: &'s BinaryExpression<'s>, lt: &Ty, rt: &Ty) -> R<Ty> {
+        let equal = n.operator == B::StrictEquality;
+        match (lt, rt) {
+            (Ty::Lits(a), Ty::Lits(b)) => {
+                self.both_lits(*a, *b, n.span)?;
+                self.e(if equal { I::I32Eq } else { I::I32Ne });
+            }
+            (Ty::Lits(a), Ty::Str) => {
+                let r = self.tmp(ValType::I32);
+                self.e(I::LocalSet(r));
+                self.widen(*a);
+                self.e(I::LocalGet(r));
+                self.str_eq(equal);
+            }
+            (Ty::Str, Ty::Lits(b)) => {
+                self.widen(*b);
+                self.str_eq(equal);
+            }
+            (l, r) => {
+                return err(
+                    n.span,
+                    format!(
+                        "cannot compare {} with {}",
+                        self.ty_name(l),
+                        self.ty_name(r)
+                    ),
+                );
+            }
+        }
+        Ok(Ty::Bool)
     }
 
     fn apply_op(&mut self, b: &'s BinaryExpression<'s>, t: Ty) -> R<Ty> {
