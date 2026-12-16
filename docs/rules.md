@@ -20,6 +20,9 @@ give the same results as Node.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
+- `for (const x of xs)` visits the elements of an array in order, as
+  JavaScript does: it reads the length before each step, so an element pushed
+  inside the loop is visited too. `let x` gives a copy the body may change.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
@@ -207,6 +210,27 @@ export function second(n: i64): i64 {
 export function second(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
   return (xs[1] ?? 0) + 1;
+}
+```
+
+### `for-of-arrays`
+
+`for-of` loops over an array. A string has no loop over its characters; for
+anything else, loop with an index.
+
+```ts reject for-of-arrays
+export function letters(word: string): i64 {
+  let n = 0;
+  for (const c of word) {
+    n += 1;
+  }
+  return n;
+}
+```
+
+```ts fix for-of-arrays
+export function letters(word: string): i64 {
+  return word.length;
 }
 ```
 
