@@ -6,9 +6,9 @@ use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType, Span};
 use wasm_encoder::{
-    BlockType, CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, ImportSection,
-    FunctionSection, Function as WFunction, GlobalSection, GlobalType, Instruction as I, MemArg, MemorySection,
-    MemoryType, Module, TypeSection, ValType,
+    BlockType, CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection,
+    Function as WFunction, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    Instruction as I, MemArg, MemorySection, MemoryType, Module, TypeSection, ValType,
 };
 
 #[derive(Debug)]
@@ -234,7 +234,12 @@ struct Cx<'s> {
 type R<T> = Result<T, CompileError>;
 
 fn ma(off: u32, align: u32) -> MemArg {
-    MemArg { offset: off as u64, align, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
+    MemArg {
+        offset: off as u64,
+        align,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    }
 }
 
 fn unparen<'a, 'b>(e: &'b Expression<'a>) -> &'b Expression<'a> {
@@ -348,15 +353,26 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
         (line, col)
     };
     if let Some(d) = ret.diagnostics.first() {
-        let span = d.labels.first().map(|l| {
-            Span::new(l.offset() as u32, (l.offset() + l.len()) as u32)
-        });
+        let span = d
+            .labels
+            .first()
+            .map(|l| Span::new(l.offset() as u32, (l.offset() + l.len()) as u32));
         let (line, col) = span.map(line_col).unwrap_or((0, 0));
-        return Err(CompileError { msg: format!("syntax: {}", d.message), line, col });
+        return Err(CompileError {
+            msg: format!("syntax: {}", d.message),
+            line,
+            col,
+        });
     }
-    let sem = SemanticBuilder::new().with_check_syntax_error(true).build(&ret.program);
+    let sem = SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .build(&ret.program);
     if let Some(d) = sem.diagnostics.first() {
-        return Err(CompileError { msg: format!("semantic: {}", d.message), line: 0, col: 0 });
+        return Err(CompileError {
+            msg: format!("semantic: {}", d.message),
+            line: 0,
+            col: 0,
+        });
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
     let t1 = std::time::Instant::now();
@@ -402,21 +418,53 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
     let t2 = std::time::Instant::now();
     wasmparser::Validator::new()
         .validate_all(&wasm)
-        .map_err(|e| CompileError { msg: format!("internal: invalid wasm: {e}"), line: 0, col: 0 })?;
+        .map_err(|e| CompileError {
+            msg: format!("internal: invalid wasm: {e}"),
+            line: 0,
+            col: 0,
+        })?;
     let validate_us = t2.elapsed().as_secs_f64() * 1e6;
-    Ok(Output { wasm, parse_us, check_emit_us, validate_us })
+    Ok(Output {
+        wasm,
+        parse_us,
+        check_emit_us,
+        validate_us,
+    })
 }
 
 fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {
-    Err(CompileError { msg: msg.into(), line: 0, col: span.start as usize + 1 })
+    Err(CompileError {
+        msg: msg.into(),
+        line: 0,
+        col: span.start as usize + 1,
+    })
 }
 
 enum Job<'s> {
-    Plain { f: &'s Function<'s>, sig: FnSig, this: Option<usize> },
-    Ctor { cls: usize, c: &'s Class<'s> },
-    ABody { f: &'s Function<'s>, sig: FnSig, this: Option<usize>, frame: usize },
-    AStart { sig: FnSig, frame: usize, this: Option<usize> },
-    AResult { ret: Ty, frame: usize },
+    Plain {
+        f: &'s Function<'s>,
+        sig: FnSig,
+        this: Option<usize>,
+    },
+    Ctor {
+        cls: usize,
+        c: &'s Class<'s>,
+    },
+    ABody {
+        f: &'s Function<'s>,
+        sig: FnSig,
+        this: Option<usize>,
+        frame: usize,
+    },
+    AStart {
+        sig: FnSig,
+        frame: usize,
+        this: Option<usize>,
+    },
+    AResult {
+        ret: Ty,
+        frame: usize,
+    },
 }
 
 impl<'s> Cx<'s> {
@@ -431,7 +479,10 @@ impl<'s> Cx<'s> {
             Ty::Struct(i) => self.structs[*i].name.clone(),
             Ty::Union(i) => self.unions[*i].name.clone(),
             Ty::Variant(u, v) => {
-                format!("{} (kind \"{}\")", self.unions[*u].name, self.unions[*u].variants[*v].kind)
+                format!(
+                    "{} (kind \"{}\")",
+                    self.unions[*u].name, self.unions[*u].variants[*v].kind
+                )
             }
             Ty::Array(t) => format!("{}[]", self.ty_name(t)),
             Ty::Null(t) => format!("{} | null", self.ty_name(t)),
@@ -525,7 +576,10 @@ impl<'s> Cx<'s> {
             if let Some(l) = self.lookup(n).cloned() {
                 if !l.mutable {
                     if let Ty::Null(inner) = &l.ty {
-                        let nl = Local { ty: (**inner).clone(), ..l };
+                        let nl = Local {
+                            ty: (**inner).clone(),
+                            ..l
+                        };
                         self.scopes.last_mut().unwrap().insert(n.to_string(), nl);
                     }
                 }
@@ -592,7 +646,10 @@ impl<'s> Cx<'s> {
                     return err(r.span, "qualified type names are not supported");
                 };
                 if r.type_arguments.is_some() && id.name.as_str() == "Promise" {
-                    return err(r.span, "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value");
+                    return err(
+                        r.span,
+                        "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
+                    );
                 }
                 if r.type_arguments.is_some() {
                     return err(r.span, "generics are not supported yet");
@@ -634,7 +691,10 @@ impl<'s> Cx<'s> {
                 return err(p.span, "field names must be plain identifiers");
             };
             if p.optional {
-                return err(p.span, "optional fields (`?:`) are not allowed: write `name: T | null`");
+                return err(
+                    p.span,
+                    "optional fields (`?:`) are not allowed: write `name: T | null`",
+                );
             }
             let Some(ta) = &p.type_annotation else {
                 return err(p.span, "field needs a type");
@@ -651,7 +711,10 @@ impl<'s> Cx<'s> {
             let t = self.resolve(&ta.type_annotation)?;
             if let Ty::Null(inner) = &t {
                 if !inner.is_ptr() {
-                    return err(p.span, "nullable number/boolean fields are not supported yet");
+                    return err(
+                        p.span,
+                        "nullable number/boolean fields are not supported yet",
+                    );
                 }
             }
             if out.iter().any(|(n, _)| n == name) {
@@ -663,7 +726,10 @@ impl<'s> Cx<'s> {
             Some(k) => *k = kind,
             None => {
                 if kind.is_some() {
-                    return err(members[0].span(), "`kind` literal fields only belong in a union variant");
+                    return err(
+                        members[0].span(),
+                        "`kind` literal fields only belong in a union variant",
+                    );
                 }
             }
         }
@@ -685,16 +751,23 @@ impl<'s> Cx<'s> {
                 }
                 _ => match st.as_declaration() {
                     Some(d) => (d, false),
-                    None => return err(st.span(), "only functions, classes and types at top level"),
+                    None => {
+                        return err(st.span(), "only functions, classes and types at top level");
+                    }
                 },
             };
             match decl {
-                Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => host_decls.push(f),
+                Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
+                    host_decls.push(f)
+                }
                 Declaration::FunctionDeclaration(f) => funcs.push((f, exported)),
                 Declaration::ClassDeclaration(c) if c.declare => classes.push(c),
                 Declaration::ClassDeclaration(c) => {
                     if exported {
-                        return err(c.span, "classes are not exported: export a function that uses the class");
+                        return err(
+                            c.span,
+                            "classes are not exported: export a function that uses the class",
+                        );
                     }
                     uclasses.push(c)
                 }
@@ -705,19 +778,33 @@ impl<'s> Cx<'s> {
                     aliases.push((t.id.name.as_str(), &t.type_annotation, t.span))
                 }
                 Declaration::TSInterfaceDeclaration(i) => ifaces.push(i),
-                other => return err(other.span(), "only functions, classes and types at top level"),
+                other => {
+                    return err(
+                        other.span(),
+                        "only functions, classes and types at top level",
+                    );
+                }
             }
         }
         for (name, t, _) in &aliases {
             let a = match t {
                 TSType::TSTypeLiteral(_) => {
-                    self.structs.push(StructDef { name: name.to_string(), fields: vec![], cls: None });
+                    self.structs.push(StructDef {
+                        name: name.to_string(),
+                        fields: vec![],
+                        cls: None,
+                    });
                     Alias::Struct(self.structs.len() - 1)
                 }
                 TSType::TSUnionType(u)
-                    if u.types.iter().all(|m| matches!(m, TSType::TSTypeLiteral(_))) =>
+                    if u.types
+                        .iter()
+                        .all(|m| matches!(m, TSType::TSTypeLiteral(_))) =>
                 {
-                    self.unions.push(UnionDef { name: name.to_string(), variants: vec![] });
+                    self.unions.push(UnionDef {
+                        name: name.to_string(),
+                        variants: vec![],
+                    });
                     Alias::Union(self.unions.len() - 1)
                 }
                 _ => Alias::Plain(t),
@@ -725,16 +812,30 @@ impl<'s> Cx<'s> {
             self.aliases.insert(name, a);
         }
         for i in &ifaces {
-            self.structs.push(StructDef { name: i.id.name.to_string(), fields: vec![], cls: None });
-            self.aliases.insert(i.id.name.as_str(), Alias::Struct(self.structs.len() - 1));
+            self.structs.push(StructDef {
+                name: i.id.name.to_string(),
+                fields: vec![],
+                cls: None,
+            });
+            self.aliases
+                .insert(i.id.name.as_str(), Alias::Struct(self.structs.len() - 1));
         }
         for c in &classes {
-            let Some(id) = &c.id else { return err(c.span, "resource class needs a name") };
-            self.resources.push(ResDef { name: id.name.to_string(), methods: vec![], drop_idx: 0 });
-            self.aliases.insert(id.name.as_str(), Alias::Res(self.resources.len() - 1));
+            let Some(id) = &c.id else {
+                return err(c.span, "resource class needs a name");
+            };
+            self.resources.push(ResDef {
+                name: id.name.to_string(),
+                methods: vec![],
+                drop_idx: 0,
+            });
+            self.aliases
+                .insert(id.name.as_str(), Alias::Res(self.resources.len() - 1));
         }
         for c in &uclasses {
-            let Some(id) = &c.id else { return err(c.span, "class needs a name") };
+            let Some(id) = &c.id else {
+                return err(c.span, "class needs a name");
+            };
             if c.heritage.is_some() {
                 return err(
                     c.span,
@@ -742,10 +843,16 @@ impl<'s> Cx<'s> {
                 );
             }
             if !c.implements.is_empty() {
-                return err(c.span, "`implements` is not supported: a class is checked by its own fields and methods");
+                return err(
+                    c.span,
+                    "`implements` is not supported: a class is checked by its own fields and methods",
+                );
             }
             if c.r#abstract {
-                return err(c.span, "abstract classes are not supported (there is no inheritance)");
+                return err(
+                    c.span,
+                    "abstract classes are not supported (there is no inheritance)",
+                );
             }
             if c.type_parameters.is_some() {
                 return err(c.span, "generic classes are not supported yet");
@@ -757,7 +864,11 @@ impl<'s> Cx<'s> {
             if self.aliases.contains_key(n) {
                 return err(id.span, format!("`{n}` is already defined"));
             }
-            self.structs.push(StructDef { name: n.to_string(), fields: vec![], cls: Some(self.classes.len()) });
+            self.structs.push(StructDef {
+                name: n.to_string(),
+                fields: vec![],
+                cls: Some(self.classes.len()),
+            });
             self.classes.push(ClassDef {
                 st: self.structs.len() - 1,
                 methods: vec![],
@@ -766,7 +877,8 @@ impl<'s> Cx<'s> {
                 readonly: vec![],
                 private: vec![],
             });
-            self.aliases.insert(n, Alias::Struct(self.structs.len() - 1));
+            self.aliases
+                .insert(n, Alias::Struct(self.structs.len() - 1));
         }
         for (name, t, span) in &aliases {
             match (self.aliases.get(name), t) {
@@ -779,7 +891,9 @@ impl<'s> Cx<'s> {
                     let i = *i;
                     let mut vs: Vec<Variant> = vec![];
                     for m in &u.types {
-                        let TSType::TSTypeLiteral(l) = m else { unreachable!() };
+                        let TSType::TSTypeLiteral(l) = m else {
+                            unreachable!()
+                        };
                         let mut kind = None;
                         let f = self.fields(&l.members, Some(&mut kind))?;
                         let Some(kind) = kind else {
@@ -822,20 +936,35 @@ impl<'s> Cx<'s> {
                 };
                 let (params, ret, promise) = self.decl_sig(&m.value)?;
                 if promise {
-                    return err(m.span, "async resource methods are not supported yet: declare an async host function");
+                    return err(
+                        m.span,
+                        "async resource methods are not supported yet: declare an async host function",
+                    );
                 }
                 let mut pv = vec![ValType::I32];
                 pv.extend(params.iter().flat_map(|t| t.vals()));
                 let idx = self.imports.len() as u32;
-                self.imports.push(Import { name: format!("[method]{rname}.{}", k.name), params: pv, results: ret.vals() });
-                self.resources[ri].methods.push((k.name.to_string(), idx, params, ret));
+                self.imports.push(Import {
+                    name: format!("[method]{rname}.{}", k.name),
+                    params: pv,
+                    results: ret.vals(),
+                });
+                self.resources[ri]
+                    .methods
+                    .push((k.name.to_string(), idx, params, ret));
             }
             let idx = self.imports.len() as u32;
-            self.imports.push(Import { name: format!("[resource-drop]{rname}"), params: vec![ValType::I32], results: vec![] });
+            self.imports.push(Import {
+                name: format!("[resource-drop]{rname}"),
+                params: vec![ValType::I32],
+                results: vec![],
+            });
             self.resources[ri].drop_idx = idx;
         }
         for f in &host_decls {
-            let Some(id) = &f.id else { return err(f.span, "function needs a name") };
+            let Some(id) = &f.id else {
+                return err(f.span, "function needs a name");
+            };
             let (params, ret, promise) = self.decl_sig(f)?;
             let idx = self.imports.len() as u32;
             let pv: Vec<ValType> = params.iter().flat_map(|t| t.vals()).collect();
@@ -846,31 +975,78 @@ impl<'s> Cx<'s> {
                         "an awaited host result must be i64, f64, boolean or a resource handle for now",
                     );
                 }
-                self.imports.push(Import { name: id.name.to_string(), params: pv, results: vec![ValType::I32] });
+                self.imports.push(Import {
+                    name: id.name.to_string(),
+                    params: pv,
+                    results: vec![ValType::I32],
+                });
                 let ridx = self.imports.len() as u32;
-                self.imports.push(Import { name: format!("[result]{}", id.name), params: vec![], results: ret.vals() });
-                self.host_fns.insert(id.name.as_str(), FnSig { idx, params, ret, asy: Some(AsyncSig::Host { result: ridx }) });
+                self.imports.push(Import {
+                    name: format!("[result]{}", id.name),
+                    params: vec![],
+                    results: ret.vals(),
+                });
+                self.host_fns.insert(
+                    id.name.as_str(),
+                    FnSig {
+                        idx,
+                        params,
+                        ret,
+                        asy: Some(AsyncSig::Host { result: ridx }),
+                    },
+                );
             } else {
-                self.imports.push(Import { name: id.name.to_string(), params: pv, results: ret.vals() });
-                self.host_fns.insert(id.name.as_str(), FnSig { idx, params, ret, asy: None });
+                self.imports.push(Import {
+                    name: id.name.to_string(),
+                    params: pv,
+                    results: ret.vals(),
+                });
+                self.host_fns.insert(
+                    id.name.as_str(),
+                    FnSig {
+                        idx,
+                        params,
+                        ret,
+                        asy: None,
+                    },
+                );
             }
         }
         if !self.resources.is_empty() {
             self.keep_idx = Some(self.imports.len() as u32);
-            self.imports.push(Import { name: "__keep".into(), params: vec![ValType::I32], results: vec![] });
+            self.imports.push(Import {
+                name: "__keep".into(),
+                params: vec![ValType::I32],
+                results: vec![],
+            });
         }
         self.fb = self.imports.len() as u32;
         let base = self.fb + N_HELPERS;
         let mut jobs: Vec<Job<'s>> = vec![];
         let mut exports = vec![];
         for (f, exported) in &funcs {
-            let Some(id) = &f.id else { return err(f.span, "function needs a name") };
+            let Some(id) = &f.id else {
+                return err(f.span, "function needs a name");
+            };
             let (params, ret, is_async) = self.fn_sig(f)?;
             let name = id.name.as_str();
-            if self.fns.contains_key(name) || self.host_fns.contains_key(name) || builtin(name) || self.aliases.contains_key(name) {
+            if self.fns.contains_key(name)
+                || self.host_fns.contains_key(name)
+                || builtin(name)
+                || self.aliases.contains_key(name)
+            {
                 return err(id.span, format!("`{name}` is already defined"));
             }
-            let sig = self.push_fn(&mut jobs, f, name, params, ret, is_async, None, if *exported { Some(&mut exports) } else { None })?;
+            let sig = self.push_fn(
+                &mut jobs,
+                f,
+                name,
+                params,
+                ret,
+                is_async,
+                None,
+                if *exported { Some(&mut exports) } else { None },
+            )?;
             self.fns.insert(name, sig);
         }
         for (ci, c) in uclasses.iter().enumerate() {
@@ -879,15 +1055,23 @@ impl<'s> Cx<'s> {
             let mut ctor_params = vec![];
             let mut has_ctor = false;
             for el in &c.body.body {
-                let ClassElement::MethodDefinition(m) = el else { continue };
+                let ClassElement::MethodDefinition(m) = el else {
+                    continue;
+                };
                 let PropertyKey::StaticIdentifier(k) = &m.key else {
                     return err(m.span, "method names must be plain identifiers");
                 };
                 if m.r#static {
-                    return err(m.span, "static methods are not supported: write a top-level function");
+                    return err(
+                        m.span,
+                        "static methods are not supported: write a top-level function",
+                    );
                 }
                 if m.r#override || m.r#type == MethodDefinitionType::TSAbstractMethodDefinition {
-                    return err(m.span, "override/abstract need inheritance, which is not supported");
+                    return err(
+                        m.span,
+                        "override/abstract need inheritance, which is not supported",
+                    );
                 }
                 if !m.decorators.is_empty() {
                     return err(m.span, "decorators are not supported");
@@ -896,11 +1080,17 @@ impl<'s> Cx<'s> {
                     return err(m.span, "optional methods are not supported");
                 }
                 if matches!(m.accessibility, Some(TSAccessibility::Protected)) {
-                    return err(m.span, "`protected` needs inheritance, which is not supported: use `private`");
+                    return err(
+                        m.span,
+                        "`protected` needs inheritance, which is not supported: use `private`",
+                    );
                 }
                 match m.kind {
                     MethodDefinitionKind::Get | MethodDefinitionKind::Set => {
-                        return err(m.span, "getters and setters are not supported: write a method");
+                        return err(
+                            m.span,
+                            "getters and setters are not supported: write a method",
+                        );
                     }
                     MethodDefinitionKind::Constructor => {
                         if m.value.r#async {
@@ -908,7 +1098,10 @@ impl<'s> Cx<'s> {
                         }
                         for prm in &m.value.params.items {
                             if prm.accessibility.is_some() || prm.readonly {
-                                return err(prm.span, "parameter properties are not supported: declare the field and assign it");
+                                return err(
+                                    prm.span,
+                                    "parameter properties are not supported: declare the field and assign it",
+                                );
                             }
                             let Some(ta) = &prm.type_annotation else {
                                 return err(prm.span, "parameter needs a type");
@@ -923,12 +1116,28 @@ impl<'s> Cx<'s> {
                         if self.classes[ci].methods.iter().any(|x| x.name == mname)
                             || self.structs[st].fields.iter().any(|(n, _)| n == mname)
                         {
-                            return err(m.span, format!("`{mname}` is already a member of {cname}"));
+                            return err(
+                                m.span,
+                                format!("`{mname}` is already a member of {cname}"),
+                            );
                         }
                         let fname = format!("{cname}.{mname}");
-                        let sig = self.push_fn(&mut jobs, &m.value, &fname, params, ret, is_async, Some(ci), None)?;
+                        let sig = self.push_fn(
+                            &mut jobs,
+                            &m.value,
+                            &fname,
+                            params,
+                            ret,
+                            is_async,
+                            Some(ci),
+                            None,
+                        )?;
                         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
-                        self.classes[ci].methods.push(Method { name: mname.to_string(), sig, private });
+                        self.classes[ci].methods.push(Method {
+                            name: mname.to_string(),
+                            sig,
+                            private,
+                        });
                     }
                 }
             }
@@ -942,21 +1151,42 @@ impl<'s> Cx<'s> {
         for job in &jobs {
             let (t, b) = match job {
                 Job::Plain { f, sig, this } => {
-                    let mut p: Vec<ValType> = if this.is_some() { vec![ValType::I32] } else { vec![] };
+                    let mut p: Vec<ValType> = if this.is_some() {
+                        vec![ValType::I32]
+                    } else {
+                        vec![]
+                    };
                     p.extend(sig.params.iter().flat_map(|t| t.vals()));
                     ((p, sig.ret.vals()), self.function(f, sig, *this)?)
                 }
                 Job::Ctor { cls, c } => {
-                    let p: Vec<ValType> = self.classes[*cls].ctor_params.iter().flat_map(|t| t.vals()).collect();
+                    let p: Vec<ValType> = self.classes[*cls]
+                        .ctor_params
+                        .iter()
+                        .flat_map(|t| t.vals())
+                        .collect();
                     ((p, vec![ValType::I32]), self.ctor(*cls, c)?)
                 }
-                Job::ABody { f, sig, this, frame } => {
-                    ((vec![ValType::I32], vec![]), self.async_body(f, sig, *this, *frame)?)
-                }
+                Job::ABody {
+                    f,
+                    sig,
+                    this,
+                    frame,
+                } => (
+                    (vec![ValType::I32], vec![]),
+                    self.async_body(f, sig, *this, *frame)?,
+                ),
                 Job::AStart { sig, frame, this } => {
-                    let mut p: Vec<ValType> = if this.is_some() { vec![ValType::I32] } else { vec![] };
+                    let mut p: Vec<ValType> = if this.is_some() {
+                        vec![ValType::I32]
+                    } else {
+                        vec![]
+                    };
                     p.extend(sig.params.iter().flat_map(|t| t.vals()));
-                    ((p, vec![ValType::I32]), self.async_start(sig, *frame, *this))
+                    (
+                        (p, vec![ValType::I32]),
+                        self.async_start(sig, *frame, *this),
+                    )
                 }
                 Job::AResult { ret, frame } => {
                     let ret = ret.clone();
@@ -999,16 +1229,37 @@ impl<'s> Cx<'s> {
                 name: format!("{name}$frame"),
                 fields: vec![
                     ("$state".into(), Ty::I64),
-                    ("$ret".into(), if ret == Ty::Void { Ty::I64 } else { ret.clone() }),
+                    (
+                        "$ret".into(),
+                        if ret == Ty::Void {
+                            Ty::I64
+                        } else {
+                            ret.clone()
+                        },
+                    ),
                 ],
                 cls: None,
             });
             let frame = self.structs.len() - 1;
             let body = base + jobs.len() as u32;
             let start = body + 1;
-            let sig = FnSig { idx: start, params, ret: ret.clone(), asy: Some(AsyncSig::App { body, frame }) };
-            jobs.push(Job::ABody { f, sig: sig.clone(), this, frame });
-            jobs.push(Job::AStart { sig: sig.clone(), frame, this });
+            let sig = FnSig {
+                idx: start,
+                params,
+                ret: ret.clone(),
+                asy: Some(AsyncSig::App { body, frame }),
+            };
+            jobs.push(Job::ABody {
+                f,
+                sig: sig.clone(),
+                this,
+                frame,
+            });
+            jobs.push(Job::AStart {
+                sig: sig.clone(),
+                frame,
+                this,
+            });
             if let Some(ex) = exports {
                 let result = start + 1;
                 jobs.push(Job::AResult { ret, frame });
@@ -1019,8 +1270,17 @@ impl<'s> Cx<'s> {
             Ok(sig)
         } else {
             let idx = base + jobs.len() as u32;
-            let sig = FnSig { idx, params, ret, asy: None };
-            jobs.push(Job::Plain { f, sig: sig.clone(), this });
+            let sig = FnSig {
+                idx,
+                params,
+                ret,
+                asy: None,
+            };
+            jobs.push(Job::Plain {
+                f,
+                sig: sig.clone(),
+                this,
+            });
             if let Some(ex) = exports {
                 ex.push((name.to_string(), idx));
             }
@@ -1037,16 +1297,30 @@ impl<'s> Cx<'s> {
             match el {
                 ClassElement::PropertyDefinition(p) => {
                     let PropertyKey::StaticIdentifier(k) = &p.key else {
-                        return err(p.span, "field names must be plain identifiers (no `#private`, no computed names)");
+                        return err(
+                            p.span,
+                            "field names must be plain identifiers (no `#private`, no computed names)",
+                        );
                     };
                     if p.r#static {
-                        return err(p.span, "static fields are not supported: module state is not allowed; keep it in `state`");
+                        return err(
+                            p.span,
+                            "static fields are not supported: module state is not allowed; keep it in `state`",
+                        );
                     }
-                    if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition || p.r#override {
-                        return err(p.span, "abstract/override fields need inheritance, which is not supported");
+                    if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition
+                        || p.r#override
+                    {
+                        return err(
+                            p.span,
+                            "abstract/override fields need inheritance, which is not supported",
+                        );
                     }
                     if p.optional {
-                        return err(p.span, "optional fields (`?:`) are not allowed: write `name: T | null`");
+                        return err(
+                            p.span,
+                            "optional fields (`?:`) are not allowed: write `name: T | null`",
+                        );
                     }
                     if p.definite {
                         return err(p.span, "`!:` is not allowed: give the field a value");
@@ -1055,10 +1329,19 @@ impl<'s> Cx<'s> {
                         return err(p.span, "declare/decorated fields are not supported");
                     }
                     if matches!(p.accessibility, Some(TSAccessibility::Protected)) {
-                        return err(p.span, "`protected` needs inheritance, which is not supported: use `private`");
+                        return err(
+                            p.span,
+                            "`protected` needs inheritance, which is not supported: use `private`",
+                        );
                     }
-                    if let Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) = &p.value {
-                        return err(p.span, "function-valued fields are closures, which are not supported: write a method");
+                    if let Some(
+                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_),
+                    ) = &p.value
+                    {
+                        return err(
+                            p.span,
+                            "function-valued fields are closures, which are not supported: write a method",
+                        );
                     }
                     let Some(ta) = &p.type_annotation else {
                         return err(p.span, "a class field needs a type: `name: T`");
@@ -1066,7 +1349,10 @@ impl<'s> Cx<'s> {
                     let t = self.resolve(&ta.type_annotation)?;
                     if let Ty::Null(inner) = &t {
                         if !inner.is_ptr() {
-                            return err(p.span, "nullable number/boolean fields are not supported yet");
+                            return err(
+                                p.span,
+                                "nullable number/boolean fields are not supported yet",
+                            );
                         }
                     }
                     let n = k.name.to_string();
@@ -1078,9 +1364,15 @@ impl<'s> Cx<'s> {
                     pv.push(matches!(p.accessibility, Some(TSAccessibility::Private)));
                 }
                 ClassElement::MethodDefinition(_) => {}
-                ClassElement::StaticBlock(b) => return err(b.span, "static blocks are not supported"),
-                ClassElement::AccessorProperty(a) => return err(a.span, "accessor fields are not supported"),
-                ClassElement::TSIndexSignature(s) => return err(s.span, "index signatures are not supported"),
+                ClassElement::StaticBlock(b) => {
+                    return err(b.span, "static blocks are not supported");
+                }
+                ClassElement::AccessorProperty(a) => {
+                    return err(a.span, "accessor fields are not supported");
+                }
+                ClassElement::TSIndexSignature(s) => {
+                    return err(s.span, "index signatures are not supported");
+                }
             }
         }
         self.structs[st].fields = fields;
@@ -1128,7 +1420,10 @@ impl<'s> Cx<'s> {
                 return err(prm.span, "parameter needs a type");
             };
             if prm.optional || prm.initializer.is_some() {
-                return err(prm.span, "optional and default parameters are not supported");
+                return err(
+                    prm.span,
+                    "optional and default parameters are not supported",
+                );
             }
             params.push(self.resolve(&ta.type_annotation)?);
         }
@@ -1142,7 +1437,12 @@ impl<'s> Cx<'s> {
         let ret = match (f.r#async, p) {
             (true, Some(t)) => t,
             (true, None) => return err(rt.span, "an async function returns `Promise<T>`"),
-            (false, Some(_)) => return err(rt.span, "only an async function returns `Promise<T>`: add `async`"),
+            (false, Some(_)) => {
+                return err(
+                    rt.span,
+                    "only an async function returns `Promise<T>`: add `async`",
+                );
+            }
             (false, None) => self.resolve(&rt.type_annotation)?,
         };
         Ok((params, ret, f.r#async))
@@ -1181,7 +1481,10 @@ impl<'s> Cx<'s> {
 
     fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
         self.var_types.insert(idx, ty.clone());
-        self.scopes.last_mut().unwrap().insert(name.to_string(), Local { ty, idx, mutable });
+        self.scopes
+            .last_mut()
+            .unwrap()
+            .insert(name.to_string(), Local { ty, idx, mutable });
     }
 
     fn end_fn(&mut self) -> WFunction {
@@ -1227,7 +1530,9 @@ impl<'s> Cx<'s> {
         self.begin_fn(&cty, Some(ci));
         self.in_ctor = true;
         let ctor = c.body.body.iter().find_map(|el| match el {
-            ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => Some(m),
+            ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => {
+                Some(m)
+            }
             _ => None,
         });
         let params = self.classes[ci].ctor_params.clone();
@@ -1284,7 +1589,10 @@ impl<'s> Cx<'s> {
             if !assigned.contains(&n) {
                 return err(
                     c.span,
-                    format!("field `{n}` of {} is never set: give it a value or assign `this.{n} = ...` in the constructor", self.structs[st].name),
+                    format!(
+                        "field `{n}` of {} is never set: give it a value or assign `this.{n} = ...` in the constructor",
+                        self.structs[st].name
+                    ),
                 );
             }
         }
@@ -1301,10 +1609,16 @@ impl<'s> Cx<'s> {
         let fi = self.structs[frame].fields.len() as u32;
         match ty {
             Ty::Null(t) if !t.is_ptr() => {
-                self.structs[frame].fields.push((format!("$v{idx}"), (**t).clone()));
-                self.structs[frame].fields.push((format!("$v{idx}t"), Ty::Bool));
+                self.structs[frame]
+                    .fields
+                    .push((format!("$v{idx}"), (**t).clone()));
+                self.structs[frame]
+                    .fields
+                    .push((format!("$v{idx}t"), Ty::Bool));
             }
-            t => self.structs[frame].fields.push((format!("$v{idx}"), t.clone())),
+            t => self.structs[frame]
+                .fields
+                .push((format!("$v{idx}"), t.clone())),
         }
         self.asy.as_mut().unwrap().slots.insert(idx, fi);
         fi
@@ -1419,11 +1733,23 @@ impl<'s> Cx<'s> {
         self.e(I::End);
     }
 
-    fn async_body(&mut self, f: &'s Function<'s>, sig: &FnSig, this: Option<usize>, frame: usize) -> R<WFunction> {
+    fn async_body(
+        &mut self,
+        f: &'s Function<'s>,
+        sig: &FnSig,
+        this: Option<usize>,
+        frame: usize,
+    ) -> R<WFunction> {
         self.begin_fn(&sig.ret, this);
         self.n_params = 1;
         let rs = self.tmp(ValType::I64);
-        self.asy = Some(AsyncCx { frame, fp: 0, rs, next: 1, slots: HashMap::new() });
+        self.asy = Some(AsyncCx {
+            frame,
+            fp: 0,
+            rs,
+            next: 1,
+            slots: HashMap::new(),
+        });
         let mut plist = vec![];
         if let Some(ci) = this {
             let t = Ty::Struct(self.classes[ci].st);
@@ -1499,7 +1825,9 @@ impl<'s> Cx<'s> {
             li += vs.len() as u32;
             fi += vs.len() as u32;
         }
-        let Some(AsyncSig::App { body, .. }) = &sig.asy else { unreachable!() };
+        let Some(AsyncSig::App { body, .. }) = &sig.asy else {
+            unreachable!()
+        };
         self.e(I::LocalGet(fp));
         self.e(I::Call(*body));
         self.e(I::LocalGet(fp));
@@ -1521,7 +1849,10 @@ impl<'s> Cx<'s> {
             return err(a.span, "await is not allowed inside a stage");
         }
         let Expression::CallExpression(c) = unparen(&a.argument) else {
-            return err(a.span, "await takes a direct call of an async function: `await f(...)`");
+            return err(
+                a.span,
+                "await takes a direct call of an async function: `await f(...)`",
+            );
         };
         let mut args = vec![];
         for x in &c.arguments {
@@ -1531,7 +1862,8 @@ impl<'s> Cx<'s> {
             }
         }
         let callee = unparen(&c.callee);
-        let (sig, this_obj, name): (FnSig, Option<(&'s Expression<'s>, Ty)>, String) = match callee {
+        let (sig, this_obj, name): (FnSig, Option<(&'s Expression<'s>, Ty)>, String) = match callee
+        {
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
                 match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
@@ -1542,24 +1874,48 @@ impl<'s> Cx<'s> {
             Expression::StaticMemberExpression(m) => {
                 let ot = self.expr_type_of_code(&m.object)?;
                 let Some(ci) = self.class_of(&ot) else {
-                    return err(m.span, format!("{} has no async method `{}`", self.ty_name(&ot), m.property.name));
+                    return err(
+                        m.span,
+                        format!(
+                            "{} has no async method `{}`",
+                            self.ty_name(&ot),
+                            m.property.name
+                        ),
+                    );
                 };
                 let mname = m.property.name.as_str();
                 let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == mname) else {
-                    return err(m.span, format!("{} has no method `{mname}`", self.ty_name(&ot)));
+                    return err(
+                        m.span,
+                        format!("{} has no method `{mname}`", self.ty_name(&ot)),
+                    );
                 };
                 if md.private && self.cur_class != Some(ci) {
-                    return err(m.span, format!("`{mname}` is private to {}", self.ty_name(&ot)));
+                    return err(
+                        m.span,
+                        format!("`{mname}` is private to {}", self.ty_name(&ot)),
+                    );
                 }
                 (md.sig.clone(), Some((&m.object, ot)), mname.to_string())
             }
-            _ => return err(c.span, "await takes a direct call of an async function: `await f(...)`"),
+            _ => {
+                return err(
+                    c.span,
+                    "await takes a direct call of an async function: `await f(...)`",
+                );
+            }
         };
         let Some(asig) = sig.asy.clone() else {
-            return err(c.span, format!("`{name}` is not async: call it without `await`"));
+            return err(
+                c.span,
+                format!("`{name}` is not async: call it without `await`"),
+            );
         };
         if args.len() != sig.params.len() {
-            return err(c.span, format!("`{name}` takes {} argument(s)", sig.params.len()));
+            return err(
+                c.span,
+                format!("`{name}` takes {} argument(s)", sig.params.len()),
+            );
         }
         let (fp, rs, k) = {
             let x = self.asy.as_mut().unwrap();
@@ -1571,7 +1927,9 @@ impl<'s> Cx<'s> {
             AsyncSig::App { frame, .. } => {
                 let fr = self.asy.as_ref().unwrap().frame;
                 let fi = self.structs[fr].fields.len() as u32;
-                self.structs[fr].fields.push((format!("$sub{k}"), Ty::Null(Box::new(Ty::Struct(*frame)))));
+                self.structs[fr]
+                    .fields
+                    .push((format!("$sub{k}"), Ty::Null(Box::new(Ty::Struct(*frame)))));
                 8 * fi
             }
             AsyncSig::Host { .. } => 0,
@@ -1645,7 +2003,11 @@ impl<'s> Cx<'s> {
             return err(x.span, "`new` needs a class name");
         };
         let name = id.name.as_str();
-        let Some(st) = self.structs.iter().position(|s| s.name == name && s.cls.is_some()) else {
+        let Some(st) = self
+            .structs
+            .iter()
+            .position(|s| s.name == name && s.cls.is_some())
+        else {
             return err(x.span, format!("`{name}` is not a class"));
         };
         if x.type_arguments.is_some() {
@@ -1654,7 +2016,10 @@ impl<'s> Cx<'s> {
         let ci = self.structs[st].cls.unwrap();
         let params = self.classes[ci].ctor_params.clone();
         if x.arguments.len() != params.len() {
-            return err(x.span, format!("`new {name}` takes {} argument(s)", params.len()));
+            return err(
+                x.span,
+                format!("`new {name}` takes {} argument(s)", params.len()),
+            );
         }
         for (a, p) in x.arguments.iter().zip(&params) {
             let Some(e) = a.as_expression() else {
@@ -1666,7 +2031,7 @@ impl<'s> Cx<'s> {
         Ok(Ty::Struct(st))
     }
 
-        fn class_of(&self, t: &Ty) -> Option<usize> {
+    fn class_of(&self, t: &Ty) -> Option<usize> {
         match t {
             Ty::Struct(i) => self.structs[*i].cls,
             _ => None,
@@ -1721,7 +2086,9 @@ impl<'s> Cx<'s> {
     }
 
     fn narrow_kind(&mut self, name: &str, kind: &str, to_it: bool) {
-        let Some(l) = self.lookup(name).cloned() else { return };
+        let Some(l) = self.lookup(name).cloned() else {
+            return;
+        };
         if l.mutable {
             return;
         }
@@ -1729,7 +2096,9 @@ impl<'s> Cx<'s> {
             Ty::Union(u) => u,
             _ => return,
         };
-        let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else { return };
+        let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
+            return;
+        };
         let target = if to_it {
             Some(v)
         } else if self.unions[u].variants.len() == 2 {
@@ -1738,7 +2107,10 @@ impl<'s> Cx<'s> {
             None
         };
         if let Some(t) = target {
-            let nl = Local { ty: Ty::Variant(u, t), ..l };
+            let nl = Local {
+                ty: Ty::Variant(u, t),
+                ..l
+            };
             self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
         }
     }
@@ -1746,8 +2118,13 @@ impl<'s> Cx<'s> {
     fn label_depth(&self, want: Label, span: Span) -> R<u32> {
         match self.labels.iter().rev().position(|l| *l == want) {
             Some(d) => {
-                if want != Label::Stage && self.labels.iter().rev().take(d).any(|l| *l == Label::Stage) {
-                    return err(span, "break/continue cannot leave a stage: use `break stage`");
+                if want != Label::Stage
+                    && self.labels.iter().rev().take(d).any(|l| *l == Label::Stage)
+                {
+                    return err(
+                        span,
+                        "break/continue cannot leave a stage: use `break stage`",
+                    );
                 }
                 Ok(d as u32)
             }
@@ -1760,7 +2137,10 @@ impl<'s> Cx<'s> {
         if t != Ty::Bool {
             return err(
                 e.span(),
-                format!("condition must be boolean, got {} (no truthiness)", self.ty_name(&t)),
+                format!(
+                    "condition must be boolean, got {} (no truthiness)",
+                    self.ty_name(&t)
+                ),
             );
         }
         Ok(())
@@ -1790,7 +2170,11 @@ impl<'s> Cx<'s> {
     }
 
     fn stmt_inner(&mut self, s: &'s Statement<'s>) -> R<()> {
-        let nawait = if self.asy.is_some() { count_awaits(s) } else { 0 };
+        let nawait = if self.asy.is_some() {
+            count_awaits(s)
+        } else {
+            0
+        };
         match s {
             Statement::BlockStatement(b) => self.stmts(&b.body),
             Statement::EmptyStatement(_) => Ok(()),
@@ -1798,7 +2182,10 @@ impl<'s> Cx<'s> {
             Statement::ExpressionStatement(es) => self.expr_stmt(&es.expression),
             Statement::ReturnStatement(r) => {
                 if !self.stage_scope.is_empty() {
-                    return err(r.span, "return is not allowed inside a stage: set a value and `break stage`");
+                    return err(
+                        r.span,
+                        "return is not allowed inside a stage: set a value and `break stage`",
+                    );
                 }
                 if self.in_ctor {
                     return err(r.span, "a constructor does not return: it makes `this`");
@@ -1993,7 +2380,9 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::LabeledStatement(ls) => err(ls.span, "only the `stage:` label is supported"),
-            Statement::FunctionDeclaration(f) => err(f.span, "nested functions are not supported yet"),
+            Statement::FunctionDeclaration(f) => {
+                err(f.span, "nested functions are not supported yet")
+            }
             Statement::ThrowStatement(t) => err(t.span, "throw is not supported"),
             Statement::TryStatement(t) => err(t.span, "try is not supported"),
             Statement::ForOfStatement(f) => err(f.span, "for-of is not supported yet"),
@@ -2012,16 +2401,25 @@ impl<'s> Cx<'s> {
             return err(sw.span, "switch only works on `x.kind` of a union");
         }
         let Some(name) = ident_of(&m.object) else {
-            return err(m.span, "switch on `name.kind` where name is a const or parameter");
+            return err(
+                m.span,
+                "switch on `name.kind` where name is a const or parameter",
+            );
         };
         let Some(l) = self.lookup(name).cloned() else {
             return err(m.span, format!("unknown `{name}`"));
         };
         let Ty::Union(u) = l.ty else {
-            return err(m.span, format!("`{name}` is {}, not a union", self.ty_name(&l.ty)));
+            return err(
+                m.span,
+                format!("`{name}` is {}, not a union", self.ty_name(&l.ty)),
+            );
         };
         if l.mutable {
-            return err(m.span, "switch on `.kind` needs a const or a parameter, so it can narrow");
+            return err(
+                m.span,
+                "switch on `.kind` needs a const or a parameter, so it can narrow",
+            );
         }
         let tag = self.tmp(ValType::I32);
         self.e(I::LocalGet(l.idx));
@@ -2066,7 +2464,11 @@ impl<'s> Cx<'s> {
                 return err(c.span, "each case must end with break, return or continue");
             }
             let case_n: i64 = c.consequent.iter().map(count_awaits).sum();
-            let sw_n = if self.asy.is_some() { count_awaits_switch(sw) } else { 0 };
+            let sw_n = if self.asy.is_some() {
+                count_awaits_switch(sw)
+            } else {
+                0
+            };
             if sw_n > 0 {
                 self.rs_zero();
                 self.e(I::If(BlockType::Result(ValType::I32)));
@@ -2095,7 +2497,10 @@ impl<'s> Cx<'s> {
             self.labels.push(Label::Other);
             self.scopes.push(HashMap::new());
             if group.len() == 1 {
-                let nl = Local { ty: Ty::Variant(u, group[0]), ..l.clone() };
+                let nl = Local {
+                    ty: Ty::Variant(u, group[0]),
+                    ..l.clone()
+                };
                 self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
             }
             self.stmts(&c.consequent)?;
@@ -2115,7 +2520,10 @@ impl<'s> Cx<'s> {
                 .filter(|(i, _)| !seen.contains(i))
                 .map(|(_, v)| format!("\"{}\"", v.kind))
                 .collect();
-            return err(sw.span, format!("switch is not exhaustive: missing {}", missing.join(", ")));
+            return err(
+                sw.span,
+                format!("switch is not exhaustive: missing {}", missing.join(", ")),
+            );
         }
         self.labels.pop();
         self.e(I::End);
@@ -2147,7 +2555,9 @@ impl<'s> Cx<'s> {
                 None => {
                     let t = self.expr(init, None)?;
                     match t {
-                        Ty::NullLit => return err(d.span, "`null` needs a type: `let x: T | null = null`"),
+                        Ty::NullLit => {
+                            return err(d.span, "`null` needs a type: `let x: T | null = null`");
+                        }
                         Ty::Void => return err(d.span, "void value"),
                         Ty::Variant(u, _) if mutable => Ty::Union(u),
                         t => t,
@@ -2197,7 +2607,9 @@ impl<'s> Cx<'s> {
                 if let Some(n) = self.must_use(&t) {
                     return err(
                         e.span(),
-                        format!("this {n} may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === \"err\")`)"),
+                        format!(
+                            "this {n} may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === \"err\")`)"
+                        ),
                     );
                 }
                 for _ in t.vals() {
@@ -2227,12 +2639,17 @@ impl<'s> Cx<'s> {
         let target = match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(_)
             | AssignmentTarget::StaticMemberExpression(_)
-            | AssignmentTarget::ComputedMemberExpression(_) => a.left.as_simple_assignment_target().unwrap(),
+            | AssignmentTarget::ComputedMemberExpression(_) => {
+                a.left.as_simple_assignment_target().unwrap()
+            }
             _ => return err(a.span, "destructuring assignment is not supported"),
         };
         if let Expression::AwaitExpression(w) = &a.right {
             if !matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_)) || op.is_some() {
-                return err(w.span, "await can only be assigned to a plain variable: `x = await f(...)`");
+                return err(
+                    w.span,
+                    "await can only be assigned to a plain variable: `x = await f(...)`",
+                );
             }
             self.await_span = Some(w.span);
         }
@@ -2259,7 +2676,12 @@ impl<'s> Cx<'s> {
                     let depth = self.scopes.iter().rposition(|s| s.contains_key(n)).unwrap();
                     let ptr = l.ty.is_ptr() || matches!(&l.ty, Ty::Null(x) if x.is_ptr());
                     if depth < b && ptr {
-                        return err(id.span, format!("`{n}` lives outside this stage: a value made inside a stage cannot be kept in it"));
+                        return err(
+                            id.span,
+                            format!(
+                                "`{n}` lives outside this stage: a value made inside a stage cannot be kept in it"
+                            ),
+                        );
                     }
                 }
                 let declared = l.ty.clone();
@@ -2284,11 +2706,19 @@ impl<'s> Cx<'s> {
                     let st = self.classes[ci].st;
                     if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) {
                         let on_this = matches!(m.object, Expression::ThisExpression(_));
-                        if self.classes[ci].readonly[p] && !(self.in_ctor && on_this && self.cur_class == Some(ci)) {
-                            return err(m.span, format!("`{fname}` is readonly: it is set only in the constructor"));
+                        if self.classes[ci].readonly[p]
+                            && !(self.in_ctor && on_this && self.cur_class == Some(ci))
+                        {
+                            return err(
+                                m.span,
+                                format!("`{fname}` is readonly: it is set only in the constructor"),
+                            );
                         }
                         if self.classes[ci].private[p] && self.cur_class != Some(ci) {
-                            return err(m.span, format!("`{fname}` is private to {}", self.ty_name(&ot)));
+                            return err(
+                                m.span,
+                                format!("`{fname}` is private to {}", self.ty_name(&ot)),
+                            );
                         }
                     }
                 }
@@ -2457,19 +2887,76 @@ impl<'s> Cx<'s> {
             };
             return err(
                 e.span(),
-                format!("expected {}, got {}{hint}", self.ty_name(want), self.ty_name(&got)),
+                format!(
+                    "expected {}, got {}{hint}",
+                    self.ty_name(want),
+                    self.ty_name(&got)
+                ),
             );
         }
         self.coerce(&got, want);
         Ok(())
     }
 
+    fn checked(&mut self, op: BinaryOperator) {
+        let a = self.tmp(ValType::I64);
+        let b = self.tmp(ValType::I64);
+        let r = self.tmp(ValType::I64);
+        self.e(I::LocalSet(b));
+        self.e(I::LocalTee(a));
+        self.e(I::LocalGet(b));
+        match op {
+            BinaryOperator::Addition => self.e(I::I64Add),
+            BinaryOperator::Subtraction => self.e(I::I64Sub),
+            _ => self.e(I::I64Mul),
+        }
+        self.e(I::LocalSet(r));
+        match op {
+            BinaryOperator::Addition | BinaryOperator::Subtraction => {
+                let (x, y) = if op == BinaryOperator::Addition {
+                    (b, r)
+                } else {
+                    (a, b)
+                };
+                self.e(I::LocalGet(a));
+                self.e(I::LocalGet(r));
+                self.e(I::I64Xor);
+                self.e(I::LocalGet(x));
+                self.e(I::LocalGet(y));
+                self.e(I::I64Xor);
+                self.e(I::I64And);
+                self.e(I::I64Const(0));
+                self.e(I::I64LtS);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::Unreachable);
+                self.e(I::End);
+            }
+            _ => {
+                self.e(I::LocalGet(a));
+                self.e(I::I64Eqz);
+                self.e(I::I32Eqz);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::LocalGet(r));
+                self.e(I::LocalGet(a));
+                self.e(I::I64DivS);
+                self.e(I::LocalGet(b));
+                self.e(I::I64Ne);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::Unreachable);
+                self.e(I::End);
+                self.e(I::End);
+            }
+        }
+        self.e(I::LocalGet(r));
+    }
+
     fn arith(&mut self, op: BinaryOperator, t: &Ty, span: Span) -> R<()> {
         use BinaryOperator as B;
         let i = match (op, t) {
-            (B::Addition, Ty::I64) => I::I64Add,
-            (B::Subtraction, Ty::I64) => I::I64Sub,
-            (B::Multiplication, Ty::I64) => I::I64Mul,
+            (B::Addition | B::Subtraction | B::Multiplication, Ty::I64) => {
+                self.checked(op);
+                return Ok(());
+            }
             (B::Remainder, Ty::I64) => I::I64RemS,
             (B::BitwiseAnd, Ty::I64) => I::I64And,
             (B::BitwiseOR, Ty::I64) => I::I64Or,
@@ -2485,10 +2972,19 @@ impl<'s> Cx<'s> {
             }
             (B::Remainder, Ty::F64) => return err(span, "`%` is for i64 only"),
             (_, t @ Ty::Null(_)) => {
-                return err(span, format!("{} may be null: check `!== null` or use `??`", self.ty_name(t)));
+                return err(
+                    span,
+                    format!(
+                        "{} may be null: check `!== null` or use `??`",
+                        self.ty_name(t)
+                    ),
+                );
             }
             (_, t) => {
-                return err(span, format!("operator not defined for {}", self.ty_name(t)));
+                return err(
+                    span,
+                    format!("operator not defined for {}", self.ty_name(t)),
+                );
             }
         };
         self.e(i);
@@ -2501,7 +2997,8 @@ impl<'s> Cx<'s> {
             Expression::NumericLiteral(n) => {
                 let raw = n.raw.as_ref().map(|r| r.as_str()).unwrap_or("");
                 let is_float = raw.contains(['.', 'e', 'E']);
-                let want_f = matches!(exp, Some(Ty::F64)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64);
+                let want_f = matches!(exp, Some(Ty::F64))
+                    || matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64);
                 if is_float || want_f {
                     if is_float && matches!(exp, Some(Ty::I64)) {
                         return err(n.span, format!("{raw} is not an i64"));
@@ -2567,7 +3064,7 @@ impl<'s> Cx<'s> {
                             self.e(I::LocalSet(x));
                             self.e(I::I64Const(0));
                             self.e(I::LocalGet(x));
-                            self.e(I::I64Sub);
+                            self.checked(BinaryOperator::Subtraction);
                         }
                         Ty::F64 => self.e(I::F64Neg),
                         t => return err(u.span, format!("cannot negate {}", self.ty_name(&t))),
@@ -2634,12 +3131,17 @@ impl<'s> Cx<'s> {
                     if self.classes[ci].methods.iter().any(|x| x.name == name) {
                         return err(
                             m.span,
-                            format!("methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"),
+                            format!(
+                                "methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"
+                            ),
                         );
                     }
                     if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == name) {
                         if self.classes[ci].private[p] && self.cur_class != Some(ci) {
-                            return err(m.span, format!("`{name}` is private to {}", self.ty_name(&ot)));
+                            return err(
+                                m.span,
+                                format!("`{name}` is private to {}", self.ty_name(&ot)),
+                            );
                         }
                     }
                 }
@@ -2647,7 +3149,10 @@ impl<'s> Cx<'s> {
                     if let Ty::Union(u) | Ty::Variant(u, _) = ot {
                         return err(
                             m.span,
-                            format!("compare `.kind` with a string literal (`x.kind === \"...\"`) or switch on it; {} kinds are not values", self.unions[u].name),
+                            format!(
+                                "compare `.kind` with a string literal (`x.kind === \"...\"`) or switch on it; {} kinds are not values",
+                                self.unions[u].name
+                            ),
                         );
                     }
                 }
@@ -2710,7 +3215,10 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(l.idx));
                     Ok(l.ty)
                 }
-                None => err(x.span, "`this` is only allowed inside a class method or constructor"),
+                None => err(
+                    x.span,
+                    "`this` is only allowed inside a class method or constructor",
+                ),
             },
             Expression::AwaitExpression(a) => self.await_value(a),
             other => err(other.span(), "expression not supported"),
@@ -2761,11 +3269,18 @@ impl<'s> Cx<'s> {
                 };
                 let k = lit.value.as_str().unwrap_or("");
                 let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
-                    return err(lit.span, format!("\"{k}\" is not a kind of {}", self.unions[u].name));
+                    return err(
+                        lit.span,
+                        format!("\"{k}\" is not a kind of {}", self.unions[u].name),
+                    );
                 };
                 self.e(I::I32Load(ma(0, 2)));
                 self.e(I::I32Const(v as i32));
-                self.e(if b.operator == B::StrictEquality { I::I32Eq } else { I::I32Ne });
+                self.e(if b.operator == B::StrictEquality {
+                    I::I32Eq
+                } else {
+                    I::I32Ne
+                });
                 return Ok(Ty::Bool);
             }
             let (l_null, r_null) = (
@@ -2778,7 +3293,10 @@ impl<'s> Cx<'s> {
                 let Ty::Null(inner) = &t else {
                     return err(
                         b.span,
-                        format!("{} is never null; this test is always the same", self.ty_name(&t)),
+                        format!(
+                            "{} is never null; this test is always the same",
+                            self.ty_name(&t)
+                        ),
                     );
                 };
                 if !inner.is_ptr() {
@@ -2818,7 +3336,10 @@ impl<'s> Cx<'s> {
                 (Ty::Bool, B::StrictEquality) => I::I32Eq,
                 (Ty::Bool, _) => I::I32Ne,
                 (t, _) => {
-                    return err(b.span, format!("cannot compare {} with ===", self.ty_name(t)));
+                    return err(
+                        b.span,
+                        format!("cannot compare {} with ===", self.ty_name(t)),
+                    );
                 }
             };
             self.e(i);
@@ -2879,7 +3400,10 @@ impl<'s> Cx<'s> {
                 let hint = exp.map(|t| Ty::Null(Box::new(t.clone())));
                 let lt = self.expr(&l.left, hint.as_ref())?;
                 let Ty::Null(inner) = lt else {
-                    return err(l.span, format!("{} is never null; `??` does nothing", self.ty_name(&lt)));
+                    return err(
+                        l.span,
+                        format!("{} is never null; `??` does nothing", self.ty_name(&lt)),
+                    );
                 };
                 let inner = *inner;
                 let bt = self.block_type(&inner);
@@ -2944,10 +3468,11 @@ impl<'s> Cx<'s> {
                 self.e(i);
                 return Ok(Ty::F64);
             }
-            if method == "push" {
-                let at = self.expr(&m.object, None)?;
-                let Ty::Array(el) = at else {
-                    return err(m.span, format!("{} has no push", self.ty_name(&at)));
+            if method == "push"
+                && let Ty::Array(_) = self.expr_type_of_code(&m.object)?
+            {
+                let Ty::Array(el) = self.expr(&m.object, None)? else {
+                    unreachable!()
                 };
                 let el = *el;
                 if args.len() != 1 {
@@ -2980,18 +3505,32 @@ impl<'s> Cx<'s> {
             let ot = self.expr_type_of_code(&m.object)?;
             if let Some(ci) = self.class_of(&ot) {
                 let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == method) else {
-                    return err(m.span, format!("{} has no method `{method}`", self.ty_name(&ot)));
+                    return err(
+                        m.span,
+                        format!("{} has no method `{method}`", self.ty_name(&ot)),
+                    );
                 };
                 if md.private && self.cur_class != Some(ci) {
-                    return err(m.span, format!("`{method}` is private to {}", self.ty_name(&ot)));
+                    return err(
+                        m.span,
+                        format!("`{method}` is private to {}", self.ty_name(&ot)),
+                    );
                 }
                 let sig = md.sig.clone();
                 if sig.asy.is_some() {
-                    return err(c.span, format!("`{method}` is async: write `await x.{method}(...)` as its own statement"));
+                    return err(
+                        c.span,
+                        format!(
+                            "`{method}` is async: write `await x.{method}(...)` as its own statement"
+                        ),
+                    );
                 }
                 self.expr(&m.object, None)?;
                 if args.len() != sig.params.len() {
-                    return err(c.span, format!("`{method}` takes {} argument(s)", sig.params.len()));
+                    return err(
+                        c.span,
+                        format!("`{method}` takes {} argument(s)", sig.params.len()),
+                    );
                 }
                 for (a, p) in args.iter().zip(&sig.params) {
                     self.expr_as(a, p)?;
@@ -3000,8 +3539,16 @@ impl<'s> Cx<'s> {
                 return Ok(sig.ret);
             }
             if let Ty::Res(ri) = ot {
-                let Some((_, idx, ps, r)) = self.resources[ri].methods.iter().find(|x| x.0 == method).cloned() else {
-                    return err(m.span, format!("{} has no method `{method}`", self.resources[ri].name));
+                let Some((_, idx, ps, r)) = self.resources[ri]
+                    .methods
+                    .iter()
+                    .find(|x| x.0 == method)
+                    .cloned()
+                else {
+                    return err(
+                        m.span,
+                        format!("{} has no method `{method}`", self.resources[ri].name),
+                    );
                 };
                 self.expr(&m.object, None)?;
                 if args.len() != ps.len() {
@@ -3035,7 +3582,12 @@ impl<'s> Cx<'s> {
             "toI64" => return simple(self, &[Ty::F64], Ty::I64, vec![I::I64TruncSatF64S]),
             "idiv" => return simple(self, &[Ty::I64, Ty::I64], Ty::I64, vec![I::I64DivS]),
             "assert" => {
-                return simple(self, &[Ty::Bool], Ty::Void, vec![I::I32Eqz, I::If(BlockType::Empty), I::Unreachable, I::End]);
+                return simple(
+                    self,
+                    &[Ty::Bool],
+                    Ty::Void,
+                    vec![I::I32Eqz, I::If(BlockType::Empty), I::Unreachable, I::End],
+                );
             }
             "drop" => {
                 if args.len() != 1 {
@@ -3043,23 +3595,41 @@ impl<'s> Cx<'s> {
                 }
                 let t = self.expr(args[0], None)?;
                 let Ty::Res(ri) = t else {
-                    return err(c.span, format!("drop takes a resource, got {}", self.ty_name(&t)));
+                    return err(
+                        c.span,
+                        format!("drop takes a resource, got {}", self.ty_name(&t)),
+                    );
                 };
                 self.e(I::Call(self.resources[ri].drop_idx));
                 return Ok(Ty::Void);
             }
             "open" => {
                 self.e(I::I32Const(1));
-                return simple(self, &[Ty::Str], Ty::Void, vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)]);
+                return simple(
+                    self,
+                    &[Ty::Str],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
             }
             "text" => {
                 self.e(I::I32Const(3));
-                return simple(self, &[Ty::Str], Ty::Void, vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)]);
+                return simple(
+                    self,
+                    &[Ty::Str],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
             }
             "close" => {
                 self.e(I::I32Const(2));
                 self.e(I::I32Const(0));
-                return simple(self, &[], Ty::Void, vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)]);
+                return simple(
+                    self,
+                    &[],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
             }
             "number" => {
                 self.e(I::I32Const(4));
@@ -3068,11 +3638,18 @@ impl<'s> Cx<'s> {
             }
             _ => {}
         }
-        if let Some(sig) = self.host_fns.get(name).cloned().or_else(|| self.fns.get(name).cloned()) {
+        if let Some(sig) = self
+            .host_fns
+            .get(name)
+            .cloned()
+            .or_else(|| self.fns.get(name).cloned())
+        {
             if sig.asy.is_some() {
                 return err(
                     c.span,
-                    format!("`{name}` is async: write `await {name}(...)` as its own statement (promises cannot be stored or passed yet)"),
+                    format!(
+                        "`{name}` is async: write `await {name}(...)` as its own statement (promises cannot be stored or passed yet)"
+                    ),
                 );
             }
         }
@@ -3096,7 +3673,10 @@ impl<'s> Cx<'s> {
         };
         if let Some(i) = cls_t {
             let n = self.structs[i].name.clone();
-            return err(o.span, format!("{n} is a class: make it with `new {n}(...)`, not an object literal"));
+            return err(
+                o.span,
+                format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
+            );
         }
         let (fields, base, rty, tag) = match exp {
             Some(Ty::Struct(i)) => (self.structs[*i].fields.clone(), 0u32, Ty::Struct(*i), None),
@@ -3118,12 +3698,23 @@ impl<'s> Cx<'s> {
                     _ => None,
                 });
                 let Some(kind) = kind else {
-                    return err(o.span, format!("{} literal needs `kind: \"...\"`", self.unions[u].name));
+                    return err(
+                        o.span,
+                        format!("{} literal needs `kind: \"...\"`", self.unions[u].name),
+                    );
                 };
                 let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
-                    return err(o.span, format!("\"{kind}\" is not a kind of {}", self.unions[u].name));
+                    return err(
+                        o.span,
+                        format!("\"{kind}\" is not a kind of {}", self.unions[u].name),
+                    );
                 };
-                (self.unions[u].variants[v].fields.clone(), 8u32, Ty::Variant(u, v), Some(v))
+                (
+                    self.unions[u].variants[v].fields.clone(),
+                    8u32,
+                    Ty::Variant(u, v),
+                    Some(v),
+                )
             }
             _ => {
                 return err(
@@ -3160,7 +3751,10 @@ impl<'s> Cx<'s> {
                 continue;
             }
             let Some(fi) = fields.iter().position(|(f, _)| f == n) else {
-                return err(prop.span, format!("{} has no field `{n}`", self.ty_name(&rty)));
+                return err(
+                    prop.span,
+                    format!("{} has no field `{n}`", self.ty_name(&rty)),
+                );
             };
             if seen[fi] {
                 return err(prop.span, format!("`{n}` given twice"));
@@ -3253,7 +3847,10 @@ impl<'s> Cx<'s> {
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
-            let (p, r) = (self.imports[i].params.clone(), self.imports[i].results.clone());
+            let (p, r) = (
+                self.imports[i].params.clone(),
+                self.imports[i].results.clone(),
+            );
             imps.push((self.imports[i].name.clone(), self.type_idx(p, r)));
         }
         let mut fsec = FunctionSection::new();
@@ -3290,7 +3887,11 @@ impl<'s> Cx<'s> {
         module.section(&mem);
         let heap_base = ((self.data.len() + 15) & !15) as i32;
         let mut g = GlobalSection::new();
-        let gt = |m| GlobalType { val_type: ValType::I32, mutable: m, shared: false };
+        let gt = |m| GlobalType {
+            val_type: ValType::I32,
+            mutable: m,
+            shared: false,
+        };
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
         g.global(gt(false), &ConstExpr::i32_const(heap_base));
         g.global(gt(true), &ConstExpr::i32_const(0));
@@ -3349,7 +3950,11 @@ impl<'s> Cx<'s> {
             Ty::Res(_) if reloc => {}
             Ty::Null(x) if reloc && matches!(**x, Ty::Res(_)) => {}
             Ty::Res(_) => {
-                out.extend([I::LocalGet(0), I::I32Load(ma(off, 2)), I::Call(self.keep_idx.unwrap())]);
+                out.extend([
+                    I::LocalGet(0),
+                    I::I32Load(ma(off, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                ]);
             }
             t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
                 out.extend([
@@ -3386,7 +3991,12 @@ impl<'s> Cx<'s> {
                 if inner.is_empty() {
                     continue;
                 }
-                c.extend([I::LocalGet(2), I::I32Const(vi as i32), I::I32Eq, I::If(BlockType::Empty)]);
+                c.extend([
+                    I::LocalGet(2),
+                    I::I32Const(vi as i32),
+                    I::I32Eq,
+                    I::If(BlockType::Empty),
+                ]);
                 c.extend(inner);
                 c.push(I::End);
             }
@@ -3417,56 +4027,63 @@ impl<'s> Cx<'s> {
                 ]
             } else {
                 vec![
-                I::LocalGet(0),
-                I::I32Load(ma(0, 2)),
-                I::LocalTee(2),
-                I::I32Eqz,
-                I::If(BlockType::Empty),
-                I::LocalGet(0),
-                I::I32Const(0),
-                I::I32Store(ma(8, 2)),
-                I::LocalGet(0),
-                I::I32Const(0),
-                I::I32Store(ma(4, 2)),
-                I::Else,
-                I::LocalGet(2),
-                I::I32Const(sh),
-                I::I32Shl,
-                I::LocalSet(4),
-                I::GlobalGet(G_TO),
-                I::I32Const(TID_RAW),
-                I::I32Store(ma(0, 2)),
-                I::GlobalGet(G_TO),
-                I::LocalGet(4),
-                I::I32Store(ma(4, 2)),
-                I::GlobalGet(G_TO),
-                I::I32Const(8),
-                I::I32Add,
-                I::LocalTee(3),
-                I::LocalGet(0),
-                I::I32Load(ma(8, 2)),
-                I::LocalGet(4),
-                I::MemoryCopy { src_mem: 0, dst_mem: 0 },
-                I::LocalGet(3),
-                I::LocalGet(4),
-                I::I32Const(7),
-                I::I32Add,
-                I::I32Const(-8),
-                I::I32And,
-                I::I32Add,
-                I::GlobalSet(G_TO),
-                I::LocalGet(0),
-                I::LocalGet(3),
-                I::I32Store(ma(8, 2)),
-                I::LocalGet(0),
-                I::LocalGet(2),
-                I::I32Store(ma(4, 2)),
-            ]
+                    I::LocalGet(0),
+                    I::I32Load(ma(0, 2)),
+                    I::LocalTee(2),
+                    I::I32Eqz,
+                    I::If(BlockType::Empty),
+                    I::LocalGet(0),
+                    I::I32Const(0),
+                    I::I32Store(ma(8, 2)),
+                    I::LocalGet(0),
+                    I::I32Const(0),
+                    I::I32Store(ma(4, 2)),
+                    I::Else,
+                    I::LocalGet(2),
+                    I::I32Const(sh),
+                    I::I32Shl,
+                    I::LocalSet(4),
+                    I::GlobalGet(G_TO),
+                    I::I32Const(TID_RAW),
+                    I::I32Store(ma(0, 2)),
+                    I::GlobalGet(G_TO),
+                    I::LocalGet(4),
+                    I::I32Store(ma(4, 2)),
+                    I::GlobalGet(G_TO),
+                    I::I32Const(8),
+                    I::I32Add,
+                    I::LocalTee(3),
+                    I::LocalGet(0),
+                    I::I32Load(ma(8, 2)),
+                    I::LocalGet(4),
+                    I::MemoryCopy {
+                        src_mem: 0,
+                        dst_mem: 0,
+                    },
+                    I::LocalGet(3),
+                    I::LocalGet(4),
+                    I::I32Const(7),
+                    I::I32Add,
+                    I::I32Const(-8),
+                    I::I32And,
+                    I::I32Add,
+                    I::GlobalSet(G_TO),
+                    I::LocalGet(0),
+                    I::LocalGet(3),
+                    I::I32Store(ma(8, 2)),
+                    I::LocalGet(0),
+                    I::LocalGet(2),
+                    I::I32Store(ma(4, 2)),
+                ]
             };
             let per: Vec<I<'static>> = match &**el {
                 Ty::Str => vec![],
                 Ty::Res(_) if reloc => vec![],
-                Ty::Res(_) => vec![I::LocalGet(6), I::I32Load(ma(0, 2)), I::Call(self.keep_idx.unwrap())],
+                Ty::Res(_) => vec![
+                    I::LocalGet(6),
+                    I::I32Load(ma(0, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                ],
                 t if t.is_ptr() => vec![
                     I::LocalGet(6),
                     I::LocalGet(6),
@@ -3533,17 +4150,23 @@ impl<'s> Cx<'s> {
 }
 
 fn builtin(n: &str) -> bool {
-    matches!(n, "toF64" | "toI64" | "idiv" | "drop" | "open" | "close" | "text" | "number" | "assert")
+    matches!(
+        n,
+        "toF64" | "toI64" | "idiv" | "drop" | "open" | "close" | "text" | "number" | "assert"
+    )
 }
 
 fn is_await_stmt(s: &Statement) -> bool {
     match s {
-        Statement::VariableDeclaration(v) => {
-            v.declarations.iter().any(|d| matches!(d.init, Some(Expression::AwaitExpression(_))))
-        }
+        Statement::VariableDeclaration(v) => v
+            .declarations
+            .iter()
+            .any(|d| matches!(d.init, Some(Expression::AwaitExpression(_)))),
         Statement::ExpressionStatement(e) => match &e.expression {
             Expression::AwaitExpression(_) => true,
-            Expression::AssignmentExpression(a) => matches!(a.right, Expression::AwaitExpression(_)),
+            Expression::AssignmentExpression(a) => {
+                matches!(a.right, Expression::AwaitExpression(_))
+            }
             _ => false,
         },
         Statement::ReturnStatement(r) => matches!(r.argument, Some(Expression::AwaitExpression(_))),
@@ -3558,7 +4181,9 @@ fn count_awaits(s: &Statement) -> i64 {
             .iter()
             .filter(|d| matches!(d.init, Some(Expression::AwaitExpression(_))))
             .count() as i64,
-        Statement::ExpressionStatement(_) | Statement::ReturnStatement(_) => is_await_stmt(s) as i64,
+        Statement::ExpressionStatement(_) | Statement::ReturnStatement(_) => {
+            is_await_stmt(s) as i64
+        }
         Statement::BlockStatement(b) => b.body.iter().map(count_awaits).sum(),
         Statement::IfStatement(i) => {
             count_awaits(&i.consequent) + i.alternate.as_ref().map(count_awaits).unwrap_or(0)
@@ -3572,11 +4197,17 @@ fn count_awaits(s: &Statement) -> i64 {
 }
 
 fn count_awaits_switch(sw: &SwitchStatement) -> i64 {
-    sw.cases.iter().flat_map(|c| c.consequent.iter()).map(count_awaits).sum()
+    sw.cases
+        .iter()
+        .flat_map(|c| c.consequent.iter())
+        .map(count_awaits)
+        .sum()
 }
 
 fn kind_test<'a>(e: &Expression<'a>) -> Option<(&'a str, String, bool)> {
-    let Expression::BinaryExpression(b) = unparen(e) else { return None };
+    let Expression::BinaryExpression(b) = unparen(e) else {
+        return None;
+    };
     let eq = match b.operator {
         BinaryOperator::StrictEquality => true,
         BinaryOperator::StrictInequality => false,
@@ -3633,7 +4264,11 @@ fn stage_check(arr: u32) -> Vec<I<'static>> {
 }
 
 fn build(locals: u32, body: Vec<I<'static>>) -> WFunction {
-    let mut f = WFunction::new(if locals > 0 { vec![(locals, ValType::I32)] } else { vec![] });
+    let mut f = WFunction::new(if locals > 0 {
+        vec![(locals, ValType::I32)]
+    } else {
+        vec![]
+    });
     for i in &body {
         f.instruction(i);
     }
@@ -3769,7 +4404,14 @@ fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
         I::LocalSet(3),
     ];
     b.extend(walk(2, 3, 4, 5, fb));
-    b.extend([I::I32Const(0), I::GlobalSet(G_RMODE), I::GlobalGet(G_RBASE), I::LocalGet(1), I::I32Add, I::End]);
+    b.extend([
+        I::I32Const(0),
+        I::GlobalSet(G_RMODE),
+        I::GlobalGet(G_RBASE),
+        I::LocalGet(1),
+        I::I32Add,
+        I::End,
+    ]);
     out.push(build(4, b));
     out
 }
@@ -3840,7 +4482,10 @@ fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
         I::I32Load(ma(0, 2)),
         I::LocalGet(1),
         I::I32Mul,
-        I::MemoryCopy { src_mem: 0, dst_mem: 0 },
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
         I::LocalGet(0),
         I::LocalGet(3),
         I::I32Store(ma(8, 2)),
@@ -3977,7 +4622,10 @@ fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
             I::LocalGet(2),
             I::I32Const(8),
             I::I32Add,
-            I::MemoryCopy { src_mem: 0, dst_mem: 0 },
+            I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            },
             I::LocalGet(3),
             I::I32Const(8),
             I::I32Add,
@@ -4110,7 +4758,10 @@ fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
         I::I32Load(ma(0, 2)),
         I::LocalGet(2),
         I::I32Shl,
-        I::MemoryCopy { src_mem: 0, dst_mem: 0 },
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
         I::LocalGet(0),
         I::LocalGet(3),
         I::I32Store(ma(8, 2)),
