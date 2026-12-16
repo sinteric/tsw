@@ -401,15 +401,18 @@ block; to run one later, restore the block with `__blob` and `__unpack` and
 pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
 out of range, stops the program.
 
-A `string` argument is a pointer into the module's memory. To pass one, call
-the export `__str(len)` with the text's length in UTF-8 bytes: it makes a
-string of that length on the module's heap and returns its pointer `p`.
-Write the bytes at `p + 4` and pass `p` as the argument. Call `__str` after
-`__unpack` when running a kept function later, and do not call `__gc` or
-`__pack` between `__str` and the call, since they move the heap. The module
-does not check the bytes: the host writes valid UTF-8, and other bytes give
-wrong lengths and comparisons but are never read past the string's end. A
-length of 2^30 bytes or more stops the program.
+A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
+bytes, as in the WebAssembly component model's canonical ABI. To make one,
+call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
+it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
+shrinks a string made this way in place, or copies it to a larger one; an
+alignment over 4 or a length of 2^30 bytes or more stops the program. Call
+`cabi_realloc` after `__unpack` when running a kept function later, and do
+not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
+move the heap. The function checks the bytes when it starts: bytes that are
+not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
+value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+pointer and length that `cabi_realloc` did not give out together.
 
 ```ts example
 declare function later(f: () => i64): void;

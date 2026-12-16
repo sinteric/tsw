@@ -40,6 +40,8 @@ line and column.
   programs; `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
+- `crates/harness/tests/string_abi.rs`: strings passed to a kept function
+  through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
@@ -58,7 +60,8 @@ function: `paintNow`, `paintItem` and `paintText` run it during the call;
 `later`, `laterWith`, `laterText`, `laterVoid` and `laterHear` keep it, and
 after a sync call both hosts run the kept functions, oldest first, and the
 results are compared. `paintText` and `laterHear` pass the function each of
-the strings `"가나 abc"` and `""`, which the wasm host writes with `__str`.
+the strings `"가나 abc"` and `""`, which the wasm host writes with
+`cabi_realloc` and passes as a pointer and a length.
 
 ## License
 

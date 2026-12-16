@@ -262,11 +262,11 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
         "paintText",
         |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
             let fns = fns_of(&mut c)?;
-            let f = kept_fn(&mut c, "[fn]paintText.f")?.typed::<(i32, i32, i32), i64>(&c)?;
+            let f = kept_fn(&mut c, "[fn]paintText.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
             let mut out = 0;
             for text in TEXTS {
-                let s = put_str(&mut c, text)?;
-                out ^= f.call(&mut c, (fns, h, s))?;
+                let (p, len) = put_str(&mut c, text)?;
+                out ^= f.call(&mut c, (fns, h, p, len))?;
             }
             Ok(out)
         },
@@ -300,18 +300,17 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
 
 const TEXTS: [&str; 2] = ["가나 abc", ""];
 
-fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<i32> {
+fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<(i32, i32)> {
     let len = i32::try_from(text.len())?;
-    let p = kept_fn(c, "__str")?
-        .typed::<i32, i32>(&*c)?
-        .call(&mut *c, len)?;
+    let p = kept_fn(c, "cabi_realloc")?
+        .typed::<(i32, i32, i32, i32), i32>(&*c)?
+        .call(&mut *c, (0, 0, 1, len))?;
     let m = c
         .get_export("memory")
         .and_then(Extern::into_memory)
         .ok_or_else(|| wasmtime::Error::msg("no exported memory"))?;
-    let at = usize::try_from(p)? + 4;
-    m.write(&mut *c, at, text.as_bytes())?;
-    Ok(p)
+    m.write(&mut *c, usize::try_from(p)?, text.as_bytes())?;
+    Ok((p, len))
 }
 
 fn fns_of(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
@@ -490,21 +489,27 @@ impl Program {
         let mut args = vec![Val::I32(fns), Val::I32(h)];
         match kind {
             Kept::With => args.push(Val::I64(7)),
-            Kept::Hear(text) => args.push(Val::I32(self.put_str(text)?)),
+            Kept::Hear(text) => {
+                let (p, len) = self.put_str(text)?;
+                args.extend([Val::I32(p), Val::I32(len)]);
+            }
             _ => {}
         }
         let out = self.invoke(kind.export(), &args)?;
         self.value_of(&out, kind.ret())
     }
 
-    fn put_str(&mut self, text: &str) -> Result<i32, Fail> {
+    fn put_str(&mut self, text: &str) -> Result<(i32, i32), Fail> {
         let len = i32::try_from(text.len()).map_err(|_| Fail::Harness("text over 2 GiB".into()))?;
-        let p = self.one_i32("__str", &[Val::I32(len)])?;
-        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))? + 4;
+        let p = self.one_i32(
+            "cabi_realloc",
+            &[Val::I32(0), Val::I32(0), Val::I32(1), Val::I32(len)],
+        )?;
+        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))?;
         let m = self.memory()?;
         m.write(&mut self.store, at, text.as_bytes())
             .map_err(|e| Fail::Harness(e.to_string()))?;
-        Ok(p)
+        Ok((p, len))
     }
 
     fn live(&mut self) -> Result<Vec<u8>, Fail> {
