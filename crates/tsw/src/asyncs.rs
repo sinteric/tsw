@@ -1,0 +1,420 @@
+use std::collections::HashMap;
+
+use oxc_ast::ast::{AwaitExpression, BindingPattern, Expression, Function};
+use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
+
+use crate::cx::Cx;
+use crate::layout::{F_ALLOC, ma};
+use crate::syntax::{always_returns, unparen};
+use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ty};
+use crate::{R, err};
+
+impl<'s> Cx<'s> {
+    pub(crate) fn slot_for(&mut self, idx: u32, ty: &Ty) -> u32 {
+        let a = self.asy.as_ref().unwrap();
+        if let Some(f) = a.slots.get(&idx) {
+            return *f;
+        }
+        let frame = a.frame;
+        let fi = self.structs[frame].fields.len() as u32;
+        match ty {
+            Ty::Null(t) if !t.is_ptr() => {
+                self.structs[frame]
+                    .fields
+                    .push((format!("$v{idx}"), (**t).clone()));
+                self.structs[frame]
+                    .fields
+                    .push((format!("$v{idx}t"), Ty::Bool));
+            }
+            t => self.structs[frame]
+                .fields
+                .push((format!("$v{idx}"), t.clone())),
+        }
+        self.asy.as_mut().unwrap().slots.insert(idx, fi);
+        fi
+    }
+
+    pub(crate) fn store_vt(&mut self, v: ValType, off: u32) {
+        match v {
+            ValType::I64 => self.e(I::I64Store(ma(off, 3))),
+            ValType::F64 => self.e(I::F64Store(ma(off, 3))),
+            _ => self.e(I::I32Store(ma(off, 2))),
+        }
+    }
+
+    pub(crate) fn load_vt(&mut self, v: ValType, off: u32) {
+        match v {
+            ValType::I64 => self.e(I::I64Load(ma(off, 3))),
+            ValType::F64 => self.e(I::F64Load(ma(off, 3))),
+            _ => self.e(I::I32Load(ma(off, 2))),
+        }
+    }
+
+    pub(crate) fn visible(&self) -> Vec<(u32, Ty)> {
+        let mut out: Vec<(u32, Ty)> = vec![];
+        for sc in &self.scopes {
+            for l in sc.values() {
+                if out.iter().any(|(i, _)| *i == l.idx) {
+                    continue;
+                }
+                if let Some(t) = self.var_types.get(&l.idx) {
+                    if !t.vals().is_empty() {
+                        out.push((l.idx, t.clone()));
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|x| x.0);
+        out
+    }
+
+    pub(crate) fn spill(&mut self, restore: bool) {
+        let fp = self.asy.as_ref().unwrap().fp;
+        for (idx, t) in self.visible() {
+            let fi = self.slot_for(idx, &t);
+            for (k, v) in t.vals().into_iter().enumerate() {
+                let off = 8 * (fi + k as u32);
+                self.e(I::LocalGet(fp));
+                if restore {
+                    self.load_vt(v, off);
+                    self.e(I::LocalSet(idx + k as u32));
+                } else {
+                    self.e(I::LocalGet(idx + k as u32));
+                    self.store_vt(v, off);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_state(&mut self, k: i64) {
+        let fp = self.asy.as_ref().unwrap().fp;
+        self.e(I::LocalGet(fp));
+        self.e(I::I64Const(k));
+        self.e(I::I64Store(ma(0, 3)));
+    }
+
+    pub(crate) fn rs_zero(&mut self) {
+        let rs = self.asy.as_ref().unwrap().rs;
+        self.e(I::LocalGet(rs));
+        self.e(I::I64Eqz);
+    }
+
+    pub(crate) fn in_range(&mut self, lo: i64, n: i64) {
+        if n == 0 {
+            self.e(I::I32Const(0));
+            return;
+        }
+        let rs = self.asy.as_ref().unwrap().rs;
+        self.e(I::LocalGet(rs));
+        self.e(I::I64Const(lo));
+        self.e(I::I64GeS);
+        self.e(I::LocalGet(rs));
+        self.e(I::I64Const(lo + n - 1));
+        self.e(I::I64LeS);
+        self.e(I::I32And);
+    }
+
+    pub(crate) fn next_state(&self) -> i64 {
+        self.asy.as_ref().map(|a| a.next).unwrap_or(0)
+    }
+
+    pub(crate) fn rewind_cond(
+        &mut self,
+        lo: i64,
+        n: i64,
+        normal: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<()> {
+        self.rs_zero();
+        self.e(I::If(BlockType::Result(ValType::I32)));
+        self.labels.push(Label::Other);
+        normal(self)?;
+        self.e(I::Else);
+        self.in_range(lo, n);
+        self.labels.pop();
+        self.e(I::End);
+        Ok(())
+    }
+
+    pub(crate) fn guard_open(&mut self) {
+        self.rs_zero();
+        self.e(I::If(BlockType::Empty));
+        self.labels.push(Label::Other);
+        self.guarded = true;
+    }
+
+    pub(crate) fn guard_close(&mut self) {
+        self.guarded = false;
+        self.labels.pop();
+        self.e(I::End);
+    }
+
+    pub(crate) fn async_body(
+        &mut self,
+        f: &'s Function<'s>,
+        sig: &FnSig,
+        this: Option<usize>,
+        frame: usize,
+    ) -> R<WFunction> {
+        self.begin_fn(&sig.ret, this);
+        self.n_params = 1;
+        let rs = self.tmp(ValType::I64);
+        self.asy = Some(AsyncCx {
+            frame,
+            fp: 0,
+            rs,
+            next: 1,
+            slots: HashMap::new(),
+        });
+        let mut plist = vec![];
+        if let Some(ci) = this {
+            let t = Ty::Struct(self.classes[ci].st);
+            let idx = self.new_local(&t);
+            self.bind("this", t.clone(), idx, false);
+            plist.push((idx, t));
+        }
+        for (prm, t) in f.params.items.iter().zip(&sig.params) {
+            let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
+                return err(prm.span, "destructuring is not supported");
+            };
+            let idx = self.new_local(t);
+            self.bind(b.name.as_str(), t.clone(), idx, false);
+            plist.push((idx, t.clone()));
+        }
+        for (idx, t) in &plist {
+            self.slot_for(*idx, t);
+        }
+        self.e(I::LocalGet(0));
+        self.e(I::I64Load(ma(0, 3)));
+        self.e(I::LocalSet(rs));
+        self.rs_zero();
+        self.e(I::If(BlockType::Empty));
+        for (idx, t) in plist {
+            let fi = self.slot_for(idx, &t);
+            for (k, v) in t.vals().into_iter().enumerate() {
+                self.e(I::LocalGet(0));
+                self.load_vt(v, 8 * (fi + k as u32));
+                self.e(I::LocalSet(idx + k as u32));
+            }
+        }
+        self.e(I::End);
+        let body = f.body.as_ref().unwrap();
+        self.stmts(&body.statements)?;
+        if sig.ret != Ty::Void {
+            if !body.statements.iter().any(always_returns) {
+                return err(f.span, "not every path returns a value");
+            }
+            self.e(I::Unreachable);
+        } else {
+            self.set_state(-1);
+        }
+        Ok(self.end_fn())
+    }
+
+    pub(crate) fn async_start(
+        &mut self,
+        sig: &FnSig,
+        frame: usize,
+        this: Option<usize>,
+    ) -> WFunction {
+        self.begin_fn(&Ty::Void, None);
+        let mut ps: Vec<Ty> = vec![];
+        if let Some(ci) = this {
+            ps.push(Ty::Struct(self.classes[ci].st));
+        }
+        ps.extend(sig.params.iter().cloned());
+        self.n_params = ps.iter().map(|t| t.vals().len() as u32).sum();
+        let fp = self.tmp(ValType::I32);
+        let size = 8 * self.structs[frame].fields.len() as i32;
+        let tid = self.tid_of(&Ty::Struct(frame));
+        self.e(I::I32Const(size));
+        self.e(I::I32Const(tid));
+        self.e(I::Call(self.fb + F_ALLOC));
+        self.e(I::LocalTee(fp));
+        self.e(I::I32Const(0));
+        self.e(I::I32Const(size));
+        self.e(I::MemoryFill(0));
+        let mut fi = 2u32;
+        let mut li = 0u32;
+        for t in &ps {
+            let vs = t.vals();
+            for (k, v) in vs.iter().enumerate() {
+                self.e(I::LocalGet(fp));
+                self.e(I::LocalGet(li + k as u32));
+                self.store_vt(*v, 8 * (fi + k as u32));
+            }
+            li += vs.len() as u32;
+            fi += vs.len() as u32;
+        }
+        let Some(AsyncSig::App { body, .. }) = &sig.asy else {
+            unreachable!()
+        };
+        self.e(I::LocalGet(fp));
+        self.e(I::Call(*body));
+        self.e(I::LocalGet(fp));
+        self.end_fn()
+    }
+
+    pub(crate) fn await_value(&mut self, a: &'s AwaitExpression<'s>) -> R<Ty> {
+        if self.asy.is_none() {
+            return err(a.span, "await is only allowed inside an async function");
+        }
+        if self.await_span != Some(a.span) {
+            return err(
+                a.span,
+                "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`",
+            );
+        }
+        self.await_span = None;
+        if !self.stage_scope.is_empty() {
+            return err(a.span, "await is not allowed inside a stage");
+        }
+        let Expression::CallExpression(c) = unparen(&a.argument) else {
+            return err(
+                a.span,
+                "await takes a direct call of an async function: `await f(...)`",
+            );
+        };
+        let mut args = vec![];
+        for x in &c.arguments {
+            match x.as_expression() {
+                Some(e) => args.push(e),
+                None => return err(c.span, "spread is not supported"),
+            }
+        }
+        let callee = unparen(&c.callee);
+        let (sig, this_obj, name): (FnSig, Option<(&'s Expression<'s>, Ty)>, String) = match callee
+        {
+            Expression::Identifier(id) => {
+                let n = id.name.as_str();
+                match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
+                    Some(s) => (s.clone(), None, n.to_string()),
+                    None => return err(id.span, format!("unknown function `{n}`")),
+                }
+            }
+            Expression::StaticMemberExpression(m) => {
+                let ot = self.expr_type_of_code(&m.object)?;
+                let Some(ci) = self.class_of(&ot) else {
+                    return err(
+                        m.span,
+                        format!(
+                            "{} has no async method `{}`",
+                            self.ty_name(&ot),
+                            m.property.name
+                        ),
+                    );
+                };
+                let mname = m.property.name.as_str();
+                let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == mname) else {
+                    return err(
+                        m.span,
+                        format!("{} has no method `{mname}`", self.ty_name(&ot)),
+                    );
+                };
+                if md.private && self.cur_class != Some(ci) {
+                    return err(
+                        m.span,
+                        format!("`{mname}` is private to {}", self.ty_name(&ot)),
+                    );
+                }
+                (md.sig.clone(), Some((&m.object, ot)), mname.to_string())
+            }
+            _ => {
+                return err(
+                    c.span,
+                    "await takes a direct call of an async function: `await f(...)`",
+                );
+            }
+        };
+        let Some(asig) = sig.asy.clone() else {
+            return err(
+                c.span,
+                format!("`{name}` is not async: call it without `await`"),
+            );
+        };
+        if args.len() != sig.params.len() {
+            return err(
+                c.span,
+                format!("`{name}` takes {} argument(s)", sig.params.len()),
+            );
+        }
+        let (fp, rs, k) = {
+            let x = self.asy.as_mut().unwrap();
+            let k = x.next;
+            x.next += 1;
+            (x.fp, x.rs, k)
+        };
+        let sub_off = match &asig {
+            AsyncSig::App { frame, .. } => {
+                let fr = self.asy.as_ref().unwrap().frame;
+                let fi = self.structs[fr].fields.len() as u32;
+                self.structs[fr]
+                    .fields
+                    .push((format!("$sub{k}"), Ty::Null(Box::new(Ty::Struct(*frame)))));
+                8 * fi
+            }
+            AsyncSig::Host { .. } => 0,
+        };
+        self.rs_zero();
+        self.e(I::If(BlockType::Empty));
+        self.labels.push(Label::Other);
+        if let Some((o, t)) = &this_obj {
+            self.expr_as(o, &t.clone())?;
+        }
+        for (x, p) in args.iter().zip(&sig.params) {
+            self.expr_as(x, p)?;
+        }
+        self.e(I::Call(sig.idx));
+        match &asig {
+            AsyncSig::Host { .. } => {
+                self.e(I::I32Eqz);
+            }
+            AsyncSig::App { .. } => {
+                let sub = self.tmp(ValType::I32);
+                self.e(I::LocalSet(sub));
+                self.e(I::LocalGet(fp));
+                self.e(I::LocalGet(sub));
+                self.e(I::I32Store(ma(sub_off, 2)));
+                self.e(I::LocalGet(sub));
+                self.e(I::I64Load(ma(0, 3)));
+                self.e(I::I64Const(-1));
+                self.e(I::I64Ne);
+            }
+        }
+        self.e(I::If(BlockType::Empty));
+        self.spill(false);
+        self.set_state(k);
+        self.e(I::Return);
+        self.e(I::End);
+        self.e(I::Else);
+        self.spill(true);
+        self.e(I::I64Const(0));
+        self.e(I::LocalSet(rs));
+        if let AsyncSig::App { body, .. } = &asig {
+            self.e(I::LocalGet(fp));
+            self.e(I::I32Load(ma(sub_off, 2)));
+            self.e(I::Call(*body));
+            self.e(I::LocalGet(fp));
+            self.e(I::I32Load(ma(sub_off, 2)));
+            self.e(I::I64Load(ma(0, 3)));
+            self.e(I::I64Const(-1));
+            self.e(I::I64Ne);
+            self.e(I::If(BlockType::Empty));
+            self.set_state(k);
+            self.e(I::Return);
+            self.e(I::End);
+        }
+        self.labels.pop();
+        self.e(I::End);
+        match &asig {
+            AsyncSig::Host { result } => self.e(I::Call(*result)),
+            AsyncSig::App { .. } => {
+                if sig.ret != Ty::Void {
+                    self.e(I::LocalGet(fp));
+                    self.e(I::I32Load(ma(sub_off, 2)));
+                    self.load(&sig.ret.clone(), 8);
+                }
+            }
+        }
+        Ok(sig.ret)
+    }
+}

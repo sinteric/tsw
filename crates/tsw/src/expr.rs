@@ -1,0 +1,1041 @@
+use std::collections::HashMap;
+
+use oxc_ast::ast::{
+    ArrayExpression, BinaryExpression, BinaryOperator, CallExpression, Expression,
+    LogicalExpression, LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKey,
+    UnaryOperator,
+};
+use oxc_span::{GetSpan, Span};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
+
+use crate::cx::Cx;
+use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
+use crate::syntax::{and_nonnull, ident_of, kind_test, num_lit_raw, or_isnull, unparen};
+use crate::types::{Label, Ty};
+use crate::{CompileError, R, err};
+
+impl<'s> Cx<'s> {
+    pub(crate) fn field(&self, ot: &Ty, name: &str, span: Span) -> R<(u32, Ty)> {
+        let fs = match ot {
+            Ty::Struct(i) => &self.structs[*i].fields,
+            Ty::Variant(u, v) => &self.unions[*u].variants[*v].fields,
+            Ty::Union(u) => {
+                return err(
+                    span,
+                    format!(
+                        "{} may be any kind: switch on `.kind` before reading `.{name}`",
+                        self.unions[*u].name
+                    ),
+                );
+            }
+            Ty::Null(_) => {
+                return err(
+                    span,
+                    format!("{} may be null: check `!== null` first", self.ty_name(ot)),
+                );
+            }
+            _ => return err(span, format!("{} has no field `{name}`", self.ty_name(ot))),
+        };
+        let base = if matches!(ot, Ty::Variant(..)) { 8 } else { 0 };
+        match fs.iter().position(|(n, _)| n == name) {
+            Some(p) => Ok((base + 8 * p as u32, fs[p].1.clone())),
+            None => err(span, format!("{} has no field `{name}`", self.ty_name(ot))),
+        }
+    }
+
+    pub(crate) fn load(&mut self, t: &Ty, off: u32) {
+        match t {
+            Ty::I64 => self.e(I::I64Load(ma(off, 3))),
+            Ty::F64 => self.e(I::F64Load(ma(off, 3))),
+            _ => self.e(I::I32Load(ma(off, 2))),
+        }
+    }
+
+    pub(crate) fn store(&mut self, t: &Ty, off: u32) {
+        match t {
+            Ty::I64 => self.e(I::I64Store(ma(off, 3))),
+            Ty::F64 => self.e(I::F64Store(ma(off, 3))),
+            _ => self.e(I::I32Store(ma(off, 2))),
+        }
+    }
+
+    pub(crate) fn assignable(&self, from: &Ty, to: &Ty) -> bool {
+        if from == to {
+            return true;
+        }
+        match (from, to) {
+            (Ty::Variant(u, _), Ty::Union(w)) => u == w,
+            (Ty::NullLit, Ty::Null(_)) => true,
+            (f, Ty::Null(t)) => self.assignable(f, t),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn coerce(&mut self, from: &Ty, to: &Ty) {
+        match (from, to) {
+            (Ty::NullLit, Ty::Null(t)) => {
+                if !t.is_ptr() {
+                    match t.scalar_vt().unwrap() {
+                        ValType::I64 => self.e(I::I64Const(0)),
+                        ValType::F64 => self.e(I::F64Const(0.0.into())),
+                        _ => self.e(I::I32Const(0)),
+                    }
+                }
+                self.e(I::I32Const(0));
+            }
+            (f, Ty::Null(t)) if !matches!(f, Ty::Null(_)) && !t.is_ptr() => {
+                self.e(I::I32Const(1));
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> R<()> {
+        let got = self.expr(e, Some(want))?;
+        if !self.assignable(&got, want) {
+            let hint = if let (Ty::Null(inner), w) = (&got, want) {
+                if self.assignable(inner, w) {
+                    " (check `!== null` first, or use `??`)"
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            };
+            return err(
+                e.span(),
+                format!(
+                    "expected {}, got {}{hint}",
+                    self.ty_name(want),
+                    self.ty_name(&got)
+                ),
+            );
+        }
+        self.coerce(&got, want);
+        Ok(())
+    }
+
+    pub(crate) fn checked(&mut self, op: BinaryOperator) {
+        let a = self.tmp(ValType::I64);
+        let b = self.tmp(ValType::I64);
+        let r = self.tmp(ValType::I64);
+        self.e(I::LocalSet(b));
+        self.e(I::LocalTee(a));
+        self.e(I::LocalGet(b));
+        match op {
+            BinaryOperator::Addition => self.e(I::I64Add),
+            BinaryOperator::Subtraction => self.e(I::I64Sub),
+            _ => self.e(I::I64Mul),
+        }
+        self.e(I::LocalSet(r));
+        match op {
+            BinaryOperator::Addition | BinaryOperator::Subtraction => {
+                let (x, y) = if op == BinaryOperator::Addition {
+                    (b, r)
+                } else {
+                    (a, b)
+                };
+                self.e(I::LocalGet(a));
+                self.e(I::LocalGet(r));
+                self.e(I::I64Xor);
+                self.e(I::LocalGet(x));
+                self.e(I::LocalGet(y));
+                self.e(I::I64Xor);
+                self.e(I::I64And);
+                self.e(I::I64Const(0));
+                self.e(I::I64LtS);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::Unreachable);
+                self.e(I::End);
+            }
+            _ => {
+                self.e(I::LocalGet(a));
+                self.e(I::I64Eqz);
+                self.e(I::I32Eqz);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::LocalGet(r));
+                self.e(I::LocalGet(a));
+                self.e(I::I64DivS);
+                self.e(I::LocalGet(b));
+                self.e(I::I64Ne);
+                self.e(I::If(BlockType::Empty));
+                self.e(I::Unreachable);
+                self.e(I::End);
+                self.e(I::End);
+            }
+        }
+        self.e(I::LocalGet(r));
+    }
+
+    pub(crate) fn arith(&mut self, op: BinaryOperator, t: &Ty, span: Span) -> R<()> {
+        use BinaryOperator as B;
+        let i = match (op, t) {
+            (B::Addition | B::Subtraction | B::Multiplication, Ty::I64) => {
+                self.checked(op);
+                return Ok(());
+            }
+            (B::Remainder, Ty::I64) => I::I64RemS,
+            (B::BitwiseAnd, Ty::I64) => I::I64And,
+            (B::BitwiseOR, Ty::I64) => I::I64Or,
+            (B::BitwiseXOR, Ty::I64) => I::I64Xor,
+            (B::ShiftLeft, Ty::I64) => I::I64Shl,
+            (B::ShiftRight, Ty::I64) => I::I64ShrS,
+            (B::Addition, Ty::F64) => I::F64Add,
+            (B::Subtraction, Ty::F64) => I::F64Sub,
+            (B::Multiplication, Ty::F64) => I::F64Mul,
+            (B::Division, Ty::F64) => I::F64Div,
+            (B::Division, Ty::I64) => {
+                return err(span, "`/` is for f64; for i64 use idiv(a, b)");
+            }
+            (B::Remainder, Ty::F64) => return err(span, "`%` is for i64 only"),
+            (_, t @ Ty::Null(_)) => {
+                return err(
+                    span,
+                    format!(
+                        "{} may be null: check `!== null` or use `??`",
+                        self.ty_name(t)
+                    ),
+                );
+            }
+            (_, t) => {
+                return err(
+                    span,
+                    format!("operator not defined for {}", self.ty_name(t)),
+                );
+            }
+        };
+        self.e(i);
+        Ok(())
+    }
+
+    pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        match e {
+            Expression::ParenthesizedExpression(p) => self.expr(&p.expression, exp),
+            Expression::NumericLiteral(n) => {
+                let raw = n.raw.as_ref().map(|r| r.as_str()).unwrap_or("");
+                let is_float = raw.contains(['.', 'e', 'E']);
+                let want_f = matches!(exp, Some(Ty::F64))
+                    || matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64);
+                if is_float || want_f {
+                    if is_float && matches!(exp, Some(Ty::I64)) {
+                        return err(n.span, format!("{raw} is not an i64"));
+                    }
+                    self.e(I::F64Const(n.value.into()));
+                    Ok(Ty::F64)
+                } else {
+                    let v: i64 = raw.replace('_', "").parse().map_err(|_| CompileError {
+                        msg: format!("bad integer {raw}"),
+                        line: 0,
+                        col: n.span.start as usize + 1,
+                    })?;
+                    self.e(I::I64Const(v));
+                    Ok(Ty::I64)
+                }
+            }
+            Expression::BooleanLiteral(b) => {
+                self.e(I::I32Const(b.value as i32));
+                Ok(Ty::Bool)
+            }
+            Expression::NullLiteral(_) => match exp {
+                Some(t @ Ty::Null(_)) => {
+                    let t = t.clone();
+                    self.coerce(&Ty::NullLit, &t);
+                    Ok(t)
+                }
+                _ => Ok(Ty::NullLit),
+            },
+            Expression::StringLiteral(s) => {
+                let p = self.intern(s.value.as_str().unwrap_or(""));
+                self.e(I::I32Const(p));
+                Ok(Ty::Str)
+            }
+            Expression::TemplateLiteral(t) => err(t.span, "template strings are not supported yet"),
+            Expression::Identifier(id) => {
+                let n = id.name.as_str();
+                if n == "undefined" {
+                    return err(id.span, "`undefined` does not exist here: use `null`");
+                }
+                let Some(l) = self.lookup(n).cloned() else {
+                    return err(id.span, format!("unknown `{n}`"));
+                };
+                for k in 0..l.ty.vals().len() as u32 {
+                    self.e(I::LocalGet(l.idx + k));
+                }
+                Ok(l.ty)
+            }
+            Expression::UnaryExpression(u) => match u.operator {
+                UnaryOperator::UnaryNegation => {
+                    if let Expression::NumericLiteral(_) = unparen(&u.argument) {
+                        let t = self.expr(&u.argument, exp)?;
+                        match self.code.pop().unwrap() {
+                            I::I64Const(v) => self.e(I::I64Const(-v)),
+                            I::F64Const(v) => self.e(I::F64Const((-f64::from(v)).into())),
+                            _ => unreachable!(),
+                        }
+                        return Ok(t);
+                    }
+                    let t = self.expr(&u.argument, exp)?;
+                    match t {
+                        Ty::I64 => {
+                            let x = self.tmp(ValType::I64);
+                            self.e(I::LocalSet(x));
+                            self.e(I::I64Const(0));
+                            self.e(I::LocalGet(x));
+                            self.checked(BinaryOperator::Subtraction);
+                        }
+                        Ty::F64 => self.e(I::F64Neg),
+                        t => return err(u.span, format!("cannot negate {}", self.ty_name(&t))),
+                    }
+                    Ok(t)
+                }
+                UnaryOperator::LogicalNot => {
+                    self.cond(&u.argument)?;
+                    self.e(I::I32Eqz);
+                    Ok(Ty::Bool)
+                }
+                UnaryOperator::BitwiseNot => {
+                    self.expr_as(&u.argument, &Ty::I64)?;
+                    self.e(I::I64Const(-1));
+                    self.e(I::I64Xor);
+                    Ok(Ty::I64)
+                }
+                UnaryOperator::Typeof => err(
+                    u.span,
+                    "`typeof` is not allowed: types are known statically; use `=== null` or `.kind`",
+                ),
+                _ => err(u.span, "this unary operator is not allowed"),
+            },
+            Expression::BinaryExpression(b) => self.binary(b, exp),
+            Expression::LogicalExpression(l) => self.logical(l, exp),
+            Expression::ConditionalExpression(c) => {
+                self.cond(&c.test)?;
+                let t = match exp {
+                    Some(w) => w.clone(),
+                    None => match self.expr_type_of_code(&c.consequent)? {
+                        Ty::Variant(u, _) => Ty::Union(u),
+                        Ty::NullLit => return err(c.span, "conditional needs a type annotation"),
+                        t => t,
+                    },
+                };
+                let bt = self.block_type(&t);
+                self.e(I::If(bt));
+                self.labels.push(Label::Other);
+                self.expr_as(&c.consequent, &t)?;
+                self.e(I::Else);
+                self.expr_as(&c.alternate, &t)?;
+                self.labels.pop();
+                self.e(I::End);
+                Ok(t)
+            }
+            Expression::StaticMemberExpression(m) => {
+                if m.optional {
+                    return err(m.span, "optional chaining `?.` is not supported");
+                }
+                if let Some("Math") = ident_of(&m.object) {
+                    return err(m.span, "Math constants are not supported");
+                }
+                let ot = self.expr(&m.object, None)?;
+                let name = m.property.name.as_str();
+                if name == "length" {
+                    if let Ty::Array(_) = ot {
+                        self.e(I::I32Load(ma(0, 2)));
+                        self.e(I::I64ExtendI32U);
+                        return Ok(Ty::I64);
+                    }
+                }
+                if let Some(ci) = self.class_of(&ot) {
+                    let st = self.classes[ci].st;
+                    if self.classes[ci].methods.iter().any(|x| x.name == name) {
+                        return err(
+                            m.span,
+                            format!(
+                                "methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"
+                            ),
+                        );
+                    }
+                    if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == name) {
+                        if self.classes[ci].private[p] && self.cur_class != Some(ci) {
+                            return err(
+                                m.span,
+                                format!("`{name}` is private to {}", self.ty_name(&ot)),
+                            );
+                        }
+                    }
+                }
+                if name == "kind" {
+                    if let Ty::Union(u) | Ty::Variant(u, _) = ot {
+                        return err(
+                            m.span,
+                            format!(
+                                "compare `.kind` with a string literal (`x.kind === \"...\"`) or switch on it; {} kinds are not values",
+                                self.unions[u].name
+                            ),
+                        );
+                    }
+                }
+                let (off, ft) = self.field(&ot, name, m.span)?;
+                self.load(&ft, off);
+                Ok(ft)
+            }
+            Expression::ComputedMemberExpression(c) => {
+                if c.optional {
+                    return err(c.span, "optional chaining `?.` is not supported");
+                }
+                let at = self.expr(&c.object, None)?;
+                let Ty::Array(el) = at else {
+                    return err(c.span, format!("cannot index {}", self.ty_name(&at)));
+                };
+                let el = *el;
+                let arr = self.tmp(ValType::I32);
+                self.e(I::LocalSet(arr));
+                self.expr_as(&c.expression, &Ty::I64)?;
+                let ix = self.tmp(ValType::I64);
+                self.e(I::LocalSet(ix));
+                let inb = self.tmp(ValType::I32);
+                self.e(I::LocalGet(ix));
+                self.e(I::LocalGet(arr));
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I64ExtendI32U);
+                self.e(I::I64LtU);
+                self.e(I::LocalSet(inb));
+                self.e(I::LocalGet(arr));
+                self.e(I::I32Load(ma(8, 2)));
+                self.e(I::LocalGet(ix));
+                self.e(I::I32WrapI64);
+                self.e(I::I32Const(el.elem_shift() as i32));
+                self.e(I::I32Shl);
+                self.e(I::I32Add);
+                self.e(I::I32Const(ZERO_ADDR));
+                self.e(I::LocalGet(inb));
+                self.e(I::Select);
+                self.load(&el, 0);
+                if !el.is_ptr() {
+                    self.e(I::LocalGet(inb));
+                }
+                Ok(Ty::Null(Box::new(el)))
+            }
+            Expression::CallExpression(c) => self.call(c),
+            Expression::ObjectExpression(o) => self.object(o, exp),
+            Expression::ArrayExpression(a) => self.array(a, exp),
+            Expression::TSAsExpression(x) => err(x.span, "`as` is not allowed"),
+            Expression::TSNonNullExpression(x) => {
+                err(x.span, "`!` is not allowed: check `!== null` or use `??`")
+            }
+            Expression::TSTypeAssertion(x) => err(x.span, "type assertions are not allowed"),
+            Expression::ArrowFunctionExpression(x) => err(x.span, "closures are not supported yet"),
+            Expression::FunctionExpression(x) => err(x.span, "closures are not supported yet"),
+            Expression::AssignmentExpression(x) => err(x.span, "assignment is a statement here"),
+            Expression::UpdateExpression(x) => err(x.span, "++/-- is a statement here"),
+            Expression::NewExpression(x) => self.new_expr(x),
+            Expression::ThisExpression(x) => match self.lookup("this").cloned() {
+                Some(l) => {
+                    self.e(I::LocalGet(l.idx));
+                    Ok(l.ty)
+                }
+                None => err(
+                    x.span,
+                    "`this` is only allowed inside a class method or constructor",
+                ),
+            },
+            Expression::AwaitExpression(a) => self.await_value(a),
+            other => err(other.span(), "expression not supported"),
+        }
+    }
+
+    pub(crate) fn expr_type_of_code(&mut self, e: &'s Expression<'s>) -> R<Ty> {
+        let saved = std::mem::take(&mut self.code);
+        let saved_locals = self.locals.len();
+        let t = self.expr(e, None);
+        self.code = saved;
+        self.locals.truncate(saved_locals);
+        t
+    }
+
+    pub(crate) fn binary(&mut self, b: &'s BinaryExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        use BinaryOperator as B;
+        match b.operator {
+            B::Equality | B::Inequality => {
+                return err(b.span, "`==`/`!=` are not allowed: use `===`/`!==`");
+            }
+            B::In | B::Instanceof => return err(b.span, "`in`/`instanceof` are not allowed"),
+            B::Exponential | B::ShiftRightZeroFill => {
+                return err(b.span, "this operator is not supported yet");
+            }
+            _ => {}
+        }
+        let is_cmp = matches!(
+            b.operator,
+            B::LessThan | B::LessEqualThan | B::GreaterThan | B::GreaterEqualThan
+        );
+        let is_eq = matches!(b.operator, B::StrictEquality | B::StrictInequality);
+        if is_eq {
+            let pair = match (unparen(&b.left), unparen(&b.right)) {
+                (Expression::StaticMemberExpression(m), Expression::StringLiteral(s))
+                | (Expression::StringLiteral(s), Expression::StaticMemberExpression(m))
+                    if m.property.name.as_str() == "kind" =>
+                {
+                    Some((m, s))
+                }
+                _ => None,
+            };
+            if let Some((m, lit)) = pair {
+                let ot = self.expr(&m.object, None)?;
+                let u = match ot {
+                    Ty::Union(u) | Ty::Variant(u, _) => u,
+                    t => return err(m.span, format!("{} has no `kind`", self.ty_name(&t))),
+                };
+                let k = lit.value.as_str().unwrap_or("");
+                let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
+                    return err(
+                        lit.span,
+                        format!("\"{k}\" is not a kind of {}", self.unions[u].name),
+                    );
+                };
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Const(v as i32));
+                self.e(if b.operator == B::StrictEquality {
+                    I::I32Eq
+                } else {
+                    I::I32Ne
+                });
+                return Ok(Ty::Bool);
+            }
+            let (l_null, r_null) = (
+                matches!(unparen(&b.left), Expression::NullLiteral(_)),
+                matches!(unparen(&b.right), Expression::NullLiteral(_)),
+            );
+            if l_null || r_null {
+                let side = if l_null { &b.right } else { &b.left };
+                let t = self.expr(side, None)?;
+                let Ty::Null(inner) = &t else {
+                    return err(
+                        b.span,
+                        format!(
+                            "{} is never null; this test is always the same",
+                            self.ty_name(&t)
+                        ),
+                    );
+                };
+                if !inner.is_ptr() {
+                    let tag = self.tmp(ValType::I32);
+                    self.e(I::LocalSet(tag));
+                    self.e(I::Drop);
+                    self.e(I::LocalGet(tag));
+                    if b.operator == B::StrictEquality {
+                        self.e(I::I32Eqz);
+                    }
+                } else if b.operator == B::StrictEquality {
+                    self.e(I::I32Eqz);
+                } else {
+                    self.e(I::I32Const(0));
+                    self.e(I::I32Ne);
+                }
+                return Ok(Ty::Bool);
+            }
+        }
+        let left_hint = if is_cmp || is_eq { None } else { exp };
+        let t = if num_lit_raw(&b.left) && !num_lit_raw(&b.right) {
+            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, None))?;
+            self.expr_as(&b.left, &rt)?;
+            self.code.extend(rcode);
+            rt
+        } else {
+            let lt = self.expr(&b.left, left_hint)?;
+            self.expr_as(&b.right, &lt)?;
+            lt
+        };
+        if is_eq {
+            let i = match (&t, b.operator) {
+                (Ty::I64, B::StrictEquality) => I::I64Eq,
+                (Ty::I64, _) => I::I64Ne,
+                (Ty::F64, B::StrictEquality) => I::F64Eq,
+                (Ty::F64, _) => I::F64Ne,
+                (Ty::Bool, B::StrictEquality) => I::I32Eq,
+                (Ty::Bool, _) => I::I32Ne,
+                (t, _) => {
+                    return err(
+                        b.span,
+                        format!("cannot compare {} with ===", self.ty_name(t)),
+                    );
+                }
+            };
+            self.e(i);
+            return Ok(Ty::Bool);
+        }
+        if is_cmp {
+            let i = match (&t, b.operator) {
+                (Ty::I64, B::LessThan) => I::I64LtS,
+                (Ty::I64, B::LessEqualThan) => I::I64LeS,
+                (Ty::I64, B::GreaterThan) => I::I64GtS,
+                (Ty::I64, B::GreaterEqualThan) => I::I64GeS,
+                (Ty::F64, B::LessThan) => I::F64Lt,
+                (Ty::F64, B::LessEqualThan) => I::F64Le,
+                (Ty::F64, B::GreaterThan) => I::F64Gt,
+                (Ty::F64, B::GreaterEqualThan) => I::F64Ge,
+                (t, _) => return err(b.span, format!("cannot order {}", self.ty_name(t))),
+            };
+            self.e(i);
+            return Ok(Ty::Bool);
+        }
+        self.arith(b.operator, &t, b.span)?;
+        Ok(t)
+    }
+
+    pub(crate) fn logical(&mut self, l: &'s LogicalExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        match l.operator {
+            LogicalOperator::And | LogicalOperator::Or => {
+                self.cond(&l.left)?;
+                let is_and = l.operator == LogicalOperator::And;
+                self.e(I::If(BlockType::Result(ValType::I32)));
+                self.labels.push(Label::Other);
+                self.scopes.push(HashMap::new());
+                if is_and {
+                    let mut nn = vec![];
+                    and_nonnull(&l.left, &mut nn);
+                    self.narrow_null(&nn);
+                    if let Some((n, k, eq)) = kind_test(&l.left) {
+                        self.narrow_kind(n, &k, eq);
+                    }
+                    self.cond(&l.right)?;
+                    self.e(I::Else);
+                    self.e(I::I32Const(0));
+                } else {
+                    self.e(I::I32Const(1));
+                    self.e(I::Else);
+                    let mut isn = vec![];
+                    if or_isnull(&l.left, &mut isn) {
+                        self.narrow_null(&isn);
+                    }
+                    self.cond(&l.right)?;
+                }
+                self.scopes.pop();
+                self.labels.pop();
+                self.e(I::End);
+                Ok(Ty::Bool)
+            }
+            LogicalOperator::Coalesce => {
+                let hint = exp.map(|t| Ty::Null(Box::new(t.clone())));
+                let lt = self.expr(&l.left, hint.as_ref())?;
+                let Ty::Null(inner) = lt else {
+                    return err(
+                        l.span,
+                        format!("{} is never null; `??` does nothing", self.ty_name(&lt)),
+                    );
+                };
+                let inner = *inner;
+                let bt = self.block_type(&inner);
+                if inner.is_ptr() {
+                    let p = self.tmp(ValType::I32);
+                    self.e(I::LocalTee(p));
+                    self.e(I::If(bt));
+                    self.e(I::LocalGet(p));
+                } else {
+                    let tag = self.tmp(ValType::I32);
+                    let val = self.tmp(inner.scalar_vt().unwrap());
+                    self.e(I::LocalSet(tag));
+                    self.e(I::LocalSet(val));
+                    self.e(I::LocalGet(tag));
+                    self.e(I::If(bt));
+                    self.e(I::LocalGet(val));
+                }
+                self.labels.push(Label::Other);
+                self.e(I::Else);
+                self.expr_as(&l.right, &inner)?;
+                self.labels.pop();
+                self.e(I::End);
+                Ok(inner)
+            }
+        }
+    }
+
+    pub(crate) fn call(&mut self, c: &'s CallExpression<'s>) -> R<Ty> {
+        if c.optional {
+            return err(c.span, "optional call is not supported");
+        }
+        if c.type_arguments.is_some() {
+            return err(c.span, "type arguments are not supported");
+        }
+        let mut args = vec![];
+        for a in &c.arguments {
+            match a.as_expression() {
+                Some(e) => args.push(e),
+                None => return err(c.span, "spread is not supported"),
+            }
+        }
+        let callee = unparen(&c.callee);
+        if let Expression::StaticMemberExpression(m) = callee {
+            let method = m.property.name.as_str();
+            if ident_of(&m.object) == Some("Math") {
+                let (n, i) = match method {
+                    "sqrt" => (1, I::F64Sqrt),
+                    "floor" => (1, I::F64Floor),
+                    "ceil" => (1, I::F64Ceil),
+                    "abs" => (1, I::F64Abs),
+                    "trunc" => (1, I::F64Trunc),
+                    "min" => (2, I::F64Min),
+                    "max" => (2, I::F64Max),
+                    _ => return err(m.span, format!("Math.{method} is not supported")),
+                };
+                if args.len() != n {
+                    return err(c.span, format!("Math.{method} takes {n} argument(s)"));
+                }
+                for a in args {
+                    self.expr_as(a, &Ty::F64)?;
+                }
+                self.e(i);
+                return Ok(Ty::F64);
+            }
+            if method == "push"
+                && let Ty::Array(_) = self.expr_type_of_code(&m.object)?
+            {
+                let Ty::Array(el) = self.expr(&m.object, None)? else {
+                    unreachable!()
+                };
+                let el = *el;
+                if args.len() != 1 {
+                    return err(c.span, "push takes one value");
+                }
+                let arr = self.tmp(ValType::I32);
+                self.e(I::LocalTee(arr));
+                self.e(I::I32Const(1 << el.elem_shift()));
+                self.e(I::Call(self.fb + F_RESERVE));
+                self.e(I::LocalGet(arr));
+                self.e(I::I32Load(ma(8, 2)));
+                self.e(I::LocalGet(arr));
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Const(el.elem_shift() as i32));
+                self.e(I::I32Shl);
+                self.e(I::I32Add);
+                let slot = self.tmp(ValType::I32);
+                self.e(I::LocalTee(slot));
+                self.expr_as(args[0], &el)?;
+                self.barrier(&el, slot);
+                self.store(&el, 0);
+                self.e(I::LocalGet(arr));
+                self.e(I::LocalGet(arr));
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Const(1));
+                self.e(I::I32Add);
+                self.e(I::I32Store(ma(0, 2)));
+                return Ok(Ty::Void);
+            }
+            let ot = self.expr_type_of_code(&m.object)?;
+            if let Some(ci) = self.class_of(&ot) {
+                let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == method) else {
+                    return err(
+                        m.span,
+                        format!("{} has no method `{method}`", self.ty_name(&ot)),
+                    );
+                };
+                if md.private && self.cur_class != Some(ci) {
+                    return err(
+                        m.span,
+                        format!("`{method}` is private to {}", self.ty_name(&ot)),
+                    );
+                }
+                let sig = md.sig.clone();
+                if sig.asy.is_some() {
+                    return err(
+                        c.span,
+                        format!(
+                            "`{method}` is async: write `await x.{method}(...)` as its own statement"
+                        ),
+                    );
+                }
+                self.expr(&m.object, None)?;
+                if args.len() != sig.params.len() {
+                    return err(
+                        c.span,
+                        format!("`{method}` takes {} argument(s)", sig.params.len()),
+                    );
+                }
+                for (a, p) in args.iter().zip(&sig.params) {
+                    self.expr_as(a, p)?;
+                }
+                self.e(I::Call(sig.idx));
+                return Ok(sig.ret);
+            }
+            if let Ty::Res(ri) = ot {
+                let Some((_, idx, ps, r)) = self.resources[ri]
+                    .methods
+                    .iter()
+                    .find(|x| x.0 == method)
+                    .cloned()
+                else {
+                    return err(
+                        m.span,
+                        format!("{} has no method `{method}`", self.resources[ri].name),
+                    );
+                };
+                self.expr(&m.object, None)?;
+                if args.len() != ps.len() {
+                    return err(c.span, format!("`{method}` takes {} argument(s)", ps.len()));
+                }
+                for (a, p) in args.iter().zip(&ps) {
+                    self.expr_as(a, p)?;
+                }
+                self.e(I::Call(idx));
+                return Ok(r);
+            }
+            return err(m.span, format!("method `{method}` is not supported"));
+        }
+        let Some(name) = ident_of(callee) else {
+            return err(c.span, "only named functions can be called");
+        };
+        let simple = |s: &mut Self, ps: &[Ty], r: Ty, ins: Vec<I<'static>>| -> R<Ty> {
+            if args.len() != ps.len() {
+                return err(c.span, format!("`{name}` takes {} argument(s)", ps.len()));
+            }
+            for (a, p) in args.iter().zip(ps) {
+                s.expr_as(a, p)?;
+            }
+            for i in ins {
+                s.e(i);
+            }
+            Ok(r)
+        };
+        match name {
+            "toF64" => return simple(self, &[Ty::I64], Ty::F64, vec![I::F64ConvertI64S]),
+            "toI64" => return simple(self, &[Ty::F64], Ty::I64, vec![I::I64TruncSatF64S]),
+            "idiv" => return simple(self, &[Ty::I64, Ty::I64], Ty::I64, vec![I::I64DivS]),
+            "assert" => {
+                return simple(
+                    self,
+                    &[Ty::Bool],
+                    Ty::Void,
+                    vec![I::I32Eqz, I::If(BlockType::Empty), I::Unreachable, I::End],
+                );
+            }
+            "drop" => {
+                if args.len() != 1 {
+                    return err(c.span, "drop takes one resource");
+                }
+                let t = self.expr(args[0], None)?;
+                let Ty::Res(ri) = t else {
+                    return err(
+                        c.span,
+                        format!("drop takes a resource, got {}", self.ty_name(&t)),
+                    );
+                };
+                self.e(I::Call(self.resources[ri].drop_idx));
+                return Ok(Ty::Void);
+            }
+            "open" => {
+                self.e(I::I32Const(1));
+                return simple(
+                    self,
+                    &[Ty::Str],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
+            }
+            "text" => {
+                self.e(I::I32Const(3));
+                return simple(
+                    self,
+                    &[Ty::Str],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
+            }
+            "close" => {
+                self.e(I::I32Const(2));
+                self.e(I::I32Const(0));
+                return simple(
+                    self,
+                    &[],
+                    Ty::Void,
+                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
+                );
+            }
+            "number" => {
+                self.e(I::I32Const(4));
+                self.e(I::I32Const(0));
+                return simple(self, &[Ty::F64], Ty::Void, vec![I::Call(self.fb + F_VPUSH)]);
+            }
+            _ => {}
+        }
+        if let Some(sig) = self
+            .host_fns
+            .get(name)
+            .cloned()
+            .or_else(|| self.fns.get(name).cloned())
+        {
+            if sig.asy.is_some() {
+                return err(
+                    c.span,
+                    format!(
+                        "`{name}` is async: write `await {name}(...)` as its own statement (promises cannot be stored or passed yet)"
+                    ),
+                );
+            }
+        }
+        if let Some(sig) = self.host_fns.get(name).cloned() {
+            return simple(self, &sig.params, sig.ret.clone(), vec![I::Call(sig.idx)]);
+        }
+        let Some(sig) = self.fns.get(name).cloned() else {
+            return err(c.span, format!("unknown function `{name}`"));
+        };
+        simple(self, &sig.params, sig.ret.clone(), vec![I::Call(sig.idx)])
+    }
+
+    pub(crate) fn object(&mut self, o: &'s ObjectExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        let cls_t = match exp {
+            Some(Ty::Struct(i)) => self.structs[*i].cls.map(|_| *i),
+            Some(Ty::Null(t)) => match **t {
+                Ty::Struct(i) => self.structs[i].cls.map(|_| i),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(i) = cls_t {
+            let n = self.structs[i].name.clone();
+            return err(
+                o.span,
+                format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
+            );
+        }
+        let (fields, base, rty, tag) = match exp {
+            Some(Ty::Struct(i)) => (self.structs[*i].fields.clone(), 0u32, Ty::Struct(*i), None),
+            Some(Ty::Null(t)) if matches!(**t, Ty::Struct(_)) => {
+                let Ty::Struct(i) = **t else { unreachable!() };
+                (self.structs[i].fields.clone(), 0u32, Ty::Struct(i), None)
+            }
+            Some(Ty::Union(u)) | Some(Ty::Variant(u, _)) => {
+                let u = *u;
+                let kind = o.properties.iter().find_map(|p| match p {
+                    ObjectPropertyKind::ObjectProperty(p) => match (&p.key, &p.value) {
+                        (PropertyKey::StaticIdentifier(k), Expression::StringLiteral(s))
+                            if k.name.as_str() == "kind" =>
+                        {
+                            Some(s.value.as_str().unwrap_or("").to_string())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let Some(kind) = kind else {
+                    return err(
+                        o.span,
+                        format!("{} literal needs `kind: \"...\"`", self.unions[u].name),
+                    );
+                };
+                let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
+                    return err(
+                        o.span,
+                        format!("\"{kind}\" is not a kind of {}", self.unions[u].name),
+                    );
+                };
+                (
+                    self.unions[u].variants[v].fields.clone(),
+                    8u32,
+                    Ty::Variant(u, v),
+                    Some(v),
+                )
+            }
+            _ => {
+                return err(
+                    o.span,
+                    "object literal needs a known type: annotate the variable or parameter",
+                );
+            }
+        };
+        let size = base + 8 * fields.len() as u32;
+        let tid = self.tid_of(&rty);
+        self.e(I::I32Const(size.max(8) as i32));
+        self.e(I::I32Const(tid));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let p = self.tmp(ValType::I32);
+        self.e(I::LocalSet(p));
+        if let Some(v) = tag {
+            self.e(I::LocalGet(p));
+            self.e(I::I32Const(v as i32));
+            self.e(I::I32Store(ma(0, 2)));
+        }
+        let mut seen = vec![false; fields.len()];
+        for prop in &o.properties {
+            let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+                return err(o.span, "spread in object literals is not supported");
+            };
+            if prop.method || prop.computed {
+                return err(prop.span, "only `name: value` properties");
+            }
+            let PropertyKey::StaticIdentifier(k) = &prop.key else {
+                return err(prop.span, "property names must be identifiers");
+            };
+            let n = k.name.as_str();
+            if n == "kind" && tag.is_some() {
+                continue;
+            }
+            let Some(fi) = fields.iter().position(|(f, _)| f == n) else {
+                return err(
+                    prop.span,
+                    format!("{} has no field `{n}`", self.ty_name(&rty)),
+                );
+            };
+            if seen[fi] {
+                return err(prop.span, format!("`{n}` given twice"));
+            }
+            seen[fi] = true;
+            self.e(I::LocalGet(p));
+            let ft = fields[fi].1.clone();
+            self.expr_as(&prop.value, &ft)?;
+            self.store(&ft, base + 8 * fi as u32);
+        }
+        if let Some(fi) = seen.iter().position(|s| !s) {
+            return err(o.span, format!("missing field `{}`", fields[fi].0));
+        }
+        self.e(I::LocalGet(p));
+        Ok(rty)
+    }
+
+    pub(crate) fn array(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        let mut elems = vec![];
+        for el in &a.elements {
+            match el.as_expression() {
+                Some(e) => elems.push(e),
+                None => return err(a.span, "spread and holes are not supported"),
+            }
+        }
+        let el_ty = match exp {
+            Some(Ty::Array(t)) => (**t).clone(),
+            _ => {
+                if elems.is_empty() {
+                    return err(a.span, "empty array needs a type: `const a: f64[] = []`");
+                }
+                let t = self.expr_type_of_code(elems[0])?;
+                match t {
+                    Ty::Variant(u, _) => Ty::Union(u),
+                    t => t,
+                }
+            }
+        };
+        let n = elems.len() as i32;
+        let sh = el_ty.elem_shift() as i32;
+        let atid = self.tid_of(&Ty::Array(Box::new(el_ty.clone())));
+        self.e(I::I32Const(12));
+        self.e(I::I32Const(atid));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let h = self.tmp(ValType::I32);
+        self.e(I::LocalTee(h));
+        self.e(I::I32Const(n));
+        self.e(I::I32Store(ma(0, 2)));
+        self.e(I::LocalGet(h));
+        self.e(I::I32Const(n));
+        self.e(I::I32Store(ma(4, 2)));
+        self.e(I::LocalGet(h));
+        self.e(I::I32Const(n << sh));
+        self.e(I::I32Const(TID_RAW));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let d = self.tmp(ValType::I32);
+        self.e(I::LocalTee(d));
+        self.e(I::I32Store(ma(8, 2)));
+        for (k, e) in elems.iter().enumerate() {
+            self.e(I::LocalGet(d));
+            self.expr_as(e, &el_ty)?;
+            self.store(&el_ty, (k as u32) << sh);
+        }
+        self.e(I::LocalGet(h));
+        Ok(Ty::Array(Box::new(el_ty)))
+    }
+}
