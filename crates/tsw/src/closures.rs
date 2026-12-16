@@ -99,7 +99,7 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    fn lambda_shape(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
+    pub(crate) fn lambda_shape(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
         if f.r#async {
             return err(
                 f.span,
@@ -362,7 +362,7 @@ impl<'s> Cx<'s> {
         r
     }
 
-    fn inline_body(
+    pub(crate) fn inline_body(
         &mut self,
         f: &'s ArrowFunctionExpression<'s>,
         want: Option<Ty>,

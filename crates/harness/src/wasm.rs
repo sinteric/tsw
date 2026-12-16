@@ -1,11 +1,12 @@
 use wasmtime::{
-    Caller, Config, Engine, Instance, Linker, Module, OptLevel, Store, Trap, Val, ValType,
+    Caller, Config, Engine, Extern, Instance, Linker, Module, OptLevel, Store, Trap, Val, ValType,
 };
 
 use crate::js::{Export, Scalar};
 use crate::{Outcome, Value};
 
 const FUEL: u64 = 200_000_000;
+const LATER_MAX: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -27,8 +28,36 @@ enum Pending {
     Res(Kind, i64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    Num,
+    With,
+    Text,
+    Void,
+}
+
+impl Kept {
+    fn export(self) -> &'static str {
+        match self {
+            Kept::Num => "[fn]later.f",
+            Kept::With => "[fn]laterWith.f",
+            Kept::Text => "[fn]laterText.f",
+            Kept::Void => "[fn]laterVoid.f",
+        }
+    }
+
+    fn ret(self) -> Scalar {
+        match self {
+            Kept::Num | Kept::With => Scalar::I64,
+            Kept::Text => Scalar::Str,
+            Kept::Void => Scalar::Void,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Host {
+    kept: Vec<(Kept, i32)>,
     ready: bool,
     pending: Option<Pending>,
     result: i64,
@@ -203,7 +232,54 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     }
     l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
         .map_err(e)?;
+    for (name, kind) in [
+        ("later", Kept::Num),
+        ("laterWith", Kept::With),
+        ("laterText", Kept::Text),
+        ("laterVoid", Kept::Void),
+    ] {
+        l.func_wrap("host", name, move |mut c: Caller<'_, Host>, h: i32| {
+            c.data_mut().kept.push((kind, h));
+        })
+        .map_err(e)?;
+    }
+    l.func_wrap(
+        "host",
+        "paintNow",
+        |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
+            let fns = fns_of(&mut c)?;
+            let f = kept_fn(&mut c, "[fn]paintNow.f")?.typed::<(i32, i32, i64), i64>(&c)?;
+            let a = f.call(&mut c, (fns, h, 2))?;
+            let b = f.call(&mut c, (fns, h, 5))?;
+            Ok(a ^ b)
+        },
+    )
+    .map_err(e)?;
+    l.func_wrap(
+        "host",
+        "paintItem",
+        |mut c: Caller<'_, Host>, k: i64, h: i32| -> wasmtime::Result<i64> {
+            let fns = fns_of(&mut c)?;
+            let it = c.data_mut().new_res(Kind::Item, k);
+            let f = kept_fn(&mut c, "[fn]paintItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
+            f.call(&mut c, (fns, h, it))
+        },
+    )
+    .map_err(e)?;
     Ok(l)
+}
+
+fn fns_of(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
+    c.get_export("__fns")
+        .and_then(Extern::into_global)
+        .and_then(|g| g.get(&mut *c).i32())
+        .ok_or_else(|| wasmtime::Error::msg("no `__fns` global"))
+}
+
+fn kept_fn(c: &mut Caller<'_, Host>, name: &str) -> wasmtime::Result<wasmtime::Func> {
+    c.get_export(name)
+        .and_then(Extern::into_func)
+        .ok_or_else(|| wasmtime::Error::msg(format!("no export `{name}`")))
 }
 
 pub struct Runner {
@@ -214,6 +290,7 @@ pub struct Runner {
 pub struct Program {
     store: Store<Host>,
     inst: Instance,
+    later: Vec<Outcome>,
 }
 
 impl Runner {
@@ -233,7 +310,11 @@ impl Runner {
             .linker
             .instantiate(&mut store, &module)
             .map_err(|e| format!("instantiate: {e}"))?;
-        Ok(Program { store, inst })
+        Ok(Program {
+            store,
+            inst,
+            later: vec![],
+        })
     }
 }
 
@@ -266,11 +347,20 @@ impl Program {
         h.ready = mode == Mode::Ready;
         h.pending = None;
         h.misuse = None;
-        let r = if ex.is_async {
+        h.kept.clear();
+        self.later.clear();
+        let mut r = if ex.is_async {
             self.call_async(ex, args)
         } else {
             self.call_sync(ex, args)
         };
+        if r.is_ok()
+            && !ex.is_async
+            && let Err(f) = self.run_later()
+        {
+            r = Err(f);
+        }
+        self.store.data_mut().kept.clear();
         let mut owned = std::mem::take(&mut self.store.data_mut().owned);
         owned.sort_unstable();
         owned.dedup();
@@ -291,6 +381,101 @@ impl Program {
             Err(Fail::Fuel) => Err(CallError::OutOfFuel),
             Err(Fail::Harness(m)) => Err(CallError::Harness(m)),
         }
+    }
+
+    pub fn take_later(&mut self) -> Vec<Outcome> {
+        std::mem::take(&mut self.later)
+    }
+
+    fn run_later(&mut self) -> Result<(), Fail> {
+        let mut blobs: Vec<(Vec<u8>, i32)> = vec![];
+        let mut queue: Vec<(usize, Kept, i32)> = vec![];
+        self.keep_blob(&mut blobs, &mut queue)?;
+        let mut i = 0;
+        while i < queue.len() && i < LATER_MAX {
+            let (b, kind, h) = queue[i];
+            i += 1;
+            let (blob, off) = &blobs[b];
+            let (blob, off) = (blob.clone(), *off);
+            match self.run_kept(&blob, off, kind, h, i) {
+                Ok(v) => {
+                    self.later.push(Outcome::Value(v));
+                    self.keep_blob(&mut blobs, &mut queue)?;
+                }
+                Err(Fail::Trap(t)) => {
+                    self.store.data_mut().kept.clear();
+                    self.later.push(Outcome::Trap(t));
+                }
+                Err(f) => return Err(f),
+            }
+        }
+        Ok(())
+    }
+
+    fn keep_blob(
+        &mut self,
+        blobs: &mut Vec<(Vec<u8>, i32)>,
+        queue: &mut Vec<(usize, Kept, i32)>,
+    ) -> Result<(), Fail> {
+        let kept = std::mem::take(&mut self.store.data_mut().kept);
+        if kept.is_empty() {
+            return Ok(());
+        }
+        let fns = i32::try_from(self.global("__fns")?)
+            .map_err(|_| Fail::Harness("`__fns` out of range".into()))?;
+        let off = self.one_i32("__pack", &[Val::I32(fns)])?;
+        let blob = self.live()?;
+        blobs.push((blob, off));
+        let b = blobs.len() - 1;
+        queue.extend(kept.into_iter().map(|(k, h)| (b, k, h)));
+        Ok(())
+    }
+
+    fn run_kept(
+        &mut self,
+        blob: &[u8],
+        off: i32,
+        kind: Kept,
+        h: i32,
+        round: usize,
+    ) -> Result<Value, Fail> {
+        self.reset()?;
+        let scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
+        let fns = self.restore(blob, off, scramble)?;
+        let mut args = vec![Val::I32(fns), Val::I32(h)];
+        if kind == Kept::With {
+            args.push(Val::I64(7));
+        }
+        let out = self.invoke(kind.export(), &args)?;
+        self.value_of(&out, kind.ret())
+    }
+
+    fn live(&mut self) -> Result<Vec<u8>, Fail> {
+        let lo = self.global("__live_lo")?;
+        let hi = self.global("__live_hi")?;
+        let m = self.memory()?;
+        m.data(&self.store)
+            .get(lo..hi)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| Fail::Harness("live block out of memory".into()))
+    }
+
+    fn restore(&mut self, blob: &[u8], off: i32, scramble: u8) -> Result<i32, Fail> {
+        let len =
+            i32::try_from(blob.len()).map_err(|_| Fail::Harness("block over 2 GiB".into()))?;
+        let base = usize::try_from(self.one_i32("__blob", &[Val::I32(len)])?)
+            .map_err(|_| Fail::Harness("negative blob base".into()))?;
+        let m = self.memory()?;
+        let d = m.data_mut(&mut self.store);
+        let Some(rest) = d.get_mut(base..) else {
+            return Err(Fail::Harness("blob base out of memory".into()));
+        };
+        rest.fill(scramble);
+        let Some(dst) = rest.get_mut(..blob.len()) else {
+            return Err(Fail::Harness("blob does not fit".into()));
+        };
+        dst.copy_from_slice(blob);
+        self.one_i32("__unpack", &[Val::I32(len), Val::I32(off)])
     }
 
     fn reset(&mut self) -> Result<(), Fail> {
@@ -409,31 +594,11 @@ impl Program {
                 ));
             };
             let off = self.one_i32("__pack", &[Val::I32(fp)])?;
-            let lo = self.global("__live_lo")?;
-            let hi = self.global("__live_hi")?;
-            let m = self.memory()?;
-            let blob = m
-                .data(&self.store)
-                .get(lo..hi)
-                .ok_or_else(|| Fail::Harness("live block out of memory".into()))?
-                .to_vec();
+            let blob = self.live()?;
             let v = self.store.data_mut().answer(p);
             self.store.data_mut().result = v;
-            let len =
-                i32::try_from(blob.len()).map_err(|_| Fail::Harness("frame over 2 GiB".into()))?;
-            let base = usize::try_from(self.one_i32("__blob", &[Val::I32(len)])?)
-                .map_err(|_| Fail::Harness("negative blob base".into()))?;
             scramble = scramble.wrapping_add(0x5b);
-            let d = m.data_mut(&mut self.store);
-            let Some(rest) = d.get_mut(base..) else {
-                return Err(Fail::Harness("blob base out of memory".into()));
-            };
-            rest.fill(scramble);
-            let Some(dst) = rest.get_mut(..blob.len()) else {
-                return Err(Fail::Harness("blob does not fit".into()));
-            };
-            dst.copy_from_slice(&blob);
-            fp = self.one_i32("__unpack", &[Val::I32(len), Val::I32(off)])?;
+            fp = self.restore(&blob, off, scramble)?;
             self.invoke(&format!("{}$resume", ex.name), &[Val::I32(fp)])?;
         }
     }

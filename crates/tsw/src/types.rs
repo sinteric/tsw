@@ -17,13 +17,14 @@ pub(crate) enum Ty {
     Array(Box<Ty>),
     Null(Box<Ty>),
     Res(usize),
+    Fn(usize),
 }
 
 impl Ty {
     pub(crate) fn is_ptr(&self) -> bool {
         matches!(
             self,
-            Ty::Str | Ty::Struct(_) | Ty::Union(_) | Ty::Variant(..) | Ty::Array(_)
+            Ty::Str | Ty::Struct(_) | Ty::Union(_) | Ty::Variant(..) | Ty::Array(_) | Ty::Fn(_)
         )
     }
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {

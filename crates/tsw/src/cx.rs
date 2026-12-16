@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::{LamCx, LamDef};
+use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, StructDef, Ty, UnionDef,
@@ -45,6 +46,13 @@ pub(crate) struct Cx<'s> {
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
+    pub(crate) fn_ok: bool,
+    pub(crate) fn_types: Vec<FnTy>,
+    pub(crate) lifts: Vec<Lift<'s>>,
+    pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
+    pub(crate) free: HashMap<u32, Free>,
+    pub(crate) frozen: Vec<u32>,
+    pub(crate) fn_exports: Vec<(String, usize)>,
 }
 
 pub(crate) enum Job<'s> {
@@ -75,6 +83,51 @@ pub(crate) enum Job<'s> {
 }
 
 impl<'s> Cx<'s> {
+    pub(crate) fn new(src: &'s str, free: HashMap<u32, Free>) -> Self {
+        Cx {
+            src,
+            structs: vec![],
+            unions: vec![],
+            aliases: HashMap::new(),
+            fns: HashMap::new(),
+            types: vec![],
+            strings: HashMap::new(),
+            data: vec![0u8; 16],
+            code: vec![],
+            locals: vec![],
+            n_params: 0,
+            scopes: vec![],
+            labels: vec![],
+            ret: Ty::Void,
+            resources: vec![],
+            imports: vec![],
+            host_fns: HashMap::new(),
+            fb: 0,
+            keep_idx: None,
+            arr_tids: vec![],
+            stage_scope: vec![],
+            classes: vec![],
+            cur_class: None,
+            in_ctor: false,
+            await_span: None,
+            asy: None,
+            guarded: false,
+            var_types: HashMap::new(),
+            uses_ftos: false,
+            float_lits: vec![],
+            lam_defs: vec![],
+            lam_stack: vec![],
+            lam_active: vec![],
+            fn_ok: false,
+            fn_types: vec![],
+            lifts: vec![],
+            env_ptrs: vec![],
+            free,
+            frozen: vec![],
+            fn_exports: vec![],
+        }
+    }
+
     pub(crate) fn ty_name(&self, t: &Ty) -> String {
         match t {
             Ty::I64 => "i64".into(),
@@ -94,6 +147,18 @@ impl<'s> Cx<'s> {
             Ty::Array(t) => format!("{}[]", self.ty_name(t)),
             Ty::Null(t) => format!("{} | null", self.ty_name(t)),
             Ty::Res(i) => self.resources[*i].name.clone(),
+            Ty::Fn(k) => {
+                let ps: Vec<String> = self.fn_types[*k]
+                    .params
+                    .iter()
+                    .map(|t| self.ty_name(t))
+                    .collect();
+                format!(
+                    "({}) => {}",
+                    ps.join(", "),
+                    self.ty_name(&self.fn_types[*k].ret)
+                )
+            }
         }
     }
 
@@ -277,6 +342,7 @@ impl<'s> Cx<'s> {
                     },
                 }
             }
+            TSType::TSFunctionType(f) => self.fn_type(f)?,
             TSType::TSTypeLiteral(l) => {
                 return err(l.span, "object types must be named with `type X = { ... }`");
             }

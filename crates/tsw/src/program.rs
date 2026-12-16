@@ -216,7 +216,7 @@ impl<'s> Cx<'s> {
                 let PropertyKey::StaticIdentifier(k) = &m.key else {
                     return err(m.span, "method names must be identifiers");
                 };
-                let (params, ret, promise) = self.decl_sig(&m.value)?;
+                let (params, ret, promise) = self.decl_sig(&m.value, false)?;
                 if promise {
                     return err(
                         m.span,
@@ -247,7 +247,8 @@ impl<'s> Cx<'s> {
             let Some(id) = &f.id else {
                 return err(f.span, "function needs a name");
             };
-            let (params, ret, promise) = self.decl_sig(f)?;
+            let (params, ret, promise) = self.decl_sig(f, true)?;
+            self.host_fn_params(f, id.name.as_str(), &params, promise)?;
             let idx = self.imports.len() as u32;
             let pv: Vec<ValType> = params.iter().flat_map(|t| t.vals()).collect();
             if promise {
@@ -491,7 +492,22 @@ impl<'s> Cx<'s> {
             types.push(t);
             bodies.push(b);
         }
-        self.finish(types, bodies, exports)
+        let lift_base = base + jobs.len() as u32;
+        let mut li = 0;
+        while li < self.lifts.len() {
+            let (t, b) = self.lift_fn(li)?;
+            types.push(t);
+            bodies.push(b);
+            li += 1;
+        }
+        let call_base = lift_base + self.lifts.len() as u32;
+        for (j, (name, k)) in self.fn_exports.clone().into_iter().enumerate() {
+            let (t, b) = self.call_export(k);
+            types.push(t);
+            bodies.push(b);
+            exports.push((name, call_base + j as u32));
+        }
+        self.finish(types, bodies, exports, lift_base)
     }
 
     pub(crate) fn push_fn(
@@ -730,13 +746,20 @@ impl<'s> Cx<'s> {
         Ok((params, ret, f.r#async))
     }
 
-    pub(crate) fn decl_sig(&mut self, f: &'s Function<'s>) -> R<(Vec<Ty>, Ty, bool)> {
+    pub(crate) fn decl_sig(
+        &mut self,
+        f: &'s Function<'s>,
+        allow_fn: bool,
+    ) -> R<(Vec<Ty>, Ty, bool)> {
         let mut params = vec![];
         for prm in &f.params.items {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
-            params.push(self.resolve(&ta.type_annotation)?);
+            self.fn_ok = allow_fn;
+            let t = self.resolve(&ta.type_annotation);
+            self.fn_ok = false;
+            params.push(t?);
         }
         let Some(rt) = &f.return_type else {
             return err(f.span, "host function needs a return type");
@@ -746,6 +769,31 @@ impl<'s> Cx<'s> {
         }
         let ret = self.resolve(&rt.type_annotation)?;
         Ok((params, ret, false))
+    }
+
+    fn host_fn_params(
+        &mut self,
+        f: &'s Function<'s>,
+        name: &str,
+        params: &[Ty],
+        promise: bool,
+    ) -> R<()> {
+        for (prm, t) in f.params.items.iter().zip(params) {
+            let Ty::Fn(k) = t else {
+                continue;
+            };
+            if promise {
+                return err(
+                    prm.span,
+                    "an async host function does not take a function yet: declare a host function without `Promise`",
+                );
+            }
+            let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
+                return err(prm.span, "destructuring is not supported");
+            };
+            self.fn_exports.push((format!("[fn]{name}.{}", b.name), *k));
+        }
+        Ok(())
     }
 
     pub(crate) fn begin_fn(&mut self, ret: &Ty, this: Option<usize>) {
@@ -759,6 +807,7 @@ impl<'s> Cx<'s> {
         self.in_ctor = false;
         self.asy = None;
         self.guarded = false;
+        self.frozen.clear();
     }
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {

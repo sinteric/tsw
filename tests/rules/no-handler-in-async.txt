@@ -1,0 +1,1 @@
+6:9: an async function does not hand functions to the host yet: hand it over from a function without `await`, like `function keep(n: i64): void { later(() => n); }`

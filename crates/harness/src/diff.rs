@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::js::{Export, Scalar, to_js};
-use crate::node::{Answer, Node};
+use crate::node::{Answer, Node, Reply};
 use crate::wasm::{CallError, Mode, Program, Runner};
 use crate::{Outcome, Value};
 
@@ -43,6 +43,7 @@ struct Call<'a> {
     args: Vec<Value>,
     mode: Mode,
     wasm: Outcome,
+    later: Vec<Outcome>,
 }
 
 fn arg_sets(ex: &Export) -> Vec<Vec<Value>> {
@@ -94,6 +95,7 @@ fn run_wasm<'e>(
                         args: args.clone(),
                         mode,
                         wasm,
+                        later: prog.take_later(),
                     }),
                     Err(CallError::OutOfFuel) => report.out_of_fuel += 1,
                     Err(CallError::Harness(m)) => {
@@ -144,31 +146,57 @@ impl Checker {
             .node
             .run(&js.code, &req)
             .map_err(|e| fail(format!("node: {e}"), &js.code))?;
-        for (c, a) in calls.iter().zip(&answers) {
-            let same = match (a, &c.wasm) {
-                (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
-                (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
-                _ => false,
-            };
-            if !same {
-                let node = match a {
-                    Answer::Outcome(o) => o.to_string(),
-                    Answer::Rejected(m) => format!("rejected by the oracle: {m}"),
-                };
-                let what = format!(
-                    "{}({}) {:?}: wasm gave {}, node gave {node}",
-                    c.export.name,
-                    describe(&c.args),
-                    c.mode,
-                    c.wasm
-                );
+        for (c, r) in calls.iter().zip(&answers) {
+            if let Some(what) = differ(c, r) {
                 return Err(fail(what, &js.code));
             }
-            report.calls += 1;
+            report.calls += 1 + c.later.len();
             if matches!(c.wasm, Outcome::Trap(_)) {
                 report.traps += 1;
             }
         }
         Ok(report)
     }
+}
+
+fn same(a: &Answer, w: &Outcome) -> bool {
+    match (a, w) {
+        (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
+        (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
+        _ => false,
+    }
+}
+
+fn shown(a: &Answer) -> String {
+    match a {
+        Answer::Outcome(o) => o.to_string(),
+        Answer::Rejected(m) => format!("rejected by the oracle: {m}"),
+    }
+}
+
+fn differ(c: &Call<'_>, r: &Reply) -> Option<String> {
+    let at = format!("{}({}) {:?}", c.export.name, describe(&c.args), c.mode);
+    if !same(&r.answer, &c.wasm) {
+        return Some(format!(
+            "{at}: wasm gave {}, node gave {}",
+            c.wasm,
+            shown(&r.answer)
+        ));
+    }
+    if c.later.len() != r.later.len() {
+        return Some(format!(
+            "{at}: wasm ran {} kept function(s), node ran {}",
+            c.later.len(),
+            r.later.len()
+        ));
+    }
+    for (k, (w, a)) in c.later.iter().zip(&r.later).enumerate() {
+        if !same(a, w) {
+            return Some(format!(
+                "{at}, kept function {k}: wasm gave {w}, node gave {}",
+                shown(a)
+            ));
+        }
+    }
+    None
 }

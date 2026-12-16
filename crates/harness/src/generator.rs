@@ -17,6 +17,7 @@ impl Ty {
     }
 }
 
+#[derive(Clone)]
 struct Var {
     name: String,
     ty: Ty,
@@ -40,6 +41,7 @@ struct Gen<'b> {
     depth: u32,
     loops: u32,
     in_async: bool,
+    hands: bool,
 }
 
 const INTS: [&str; 14] = [
@@ -74,6 +76,7 @@ pub fn generate(bytes: &[u8]) -> String {
         depth: 0,
         loops: 0,
         in_async: false,
+        hands: false,
     };
     g.program();
     g.out
@@ -127,7 +130,9 @@ impl Gen<'_> {
 
     fn program(&mut self) {
         self.w("declare function getNum(k: i64): i64;\n");
-        self.w("declare function loadNum(k: i64): Promise<i64>;\n\n");
+        self.w("declare function loadNum(k: i64): Promise<i64>;\n");
+        self.w("declare function paintNow(f: (x: i64) => i64): i64;\n");
+        self.w("declare function later(f: () => i64): void;\n\n");
         let helpers = self.pick(3);
         for _ in 0..helpers {
             self.function(false, false);
@@ -159,6 +164,7 @@ impl Gen<'_> {
         self.vars.clear();
         self.arrays.clear();
         self.in_async = asy;
+        self.hands = export && !asy;
         if export {
             self.w("export ");
         }
@@ -304,6 +310,11 @@ impl Gen<'_> {
                     ty: Ty::I64,
                     mutable: false,
                 });
+            }
+            11 if self.hands && self.chance(15) => {
+                self.w("later(");
+                self.kept(&[], 1);
+                self.w(");\n");
             }
             11 if self.chance(20) => {
                 self.w("assert(");
@@ -535,6 +546,11 @@ impl Gen<'_> {
                 self.w(".length");
             }
             13 if !self.arrays.is_empty() => self.array_method(d),
+            14 if self.hands => {
+                self.w("paintNow(");
+                self.kept(&[Ty::I64], d);
+                self.w(")");
+            }
             _ => self.leaf(Ty::I64),
         }
     }
@@ -607,6 +623,13 @@ impl Gen<'_> {
     fn some_array(&mut self) -> String {
         let k = self.pick(self.arrays.len());
         self.arrays[k].clone()
+    }
+
+    fn kept(&mut self, params: &[Ty], d: u32) {
+        let saved = self.vars.clone();
+        self.vars.retain(|v| !v.mutable && !v.name.starts_with('i'));
+        self.lambda(params, Ty::I64, d);
+        self.vars = saved;
     }
 
     fn lambda(&mut self, params: &[Ty], ret: Ty, d: u32) {

@@ -126,6 +126,28 @@ function getOrder(k) { __int(k, 0n, "getOrder"); return new __Order(k); }
 async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k); }
 function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
 async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
+let __kept = [];
+function paintNow(f) { return f(2n) ^ f(5n); }
+function paintItem(k, f) { __int(k, 0n, "paintItem"); return f(new __Item(k)); }
+function later(f) { __kept.push([f, []]); }
+function laterWith(f) { __kept.push([f, [7n]]); }
+function laterText(f) { __kept.push([f, []]); }
+function laterVoid(f) { __kept.push([f, []]); }
+const __LATER_MAX = 32;
+function __later() {
+  const out = [];
+  for (let i = 0; i < __kept.length && i < __LATER_MAX; i++) {
+    const [f, args] = __kept[i];
+    const before = __kept.length;
+    try {
+      out.push(__out(f(...args)));
+    } catch (e) {
+      __kept.length = before;
+      out.push(__fail(e));
+    }
+  }
+  return out;
+}
 function __out(v) {
   if (typeof v === "bigint") return { t: "i", v: String(v) };
   if (typeof v === "number") {
@@ -145,10 +167,13 @@ function __fail(e) {
   return { t: "error", m: String(e && e.stack || e) };
 }
 function __invoke(f, args) {
+  __kept = [];
   try {
     const r = globalThis[f](...args);
     if (r instanceof Promise) return r.then(__out, __fail);
-    return __out(r);
+    const o = __out(r);
+    o.later = __later();
+    return o;
   } catch (e) {
     return __fail(e);
   }

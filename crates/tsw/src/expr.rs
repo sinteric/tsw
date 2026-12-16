@@ -220,6 +220,9 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        if let Some(Ty::Fn(k)) = exp {
+            return self.escape(e, *k);
+        }
         match e {
             Expression::ParenthesizedExpression(p) => self.expr(&p.expression, exp),
             Expression::NumericLiteral(n) => {
@@ -752,6 +755,7 @@ impl<'s> Cx<'s> {
                 if args.len() != 1 {
                     return err(c.span, "push takes one value");
                 }
+                self.check_frozen(&m.object)?;
                 let arr = self.tmp(ValType::I32);
                 self.e(I::LocalTee(arr));
                 self.e(I::I32Const(1 << el.elem_shift()));

@@ -231,8 +231,9 @@ export function add(total: i64, n: i64): i64 {
 
 ## Functions inside functions
 
-A function made inside another function stays in the call it is made in. Pass
-it straight to an array method, or name it with `const` and call it:
+A function made inside another function stays in the call it is made in,
+unless it goes to the host (see [Functions the host keeps](#functions-the-host-keeps)).
+Pass it straight to an array method, or name it with `const` and call it:
 
 ```ts
 const open = tasks.filter(t => !t.done);
@@ -252,8 +253,8 @@ if (late(open[0] ?? first)) { ... }
 
 ### `local-function-stays`
 
-A local function is called or passed to an array method. It is not a value
-that can be kept, so it cannot leave the call.
+A local function is called, passed to an array method or handed to the host.
+It is not a value that a variable can hold.
 
 ```ts reject local-function-stays
 export function pick(n: i64): i64 {
@@ -361,6 +362,243 @@ export function count(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
   const k = 2;
   return xs.filter(x => x > k).length;
+}
+```
+
+## Functions the host keeps
+
+A declared host function can take a function, such as a click handler or a
+painter:
+
+```ts
+declare function button(label: string, onClick: () => void): void;
+
+button("Add", () => add(item));
+```
+
+- Pass an arrow, a local function or a top-level function's name. The
+  parameter types come from the declaration, so `(x) => ...` needs no type.
+- The host may run the function while the call is still running, as a painter
+  inside `view()` is, or keep it and run it later, as a click handler is.
+- The function keeps a copy of each value it uses from around it, as the value
+  is when the call ends. Every later run starts from those copies.
+- It uses only `const` variables and parameters from around it: not `let`
+  variables, `this`, resources or local functions. It does not change what it
+  uses.
+- A function type is written only on a parameter of a declared host function.
+  Its parameters are `i64`, `f64`, `boolean` or resources, and it returns one
+  of those, `string` or `void`.
+- An `async` function does not hand functions to the host itself. If a
+  function it calls hands one over and an `await` then waits, the program
+  stops, because the list of handed functions does not survive the wait: hand
+  them over after the last `await`, or from a call without `await`.
+
+For the host: a function arrives as an `i32` handle into the module's `__fns`
+list. The export `[fn]<host function>.<parameter>` runs one:
+`(fns, handle, ...arguments)`. During the call, `fns` is the `__fns` global.
+To keep the functions after the call, pack `__fns` with `__pack` and keep the
+block; to run one later, restore the block with `__blob` and `__unpack` and
+pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
+out of range, stops the program.
+
+```ts example
+declare function later(f: () => i64): void;
+declare function paintNow(f: (x: i64) => i64): i64;
+
+function bonus(x: i64): i64 {
+  return x + 1;
+}
+
+export function view(n: i64): i64 {
+  const base = n * 10;
+  later(() => bonus(base));
+  return paintNow((x) => x + base);
+}
+```
+
+### `function-type-for-host`
+
+A function type is only written on a parameter of a declared host function.
+Inside the program, call a local function or pass it to an array method.
+
+```ts reject function-type-for-host
+function apply(f: (x: i64) => i64, x: i64): i64 {
+  return f(x);
+}
+
+export function run(n: i64): i64 {
+  return apply((x) => x * 2, n);
+}
+```
+
+```ts fix function-type-for-host
+export function run(n: i64): i64 {
+  const f = (x: i64): i64 => x * 2;
+  return f(n);
+}
+```
+
+### `capture-const`
+
+A function the host keeps sees its copies, never later changes to a `let`
+variable, so it only uses `const` variables and parameters. Copy the value
+into a `const` first.
+
+```ts reject capture-const
+declare function later(f: () => i64): void;
+
+export function arm(n: i64): i64 {
+  let count = n;
+  later(() => count);
+  count += 1;
+  return count;
+}
+```
+
+```ts fix capture-const
+declare function later(f: () => i64): void;
+
+export function arm(n: i64): i64 {
+  let count = n;
+  const now = count;
+  later(() => now);
+  count += 1;
+  return count;
+}
+```
+
+### `no-change-captured`
+
+A function the host keeps changes only its copy of what it uses, and the copy
+is gone when the run ends. Return the result, or pass it to the host.
+
+```ts reject no-change-captured
+declare function later(f: () => i64): void;
+
+export function arm(n: i64): i64 {
+  const xs: i64[] = [n];
+  later(() => {
+    xs.push(1);
+    return xs.length;
+  });
+  return 0;
+}
+```
+
+```ts fix no-change-captured
+declare function later(f: () => i64): void;
+
+export function arm(n: i64): i64 {
+  const xs: i64[] = [n];
+  later(() => xs.length + 1);
+  return 0;
+}
+```
+
+### `no-capture-this`
+
+A function the host keeps does not use `this`. Copy the fields it needs into
+`const` variables.
+
+```ts reject no-capture-this
+declare function later(f: () => i64): void;
+
+class Counter {
+  step: i64;
+  constructor(step: i64) {
+    this.step = step;
+  }
+  arm(): void {
+    later(() => this.step * 3);
+  }
+}
+
+export function run(n: i64): i64 {
+  new Counter(n).arm();
+  return n;
+}
+```
+
+```ts fix no-capture-this
+declare function later(f: () => i64): void;
+
+class Counter {
+  step: i64;
+  constructor(step: i64) {
+    this.step = step;
+  }
+  arm(): void {
+    const s = this.step;
+    later(() => s * 3);
+  }
+}
+
+export function run(n: i64): i64 {
+  new Counter(n).arm();
+  return n;
+}
+```
+
+### `no-capture-resource`
+
+A resource belongs to the call it is used in, so a function the host keeps
+does not use one. Keep the key and ask the host again.
+
+```ts reject no-capture-resource
+declare class Item {
+  price(): i64;
+}
+declare function getItem(k: i64): Item;
+declare function later(f: () => i64): void;
+
+export function arm(k: i64): i64 {
+  const it = getItem(k);
+  later(() => it.price());
+  return 0;
+}
+```
+
+```ts fix no-capture-resource
+declare class Item {
+  price(): i64;
+}
+declare function getItem(k: i64): Item;
+declare function later(f: () => i64): void;
+
+export function arm(k: i64): i64 {
+  later(() => getItem(k).price());
+  return 0;
+}
+```
+
+### `no-handler-in-async`
+
+An `async` function does not hand functions to the host yet. Hand them over
+from a function without `await`.
+
+```ts reject no-handler-in-async
+declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function arm(k: i64): Promise<i64> {
+  const n = await loadNum(k);
+  later(() => n);
+  return n;
+}
+```
+
+```ts fix no-handler-in-async
+declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+function keep(n: i64): void {
+  later(() => n);
+}
+
+export async function arm(k: i64): Promise<i64> {
+  const n = await loadNum(k);
+  keep(n);
+  return n;
 }
 ```
 
