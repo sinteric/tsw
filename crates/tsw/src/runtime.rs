@@ -875,7 +875,7 @@ pub(crate) fn hold_fns(fb: u32) -> Vec<WFunction> {
         I::LocalGet(3),
         I::End,
     ]);
-    vec![build(3, b), compact_fn(fb), clone_fn(fb)]
+    vec![build(3, b), compact_fn(fb)]
 }
 
 fn compact_fn(fb: u32) -> WFunction {
@@ -1030,72 +1030,4 @@ fn from_held(start: u32, end: u32) -> Vec<I<'static>> {
     ]);
     b.extend(grow_to(end));
     b
-}
-
-fn clone_fn(fb: u32) -> WFunction {
-    let (p, r, start, q, tid, c) = (0, 1, 2, 3, 4, 5);
-    let mut b = vec![
-        I::GlobalGet(G_HELD_LO),
-        I::GlobalGet(G_HEAP_BASE),
-        I::I32Eq,
-        I::If(BlockType::Empty),
-        I::LocalGet(p),
-        I::Return,
-        I::End,
-    ];
-    b.extend(from_held(start, q));
-    b.extend([I::LocalGet(p), I::Call(fb + F_FWD), I::LocalSet(r)]);
-    b.extend(cheney(start, q, tid, fb));
-    b.extend([
-        I::GlobalGet(G_TO),
-        I::GlobalSet(G_HEAP),
-        I::GlobalGet(G_HELD_LO),
-        I::LocalSet(q),
-        I::Block(BlockType::Empty),
-        I::Loop(BlockType::Empty),
-        I::LocalGet(q),
-        I::GlobalGet(G_HEAP_BASE),
-        I::I32GeU,
-        I::BrIf(1),
-        I::LocalGet(q),
-        I::I32Load(ma(0, 2)),
-        I::I32Const(TID_FWD),
-        I::I32Eq,
-        I::If(BlockType::Empty),
-        I::LocalGet(q),
-        I::I32Load(ma(4, 2)),
-        I::I32Const(8),
-        I::I32Sub,
-        I::LocalSet(c),
-        I::LocalGet(q),
-        I::LocalGet(c),
-        I::I32Load(ma(0, 2)),
-        I::I32Store(ma(0, 2)),
-        I::LocalGet(q),
-        I::LocalGet(c),
-        I::I32Load(ma(4, 2)),
-        I::I32Store(ma(4, 2)),
-        I::End,
-        I::LocalGet(q),
-        I::I32Const(8),
-        I::I32Add,
-        I::LocalGet(q),
-        I::I32Load(ma(4, 2)),
-        I::I32Const(7),
-        I::I32Add,
-        I::I32Const(-8),
-        I::I32And,
-        I::I32Add,
-        I::LocalSet(q),
-        I::Br(0),
-        I::End,
-        I::End,
-        I::I32Const(0),
-        I::GlobalSet(G_FROM_LO),
-        I::I32Const(0),
-        I::GlobalSet(G_FROM_HI),
-        I::LocalGet(r),
-        I::End,
-    ]);
-    build(5, b)
 }

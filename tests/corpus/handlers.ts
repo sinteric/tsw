@@ -23,7 +23,7 @@ function twice(x: i64): i64 {
   return x * 2;
 }
 
-function total(lines: Line[]): i64 {
+function total(lines: readonly Readonly<Line>[]): i64 {
   return lines.reduce((s, l) => s + l.qty, 0);
 }
 

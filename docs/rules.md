@@ -898,7 +898,10 @@ button(k).label("Add").onClick(() => add(item));
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
-  variables, `this` or local functions. It does not change what it uses.
+  variables, `this` or local functions. It does not change what it uses:
+  inside it, every value it uses is readonly all the way down, so an array
+  it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
+  passes them on only to places declared that way.
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
@@ -928,12 +931,9 @@ pointers still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
 `__compact(0, 0)` lets go of everything. A handle of the wrong type, or out of
 range, stops the program.
 
-A kept function that passes a value it uses where that value could be changed,
-such as to a parameter typed `Line[]`, gets a fresh copy of the values it uses
-at the start of each run, so the copies stay as they were when the call ended;
-such a run costs time in proportion to what the program holds. Declare that
-parameter readonly all the way down, as in
-`function total(lines: readonly Readonly<Line>[])`, to keep the run free.
+Every later run of a kept function shares the values it uses, which stay
+in the held area, so the run copies nothing; this is why they are readonly
+inside it.
 
 A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
 bytes, as in the WebAssembly component model's canonical ABI. To make one, call
@@ -1087,6 +1087,44 @@ declare function later(f: () => i64): void;
 export function arm(n: i64): i64 {
   const xs: i64[] = [n];
   later(() => xs.length + 1);
+  return 0;
+}
+```
+
+### `kept-reads-only`
+
+Every later run of a function the host keeps shares the values it uses, so it
+reads them as readonly all the way down, also through a function it calls.
+Declare that function's parameter readonly, and it takes the value without a
+copy.
+
+```ts reject kept-reads-only
+type Line = { name: string; qty: i64 };
+declare function later(f: () => i64): void;
+
+function grow(lines: Line[]): i64 {
+  lines.push({ name: "more", qty: 1 });
+  return lines.length;
+}
+
+export function arm(n: i64): i64 {
+  const lines: Line[] = [{ name: "a", qty: n }];
+  later(() => grow(lines));
+  return 0;
+}
+```
+
+```ts fix kept-reads-only
+type Line = { name: string; qty: i64 };
+declare function later(f: () => i64): void;
+
+function count(lines: readonly Readonly<Line>[]): i64 {
+  return lines.length + 1;
+}
+
+export function arm(n: i64): i64 {
+  const lines: Line[] = [{ name: "a", qty: n }];
+  later(() => count(lines));
   return 0;
 }
 ```

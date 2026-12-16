@@ -57,7 +57,6 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
-            (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
