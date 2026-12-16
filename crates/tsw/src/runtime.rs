@@ -560,3 +560,27 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
     out.extend(reloc_helpers(fb, rscan));
     out
 }
+
+pub(crate) fn str_fn(fb: u32) -> WFunction {
+    build(
+        1,
+        vec![
+            I::LocalGet(0),
+            I::I32Const(1 << 30),
+            I::I32GeU,
+            I::If(BlockType::Empty),
+            I::Unreachable,
+            I::End,
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32Add,
+            I::I32Const(TID_RAW),
+            I::Call(fb + F_ALLOC),
+            I::LocalTee(1),
+            I::LocalGet(0),
+            I::I32Store(ma(0, 2)),
+            I::LocalGet(1),
+            I::End,
+        ],
+    )
+}

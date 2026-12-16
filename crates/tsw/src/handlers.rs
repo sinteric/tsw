@@ -103,11 +103,11 @@ impl<'s> Cx<'s> {
                 return err(p.span, "parameter needs a type");
             };
             let t = self.resolve(&ta.type_annotation)?;
-            if !host_value(&t) {
+            if !host_value(&t) && t != Ty::Str {
                 return err(
                     p.span,
                     format!(
-                        "a function the host keeps takes i64, f64, boolean or a resource, not {}",
+                        "a function the host keeps takes i64, f64, boolean, a resource or string, not {}: take a key and look the rest up inside the function",
                         self.ty_name(&t)
                     ),
                 );

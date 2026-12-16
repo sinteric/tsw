@@ -127,12 +127,15 @@ async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k)
 function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
 async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
 let __kept = [];
+const __TEXTS = ["가나 abc", ""];
 function paintNow(f) { return f(2n) ^ f(5n); }
 function paintItem(k, f) { __int(k, 0n, "paintItem"); return f(new __Item(k)); }
 function later(f) { __kept.push([f, []]); }
 function laterWith(f) { __kept.push([f, [7n]]); }
 function laterText(f) { __kept.push([f, []]); }
 function laterVoid(f) { __kept.push([f, []]); }
+function laterHear(f) { for (const t of __TEXTS) __kept.push([f, [t]]); }
+function paintText(f) { let r = 0n; for (const t of __TEXTS) r ^= f(t); return r; }
 const __LATER_MAX = 32;
 function __later() {
   const out = [];

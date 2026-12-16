@@ -34,6 +34,7 @@ enum Kept {
     With,
     Text,
     Void,
+    Hear(&'static str),
 }
 
 impl Kept {
@@ -43,13 +44,14 @@ impl Kept {
             Kept::With => "[fn]laterWith.f",
             Kept::Text => "[fn]laterText.f",
             Kept::Void => "[fn]laterVoid.f",
+            Kept::Hear(_) => "[fn]laterHear.f",
         }
     }
 
     fn ret(self) -> Scalar {
         match self {
             Kept::Num | Kept::With => Scalar::I64,
-            Kept::Text => Scalar::Str,
+            Kept::Text | Kept::Hear(_) => Scalar::Str,
             Kept::Void => Scalar::Void,
         }
     }
@@ -230,6 +232,12 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         )
         .map_err(e)?;
     }
+    keepers(&mut l)?;
+    Ok(l)
+}
+
+fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
+    let e = |x: wasmtime::Error| x.to_string();
     l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
         .map_err(e)?;
     for (name, kind) in [
@@ -243,6 +251,27 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         })
         .map_err(e)?;
     }
+    l.func_wrap("host", "laterHear", |mut c: Caller<'_, Host>, h: i32| {
+        for text in TEXTS {
+            c.data_mut().kept.push((Kept::Hear(text), h));
+        }
+    })
+    .map_err(e)?;
+    l.func_wrap(
+        "host",
+        "paintText",
+        |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
+            let fns = fns_of(&mut c)?;
+            let f = kept_fn(&mut c, "[fn]paintText.f")?.typed::<(i32, i32, i32), i64>(&c)?;
+            let mut out = 0;
+            for text in TEXTS {
+                let s = put_str(&mut c, text)?;
+                out ^= f.call(&mut c, (fns, h, s))?;
+            }
+            Ok(out)
+        },
+    )
+    .map_err(e)?;
     l.func_wrap(
         "host",
         "paintNow",
@@ -266,7 +295,23 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         },
     )
     .map_err(e)?;
-    Ok(l)
+    Ok(())
+}
+
+const TEXTS: [&str; 2] = ["가나 abc", ""];
+
+fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<i32> {
+    let len = i32::try_from(text.len())?;
+    let p = kept_fn(c, "__str")?
+        .typed::<i32, i32>(&*c)?
+        .call(&mut *c, len)?;
+    let m = c
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| wasmtime::Error::msg("no exported memory"))?;
+    let at = usize::try_from(p)? + 4;
+    m.write(&mut *c, at, text.as_bytes())?;
+    Ok(p)
 }
 
 fn fns_of(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
@@ -443,11 +488,23 @@ impl Program {
         let scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
         let fns = self.restore(blob, off, scramble)?;
         let mut args = vec![Val::I32(fns), Val::I32(h)];
-        if kind == Kept::With {
-            args.push(Val::I64(7));
+        match kind {
+            Kept::With => args.push(Val::I64(7)),
+            Kept::Hear(text) => args.push(Val::I32(self.put_str(text)?)),
+            _ => {}
         }
         let out = self.invoke(kind.export(), &args)?;
         self.value_of(&out, kind.ret())
+    }
+
+    fn put_str(&mut self, text: &str) -> Result<i32, Fail> {
+        let len = i32::try_from(text.len()).map_err(|_| Fail::Harness("text over 2 GiB".into()))?;
+        let p = self.one_i32("__str", &[Val::I32(len)])?;
+        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))? + 4;
+        let m = self.memory()?;
+        m.write(&mut self.store, at, text.as_bytes())
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        Ok(p)
     }
 
     fn live(&mut self) -> Result<Vec<u8>, Fail> {

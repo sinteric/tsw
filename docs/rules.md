@@ -386,8 +386,8 @@ button("Add", () => add(item));
   variables, `this`, resources or local functions. It does not change what it
   uses.
 - A function type is written only on a parameter of a declared host function.
-  Its parameters are `i64`, `f64`, `boolean` or resources, and it returns one
-  of those, `string` or `void`.
+  Its parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
+  returns one of those or `void`.
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
@@ -401,9 +401,20 @@ block; to run one later, restore the block with `__blob` and `__unpack` and
 pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
 out of range, stops the program.
 
+A `string` argument is a pointer into the module's memory. To pass one, call
+the export `__str(len)` with the text's length in UTF-8 bytes: it makes a
+string of that length on the module's heap and returns its pointer `p`.
+Write the bytes at `p + 4` and pass `p` as the argument. Call `__str` after
+`__unpack` when running a kept function later, and do not call `__gc` or
+`__pack` between `__str` and the call, since they move the heap. The module
+does not check the bytes: the host writes valid UTF-8, and other bytes give
+wrong lengths and comparisons but are never read past the string's end. A
+length of 2^30 bytes or more stops the program.
+
 ```ts example
 declare function later(f: () => i64): void;
 declare function paintNow(f: (x: i64) => i64): i64;
+declare function laterHear(f: (s: string) => string): void;
 
 function bonus(x: i64): i64 {
   return x + 1;
@@ -412,6 +423,7 @@ function bonus(x: i64): i64 {
 export function view(n: i64): i64 {
   const base = n * 10;
   later(() => bonus(base));
+  laterHear((s) => `${s} ${base}`);
   return paintNow((x) => x + base);
 }
 ```
@@ -435,6 +447,31 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
+}
+```
+
+### `kept-function-parameters`
+
+The host builds each argument of a function it keeps, so the arguments are
+values it can make: `i64`, `f64`, `boolean`, a resource or a `string`. Pass a
+key instead of a list or an object, and look the rest up inside the function.
+
+```ts reject kept-function-parameters
+declare function onRows(f: (rows: i64[]) => i64): void;
+
+export function arm(n: i64): i64 {
+  onRows((rows) => rows.length + n);
+  return n;
+}
+```
+
+```ts fix kept-function-parameters
+declare function laterWith(f: (k: i64) => i64): void;
+declare function getNum(k: i64): i64;
+
+export function arm(n: i64): i64 {
+  laterWith((k) => getNum(k) + n);
+  return n;
 }
 ```
 

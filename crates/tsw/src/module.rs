@@ -9,10 +9,10 @@ use wasm_encoder::{
 
 use crate::cx::Cx;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_FNS,
-    G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
+    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_STR, F_UNPACK, F_VIEW_BEGIN,
+    G_FNS, G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
 };
-use crate::runtime::helpers;
+use crate::runtime::{self, helpers};
 use crate::types::Ty;
 use crate::{R, text};
 
@@ -50,6 +50,7 @@ impl<'s> Cx<'s> {
                 vec![ValType::I64],
             ),
             (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
@@ -136,6 +137,7 @@ impl<'s> Cx<'s> {
         ex.export("__pack", ExportKind::Func, fb + F_PACK);
         ex.export("__blob", ExportKind::Func, fb + F_BLOB);
         ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
+        ex.export("__str", ExportKind::Func, fb + F_STR);
         ex.export("__vbuf", ExportKind::Global, G_VBUF);
         ex.export("__heap", ExportKind::Global, G_HEAP);
         ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
@@ -168,6 +170,7 @@ impl<'s> Cx<'s> {
             code.function(f);
         }
         code.function(&fpush);
+        code.function(&runtime::str_fn(fb));
         for b in &bodies {
             code.function(b);
         }

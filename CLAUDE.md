@@ -54,9 +54,11 @@ in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
-function: `paintNow` and `paintItem` run it during the call; `later`,
-`laterWith`, `laterText` and `laterVoid` keep it, and after a sync call both
-hosts run the kept functions, oldest first, and the results are compared.
+function: `paintNow`, `paintItem` and `paintText` run it during the call;
+`later`, `laterWith`, `laterText`, `laterVoid` and `laterHear` keep it, and
+after a sync call both hosts run the kept functions, oldest first, and the
+results are compared. `paintText` and `laterHear` pass the function each of
+the strings `"가나 abc"` and `""`, which the wasm host writes with `__str`.
 
 ## License
 
