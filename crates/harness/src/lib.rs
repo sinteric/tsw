@@ -1,0 +1,56 @@
+mod diff;
+mod generator;
+mod js;
+mod node;
+mod wasm;
+
+pub use diff::{Checker, Mismatch, Report};
+pub use generator::generate;
+pub use js::{Export, Js, Scalar, to_js};
+pub use node::Node;
+pub use wasm::{Mode, Program, Runner};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    I64(i64),
+    F64(u64),
+    Bool(bool),
+    Void,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Value(Value),
+    Trap(String),
+}
+
+impl Value {
+    fn same(self, other: Value) -> bool {
+        match (self, other) {
+            (Value::F64(a), Value::F64(b)) => {
+                a == b || (f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan())
+            }
+            (a, b) => a == b,
+        }
+    }
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::I64(x) => write!(f, "{x}"),
+            Value::F64(b) => write!(f, "{:?}", f64::from_bits(*b)),
+            Value::Bool(b) => write!(f, "{b}"),
+            Value::Void => f.write_str("void"),
+        }
+    }
+}
+
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Outcome::Value(v) => v.fmt(f),
+            Outcome::Trap(m) => write!(f, "trap ({m})"),
+        }
+    }
+}

@@ -1,0 +1,561 @@
+use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ty {
+    I64,
+    F64,
+    Bool,
+}
+
+impl Ty {
+    fn name(self) -> &'static str {
+        match self {
+            Ty::I64 => "i64",
+            Ty::F64 => "f64",
+            Ty::Bool => "boolean",
+        }
+    }
+}
+
+struct Var {
+    name: String,
+    ty: Ty,
+    mutable: bool,
+}
+
+struct Func {
+    name: String,
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
+struct Gen<'b> {
+    bytes: &'b [u8],
+    at: usize,
+    out: String,
+    vars: Vec<Var>,
+    arrays: Vec<String>,
+    funcs: Vec<Func>,
+    fresh: u32,
+    depth: u32,
+    loops: u32,
+    in_async: bool,
+}
+
+const INTS: [&str; 14] = [
+    "0",
+    "1",
+    "2",
+    "3",
+    "7",
+    "-5",
+    "10",
+    "-1",
+    "100",
+    "64",
+    "1000003",
+    "9223372036854775807",
+    "-9223372036854775807",
+    "4611686018427387904",
+];
+const FLOATS: [&str; 8] = ["0.0", "1.5", "-2.25", "10.0", "0.1", "1e300", "3.0", "-0.5"];
+
+pub fn generate(bytes: &[u8]) -> String {
+    let mut g = Gen {
+        bytes,
+        at: 0,
+        out: String::new(),
+        vars: Vec::new(),
+        arrays: Vec::new(),
+        funcs: Vec::new(),
+        fresh: 0,
+        depth: 0,
+        loops: 0,
+        in_async: false,
+    };
+    g.program();
+    g.out
+}
+
+impl Gen<'_> {
+    fn byte(&mut self) -> u8 {
+        let b = self.bytes.get(self.at).copied().unwrap_or(0);
+        self.at += 1;
+        b
+    }
+
+    fn pick(&mut self, n: usize) -> usize {
+        usize::from(self.byte()) % n.max(1)
+    }
+
+    fn chance(&mut self, percent: u8) -> bool {
+        self.byte() % 100 < percent
+    }
+
+    fn name(&mut self, prefix: &str) -> String {
+        self.fresh += 1;
+        format!("{prefix}{}", self.fresh)
+    }
+
+    fn ty(&mut self) -> Ty {
+        match self.pick(5) {
+            0..=2 => Ty::I64,
+            3 => Ty::F64,
+            _ => Ty::Bool,
+        }
+    }
+
+    fn w(&mut self, s: &str) {
+        self.out.push_str(s);
+    }
+
+    fn indent(&mut self) {
+        for _ in 0..=self.depth {
+            self.w("  ");
+        }
+    }
+
+    fn program(&mut self) {
+        self.w("declare function getNum(k: i64): i64;\n");
+        self.w("declare function loadNum(k: i64): Promise<i64>;\n\n");
+        let helpers = self.pick(3);
+        for _ in 0..helpers {
+            self.function(false, false);
+        }
+        let exports = 1 + self.pick(3);
+        for _ in 0..exports {
+            let asy = self.chance(30);
+            self.function(true, asy);
+        }
+    }
+
+    fn function(&mut self, export: bool, asy: bool) {
+        let name = self.name(if export { "e" } else { "f" });
+        let ret = self.ty();
+        let n = if export {
+            1 + self.pick(2)
+        } else {
+            self.pick(3)
+        };
+        let params: Vec<Ty> = (0..n)
+            .map(|_| {
+                if export && self.chance(70) {
+                    Ty::I64
+                } else {
+                    self.ty()
+                }
+            })
+            .collect();
+        self.vars.clear();
+        self.arrays.clear();
+        self.in_async = asy;
+        if export {
+            self.w("export ");
+        }
+        if asy {
+            self.w("async ");
+        }
+        let _ = write!(self.out, "function {name}(");
+        for (k, t) in params.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let p = format!("p{k}");
+            let _ = write!(self.out, "{p}: {}", t.name());
+            self.vars.push(Var {
+                name: p,
+                ty: *t,
+                mutable: false,
+            });
+        }
+        if asy {
+            let _ = writeln!(self.out, "): Promise<{}> {{", ret.name());
+        } else {
+            let _ = writeln!(self.out, "): {} {{", ret.name());
+        }
+        self.depth = 0;
+        self.loops = 0;
+        let count = 1 + self.pick(6);
+        for _ in 0..count {
+            self.stmt(ret);
+        }
+        self.indent();
+        self.w("return ");
+        self.expr(ret, 0);
+        self.w(";\n}\n\n");
+        if !export {
+            self.funcs.push(Func { name, params, ret });
+        }
+    }
+
+    fn block(&mut self, ret: Ty) {
+        self.w("{\n");
+        self.depth += 1;
+        let saved = self.vars.len();
+        let saved_arrays = self.arrays.len();
+        let count = 1 + self.pick(3);
+        for _ in 0..count {
+            self.stmt(ret);
+        }
+        self.vars.truncate(saved);
+        self.arrays.truncate(saved_arrays);
+        self.depth -= 1;
+        self.indent();
+        self.w("}");
+    }
+
+    fn mutable_var(&mut self) -> Option<(String, Ty)> {
+        let ms: Vec<usize> = (0..self.vars.len())
+            .filter(|&i| self.vars[i].mutable)
+            .collect();
+        if ms.is_empty() {
+            return None;
+        }
+        let k = self.pick(ms.len());
+        let v = &self.vars[ms[k]];
+        Some((v.name.clone(), v.ty))
+    }
+
+    fn stmt(&mut self, ret: Ty) {
+        self.indent();
+        let nested = self.depth < 3;
+        match self.pick(12) {
+            0..=2 => {
+                let t = self.ty();
+                let name = self.name("v");
+                let mutable = self.chance(70);
+                let _ = write!(
+                    self.out,
+                    "{} {name}: {} = ",
+                    if mutable { "let" } else { "const" },
+                    t.name()
+                );
+                self.expr(t, 0);
+                self.w(";\n");
+                self.vars.push(Var {
+                    name,
+                    ty: t,
+                    mutable,
+                });
+            }
+            3 | 4 => match self.mutable_var() {
+                Some((name, t)) => {
+                    let op = match (t, self.pick(4)) {
+                        (Ty::I64, 0) | (Ty::F64, 0) => " += ",
+                        (Ty::I64, 1) => " -= ",
+                        (Ty::I64, 2) | (Ty::F64, 1) => " *= ",
+                        _ => " = ",
+                    };
+                    let _ = write!(self.out, "{name}{op}");
+                    self.expr(t, 0);
+                    self.w(";\n");
+                }
+                None => self.w(";\n"),
+            },
+            5 if nested => {
+                self.w("if (");
+                self.expr(Ty::Bool, 0);
+                self.w(") ");
+                self.block(ret);
+                if self.chance(50) {
+                    self.w(" else ");
+                    self.block(ret);
+                }
+                self.w("\n");
+            }
+            6 if nested && self.loops < 2 => {
+                let i = self.name("i");
+                let bound = 1 + self.pick(6);
+                let _ = write!(self.out, "for (let {i} = 0; {i} < {bound}; {i}++) ");
+                self.vars.push(Var {
+                    name: i,
+                    ty: Ty::I64,
+                    mutable: false,
+                });
+                self.loops += 1;
+                self.block(ret);
+                self.loops -= 1;
+                self.vars.pop();
+                self.w("\n");
+            }
+            7 => self.array_decl(),
+            8 if !self.arrays.is_empty() => self.array_op(),
+            10 if nested && self.chance(30) => self.early_return(ret),
+            9 if self.in_async => {
+                let name = self.name("w");
+                let _ = write!(self.out, "const {name}: i64 = await loadNum(");
+                self.expr(Ty::I64, 1);
+                self.w(");\n");
+                self.vars.push(Var {
+                    name,
+                    ty: Ty::I64,
+                    mutable: false,
+                });
+            }
+            11 if self.chance(20) => {
+                self.w("assert(");
+                self.expr(Ty::Bool, 1);
+                self.w(");\n");
+            }
+            _ => {
+                let t = self.ty();
+                let name = self.name("v");
+                let _ = write!(self.out, "let {name}: {} = ", t.name());
+                self.expr(t, 0);
+                self.w(";\n");
+                self.vars.push(Var {
+                    name,
+                    ty: t,
+                    mutable: true,
+                });
+            }
+        }
+    }
+
+    fn array_decl(&mut self) {
+        let name = self.name("a");
+        let n = self.pick(4);
+        let _ = write!(self.out, "const {name}: i64[] = [");
+        for k in 0..n {
+            if k > 0 {
+                self.w(", ");
+            }
+            self.expr(Ty::I64, 1);
+        }
+        self.w("];\n");
+        self.arrays.push(name);
+    }
+
+    fn array_op(&mut self) {
+        let k = self.pick(self.arrays.len());
+        let a = self.arrays[k].clone();
+        if self.chance(60) {
+            let _ = write!(self.out, "{a}.push(");
+            self.expr(Ty::I64, 1);
+            self.w(");\n");
+        } else {
+            let _ = write!(self.out, "{a}[");
+            self.small_index();
+            self.w("] = ");
+            self.expr(Ty::I64, 1);
+            self.w(";\n");
+        }
+    }
+
+    fn early_return(&mut self, ret: Ty) {
+        self.w("if (");
+        self.expr(Ty::Bool, 1);
+        self.w(") {\n");
+        self.depth += 1;
+        self.indent();
+        self.w("return ");
+        self.expr(ret, 0);
+        self.w(";\n");
+        self.depth -= 1;
+        self.indent();
+        self.w("}\n");
+    }
+
+    fn small_index(&mut self) {
+        if self.chance(60) {
+            let k = self.pick(4);
+            let _ = write!(self.out, "{k}");
+        } else {
+            self.expr(Ty::I64, 2);
+        }
+    }
+
+    fn var_of(&mut self, t: Ty) -> Option<String> {
+        let vs: Vec<usize> = (0..self.vars.len())
+            .filter(|&i| self.vars[i].ty == t)
+            .collect();
+        if vs.is_empty() {
+            return None;
+        }
+        let k = self.pick(vs.len());
+        Some(self.vars[vs[k]].name.clone())
+    }
+
+    fn expr(&mut self, t: Ty, d: u32) {
+        let leaf = d >= 3 || self.chance(25);
+        if leaf {
+            return self.leaf(t);
+        }
+        match t {
+            Ty::I64 => self.int_expr(d),
+            Ty::F64 => self.float_expr(d),
+            Ty::Bool => self.bool_expr(d),
+        }
+    }
+
+    fn leaf(&mut self, t: Ty) {
+        if self.chance(60)
+            && let Some(v) = self.var_of(t)
+        {
+            self.w(&v);
+            return;
+        }
+        match t {
+            Ty::I64 => {
+                let k = if self.chance(80) {
+                    self.pick(10)
+                } else {
+                    self.pick(INTS.len())
+                };
+                self.w(INTS[k]);
+            }
+            Ty::F64 => {
+                let k = self.pick(FLOATS.len());
+                self.w(FLOATS[k]);
+            }
+            Ty::Bool => {
+                let b = if self.chance(50) { "true" } else { "false" };
+                self.w(b);
+            }
+        }
+    }
+
+    fn binary(&mut self, t: Ty, op: &str, d: u32) {
+        self.w("(");
+        self.expr(t, d + 1);
+        let _ = write!(self.out, " {op} ");
+        self.expr(t, d + 1);
+        self.w(")");
+    }
+
+    fn call(&mut self, ret: Ty, d: u32) -> bool {
+        let fs: Vec<usize> = (0..self.funcs.len())
+            .filter(|&i| self.funcs[i].ret == ret)
+            .collect();
+        if fs.is_empty() {
+            return false;
+        }
+        let f = fs[self.pick(fs.len())];
+        let name = self.funcs[f].name.clone();
+        let params = self.funcs[f].params.clone();
+        let _ = write!(self.out, "{name}(");
+        for (k, p) in params.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            self.expr(*p, d + 1);
+        }
+        self.w(")");
+        true
+    }
+
+    fn int_expr(&mut self, d: u32) {
+        match self.pick(16) {
+            0 => self.binary(Ty::I64, "+", d),
+            1 => self.binary(Ty::I64, "-", d),
+            2 => self.binary(Ty::I64, "*", d),
+            3 => self.binary(Ty::I64, "%", d),
+            4 => {
+                let op = ["&", "|", "^", "<<", ">>"][self.pick(5)];
+                self.binary(Ty::I64, op, d);
+            }
+            5 => {
+                self.w("-(");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            }
+            6 => {
+                self.w("idiv(");
+                self.expr(Ty::I64, d + 1);
+                self.w(", ");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            }
+            7 => {
+                self.w("toI64(");
+                self.expr(Ty::F64, d + 1);
+                self.w(")");
+            }
+            8 => {
+                if !self.call(Ty::I64, d) {
+                    self.leaf(Ty::I64);
+                }
+            }
+            9 if !self.arrays.is_empty() => {
+                let k = self.pick(self.arrays.len());
+                let a = self.arrays[k].clone();
+                if self.chance(40) {
+                    let _ = write!(self.out, "{a}.length");
+                } else {
+                    let _ = write!(self.out, "({a}[");
+                    self.small_index();
+                    self.w("] ?? ");
+                    self.leaf(Ty::I64);
+                    self.w(")");
+                }
+            }
+            10 => {
+                self.w("getNum(");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            }
+            11 => self.cond(Ty::I64, d),
+            _ => self.leaf(Ty::I64),
+        }
+    }
+
+    fn float_expr(&mut self, d: u32) {
+        match self.pick(9) {
+            0 => self.binary(Ty::F64, "+", d),
+            1 => self.binary(Ty::F64, "-", d),
+            2 => self.binary(Ty::F64, "*", d),
+            3 => self.binary(Ty::F64, "/", d),
+            4 => {
+                self.w("-(");
+                self.expr(Ty::F64, d + 1);
+                self.w(")");
+            }
+            5 => {
+                self.w("toF64(");
+                self.expr(Ty::I64, d + 1);
+                self.w(")");
+            }
+            6 => {
+                if !self.call(Ty::F64, d) {
+                    self.leaf(Ty::F64);
+                }
+            }
+            7 => self.cond(Ty::F64, d),
+            _ => self.leaf(Ty::F64),
+        }
+    }
+
+    fn bool_expr(&mut self, d: u32) {
+        match self.pick(8) {
+            0 | 1 => {
+                let t = if self.chance(70) { Ty::I64 } else { Ty::F64 };
+                let op = ["<", "<=", ">", ">=", "===", "!=="][self.pick(6)];
+                self.binary(t, op, d);
+            }
+            2 => self.binary(Ty::Bool, "&&", d),
+            3 => self.binary(Ty::Bool, "||", d),
+            4 => {
+                self.w("!(");
+                self.expr(Ty::Bool, d + 1);
+                self.w(")");
+            }
+            5 => {
+                if !self.call(Ty::Bool, d) {
+                    self.leaf(Ty::Bool);
+                }
+            }
+            6 => self.binary(Ty::Bool, "===", d),
+            _ => self.leaf(Ty::Bool),
+        }
+    }
+
+    fn cond(&mut self, t: Ty, d: u32) {
+        self.w("(");
+        self.expr(Ty::Bool, d + 1);
+        self.w(" ? ");
+        self.expr(t, d + 1);
+        self.w(" : ");
+        self.expr(t, d + 1);
+        self.w(")");
+    }
+}

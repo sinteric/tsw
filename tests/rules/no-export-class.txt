@@ -1,0 +1,1 @@
+1:8: classes are not exported: export a function that uses the class

@@ -1,0 +1,172 @@
+import { createInterface } from "node:readline";
+import vm from "node:vm";
+
+const PRELUDE = String.raw`
+const __MIN = -(2n ** 63n);
+const __MAX = 2n ** 63n - 1n;
+class __Trap extends Error {}
+class __Mixed extends Error {}
+function __trap(m) { throw new __Trap(m); }
+function __int(a, b, op) {
+  if (typeof a !== "bigint" || typeof b !== "bigint") {
+    throw new __Mixed(op + " needs i64 on both sides, got " + typeof a + " and " + typeof b);
+  }
+}
+function __same(a, b, op) {
+  if (typeof a !== typeof b || (typeof a !== "bigint" && typeof a !== "number")) {
+    throw new __Mixed(op + " on " + typeof a + " and " + typeof b);
+  }
+  return typeof a === "bigint";
+}
+function __chk(r) {
+  if (r < __MIN || r > __MAX) __trap("integer overflow");
+  return r;
+}
+function __add(a, b) { return __same(a, b, "+") ? __chk(a + b) : a + b; }
+function __sub(a, b) { return __same(a, b, "-") ? __chk(a - b) : a - b; }
+function __mul(a, b) { return __same(a, b, "*") ? __chk(a * b) : a * b; }
+function __div(a, b) {
+  if (__same(a, b, "/")) throw new __Mixed("/ on i64");
+  return a / b;
+}
+function __rem(a, b) {
+  __int(a, b, "%");
+  if (b === 0n) __trap("division by zero");
+  return a % b;
+}
+function __shl(a, b) { __int(a, b, "<<"); return BigInt.asIntN(64, a << (b & 63n)); }
+function __shr(a, b) { __int(a, b, ">>"); return a >> (b & 63n); }
+function __and(a, b) { __int(a, b, "&"); return a & b; }
+function __or(a, b) { __int(a, b, "|"); return a | b; }
+function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
+function __neg(a) {
+  if (typeof a === "bigint") return __chk(-a);
+  if (typeof a === "number") return -a;
+  throw new __Mixed("- on " + typeof a);
+}
+function __inc(a) { return typeof a === "bigint" ? __chk(a + 1n) : __add(a, 1); }
+function __dec(a) { return typeof a === "bigint" ? __chk(a - 1n) : __sub(a, 1); }
+function __len(a) { return BigInt(a.length); }
+function __inRange(a, i) {
+  if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
+  return i >= 0n && i < BigInt(a.length);
+}
+function __get(a, i) { return __inRange(a, i) ? a[Number(i)] : null; }
+function __set(a, i, v) {
+  if (!__inRange(a, i)) __trap("index out of range");
+  a[Number(i)] = v;
+}
+function __upd(a, i, f) {
+  if (!__inRange(a, i)) __trap("index out of range");
+  const j = Number(i);
+  a[j] = f(a[j]);
+}
+function idiv(a, b) {
+  __int(a, b, "idiv");
+  if (b === 0n) __trap("division by zero");
+  if (a === __MIN && b === -1n) __trap("integer overflow");
+  return a / b;
+}
+function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
+function toI64(x) {
+  if (typeof x !== "number") throw new __Mixed("toI64 of " + typeof x);
+  if (Number.isNaN(x)) return 0n;
+  if (x >= 9223372036854775807) return __MAX;
+  if (x <= -9223372036854775808) return __MIN;
+  return BigInt(Math.trunc(x));
+}
+function assert(c) { if (c !== true) { if (c !== false) throw new __Mixed("assert of " + typeof c); __trap("assert"); } }
+function drop(x) {}
+function __mod(a, m) { return ((a % m) + m) % m; }
+function __num(k) { return __mod(k * 7919n + 13n, 1000003n); }
+function __rate(r) { return 100n + __mod(r, 5n) * 17n; }
+class __Item {
+  constructor(k) { this.k = k; }
+  price() { return __mod(this.k * 31n, 997n) - 100n; }
+  stock() { return __mod(this.k, 7n); }
+}
+class __Order {
+  constructor(k) { this.k = k; }
+  customer() { return __mod(this.k, 50n) + 1n; }
+  amount() { return __mod(this.k * 37n, 10007n) - 50n; }
+}
+class __Customer {
+  constructor(k) { this.k = k; }
+  region() { return __mod(this.k, 5n); }
+  tier() { return __mod(this.k, 4n); }
+}
+function getNum(k) { __int(k, 0n, "getNum"); return __num(k); }
+async function loadNum(k) { __int(k, 0n, "loadNum"); return __num(k); }
+function getRate(r) { __int(r, 0n, "getRate"); return __rate(r); }
+async function fetchRate(r) { __int(r, 0n, "fetchRate"); return __rate(r); }
+function getItem(k) { __int(k, 0n, "getItem"); return new __Item(k); }
+async function loadItem(k) { __int(k, 0n, "loadItem"); return new __Item(k); }
+function getOrder(k) { __int(k, 0n, "getOrder"); return new __Order(k); }
+async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k); }
+function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
+async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
+function __out(v) {
+  if (typeof v === "bigint") return { t: "i", v: String(v) };
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) return { t: "nan" };
+    const b = new DataView(new ArrayBuffer(8));
+    b.setFloat64(0, v);
+    return { t: "f", v: b.getBigUint64(0).toString(16) };
+  }
+  if (typeof v === "boolean") return { t: "b", v };
+  if (v === undefined) return { t: "v" };
+  return { t: "error", m: "unsupported result " + typeof v };
+}
+function __fail(e) {
+  if (e instanceof __Trap) return { t: "trap", m: e.message };
+  if (e instanceof RangeError) return { t: "trap", m: e.message };
+  return { t: "error", m: String(e && e.stack || e) };
+}
+function __invoke(f, args) {
+  try {
+    const r = globalThis[f](...args);
+    if (r instanceof Promise) return r.then(__out, __fail);
+    return __out(r);
+  } catch (e) {
+    return __fail(e);
+  }
+}
+`;
+
+function arg(a) {
+  if (a.t === "i") return BigInt(a.v);
+  if (a.t === "b") return a.v;
+  const b = new DataView(new ArrayBuffer(8));
+  b.setBigUint64(0, BigInt("0x" + a.v));
+  return b.getFloat64(0);
+}
+
+async function run(req) {
+  const ctx = vm.createContext({});
+  try {
+    vm.runInContext(PRELUDE, ctx);
+    vm.runInContext(req.js, ctx, { timeout: 5000 });
+  } catch (e) {
+    return { load: String(e && e.stack || e) };
+  }
+  const results = [];
+  for (const c of req.calls) {
+    ctx.__name = c.f;
+    ctx.__args = c.args.map(arg);
+    let r;
+    try {
+      r = await vm.runInContext("__invoke(__name, __args)", ctx, { timeout: 5000 });
+    } catch (e) {
+      r = { t: "error", m: String(e && e.message || e) };
+    }
+    results.push(r);
+  }
+  return { results };
+}
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  if (line.length === 0) continue;
+  const out = await run(JSON.parse(line));
+  process.stdout.write(JSON.stringify(out) + "\n");
+}

@@ -1,0 +1,1 @@
+7:3: `n` is readonly: it is set only in the constructor

@@ -11,3 +11,6 @@ oxc_span.workspace = true
 oxc_semantic.workspace = true
 wasm-encoder.workspace = true
 wasmparser.workspace = true
+
+[lints]
+workspace = true

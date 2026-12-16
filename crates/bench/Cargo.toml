@@ -7,3 +7,6 @@ edition = "2024"
 tsw = { path = "../tsw" }
 wasmtime.workspace = true
 wasmparser.workspace = true
+
+[lints]
+workspace = true
