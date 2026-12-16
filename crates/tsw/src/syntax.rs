@@ -9,11 +9,35 @@ pub(crate) fn unparen<'a, 'b>(e: &'b Expression<'a>) -> &'b Expression<'a> {
     }
 }
 
-pub(crate) fn num_lit_raw<'a>(e: &Expression<'a>) -> bool {
+pub(crate) fn float_lit(src: &str, e: &Expression<'_>) -> bool {
     match unparen(e) {
-        Expression::NumericLiteral(_) => true,
+        Expression::NumericLiteral(n) => src
+            .get(n.span.start as usize..n.span.end as usize)
+            .is_some_and(|r| r.contains(['.', 'e', 'E'])),
         Expression::UnaryExpression(u) => {
-            u.operator == UnaryOperator::UnaryNegation && num_lit_raw(&u.argument)
+            u.operator == UnaryOperator::UnaryNegation && float_lit(src, &u.argument)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn flexible(src: &str, e: &Expression<'_>) -> bool {
+    match unparen(e) {
+        Expression::NumericLiteral(_) => !float_lit(src, e),
+        Expression::UnaryExpression(u) => {
+            u.operator == UnaryOperator::UnaryNegation && flexible(src, &u.argument)
+        }
+        Expression::BinaryExpression(b) => {
+            matches!(
+                b.operator,
+                BinaryOperator::Addition
+                    | BinaryOperator::Subtraction
+                    | BinaryOperator::Multiplication
+            ) && flexible(src, &b.left)
+                && flexible(src, &b.right)
+        }
+        Expression::ConditionalExpression(c) => {
+            flexible(src, &c.consequent) && flexible(src, &c.alternate)
         }
         _ => false,
     }

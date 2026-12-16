@@ -39,6 +39,7 @@ pub struct Output {
     pub parse_us: f64,
     pub check_emit_us: f64,
     pub validate_us: f64,
+    pub float_literals: Vec<u32>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -107,6 +108,7 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
         guarded: false,
         var_types: HashMap::new(),
         uses_ftos: false,
+        float_lits: vec![],
     };
     let wasm = cx.program(&ret.program).map_err(|mut e| {
         if e.line == 0 && e.col > 0 {
@@ -126,7 +128,11 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
             col: 0,
         })?;
     let validate_us = t2.elapsed().as_secs_f64() * 1e6;
+    let mut float_literals = std::mem::take(&mut cx.float_lits);
+    float_literals.sort_unstable();
+    float_literals.dedup();
     Ok(Output {
+        float_literals,
         wasm,
         parse_us,
         check_emit_us,

@@ -40,6 +40,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) guarded: bool,
     pub(crate) var_types: HashMap<u32, Ty>,
     pub(crate) uses_ftos: bool,
+    pub(crate) float_lits: Vec<u32>,
 }
 
 pub(crate) enum Job<'s> {
@@ -204,9 +205,7 @@ impl<'s> Cx<'s> {
             TSType::TSBooleanKeyword(_) => Ty::Bool,
             TSType::TSStringKeyword(_) => Ty::Str,
             TSType::TSVoidKeyword(_) => Ty::Void,
-            TSType::TSNumberKeyword(k) => {
-                return err(k.span, "`number` is not allowed: write i64 or f64");
-            }
+            TSType::TSNumberKeyword(_) => Ty::F64,
             TSType::TSAnyKeyword(k) => return err(k.span, "`any` is not allowed"),
             TSType::TSUnknownKeyword(k) => return err(k.span, "`unknown` is not allowed"),
             TSType::TSUndefinedKeyword(k) => {

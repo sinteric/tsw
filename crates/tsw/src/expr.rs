@@ -10,7 +10,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
-use crate::syntax::{and_nonnull, ident_of, kind_test, num_lit_raw, or_isnull, unparen};
+use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
 use crate::types::{Label, Ty};
 use crate::{CompileError, R, err};
 
@@ -98,14 +98,15 @@ impl<'s> Cx<'s> {
     pub(crate) fn fit(&mut self, got: &Ty, want: &Ty, span: Span) -> R<()> {
         let got = got.clone();
         if !self.assignable(&got, want) {
-            let hint = if let (Ty::Null(inner), w) = (&got, want) {
-                if self.assignable(inner, w) {
+            let hint = match (&got, want) {
+                (Ty::Null(inner), w) if self.assignable(inner, w) => {
                     " (check `!== null` first, or use `??`)"
-                } else {
-                    ""
                 }
-            } else {
-                ""
+                (Ty::I64, Ty::F64) => {
+                    " (convert with `toF64(...)`; a number written without a type, like `const k = 2`, is i64, so write `const k: number = 2`)"
+                }
+                (Ty::F64, Ty::I64) => " (convert with `toI64(...)`)",
+                _ => "",
             };
             return err(
                 span,
@@ -229,6 +230,9 @@ impl<'s> Cx<'s> {
                     if is_float && matches!(exp, Some(Ty::I64)) {
                         return err(n.span, format!("{raw} is not an i64"));
                     }
+                    if !is_float {
+                        self.float_lits.push(n.span.start);
+                    }
                     self.e(I::F64Const(n.value.into()));
                     Ok(Ty::F64)
                 } else {
@@ -314,9 +318,15 @@ impl<'s> Cx<'s> {
             Expression::LogicalExpression(l) => self.logical(l, exp),
             Expression::ConditionalExpression(c) => {
                 self.cond(&c.test)?;
+                let typed =
+                    if flexible(self.src, &c.consequent) && !flexible(self.src, &c.alternate) {
+                        &c.alternate
+                    } else {
+                        &c.consequent
+                    };
                 let t = match exp {
                     Some(w) => w.clone(),
-                    None => match self.expr_type_of_code(&c.consequent)? {
+                    None => match self.expr_type_of_code(typed)? {
                         Ty::Variant(u, _) => Ty::Union(u),
                         Ty::NullLit => return err(c.span, "conditional needs a type annotation"),
                         t => t,
@@ -542,10 +552,15 @@ impl<'s> Cx<'s> {
                 return Ok(Ty::Bool);
             }
         }
-        let left_hint = if is_cmp || is_eq { None } else { exp };
+        let left_hint = match b.operator {
+            _ if is_cmp || is_eq => None,
+            B::Division if exp.is_none() => Some(&Ty::F64),
+            _ => exp,
+        };
         let add = b.operator == B::Addition;
-        let t = if num_lit_raw(&b.left) && !num_lit_raw(&b.right) {
-            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, None))?;
+        let right_decides = flexible(self.src, &b.left) && !flexible(self.src, &b.right);
+        let t = if right_decides {
+            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, left_hint))?;
             if add && rt == Ty::Str {
                 self.mixed_add(&Ty::I64, &rt, b.span)?;
             }
@@ -557,6 +572,16 @@ impl<'s> Cx<'s> {
             let (rt, rcode) = self.buffered(|s| s.expr(&b.right, Some(&lt)))?;
             if add {
                 self.mixed_add(&lt, &rt, b.span)?;
+            }
+            if matches!((&lt, &rt), (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)) {
+                return err(
+                    b.span,
+                    format!(
+                        "cannot mix {} and {}: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64",
+                        self.ty_name(&lt),
+                        self.ty_name(&rt)
+                    ),
+                );
             }
             self.code.extend(rcode);
             self.fit(&rt, &lt, b.right.span())?;

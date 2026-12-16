@@ -58,7 +58,9 @@ const INTS: [&str; 14] = [
     "-9223372036854775807",
     "4611686018427387904",
 ];
-const FLOATS: [&str; 8] = ["0.0", "1.5", "-2.25", "10.0", "0.1", "1e300", "3.0", "-0.5"];
+const FLOATS: [&str; 11] = [
+    "0.0", "1.5", "-2.25", "10.0", "0.1", "1e300", "3.0", "-0.5", "0", "2", "100",
+];
 
 pub fn generate(bytes: &[u8]) -> String {
     let mut g = Gen {
@@ -102,6 +104,14 @@ impl Gen<'_> {
             0..=2 => Ty::I64,
             3 => Ty::F64,
             _ => Ty::Bool,
+        }
+    }
+
+    fn tname(&mut self, t: Ty) -> &'static str {
+        if t == Ty::F64 && self.chance(50) {
+            "number"
+        } else {
+            t.name()
         }
     }
 
@@ -161,7 +171,8 @@ impl Gen<'_> {
                 self.w(", ");
             }
             let p = format!("p{k}");
-            let _ = write!(self.out, "{p}: {}", t.name());
+            let tn = self.tname(*t);
+            let _ = write!(self.out, "{p}: {tn}");
             self.vars.push(Var {
                 name: p,
                 ty: *t,
@@ -169,9 +180,11 @@ impl Gen<'_> {
             });
         }
         if asy {
-            let _ = writeln!(self.out, "): Promise<{}> {{", ret.name());
+            let tn = self.tname(ret);
+            let _ = writeln!(self.out, "): Promise<{tn}> {{");
         } else {
-            let _ = writeln!(self.out, "): {} {{", ret.name());
+            let tn = self.tname(ret);
+            let _ = writeln!(self.out, "): {tn} {{");
         }
         self.depth = 0;
         self.loops = 0;
@@ -224,11 +237,11 @@ impl Gen<'_> {
                 let t = self.ty();
                 let name = self.name("v");
                 let mutable = self.chance(70);
+                let tn = self.tname(t);
                 let _ = write!(
                     self.out,
-                    "{} {name}: {} = ",
+                    "{} {name}: {tn} = ",
                     if mutable { "let" } else { "const" },
-                    t.name()
                 );
                 self.expr(t, 0);
                 self.w(";\n");
@@ -300,7 +313,8 @@ impl Gen<'_> {
             _ => {
                 let t = self.ty();
                 let name = self.name("v");
-                let _ = write!(self.out, "let {name}: {} = ", t.name());
+                let tn = self.tname(t);
+                let _ = write!(self.out, "let {name}: {tn} = ");
                 self.expr(t, 0);
                 self.w(";\n");
                 self.vars.push(Var {
