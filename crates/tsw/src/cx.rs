@@ -11,7 +11,7 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{F_WB, TID_RAW};
+use crate::layout::{F_LIFT_RET, F_WB, TID_RAW};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
 };
@@ -48,6 +48,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) var_types: HashMap<u32, Ty>,
     pub(crate) uses_ftos: bool,
     pub(crate) uses_case: bool,
+    pub(crate) uses_inbox: bool,
     pub(crate) float_lits: Vec<u32>,
     pub(crate) max_pages: u32,
     pub(crate) lam_defs: Vec<LamDef<'s>>,
@@ -143,6 +144,7 @@ impl<'s> Cx<'s> {
             var_types: HashMap::new(),
             uses_ftos: false,
             uses_case: false,
+            uses_inbox: false,
             float_lits: vec![],
             max_pages: Options::default().max_memory_pages,
             lam_defs: vec![],
@@ -281,6 +283,14 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn e(&mut self, i: I<'static>) {
         self.code.push(i);
+    }
+
+    pub(crate) fn call_import(&mut self, idx: u32, ret: &Ty) {
+        self.e(I::Call(idx));
+        if *ret == Ty::Str && idx < self.fb {
+            self.uses_inbox = true;
+            self.e(I::Call(self.fb + F_LIFT_RET));
+        }
     }
 
     pub(crate) fn new_local(&mut self, t: &Ty) -> u32 {

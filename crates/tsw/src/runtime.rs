@@ -2,8 +2,9 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
     F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_UNPACK, F_UTF8, G_FNS,
-    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI,
-    G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, TID_FWD, TID_RAW, ma,
+    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, TID_FWD, TID_RAW,
+    ma,
 };
 
 pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
@@ -657,6 +658,25 @@ fn utf8_fn() -> WFunction {
         I::LocalGet(3),
         I::I32GeU,
         I::BrIf(1),
+        I::LocalGet(3),
+        I::LocalGet(2),
+        I::I32Sub,
+        I::I32Const(8),
+        I::I32GeU,
+        I::If(BlockType::Empty),
+        I::LocalGet(2),
+        I::I64Load(ma(0, 0)),
+        I::I64Const(0x8080_8080_8080_8080_u64.cast_signed()),
+        I::I64And,
+        I::I64Eqz,
+        I::If(BlockType::Empty),
+        I::LocalGet(2),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalSet(2),
+        I::Br(2),
+        I::End,
+        I::End,
         I::LocalGet(2),
         I::I32Load8U(ma(0, 0)),
         I::LocalTee(4),
@@ -767,37 +787,127 @@ fn utf8_tail() -> Vec<I<'static>> {
     b
 }
 
+fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(len),
+        I::I32Const(4),
+        I::I32Add,
+        I::I32Const(TID_RAW),
+        I::Call(fb + F_ALLOC),
+        I::LocalTee(q),
+        I::LocalGet(len),
+        I::I32Store(ma(0, 2)),
+        I::LocalGet(q),
+        I::I32Const(4),
+        I::I32Add,
+        I::LocalGet(from),
+        I::LocalGet(len),
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
+        I::LocalGet(q),
+        I::I32Const(4),
+        I::I32Add,
+        I::LocalGet(len),
+        I::Call(fb + F_UTF8),
+        I::LocalGet(q),
+    ]
+}
+
+fn in_inbox(p: u32) -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(p),
+        I::GlobalGet(G_INBOX),
+        I::I32Sub,
+        I::GlobalGet(G_INBOX_LEN),
+        I::I32LtU,
+    ]
+}
+
+fn room_after(p: u32) -> Vec<I<'static>> {
+    vec![
+        I::GlobalGet(G_INBOX_LEN),
+        I::LocalGet(p),
+        I::GlobalGet(G_INBOX),
+        I::I32Sub,
+        I::I32Sub,
+    ]
+}
+
 fn lift_str_fn(fb: u32) -> WFunction {
-    build(
-        1,
-        vec![
-            I::LocalGet(1),
-            I::I32Const(1 << 30),
-            I::I32GeU,
-            I::LocalGet(0),
-            I::I32Const(4),
-            I::I32LtU,
-            I::I32Or,
-            I::If(BlockType::Empty),
-            I::Unreachable,
-            I::End,
-            I::LocalGet(0),
-            I::I32Const(4),
-            I::I32Sub,
-            I::LocalTee(2),
-            I::I32Load(ma(0, 2)),
-            I::LocalGet(1),
-            I::I32Ne,
-            I::If(BlockType::Empty),
-            I::Unreachable,
-            I::End,
-            I::LocalGet(0),
-            I::LocalGet(1),
-            I::Call(fb + F_UTF8),
-            I::LocalGet(2),
-            I::End,
-        ],
-    )
+    let mut b = vec![
+        I::LocalGet(1),
+        I::I32Const(1 << 30),
+        I::I32GeU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+    ];
+    b.extend(in_inbox(0));
+    b.push(I::If(BlockType::Result(ValType::I32)));
+    b.push(I::LocalGet(1));
+    b.extend(room_after(0));
+    b.extend([I::I32GtU, I::If(BlockType::Empty), I::Unreachable, I::End]);
+    b.extend(copy_in(fb, 0, 1, 2));
+    b.extend([
+        I::Else,
+        I::LocalGet(0),
+        I::I32Const(4),
+        I::I32LtU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(0),
+        I::I32Const(4),
+        I::I32Sub,
+        I::LocalTee(2),
+        I::I32Load(ma(0, 2)),
+        I::LocalGet(1),
+        I::I32Ne,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(0),
+        I::LocalGet(1),
+        I::Call(fb + F_UTF8),
+        I::LocalGet(2),
+        I::End,
+        I::End,
+    ]);
+    build(1, b)
+}
+
+pub(crate) fn lift_ret_fn(fb: u32) -> WFunction {
+    let (p, len, room, q, from) = (0, 1, 2, 3, 4);
+    let mut b = in_inbox(p);
+    b.push(I::If(BlockType::Result(ValType::I32)));
+    b.extend(room_after(p));
+    b.extend([
+        I::LocalTee(room),
+        I::I32Const(4),
+        I::I32LtU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(p),
+        I::I32Load(ma(0, 0)),
+        I::LocalTee(len),
+        I::LocalGet(room),
+        I::I32Const(4),
+        I::I32Sub,
+        I::I32GtU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(p),
+        I::I32Const(4),
+        I::I32Add,
+        I::LocalSet(from),
+    ]);
+    b.extend(copy_in(fb, from, len, q));
+    b.extend([I::Else, I::LocalGet(p), I::End, I::End]);
+    build(4, b)
 }
 
 fn cheney(start: u32, p: u32, tid: u32, fb: u32) -> Vec<I<'static>> {
