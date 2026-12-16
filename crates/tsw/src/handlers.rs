@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use oxc_ast::AstKind;
-use oxc_ast::ast::{ArrowFunctionExpression, BindingPattern, Expression, TSFunctionType};
+use oxc_ast::ast::{
+    ArrowFunctionExpression, BindingPattern, Expression, IdentifierReference, TSFunctionType,
+};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
@@ -281,16 +283,6 @@ impl<'s> Cx<'s> {
                     ),
                 );
             }
-            if matches!(&l.ty, Ty::Res(_))
-                || matches!(&l.ty, Ty::Null(x) if matches!(**x, Ty::Res(_)))
-            {
-                return err(
-                    at,
-                    format!(
-                        "`{n}` is a resource, which belongs to this call: keep its key and ask the host again inside the function"
-                    ),
-                );
-            }
             caps.push((n.clone(), l.ty.clone()));
         }
         Ok(caps)
@@ -305,7 +297,7 @@ impl<'s> Cx<'s> {
         let mut s = 1u32;
         for (n, t) in &caps {
             let l = self.lookup(n).unwrap().clone();
-            if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) {
+            if kept_in_env(t) {
                 ptrs.push((8 * s, t.clone()));
             }
             for (j, v) in t.vals().into_iter().enumerate() {
@@ -508,15 +500,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn check_frozen(&self, e: &'s Expression<'s>) -> R<()> {
-        let mut cur = unparen(e);
-        loop {
-            cur = match cur {
-                Expression::StaticMemberExpression(m) => unparen(&m.object),
-                Expression::ComputedMemberExpression(m) => unparen(&m.object),
-                _ => break,
-            };
-        }
-        let Expression::Identifier(id) = cur else {
+        let Some(id) = frozen_root(e) else {
             return Ok(());
         };
         let n = id.name.as_str();
@@ -531,13 +515,52 @@ impl<'s> Cx<'s> {
         }
     }
 
+    pub(crate) fn check_drop(&self, e: &'s Expression<'s>) -> R<()> {
+        let Some(id) = frozen_root(e) else {
+            return Ok(());
+        };
+        let n = id.name.as_str();
+        match self.lookup(n) {
+            Some(l) if self.frozen.contains(&l.idx) => err(
+                id.span,
+                format!(
+                    "`{n}` is a resource the host keeps for this function, and every later run uses it again: do not drop it here; drop it in the code that handed the function over, once no run needs it"
+                ),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn freeze_alias(&mut self, init: &'s Expression<'s>, idx: u32, t: &Ty) {
-        if !(t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr())) {
+        if !kept_in_env(t) {
             return;
         }
         if self.check_frozen(init).is_err() {
             self.frozen.push(idx);
         }
+    }
+}
+
+fn kept_in_env(t: &Ty) -> bool {
+    let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
+    match t {
+        Ty::Null(x) => res(x),
+        t => res(t),
+    }
+}
+
+fn frozen_root<'a, 's>(e: &'a Expression<'s>) -> Option<&'a IdentifierReference<'s>> {
+    let mut cur = unparen(e);
+    loop {
+        cur = match cur {
+            Expression::StaticMemberExpression(m) => unparen(&m.object),
+            Expression::ComputedMemberExpression(m) => unparen(&m.object),
+            _ => break,
+        };
+    }
+    match cur {
+        Expression::Identifier(id) => Some(id),
+        _ => None,
     }
 }
 

@@ -411,8 +411,10 @@ button(k).label("Add").onClick(() => add(item));
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
-  variables, `this`, resources or local functions. It does not change what it
-  uses.
+  variables, `this` or local functions. It does not change what it uses.
+- It can use a resource from around it and call its methods in every run. It
+  keeps the resource's handle, so it does not `drop` the resource; the code
+  that gave it the resource drops it once no run needs it.
 - A function type is written only on a parameter of a declared host function
   or of a method of a declared resource class, and not on an `async` one. Its
   parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
@@ -444,8 +446,18 @@ not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
 value past U+10FFFF or a cut-off sequence) stop the program, and so does a
 pointer and length that `cabi_realloc` did not give out together.
 
+A resource handle that the program keeps, in its state or in a function the
+host keeps, stays as it is: the host keeps it valid while the instance lives,
+unless the program drops it. When `__pack` collects, it calls the `__keep`
+import for each handle the program still holds (and with `0` for a resource
+variable of a waiting `async` call that is not set yet), and leaves the handle
+unchanged in the block. A host that frees the handles `__keep` did not report
+keeps every handle a later run uses. The host may refuse a handle that is
+stale when the program uses it.
+
 ```ts example
 declare class Item {
+  price(): i64;
   paint(f: (x: i64) => i64): i64;
   onSold(f: (left: i64) => i64): Item;
 }
@@ -460,7 +472,9 @@ function bonus(x: i64): i64 {
 
 export function view(n: i64): i64 {
   const base = n * 10;
+  const it = getItem(n);
   later(() => bonus(base));
+  later(() => it.price() + base);
   laterHear((s) => `${s} ${base}`);
   getItem(n)
     .onSold((left) => bonus(left + base))
@@ -617,12 +631,31 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `no-capture-resource`
+### `no-drop-captured`
 
-A resource belongs to the call it is used in, so a function the host keeps
-does not use one. Keep the key and ask the host again.
+A function the host keeps uses its resources again in every run, so it does not
+`drop` one it got from around it. Drop it from the code that gave it the
+resource, once no run needs it.
 
-```ts reject no-capture-resource
+```ts reject no-drop-captured
+declare class Item {
+  price(): i64;
+}
+declare function getItem(k: i64): Item;
+declare function later(f: () => i64): void;
+
+export function arm(k: i64): i64 {
+  const it = getItem(k);
+  later(() => {
+    const p = it.price();
+    drop(it);
+    return p;
+  });
+  return 0;
+}
+```
+
+```ts fix no-drop-captured
 declare class Item {
   price(): i64;
 }
@@ -632,19 +665,6 @@ declare function later(f: () => i64): void;
 export function arm(k: i64): i64 {
   const it = getItem(k);
   later(() => it.price());
-  return 0;
-}
-```
-
-```ts fix no-capture-resource
-declare class Item {
-  price(): i64;
-}
-declare function getItem(k: i64): Item;
-declare function later(f: () => i64): void;
-
-export function arm(k: i64): i64 {
-  later(() => getItem(k).price());
   return 0;
 }
 ```
@@ -1403,7 +1423,10 @@ export function f(): i64 {
   only), plain functions, `declare function getNum(k: i64): i64;`, and async
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
   of a host Promise is `i64`, `f64`, `boolean` or a resource.
-- A resource is given back with `drop(x)` once it is no longer needed.
+- A resource is given back with `drop(x)` once it is no longer needed. A
+  resource kept in state or used by a function the host keeps stays valid
+  until it is dropped (see
+  [Functions the host keeps](#functions-the-host-keeps)).
 - Your own functions and methods can be `async` and return `Promise<T>`.
 - `await` is the whole value of a statement, on a direct call:
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,

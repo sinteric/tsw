@@ -69,6 +69,8 @@ struct Host {
     free: Vec<i32>,
     owned: Vec<i32>,
     misuse: Option<String>,
+    strict: bool,
+    reported: Vec<i32>,
 }
 
 fn modulo(x: i128, m: i128) -> i64 {
@@ -108,6 +110,9 @@ impl Host {
             }
         };
         self.owned.push(h);
+        if self.strict {
+            self.reported.push(h);
+        }
         h
     }
 
@@ -116,6 +121,11 @@ impl Host {
             .ok()
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| self.slots.get(i).copied().flatten());
+        if self.strict && !self.reported.contains(&h) {
+            self.misuse.get_or_insert_with(|| {
+                format!("a later run used {kind:?} handle {h}, which `__pack` did not report")
+            });
+        }
         match got {
             Some((kd, k)) if kd == kind => k,
             _ => {
@@ -140,6 +150,22 @@ impl Host {
                 });
             }
         }
+    }
+
+    fn keep(&mut self, h: i32) {
+        if h == 0 {
+            return;
+        }
+        let live = usize::try_from(h)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.slots.get(i).copied().flatten())
+            .is_some();
+        if !live {
+            self.misuse
+                .get_or_insert_with(|| format!("`__keep` of a dropped or unknown handle {h}"));
+        }
+        self.reported.push(h);
     }
 
     fn answer(&mut self, p: Pending) -> i64 {
@@ -234,8 +260,10 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         )
         .map_err(e)?;
     }
-    l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
-        .map_err(e)?;
+    l.func_wrap("host", "__keep", |mut c: Caller<'_, Host>, h: i32| {
+        c.data_mut().keep(h);
+    })
+    .map_err(e)?;
     handler_hosts(&mut l).map_err(e)?;
     Ok(l)
 }
@@ -410,6 +438,8 @@ impl Program {
         h.ready = mode == Mode::Ready;
         h.pending = None;
         h.misuse = None;
+        h.strict = false;
+        h.reported.clear();
         h.kept.clear();
         self.later.clear();
         let mut r = if ex.is_async {
@@ -487,6 +517,7 @@ impl Program {
         let fns = i32::try_from(self.global("__fns")?)
             .map_err(|_| Fail::Harness("`__fns` out of range".into()))?;
         let off = self.one_i32("__pack", &[Val::I32(fns)])?;
+        self.store.data_mut().strict = true;
         let blob = self.live()?;
         blobs.push((blob, off));
         let b = blobs.len() - 1;

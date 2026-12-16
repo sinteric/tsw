@@ -62,7 +62,9 @@ it during the call; `later`, `laterWith`, `laterText`, `laterVoid`,
 after a sync call both hosts run the kept functions, oldest first, and the
 results are compared. `paintText` and `laterHear` pass the function each of
 the strings `"가나 abc"` and `""`, which the wasm host writes with
-`cabi_realloc` and passes as a pointer and a length.
+`cabi_realloc` and passes as a pointer and a length. In `wasm.rs`, a later run
+may use only the resource handles that `__pack` reported with `__keep`, or
+that the run got itself.
 
 ## License
 

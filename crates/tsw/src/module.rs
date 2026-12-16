@@ -225,6 +225,17 @@ impl<'s> Cx<'s> {
                     I::Call(self.keep_idx.unwrap()),
                 ]);
             }
+            Ty::Null(x) if matches!(**x, Ty::Res(_)) => {
+                out.extend([
+                    I::LocalGet(0),
+                    I::I32Load(ma(off + 8, 2)),
+                    I::If(BlockType::Empty),
+                    I::LocalGet(0),
+                    I::I32Load(ma(off, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                    I::End,
+                ]);
+            }
             t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
                 out.extend([
                     I::LocalGet(0),
