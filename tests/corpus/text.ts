@@ -125,3 +125,11 @@ export function counted(n: i64): i64 {
   }
   return sum * 100 + line.indexOf(",,") + cells.length;
 }
+
+export function cased(): string {
+  let out = "";
+  for (const w of WORDS) {
+    out += `[${w.toLowerCase()}|${w.toUpperCase()}]`;
+  }
+  return out + "ΟΔΟΣ ΣΑΣ".toLowerCase() + "ﬃ ß".toUpperCase();
+}

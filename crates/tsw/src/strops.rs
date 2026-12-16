@@ -4,8 +4,8 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{
-    F_ALLOC, F_CPAT, F_ISWS, F_SAT, F_SBYTE, F_SCMP, F_SFIND, F_SJOIN, F_SLEN, F_SPAD, F_SREPEAT,
-    F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, TID_RAW, ma,
+    F_ALLOC, F_CPAT, F_ISWS, F_SAT, F_SBYTE, F_SCASE, F_SCMP, F_SFIND, F_SJOIN, F_SLEN, F_SPAD,
+    F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, TID_RAW, ma,
 };
 use crate::types::Ty;
 use crate::{R, err};
@@ -13,68 +13,68 @@ use crate::{R, err};
 pub(crate) const MAX_UNITS: i64 = 536_870_888;
 
 #[derive(Default)]
-struct B {
+pub(crate) struct B {
     c: Vec<I<'static>>,
 }
 
 impl B {
-    fn i(&mut self, x: I<'static>) -> &mut Self {
+    pub(crate) fn i(&mut self, x: I<'static>) -> &mut Self {
         self.c.push(x);
         self
     }
-    fn g(&mut self, l: u32) -> &mut Self {
+    pub(crate) fn g(&mut self, l: u32) -> &mut Self {
         self.i(I::LocalGet(l))
     }
-    fn s(&mut self, l: u32) -> &mut Self {
+    pub(crate) fn s(&mut self, l: u32) -> &mut Self {
         self.i(I::LocalSet(l))
     }
-    fn t(&mut self, l: u32) -> &mut Self {
+    pub(crate) fn t(&mut self, l: u32) -> &mut Self {
         self.i(I::LocalTee(l))
     }
-    fn k(&mut self, v: i32) -> &mut Self {
+    pub(crate) fn k(&mut self, v: i32) -> &mut Self {
         self.i(I::I32Const(v))
     }
-    fn k64(&mut self, v: i64) -> &mut Self {
+    pub(crate) fn k64(&mut self, v: i64) -> &mut Self {
         self.i(I::I64Const(v))
     }
-    fn call(&mut self, fb: u32, f: u32) -> &mut Self {
+    pub(crate) fn call(&mut self, fb: u32, f: u32) -> &mut Self {
         self.i(I::Call(fb + f))
     }
-    fn len(&mut self, s: u32) -> &mut Self {
+    pub(crate) fn len(&mut self, s: u32) -> &mut Self {
         self.g(s).i(I::I32Load(ma(0, 2)))
     }
-    fn byte(&mut self, s: u32, at: u32) -> &mut Self {
+    pub(crate) fn byte(&mut self, s: u32, at: u32) -> &mut Self {
         self.g(s).g(at).i(I::I32Add).i(I::I32Load8U(ma(4, 0)))
     }
-    fn inc(&mut self, l: u32, by: u32) -> &mut Self {
+    pub(crate) fn inc(&mut self, l: u32, by: u32) -> &mut Self {
         self.g(l).g(by).i(I::I32Add).s(l)
     }
-    fn add1(&mut self, l: u32) -> &mut Self {
+    pub(crate) fn add1(&mut self, l: u32) -> &mut Self {
         self.g(l).k(1).i(I::I32Add).s(l)
     }
-    fn lead(&mut self) -> &mut Self {
+    pub(crate) fn lead(&mut self) -> &mut Self {
         self.k(0xc0).i(I::I32And).k(0x80).i(I::I32Ne)
     }
-    fn open(&mut self) -> &mut Self {
+    pub(crate) fn open(&mut self) -> &mut Self {
         self.i(I::Block(BlockType::Empty))
             .i(I::Loop(BlockType::Empty))
     }
-    fn close(&mut self) -> &mut Self {
+    pub(crate) fn close(&mut self) -> &mut Self {
         self.i(I::Br(0)).i(I::End).i(I::End)
     }
-    fn when(&mut self) -> &mut Self {
+    pub(crate) fn when(&mut self) -> &mut Self {
         self.i(I::If(BlockType::Empty))
     }
-    fn end(&mut self) -> &mut Self {
+    pub(crate) fn end(&mut self) -> &mut Self {
         self.i(I::End)
     }
-    fn trap_if(&mut self) -> &mut Self {
+    pub(crate) fn trap_if(&mut self) -> &mut Self {
         self.when().i(I::Unreachable).end()
     }
-    fn ret_if(&mut self, l: u32) -> &mut Self {
+    pub(crate) fn ret_if(&mut self, l: u32) -> &mut Self {
         self.when().g(l).i(I::Return).end()
     }
-    fn copy(&mut self, dst: u32, src: u32, n: u32) -> &mut Self {
+    pub(crate) fn copy(&mut self, dst: u32, src: u32, n: u32) -> &mut Self {
         self.g(dst)
             .g(src)
             .k(4)
@@ -86,7 +86,7 @@ impl B {
             })
             .inc(dst, n)
     }
-    fn alloc_str(&mut self, fb: u32, n: u32, p: u32, w: u32) -> &mut Self {
+    pub(crate) fn alloc_str(&mut self, fb: u32, n: u32, p: u32, w: u32) -> &mut Self {
         self.g(n)
             .k(4)
             .i(I::I32Add)
@@ -100,7 +100,7 @@ impl B {
             .i(I::I32Add)
             .s(w)
     }
-    fn char_len(&mut self, b: u32) -> &mut Self {
+    pub(crate) fn char_len(&mut self, b: u32) -> &mut Self {
         self.k(1)
             .g(b)
             .k(0xc0)
@@ -115,14 +115,14 @@ impl B {
             .i(I::I32GeU)
             .i(I::I32Add)
     }
-    fn tail(&mut self, p: u32, off: u32, shift: i32) -> &mut Self {
+    pub(crate) fn tail(&mut self, p: u32, off: u32, shift: i32) -> &mut Self {
         self.g(p).i(I::I32Load8U(ma(off, 0))).k(0x3f).i(I::I32And);
         if shift > 0 {
             self.k(shift).i(I::I32Shl);
         }
         self.i(I::I32Or)
     }
-    fn done(&self, locals: &[(u32, ValType)]) -> WFunction {
+    pub(crate) fn done(&self, locals: &[(u32, ValType)]) -> WFunction {
         let mut f = WFunction::new(locals.iter().copied());
         for x in &self.c {
             f.instruction(x);
@@ -132,7 +132,7 @@ impl B {
     }
 }
 
-fn i32s(n: u32) -> [(u32, ValType); 1] {
+pub(crate) fn i32s(n: u32) -> [(u32, ValType); 1] {
     [(n, ValType::I32)]
 }
 
@@ -553,19 +553,27 @@ pub(crate) fn bodies(fb: u32) -> Vec<WFunction> {
     ]
 }
 
-const STRING_METHODS: &str = "includes, startsWith, endsWith, indexOf, slice, trim, trimStart, trimEnd, split, padStart, padEnd, repeat";
+const STRING_METHODS: &str = "includes, startsWith, endsWith, indexOf, slice, trim, trimStart, trimEnd, split, padStart, padEnd, repeat, toLowerCase, toUpperCase";
 
 fn string_known(method: &str, span: Span) -> R<()> {
     match method {
         "includes" | "startsWith" | "endsWith" | "indexOf" | "slice" | "trim" | "trimStart"
-        | "trimEnd" | "split" | "padStart" | "padEnd" | "repeat" => Ok(()),
+        | "trimEnd" | "split" | "padStart" | "padEnd" | "repeat" | "toLowerCase"
+        | "toUpperCase" => Ok(()),
         "localeCompare" => err(
             span,
             "localeCompare orders text by the language settings of the machine it runs on, so two machines can disagree: compare with `<`, `a < b ? -1 : a > b ? 1 : 0`",
         ),
-        "toLowerCase" | "toUpperCase" | "toLocaleLowerCase" | "toLocaleUpperCase" => err(
+        "toLocaleLowerCase" | "toLocaleUpperCase" => err(
             span,
-            format!("{method} is not supported yet; strings have {STRING_METHODS}"),
+            format!(
+                "{method} changes case by the language settings of the machine it runs on, so two machines can disagree: use `{}`",
+                if method == "toLocaleLowerCase" {
+                    "toLowerCase"
+                } else {
+                    "toUpperCase"
+                }
+            ),
         ),
         _ => err(
             span,
@@ -666,6 +674,13 @@ impl<'s> Cx<'s> {
                 self.e(I::I32Const(atid));
                 self.e(I::Call(fb + F_SSPLIT));
                 Ok(out)
+            }
+            "toLowerCase" | "toUpperCase" => {
+                self.str_args(method, args, &[], 0, span)?;
+                self.uses_case = true;
+                self.e(I::I32Const(i32::from(method == "toUpperCase")));
+                self.e(I::Call(fb + F_SCASE));
+                Ok(Ty::Str)
             }
             "padStart" | "padEnd" => {
                 self.str_args(method, args, &[Ty::I64, Ty::Str], 1, span)?;

@@ -7,6 +7,8 @@ use wasm_encoder::{
     TableType, TypeSection, ValType,
 };
 
+use oxc_span::Span;
+
 use crate::cx::Cx;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_ENSURE, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET,
@@ -15,7 +17,7 @@ use crate::layout::{
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
-use crate::{R, strops, text};
+use crate::{R, casemap, err, strops, text};
 
 impl<'s> Cx<'s> {
     pub(crate) fn finish(
@@ -77,6 +79,11 @@ impl<'s> Cx<'s> {
                 vec![ValType::I32],
             ),
             (vec![ValType::I32, ValType::I64], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32; 4], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -122,17 +129,29 @@ impl<'s> Cx<'s> {
             });
             module.section(&tab);
         }
+        let words = self.text_data();
+        let cases = self.uses_case.then(|| casemap::place(&mut self.data));
+        let heap_base = ((self.data.len() + 15) & !15) as i32;
+        let pages = (self.data.len() as u64 + 16).div_ceil(1 << 16);
+        if pages > u64::from(self.max_pages) {
+            return err(
+                Span::default(),
+                format!(
+                    "the program's text and tables take {} bytes, more than the memory limit of {} pages",
+                    self.data.len(),
+                    self.max_pages
+                ),
+            );
+        }
         let mut mem = MemorySection::new();
         mem.memory(MemoryType {
-            minimum: 1,
+            minimum: pages,
             maximum: Some(u64::from(self.max_pages)),
             memory64: false,
             shared: false,
             page_size_log2: None,
         });
         module.section(&mem);
-        let words = self.text_data();
-        let heap_base = ((self.data.len() + 15) & !15) as i32;
         let mut g = GlobalSection::new();
         let gt = |m| GlobalType {
             val_type: ValType::I32,
@@ -206,6 +225,9 @@ impl<'s> Cx<'s> {
             code.function(f);
         }
         for f in &strops::bodies(fb) {
+            code.function(f);
+        }
+        for f in &casemap::bodies(fb, cases.as_ref()) {
             code.function(f);
         }
         for b in &bodies {

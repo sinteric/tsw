@@ -109,7 +109,12 @@ export function scale(n: i64, x: f64): f64 {
   Plane, such as an emoji, which JavaScript stores as two units. `slice`,
   `split("")`, `padStart` and `padEnd` trap where JavaScript would cut such a
   character in two.
-- `localeCompare`, `toLowerCase` and `toUpperCase` are rejected for now.
+- `toLowerCase()` and `toUpperCase()` change case as JavaScript does, by
+  Unicode's rules for every language at once: `"straße".toUpperCase()` is
+  `"STRASSE"`, `"İ".toLowerCase()` is `"i̇"`, and a `Σ` at the end of a
+  word becomes `ς`. The tables come from Node (`scripts/case_tables.mjs`),
+  Unicode 17.
+- `localeCompare`, `toLocaleLowerCase` and `toLocaleUpperCase` are rejected.
 
 ```ts example
 export function label(n: i64, x: f64, on: boolean): string {
@@ -136,6 +141,24 @@ export function after(n: i64): boolean {
 export function after(n: i64): boolean {
   const name = `b${n}`;
   return name > "b";
+}
+```
+
+### `change-case-without-locale`
+
+`toLocaleLowerCase` and `toLocaleUpperCase` follow the language settings of
+the machine they run on: in Turkish, `"I"` becomes `"ı"`, elsewhere `"i"`.
+Use `toLowerCase` and `toUpperCase`, which give the same text everywhere.
+
+```ts reject change-case-without-locale
+export function shout(n: i64): string {
+  return `item ${n}`.toLocaleUpperCase();
+}
+```
+
+```ts fix change-case-without-locale
+export function shout(n: i64): string {
+  return `item ${n}`.toUpperCase();
 }
 ```
 

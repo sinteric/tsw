@@ -6,6 +6,8 @@ use oxc_span::{SourceType, Span};
 use crate::cx::Cx;
 
 mod asyncs;
+mod casedata;
+mod casemap;
 mod closures;
 mod consts;
 mod cx;
