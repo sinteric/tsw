@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
-use crate::casedata::{CLASS, EXTRA, LOWER, UPPER};
+use crate::casedata::{BLOCKS, CLASS, EXTRA, LOWER, UPPER};
 use crate::layout::{F_CCLASS, F_CLOOK, F_CMAP, F_CPAT, F_SIGMA, ma};
 use crate::strops::{B, MAX_UNITS, i32s};
 
@@ -13,6 +13,7 @@ pub(crate) struct Tables {
     lower: i32,
     upper: i32,
     class: i32,
+    blocks: i32,
     extra: i32,
 }
 
@@ -30,12 +31,14 @@ pub(crate) fn place(data: &mut Vec<u8>) -> Tables {
     let lower = put(&LOWER);
     let upper = put(&UPPER);
     let class = put(&CLASS);
+    let blocks = put(&BLOCKS);
     let extra = data.len() as i32;
     data.extend_from_slice(&EXTRA);
     Tables {
         lower,
         upper,
         class,
+        blocks,
         extra,
     }
 }
@@ -62,6 +65,20 @@ fn last_at_most(f: &mut B, tab: u32, key: u32, lo: u32, hi: u32, mid: u32) {
 fn look(t: &Tables) -> WFunction {
     let (cp, up, tab, lo, hi, mid, w0, k) = (0, 1, 2, 3, 4, 5, 6, 7);
     let mut f = B::default();
+    f.g(cp).k(0x2_0000).i(I::I32GeU).ret_if(cp);
+    f.k(t.blocks)
+        .g(cp)
+        .k(13)
+        .i(I::I32ShrU)
+        .k(2)
+        .i(I::I32Shl)
+        .i(I::I32Add);
+    f.i(I::I32Load(ma(0, 2)))
+        .g(cp)
+        .k(8)
+        .i(I::I32ShrU)
+        .i(I::I32ShrU);
+    f.k(1).i(I::I32And).i(I::I32Eqz).ret_if(cp);
     f.g(up).i(I::If(BlockType::Result(ValType::I32)));
     f.k(t.upper).i(I::Else).k(t.lower).end().s(tab);
     f.g(up).i(I::If(BlockType::Result(ValType::I32)));
@@ -218,17 +235,81 @@ fn ascii_changes(f: &mut B, b: u32, up: u32) {
     f.i(I::I32Sub).k(26).i(I::I32LtU);
 }
 
-fn case(fb: u32, t: &Tables) -> WFunction {
-    let (s, up, n, i, u, tot, ch, b, r, p, w, m) = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
-    let mut f = B::default();
-    f.len(s).s(n);
+const HI: i64 = 0x8080_8080_8080_8080_u64 as i64;
+
+fn word(f: &mut B, s: u32, i: u32, n: u32, x: u32, j: u32) {
+    f.g(n).g(i).i(I::I32Sub).k(8).i(I::I32GeU);
+    f.i(I::If(BlockType::Result(ValType::I32)));
+    f.g(i).i(I::Else).g(n).k(8).i(I::I32Sub).end().s(j);
+    f.g(n).k(8).i(I::I32GeU);
+    f.i(I::If(BlockType::Result(ValType::I32)));
+    f.g(s).g(j).i(I::I32Add).i(I::I64Load(ma(4, 0))).t(x);
+    f.k64(HI).i(I::I64And).i(I::I64Eqz);
+    f.i(I::Else).k(0).end();
+}
+
+fn plain3(f: &mut B, t: &Tables, s: u32, i: u32, b: u32, k: u32) {
+    f.g(b).k(0xf0).i(I::I32And).k(0xe0).i(I::I32Eq);
+    f.i(I::If(BlockType::Result(ValType::I32)));
+    f.g(b).k(0x0f).i(I::I32And).k(4).i(I::I32Shl);
+    f.g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(5, 0)));
+    f.k(0x3f).i(I::I32And).k(2).i(I::I32ShrU).i(I::I32Or).s(k);
+    f.k(t.blocks)
+        .g(k)
+        .k(5)
+        .i(I::I32ShrU)
+        .k(2)
+        .i(I::I32Shl)
+        .i(I::I32Add);
+    f.i(I::I32Load(ma(0, 2)))
+        .g(k)
+        .i(I::I32ShrU)
+        .k(1)
+        .i(I::I32And)
+        .i(I::I32Eqz);
+    f.i(I::Else).k(0).end();
+}
+
+fn word_changes(f: &mut B, x: u32, up: u32) {
+    f.g(x).k64(0x1f1f_1f1f_1f1f_1f1f).k64(0x3f3f_3f3f_3f3f_3f3f);
+    f.g(up).i(I::Select).i(I::I64Add);
+    f.g(x).k64(0x0505_0505_0505_0505).k64(0x2525_2525_2525_2525);
+    f.g(up).i(I::Select).i(I::I64Add).k64(-1).i(I::I64Xor);
+    f.i(I::I64And).k64(HI).i(I::I64And);
+}
+
+fn measure(f: &mut B, fb: u32, t: &Tables) {
+    let (s, up, n, i, u, tot, ch, b, r, m, x, acc, j) = (0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14);
     f.open();
     f.g(i).g(n).i(I::I32GeU).i(I::BrIf(1));
     f.byte(s, i).t(b).k(0x80).i(I::I32LtU);
     f.i(I::If(BlockType::Empty));
-    ascii_changes(&mut f, b, up);
+    word(f, s, i, n, x, j);
+    f.i(I::If(BlockType::Empty));
+    f.g(acc);
+    word_changes(f, x, up);
+    f.i(I::I64Or).s(acc);
+    f.g(j).k(8).i(I::I32Add).g(i).i(I::I32Sub).s(r);
+    for l in [u, tot, i] {
+        f.inc(l, r);
+    }
+    f.i(I::Else);
+    ascii_changes(f, b, up);
     f.g(ch).i(I::I32Or).s(ch);
     f.add1(u).add1(tot).add1(i);
+    f.end();
+    f.i(I::Else);
+    plain3(f, t, s, i, b, m);
+    f.i(I::If(BlockType::Empty));
+    f.add1(u)
+        .k(3)
+        .g(tot)
+        .i(I::I32Add)
+        .s(tot)
+        .k(3)
+        .g(i)
+        .i(I::I32Add)
+        .s(i);
     f.i(I::Else);
     f.g(s)
         .g(i)
@@ -240,25 +321,43 @@ fn case(fb: u32, t: &Tables) -> WFunction {
         .call(fb, F_CMAP)
         .t(r);
     f.g(m).i(I::I32Ne).g(ch).i(I::I32Or).s(ch);
-    units_of(&mut f, r);
+    units_of(f, r);
     f.g(u).i(I::I32Add).s(u);
-    bytes_of(&mut f, r);
+    bytes_of(f, r);
     f.g(tot).i(I::I32Add).s(tot);
     f.g(i).char_len(b).i(I::I32Add).s(i);
+    f.end();
     f.end().close();
-    f.g(ch).i(I::I32Eqz).ret_if(s);
-    f.g(u).k(MAX_UNITS as i32).i(I::I32GtU).trap_if();
-    f.alloc_str(fb, tot, p, w);
-    f.k(0).s(i);
+}
+
+fn write(f: &mut B, fb: u32, t: &Tables) {
+    let (s, up, n, i, b, r, w, m, x, j) = (0, 1, 2, 3, 7, 8, 10, 11, 12, 14);
     f.open();
     f.g(i).g(n).i(I::I32GeU).i(I::BrIf(1));
     f.byte(s, i).t(b).k(0x80).i(I::I32LtU);
     f.i(I::If(BlockType::Empty));
-    ascii_changes(&mut f, b, up);
+    word(f, s, i, n, x, j);
+    f.i(I::If(BlockType::Empty));
+    f.g(w).g(i).i(I::I32Sub).g(j).i(I::I32Add).g(x);
+    word_changes(f, x, up);
+    f.k64(2).i(I::I64ShrU).i(I::I64Xor).i(I::I64Store(ma(0, 0)));
+    f.g(j).k(8).i(I::I32Add).g(i).i(I::I32Sub).s(r);
+    f.inc(w, r).inc(i, r);
+    f.i(I::Else);
+    ascii_changes(f, b, up);
     f.k(5).i(I::I32Shl).s(m);
     f.g(w).g(b).k(0).g(m).i(I::I32Sub).g(m).g(up).i(I::Select);
     f.i(I::I32Add).i(I::I32Store8(ma(0, 0)));
     f.add1(w).add1(i);
+    f.end();
+    f.i(I::Else);
+    plain3(f, t, s, i, b, m);
+    f.i(I::If(BlockType::Empty));
+    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load16U(ma(4, 0)));
+    f.i(I::I32Store16(ma(0, 0)));
+    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(6, 0)));
+    f.i(I::I32Store8(ma(2, 0)));
+    f.k(3).g(w).i(I::I32Add).s(w).k(3).g(i).i(I::I32Add).s(i);
     f.i(I::Else);
     f.g(s)
         .g(i)
@@ -276,15 +375,29 @@ fn case(fb: u32, t: &Tables) -> WFunction {
         dst_mem: 0,
     });
     f.i(I::Else);
-    encode(&mut f, w, r);
-    bytes_of(&mut f, r);
+    encode(f, w, r);
+    bytes_of(f, r);
     f.s(m);
     f.end();
     f.inc(w, m);
     f.g(i).char_len(b).i(I::I32Add).s(i);
+    f.end();
     f.end().close();
+}
+
+fn case(fb: u32, t: &Tables) -> WFunction {
+    let (s, n, i, u, tot, ch, p, w, acc) = (0, 2, 3, 4, 5, 6, 9, 10, 13);
+    let mut f = B::default();
+    f.len(s).s(n);
+    measure(&mut f, fb, t);
+    f.g(acc).i(I::I64Eqz).i(I::I32Eqz).g(ch).i(I::I32Or);
+    f.i(I::I32Eqz).ret_if(s);
+    f.g(u).k(MAX_UNITS as i32).i(I::I32GtU).trap_if();
+    f.alloc_str(fb, tot, p, w);
+    f.k(0).s(i);
+    write(&mut f, fb, t);
     f.g(p);
-    f.done(&i32s(10))
+    f.done(&[(10, ValType::I32), (2, ValType::I64), (1, ValType::I32)])
 }
 
 fn stub() -> WFunction {

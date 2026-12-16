@@ -99,3 +99,18 @@ fn mixed_text_matches_node() {
     .collect();
     check(&texts);
 }
+
+#[test]
+fn ascii_runs_match_node() {
+    let body = "AbCdEfGhIjKlMnOpQ[@`{z";
+    let mut texts = vec![];
+    for pre in ["", "ß", "İ", "ﬃ", "Σ", "가", "a", "ÀÀ"] {
+        for n in 0..=body.len() {
+            for post in ["", "ß", "Σ", "é", "Z"] {
+                let s = format!("{pre}{}{post}", &body[..n]);
+                texts.push(literal(s.chars().map(u32::from)));
+            }
+        }
+    }
+    check(&texts);
+}

@@ -77,9 +77,20 @@ function list(name, words) {
   return `pub(crate) const ${name}: [u32; ${words.length}] = [\n${rows.join("\n")}\n];\n`;
 }
 
+function blocks(pairs) {
+  const words = new Array(16).fill(0);
+  for (const [c] of pairs) {
+    if (c >= 0x20000) throw new Error(`a mapping above U+1FFFF: U+${c.toString(16)}`);
+    words[c >> 13] = (words[c >> 13] | (1 << ((c >> 8) & 31))) >>> 0;
+  }
+  return words;
+}
+
 let extra = Buffer.alloc(0);
-const [lower, e1] = ranges(mappings(false), extra);
-const [upper, e2] = ranges(mappings(true), e1);
+const lowerPairs = mappings(false);
+const upperPairs = mappings(true);
+const [lower, e1] = ranges(lowerPairs, extra);
+const [upper, e2] = ranges(upperPairs, e1);
 extra = e2;
 const bytes = [];
 for (let i = 0; i < extra.length; i += 12) {
@@ -91,5 +102,7 @@ const out =
   list("UPPER", upper) +
   "\n" +
   list("CLASS", classes()) +
+  "\n" +
+  list("BLOCKS", blocks([...lowerPairs, ...upperPairs])) +
   `\npub(crate) const EXTRA: [u8; ${extra.length}] = [\n${bytes.join("\n")}\n];\n`;
 writeFileSync(new URL("../crates/tsw/src/casedata.rs", import.meta.url), out);
