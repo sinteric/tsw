@@ -34,7 +34,7 @@ fn linker(engine: &Engine) -> Linker<Host> {
     l.func_wrap(
         "host",
         "paintRow",
-        |mut c: Caller<'_, Host>, id: i64, _p: i32, done: i32| -> i64 {
+        |mut c: Caller<'_, Host>, id: i64, _p: i32, _len: i32, done: i32| -> i64 {
             c.data_mut().painted += 1;
             id + i64::from(done)
         },
