@@ -1,1 +1,0 @@
-3:1: an awaited host result must be i64, f64, boolean or a resource handle for now

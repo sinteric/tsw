@@ -140,10 +140,47 @@ function getOrder(k) { __int(k, 0n, "getOrder"); return new __Order(k); }
 async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k); }
 function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
 async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
+function __copy(v) {
+  if (Array.isArray(v)) return v.map(__copy);
+  if (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+    const o = {};
+    for (const k of Object.keys(v)) o[k] = __copy(v[k]);
+    return o;
+  }
+  return v;
+}
 class __Signal {
-  constructor(v) { this.v = v; }
-  get() { return this.v; }
-  set(v) { this.v = v; }
+  constructor(v) { this.v = __copy(v); }
+  get() { return __copy(this.v); }
+  set(v) { this.v = __copy(v); }
+}
+function point(k) { __int(k, 0n, "point"); return { x: k, y: __mod(k, 1000n) * 2n }; }
+function rows(n) {
+  __int(n, 0n, "rows");
+  const out = [];
+  for (let i = 0n; i < __mod(n, 6n); i++) {
+    out.push({ id: i * 10n + 1n, name: "r" + i + (i % 2n === 1n ? "가" : ""), done: i % 2n === 0n });
+  }
+  return out;
+}
+async function loadRows(n) { return rows(n); }
+function total(rs) {
+  let s = 0n;
+  for (const r of rs) s = BigInt.asIntN(64, s + r.id + BigInt(r.name.length) + (r.done ? 100n : 0n));
+  return s;
+}
+function half(k) { __int(k, 0n, "half"); return k % 2n === 0n ? k / 2n : null; }
+function orZero(v) { return v === null ? 0n : v; }
+function many(...rs) { return BigInt.asIntN(64, rs.reduce((s, r) => s + r.id, 0n)); }
+function echoRows(rs) { return __copy(rs); }
+function paintAt(f) { return f({ x: 3n, y: 4n }) ^ f({ x: -1n, y: 9n }); }
+function styleOf(f) {
+  let s = 0n;
+  for (const k of [1n, 2n]) {
+    const st = f(k);
+    s += st.size + BigInt(st.color.length) * 10n + (st.bold ? 1000n : 0n) + (st.tag === null ? 7n : BigInt(st.tag.length) * 100n);
+  }
+  return s;
 }
 function signal(v) { return new __Signal(v); }
 let __kept = [];

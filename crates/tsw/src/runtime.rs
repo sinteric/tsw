@@ -528,7 +528,7 @@ fn realloc_fn(fb: u32) -> WFunction {
         1,
         vec![
             I::LocalGet(2),
-            I::I32Const(4),
+            I::I32Const(8),
             I::I32GtU,
             I::LocalGet(3),
             I::I32Const(MAX_BYTES),

@@ -10,7 +10,8 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
-use crate::cx::{Cx, Job, host_vals};
+use crate::abi::is_compound;
+use crate::cx::{Cx, Job};
 use crate::generics::{GenDecl, GenFn, GenKind};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
@@ -309,17 +310,14 @@ impl<'s> Cx<'s> {
                     "async resource methods are not supported yet: declare an async host function",
                 );
             }
-            self.host_fn_params(
-                &m.value,
-                &format!("[method]{rname}.{}", k.name),
-                &params,
-                false,
-            )?;
+            let iname = format!("[method]{rname}.{}", k.name);
+            self.host_fn_params(&m.value, &iname, &params, &ret, false)?;
             let mut all = vec![Ty::Res(ri)];
             all.extend(params.iter().cloned());
-            let (pv, rv) = host_vals(&all, &ret);
+            let (pv, rv) = self.host_sig(&all, &ret);
+            self.wit_imports.push((iname.clone(), all, ret.clone()));
             let idx = self.add_import(Import {
-                name: format!("[method]{rname}.{}", k.name),
+                name: iname,
                 params: pv,
                 results: rv,
             });
@@ -327,6 +325,11 @@ impl<'s> Cx<'s> {
                 .methods
                 .push((k.name.to_string(), idx, params, ret));
         }
+        self.wit_imports.push((
+            format!("[resource-drop]{rname}"),
+            vec![Ty::Res(ri)],
+            Ty::Void,
+        ));
         let idx = self.add_import(Import {
             name: format!("[resource-drop]{rname}"),
             params: vec![ValType::I32],
@@ -338,9 +341,11 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
         let (params, ret, promise) = self.decl_sig(f, true)?;
-        self.host_fn_params(f, name, &params, promise)?;
+        self.host_fn_params(f, name, &params, &ret, promise)?;
         if !promise {
-            let (pv, rv) = host_vals(&params, &ret);
+            let (pv, rv) = self.host_sig(&params, &ret);
+            self.wit_imports
+                .push((name.to_owned(), params.clone(), ret.clone()));
             let idx = self.add_import(Import {
                 name: name.to_owned(),
                 params: pv,
@@ -353,13 +358,12 @@ impl<'s> Cx<'s> {
                 asy: None,
             });
         }
-        if !matches!(ret, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_)) {
-            return err(
-                f.span,
-                "an awaited host result must be i64, f64, boolean or a resource handle for now",
-            );
-        }
-        let (pv, _) = host_vals(&params, &Ty::Void);
+        let (pv, _) = self.host_sig(&params, &Ty::Void);
+        self.wit_imports
+            .push((name.to_owned(), params.clone(), Ty::Void));
+        self.wit_imports
+            .push((format!("[result]{name}"), vec![], ret.clone()));
+        let (rp, rv) = self.host_sig(&[], &ret);
         let idx = self.add_import(Import {
             name: name.to_owned(),
             params: pv,
@@ -367,8 +371,8 @@ impl<'s> Cx<'s> {
         });
         let ridx = self.add_import(Import {
             name: format!("[result]{name}"),
-            params: vec![],
-            results: ret.vals(),
+            params: rp,
+            results: rv,
         });
         Ok(FnSig {
             idx,
@@ -445,6 +449,9 @@ impl<'s> Cx<'s> {
                 continue;
             }
             let shape = self.fn_sig(f)?;
+            if *exported {
+                self.export_crossing(f, &shape.0, &shape.1)?;
+            }
             let ex = if *exported { Some(&mut *exports) } else { None };
             let sig = self.push_fn(f, name, shape, None, ex);
             Rc::make_mut(&mut self.fns).insert(name, sig);
@@ -522,11 +529,15 @@ impl<'s> Cx<'s> {
             let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
                 continue;
             };
-            if !params.contains(&Ty::Str) && ret != Ty::Str {
+            if !params
+                .iter()
+                .chain([&ret])
+                .any(|t| *t == Ty::Str || is_compound(t))
+            {
                 continue;
             }
             let inner = types[(ex.1 - base) as usize].clone();
-            let (t, b) = self.export_wrapper(ex.1, &params, inner, ret == Ty::Str);
+            let (t, b) = self.export_wrapper(ex.1, &params, &ret, inner);
             types.push(t);
             bodies.push(b);
             ex.1 = next;
@@ -974,15 +985,30 @@ impl<'s> Cx<'s> {
         Ok((params, ret, false))
     }
 
+    fn export_crossing(&self, f: &'s Function<'s>, params: &[Ty], ret: &Ty) -> R<()> {
+        for (prm, t) in f.params.items.iter().zip(params) {
+            self.crossing_ok(t, prm.span)?;
+        }
+        if let Some(rt) = &f.return_type {
+            self.crossing_ok(ret, rt.span)?;
+        }
+        Ok(())
+    }
+
     fn host_fn_params(
         &mut self,
         f: &'s Function<'s>,
         name: &str,
         params: &[Ty],
+        ret: &Ty,
         promise: bool,
     ) -> R<()> {
+        if let Some(rt) = &f.return_type {
+            self.crossing_ok(ret, rt.span)?;
+        }
         for (prm, t) in f.params.items.iter().zip(params) {
             let Ty::Fn(k) = t else {
+                self.crossing_ok(t, prm.span)?;
                 continue;
             };
             if promise {

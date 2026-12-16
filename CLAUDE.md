@@ -23,7 +23,9 @@ trap. The host can set a lower limit of its own, such as wasmtime's
     `crates/bench/apps/todos.ts`, packed against held
     (`cargo run --release -p bench --bin lists`), and of sorting rows from
     `crates/bench/apps/sorting.ts` with `sort` and by hand
-    (`cargo run --release -p bench --bin sorting`).
+    (`cargo run --release -p bench --bin sorting`), and of rows crossing to
+    and from the host as records and lists, from `crates/bench/apps/records.ts`
+    (`cargo run --release -p bench --bin records`), each on wasmi and wasmtime.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
@@ -52,6 +54,12 @@ trap. The host can set a lower limit of its own, such as wasmtime's
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
+- `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
+  and from host functions, kept functions and a `Signal<Row[]>`, compared with
+  Node. `crates/harness/tests/record_abi.rs` calls exports with records and
+  lists through `harness::canon`, a host-side canonical ABI written apart from
+  the compiler, and checks that a list or option the program did not hand out
+  stops it.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
@@ -68,7 +76,10 @@ resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), the generic resource
 `Signal<T>` (`signal<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`
 and `boolean`, imported as `signal<i64>`, `[method]Signal<i64>.get` and so
-on), and the hosts that take a function: `paintNow`, `paintItem`, `paintText`
+on, and any other `T` from the module's `Output::interface`, holding a copy),
+the hosts of records and lists in `crates/harness/src/wasm/shaped.rs`
+(`point`, `rows`, `loadRows`, `total`, `half`, `orZero`, `many`, `echoRows`,
+and `paintAt` and `styleOf`, which run the function they get), and the hosts that take a function: `paintNow`, `paintItem`, `paintText`
 and the method `Item.paint` run it during the call; `later`, `laterWith`,
 `laterText`, `laterVoid`, `laterHear` and the method `Item.onSold` (which
 returns its item) keep it, and after a sync call both hosts run the kept

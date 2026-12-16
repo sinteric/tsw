@@ -1,1 +1,0 @@
-1:29: a function the host keeps takes i64, f64, boolean, a resource or string, not i64[]: take a key and look the rest up inside the function

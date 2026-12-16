@@ -300,6 +300,7 @@ impl<'s> Cx<'s> {
                 line: 0,
                 col: n.span.start as usize + 1,
                 fix: None,
+                rule: None,
             })?;
             self.e(I::I64Const(v));
             Ok(Ty::I64)

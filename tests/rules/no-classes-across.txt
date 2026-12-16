@@ -1,0 +1,1 @@
+7:24: class Row cannot cross to the host: the host gets a copy, and a copy has no methods; pass a plain object type [no-classes-across]
