@@ -27,7 +27,20 @@ pub(crate) enum Ty {
     Fn(usize),
 }
 
+pub(crate) const MAX_TYPE_DEPTH: usize = 64;
+
 impl Ty {
+    pub(crate) fn too_deep(&self) -> bool {
+        let mut t = self;
+        for _ in 0..=MAX_TYPE_DEPTH {
+            match t {
+                Ty::Array(el, _) | Ty::Null(el) => t = el,
+                _ => return false,
+            }
+        }
+        true
+    }
+
     pub(crate) fn arr(el: Ty) -> Ty {
         Ty::Array(Box::new(el), false)
     }

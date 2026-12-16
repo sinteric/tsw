@@ -1,17 +1,15 @@
-use std::collections::HashMap;
-
 use oxc_ast::ast::{
-    ArrayExpression, ArrayExpressionElement, BinaryExpression, BinaryOperator, CallExpression,
-    Expression, LogicalExpression, LogicalOperator, ObjectExpression, ObjectPropertyKind,
-    PropertyKey, UnaryOperator,
+    ArrayExpression, ArrayExpressionElement, BinaryOperator, CallExpression, Expression,
+    LogicalExpression, LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKey,
+    UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::is_array_method;
-use crate::cx::{Cx, Typed};
+use crate::cx::{Cx, Typed, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
-use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
+use crate::syntax::{flexible, ident_of, unparen};
 use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err};
 
@@ -162,9 +160,18 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn checked(&mut self, op: BinaryOperator) {
-        let a = self.tmp(ValType::I64);
-        let b = self.tmp(ValType::I64);
-        let r = self.tmp(ValType::I64);
+        let [a, b, r] = match self.ck {
+            Some(c) => c,
+            None => {
+                let c = [
+                    self.tmp(ValType::I64),
+                    self.tmp(ValType::I64),
+                    self.tmp(ValType::I64),
+                ];
+                self.ck = Some(c);
+                c
+            }
+        };
         self.e(I::LocalSet(b));
         self.e(I::LocalTee(a));
         self.e(I::LocalGet(b));
@@ -265,7 +272,10 @@ impl<'s> Cx<'s> {
         let mark = self.typed.len();
         let r = self.expr_fresh(e, exp);
         self.typed.truncate(mark);
-        r
+        match r {
+            Ok(t) if t.too_deep() => err(e.span(), too_deep_msg()),
+            r => r,
+        }
     }
 
     fn expr_fresh(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
@@ -562,7 +572,7 @@ impl<'s> Cx<'s> {
         let t = match r {
             Ok(t) => t,
             Err(e) => {
-                self.locals.truncate(saved_locals);
+                self.drop_locals(saved_locals);
                 return Err(e);
             }
         };
@@ -573,6 +583,25 @@ impl<'s> Cx<'s> {
             code: Some(code),
         });
         Ok(t)
+    }
+
+    pub(crate) fn has_typed(&self, e: &'s Expression<'s>, exp: Option<&Ty>) -> bool {
+        let node = std::ptr::from_ref(e) as usize;
+        let scopes = self.scopes.len();
+        let Some(t) = self
+            .typed
+            .iter()
+            .rev()
+            .find(|t| t.node == node && t.code.is_some())
+        else {
+            return false;
+        };
+        let fits = match exp {
+            None => true,
+            Some(Ty::Fn(_)) => false,
+            Some(w) => *w == t.ty,
+        };
+        fits && t.scopes == scopes
     }
 
     fn take_typed(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> Option<Ty> {
@@ -597,200 +626,9 @@ impl<'s> Cx<'s> {
         Some(ty)
     }
 
-    pub(crate) fn binary(&mut self, b: &'s BinaryExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
-        use BinaryOperator as B;
-        match b.operator {
-            B::Equality | B::Inequality => {
-                return err(b.span, "`==`/`!=` are not allowed: use `===`/`!==`");
-            }
-            B::In | B::Instanceof => return err(b.span, "`in`/`instanceof` are not allowed"),
-            B::Exponential | B::ShiftRightZeroFill => {
-                return err(b.span, "this operator is not supported yet");
-            }
-            _ => {}
-        }
-        let is_cmp = matches!(
-            b.operator,
-            B::LessThan | B::LessEqualThan | B::GreaterThan | B::GreaterEqualThan
-        );
-        let is_eq = matches!(b.operator, B::StrictEquality | B::StrictInequality);
-        if is_eq {
-            let pair = match (unparen(&b.left), unparen(&b.right)) {
-                (Expression::StaticMemberExpression(m), Expression::StringLiteral(s))
-                | (Expression::StringLiteral(s), Expression::StaticMemberExpression(m))
-                    if m.property.name.as_str() == "kind" =>
-                {
-                    Some((m, s))
-                }
-                _ => None,
-            };
-            if let Some((m, lit)) = pair {
-                let ot = self.expr(&m.object, None)?;
-                let u = match ot {
-                    Ty::Union(u, _) | Ty::Variant(u, _, _) => u,
-                    t => return err(m.span, format!("{} has no `kind`", self.ty_name(&t))),
-                };
-                let k = lit.value.as_str().unwrap_or("");
-                let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
-                    return err(
-                        lit.span,
-                        format!("\"{k}\" is not a kind of {}", self.unions[u].name),
-                    );
-                };
-                self.e(I::I32Load(ma(0, 2)));
-                self.e(I::I32Const(v as i32));
-                self.e(if b.operator == B::StrictEquality {
-                    I::I32Eq
-                } else {
-                    I::I32Ne
-                });
-                return Ok(Ty::Bool);
-            }
-            let (l_null, r_null) = (
-                matches!(unparen(&b.left), Expression::NullLiteral(_)),
-                matches!(unparen(&b.right), Expression::NullLiteral(_)),
-            );
-            if l_null || r_null {
-                let side = if l_null { &b.right } else { &b.left };
-                let t = self.expr(side, None)?;
-                let Ty::Null(inner) = &t else {
-                    return err(
-                        b.span,
-                        format!(
-                            "{} is never null; this test is always the same",
-                            self.ty_name(&t)
-                        ),
-                    );
-                };
-                if !inner.is_ptr() {
-                    let tag = self.tmp(ValType::I32);
-                    self.e(I::LocalSet(tag));
-                    self.e(I::Drop);
-                    self.e(I::LocalGet(tag));
-                    if b.operator == B::StrictEquality {
-                        self.e(I::I32Eqz);
-                    }
-                } else if b.operator == B::StrictEquality {
-                    self.e(I::I32Eqz);
-                } else {
-                    self.e(I::I32Const(0));
-                    self.e(I::I32Ne);
-                }
-                return Ok(Ty::Bool);
-            }
-        }
-        let left_hint = match b.operator {
-            _ if is_cmp || is_eq => None,
-            B::Division if exp.is_none() => Some(&Ty::F64),
-            _ => exp,
-        };
-        let add = b.operator == B::Addition;
-        let right_decides = flexible(self.src, &b.left) && !flexible(self.src, &b.right);
-        let t = if right_decides {
-            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, left_hint))?;
-            if add && rt == Ty::Str {
-                self.mixed_add(&Ty::I64, &rt, b.span)?;
-            }
-            self.expr_as(&b.left, &rt)?;
-            self.code.extend(rcode);
-            rt
-        } else {
-            let lt = self.expr(&b.left, left_hint)?;
-            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, Some(&lt)))?;
-            if add {
-                self.mixed_add(&lt, &rt, b.span)?;
-            }
-            if matches!((&lt, &rt), (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)) {
-                return err(
-                    b.span,
-                    format!(
-                        "cannot mix {} and {}: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64",
-                        self.ty_name(&lt),
-                        self.ty_name(&rt)
-                    ),
-                );
-            }
-            self.code.extend(rcode);
-            self.fit(&rt, &lt, b.right.span())?;
-            lt
-        };
-        if is_eq && t == Ty::Str {
-            self.str_eq(b.operator == B::StrictEquality);
-            return Ok(Ty::Bool);
-        }
-        if is_eq {
-            let i = match (&t, b.operator) {
-                (Ty::I64, B::StrictEquality) => I::I64Eq,
-                (Ty::I64, _) => I::I64Ne,
-                (Ty::F64, B::StrictEquality) => I::F64Eq,
-                (Ty::F64, _) => I::F64Ne,
-                (Ty::Bool, B::StrictEquality) => I::I32Eq,
-                (Ty::Bool, _) => I::I32Ne,
-                (t, _) => {
-                    return err(
-                        b.span,
-                        format!("cannot compare {} with ===", self.ty_name(t)),
-                    );
-                }
-            };
-            self.e(i);
-            return Ok(Ty::Bool);
-        }
-        if is_cmp && t == Ty::Str {
-            self.str_order(b.operator);
-            return Ok(Ty::Bool);
-        }
-        if is_cmp {
-            let i = match (&t, b.operator) {
-                (Ty::I64, B::LessThan) => I::I64LtS,
-                (Ty::I64, B::LessEqualThan) => I::I64LeS,
-                (Ty::I64, B::GreaterThan) => I::I64GtS,
-                (Ty::I64, B::GreaterEqualThan) => I::I64GeS,
-                (Ty::F64, B::LessThan) => I::F64Lt,
-                (Ty::F64, B::LessEqualThan) => I::F64Le,
-                (Ty::F64, B::GreaterThan) => I::F64Gt,
-                (Ty::F64, B::GreaterEqualThan) => I::F64Ge,
-                (t, _) => return err(b.span, format!("cannot order {}", self.ty_name(t))),
-            };
-            self.e(i);
-            return Ok(Ty::Bool);
-        }
-        self.arith(b.operator, &t, b.span)?;
-        Ok(t)
-    }
-
     pub(crate) fn logical(&mut self, l: &'s LogicalExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
         match l.operator {
-            LogicalOperator::And | LogicalOperator::Or => {
-                self.cond(&l.left)?;
-                let is_and = l.operator == LogicalOperator::And;
-                self.e(I::If(BlockType::Result(ValType::I32)));
-                self.labels.push(Label::Other);
-                self.scopes.push(HashMap::new());
-                if is_and {
-                    let mut nn = vec![];
-                    and_nonnull(&l.left, &mut nn);
-                    self.narrow_null(&nn);
-                    if let Some((n, k, eq)) = kind_test(&l.left) {
-                        self.narrow_kind(n, &k, eq);
-                    }
-                    self.cond(&l.right)?;
-                    self.e(I::Else);
-                    self.e(I::I32Const(0));
-                } else {
-                    self.e(I::I32Const(1));
-                    self.e(I::Else);
-                    let mut isn = vec![];
-                    if or_isnull(&l.left, &mut isn) {
-                        self.narrow_null(&isn);
-                    }
-                    self.cond(&l.right)?;
-                }
-                self.scopes.pop();
-                self.labels.pop();
-                self.e(I::End);
-                Ok(Ty::Bool)
-            }
+            LogicalOperator::And | LogicalOperator::Or => self.and_or(l),
             LogicalOperator::Coalesce => {
                 let hint = exp.map(|t| Ty::Null(Box::new(t.clone())));
                 let lt = self.expr(&l.left, hint.as_ref())?;

@@ -751,7 +751,7 @@ impl<'s> Cx<'s> {
             Ok(t) => Ok(t),
             Err(first) => {
                 self.code.truncate(code);
-                self.locals.truncate(locals);
+                self.drop_locals(locals);
                 self.float_lits.truncate(floats);
                 self.typed.truncate(typed);
                 self.reduce_as(object, cb, start, &Ty::F64, span)

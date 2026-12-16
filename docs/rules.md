@@ -32,6 +32,16 @@ give the same results as Node.
 - A program's memory can grow to the 4 GiB a WebAssembly memory holds. The
   host sets each app's limit when it starts the app, and a program that needs
   more stops. A size computed past 4 GiB stops the program too.
+- Long code compiles. A long chain such as `a + b + c` or `x && y && z`
+  compiles as a loop, and a long `+` chain of strings is joined in one step.
+  The compiler takes code that has at most 10,000 operators, brackets and
+  nested statements open at once. `;` and `,` end a run, so many statements or
+  a long array literal do not count, but one expression with more than 10,000
+  operators does. Past that, the compiler says where and asks to split the
+  code with `const` or a function.
+- Array types nest at most 64 levels (`i64[][]`). Keep deeper levels in a
+  class with a field. A `type` name may stand for another type name, which may
+  stand for another, at most 64 levels in a row, and never for itself.
 
 ### `int-division`
 
