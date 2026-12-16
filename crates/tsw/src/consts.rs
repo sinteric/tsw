@@ -84,6 +84,7 @@ impl<'s> Cx<'s> {
     fn const_value(&mut self, init: &'s Expression<'s>, want: Option<&Ty>) -> R<Ty> {
         let code = std::mem::take(&mut self.code);
         let locals = std::mem::take(&mut self.locals);
+        let ck = self.ck.take();
         let n_params = std::mem::replace(&mut self.n_params, 0);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let outer = std::mem::replace(&mut self.in_const, true);
@@ -94,6 +95,7 @@ impl<'s> Cx<'s> {
         };
         self.code = code;
         self.locals = locals;
+        self.ck = ck;
         self.n_params = n_params;
         self.scopes = scopes;
         self.in_const = outer;

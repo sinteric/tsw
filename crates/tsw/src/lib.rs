@@ -8,6 +8,7 @@ use crate::cx::Cx;
 mod asyncs;
 mod casedata;
 mod casemap;
+mod chains;
 mod closures;
 mod consts;
 mod cx;
@@ -15,6 +16,7 @@ mod expr;
 mod generics;
 mod handlers;
 mod layout;
+mod limits;
 mod module;
 mod program;
 mod readonly;
@@ -67,21 +69,56 @@ pub struct Output {
 pub(crate) type R<T> = Result<T, CompileError>;
 
 pub fn compile(src: &str) -> Result<Output, CompileError> {
+    let peak = limits::check(src).map_err(|e| locate(src, e))?;
+    if peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES {
+        return compile_here(src);
+    }
+    std::thread::scope(|s| {
+        for bytes in limits::STACK_BYTES {
+            let spawned = std::thread::Builder::new()
+                .name("tsw-compile".into())
+                .stack_size(bytes)
+                .spawn_scoped(s, || compile_here(src));
+            if let Ok(h) = spawned {
+                return h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+            }
+        }
+        compile_here(src)
+    })
+}
+
+fn line_col(src: &str, span: Span) -> (usize, usize) {
+    let pre = &src[..span.start as usize];
+    let line = pre.matches('\n').count() + 1;
+    let col = pre.len() - pre.rfind('\n').map_or(0, |p| p + 1) + 1;
+    (line, col)
+}
+
+fn locate(src: &str, mut e: CompileError) -> CompileError {
+    if e.line == 0 && e.col > 0 {
+        let (l, c) = line_col(src, Span::new(e.col as u32 - 1, e.col as u32));
+        e.line = l;
+        e.col = c;
+    }
+    if let Some(f) = &mut e.fix {
+        let (l, c) = line_col(src, Span::new(f.start as u32, f.end as u32));
+        f.line = l;
+        f.col = c;
+    }
+    e
+}
+
+fn compile_here(src: &str) -> Result<Output, CompileError> {
     let t0 = std::time::Instant::now();
+    let at = |e| locate(src, e);
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
-    let line_col = |span: Span| {
-        let pre = &src[..span.start as usize];
-        let line = pre.matches('\n').count() + 1;
-        let col = pre.len() - pre.rfind('\n').map(|p| p + 1).unwrap_or(0) + 1;
-        (line, col)
-    };
     if let Some(d) = ret.diagnostics.first() {
         let span = d
             .labels
             .first()
             .map(|l| Span::new(l.offset() as u32, (l.offset() + l.len()) as u32));
-        let (line, col) = span.map(line_col).unwrap_or((0, 0));
+        let (line, col) = span.map_or((0, 0), |s| line_col(src, s));
         return Err(CompileError {
             msg: format!("syntax: {}", d.message),
             line,
@@ -103,19 +140,6 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
     let t1 = std::time::Instant::now();
-    let at = |mut e: CompileError| {
-        if e.line == 0 && e.col > 0 {
-            let (l, c) = line_col(Span::new(e.col as u32 - 1, e.col as u32));
-            e.line = l;
-            e.col = c;
-        }
-        if let Some(f) = &mut e.fix {
-            let (l, c) = line_col(Span::new(f.start as u32, f.end as u32));
-            f.line = l;
-            f.col = c;
-        }
-        e
-    };
     let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {

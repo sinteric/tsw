@@ -988,6 +988,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn begin_fn(&mut self, ret: &Ty, this: Option<usize>) {
         self.code.clear();
         self.locals.clear();
+        self.ck = None;
         self.labels.clear();
         self.scopes = vec![HashMap::new()];
         self.var_types.clear();

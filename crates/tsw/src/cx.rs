@@ -13,7 +13,8 @@ use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, MAX_TYPE_DEPTH, ResDef, Ro, StructDef,
+    Ty, UnionDef,
 };
 use crate::{R, err};
 
@@ -22,12 +23,14 @@ pub(crate) struct Cx<'s> {
     pub(crate) structs: Vec<StructDef>,
     pub(crate) unions: Vec<UnionDef>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
+    alias_depth: usize,
     pub(crate) fns: HashMap<&'s str, FnSig>,
     pub(crate) types: Vec<(Vec<ValType>, Vec<ValType>)>,
     pub(crate) strings: HashMap<String, i32>,
     pub(crate) data: Vec<u8>,
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
+    pub(crate) ck: Option<[u32; 3]>,
     pub(crate) n_params: u32,
     pub(crate) scopes: Vec<HashMap<String, Local>>,
     pub(crate) labels: Vec<Label>,
@@ -142,12 +145,14 @@ impl<'s> Cx<'s> {
             structs: vec![],
             unions: vec![],
             aliases: HashMap::new(),
+            alias_depth: 0,
             fns: HashMap::new(),
             types: vec![],
             strings: HashMap::new(),
             data: vec![0u8; 24],
             code: vec![],
             locals: vec![],
+            ck: None,
             n_params: 0,
             scopes: vec![],
             labels: vec![],
@@ -371,6 +376,14 @@ impl<'s> Cx<'s> {
         idx
     }
 
+    pub(crate) fn drop_locals(&mut self, len: usize) {
+        self.locals.truncate(len);
+        let end = self.n_params + len as u32;
+        if self.ck.is_some_and(|c| c.iter().any(|&l| l >= end)) {
+            self.ck = None;
+        }
+    }
+
     pub(crate) fn tmp(&mut self, v: ValType) -> u32 {
         let idx = self.n_params + self.locals.len() as u32;
         self.locals.push(v);
@@ -491,7 +504,18 @@ impl<'s> Cx<'s> {
                         Some(Alias::Res(i)) => Ty::Res(*i),
                         Some(Alias::Plain(t)) => {
                             let t: &'s TSType<'s> = t;
-                            self.resolve(t)?
+                            if self.alias_depth >= MAX_TYPE_DEPTH {
+                                return err(
+                                    r.span,
+                                    format!(
+                                        "type `{n}` names itself, or names other types more than {MAX_TYPE_DEPTH} levels deep: write out the type it stands for"
+                                    ),
+                                );
+                            }
+                            self.alias_depth += 1;
+                            let t = self.resolve(t);
+                            self.alias_depth -= 1;
+                            t?
                         }
                         None => return err(r.span, format!("unknown type `{n}`")),
                     },
@@ -531,7 +555,11 @@ impl<'s> Cx<'s> {
         if matches!(el, Ty::Null(_) | Ty::Void) {
             return err(span, "arrays of nullable values are not supported yet");
         }
-        Ok(Ty::arr(el))
+        let t = Ty::arr(el);
+        if t.too_deep() {
+            return err(span, too_deep_msg());
+        }
+        Ok(t)
     }
 
     fn readonly_ref(&mut self, name: &str, args: &'s [TSType<'s>], span: Span) -> R<Ty> {
@@ -646,4 +674,10 @@ fn ro_name(name: &str, r: Ro) -> String {
         Ro::Parts => format!("{name} (a copy whose parts are readonly)"),
         Ro::Deep => format!("Readonly<{name}>"),
     }
+}
+
+pub(crate) fn too_deep_msg() -> String {
+    format!(
+        "arrays nest more than {MAX_TYPE_DEPTH} levels deep here: keep the inner levels in a class with a field"
+    )
 }
