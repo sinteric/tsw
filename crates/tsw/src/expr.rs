@@ -683,6 +683,10 @@ impl<'s> Cx<'s> {
             self.e(i);
             return Ok(Ty::Bool);
         }
+        if is_cmp && t == Ty::Str {
+            self.str_order(b.operator);
+            return Ok(Ty::Bool);
+        }
         if is_cmp {
             let i = match (&t, b.operator) {
                 (Ty::I64, B::LessThan) => I::I64LtS,
@@ -846,6 +850,12 @@ impl<'s> Cx<'s> {
                 return Ok(Ty::Void);
             }
             let ot = self.expr_type_of_code(&m.object)?;
+            if ot == Ty::Str {
+                return self.string_method(&m.object, method, &args, c.span);
+            }
+            if method == "join" && matches!(ot, Ty::Array(..)) {
+                return self.join(&m.object, &args, c.span);
+            }
             if is_array_method(method) && matches!(ot, Ty::Array(..)) {
                 return self.array_method(&m.object, method, &args, exp, c.span);
             }

@@ -19,6 +19,7 @@ mod readonly;
 mod runtime;
 mod stmt;
 mod strings;
+mod strops;
 mod syntax;
 mod text;
 mod types;

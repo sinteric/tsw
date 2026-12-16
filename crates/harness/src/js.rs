@@ -701,9 +701,14 @@ impl Printer<'_> {
 
     fn call(&mut self, c: &CallExpression) -> R {
         if let Expression::StaticMemberExpression(m) = &c.callee
-            && ARRAY_METHODS.contains(&m.property.name.as_str())
+            && (ARRAY_METHODS.contains(&m.property.name.as_str())
+                || STRING_METHODS.contains(&m.property.name.as_str()))
         {
-            self.w("__arr(");
+            if ARRAY_METHODS.contains(&m.property.name.as_str()) {
+                self.w("__arr(");
+            } else {
+                self.w("__str(");
+            }
             self.expr(&m.object)?;
             let _ = write!(self.out, ", \"{}\", [", m.property.name);
             for (k, a) in c.arguments.iter().enumerate() {
@@ -829,6 +834,22 @@ const ARRAY_METHODS: [&str; 8] = [
     "find",
     "findIndex",
     "reduce",
+];
+
+const STRING_METHODS: [&str; 13] = [
+    "includes",
+    "startsWith",
+    "endsWith",
+    "indexOf",
+    "slice",
+    "trim",
+    "trimStart",
+    "trimEnd",
+    "split",
+    "padStart",
+    "padEnd",
+    "repeat",
+    "join",
 ];
 
 fn binary_helper(op: BinaryOperator) -> Option<&'static str> {

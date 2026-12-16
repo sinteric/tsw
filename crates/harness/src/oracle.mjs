@@ -68,6 +68,15 @@ function __arr(o, m, args) {
   }
   throw new Error("no array method " + m);
 }
+function __half(s) {
+  return typeof s === "string" && /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+function __str(o, m, args) {
+  if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
+  const r = o[m](...args.map((a) => (typeof a === "bigint" ? Number(a) : a)));
+  if (__half(r) || (Array.isArray(r) && r.some(__half))) __trap("a string cannot hold half a character");
+  return typeof r === "number" ? BigInt(r) : r;
+}
 function __inRange(a, i) {
   if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
   return i >= 0n && i < BigInt(a.length);
