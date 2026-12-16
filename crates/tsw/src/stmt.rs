@@ -10,7 +10,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{G_HEAP, G_STAGE, ma};
+use crate::layout::ma;
 use crate::syntax::{
     and_nonnull, count_awaits, count_awaits_switch, ident_of, is_await_stmt, jumps_out, kind_test,
     or_isnull, unparen,
@@ -149,17 +149,7 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn label_depth(&self, want: Label, span: Span) -> R<u32> {
         match self.labels.iter().rev().position(|l| *l == want) {
-            Some(d) => {
-                if want != Label::Stage
-                    && self.labels.iter().rev().take(d).any(|l| *l == Label::Stage)
-                {
-                    return err(
-                        span,
-                        "break/continue cannot leave a stage: use `break stage`",
-                    );
-                }
-                Ok(d as u32)
-            }
+            Some(d) => Ok(d as u32),
             None => err(span, "break/continue outside a loop"),
         }
     }
@@ -220,12 +210,6 @@ impl<'s> Cx<'s> {
             Statement::VariableDeclaration(v) => self.var_decl(v),
             Statement::ExpressionStatement(es) => self.expr_stmt(&es.expression),
             Statement::ReturnStatement(r) => {
-                if !self.stage_scope.is_empty() {
-                    return err(
-                        r.span,
-                        "return is not allowed inside a stage: set a value and `break stage`",
-                    );
-                }
                 if !self.lam_stack.is_empty() {
                     return self.lambda_return(r);
                 }
@@ -359,13 +343,8 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::BreakStatement(b) => {
-                if let Some(l) = &b.label {
-                    if l.name.as_str() != "stage" {
-                        return err(b.span, "only `break stage` is supported");
-                    }
-                    let d = self.label_depth(Label::Stage, b.span)?;
-                    self.e(I::Br(d));
-                    return Ok(());
+                if b.label.is_some() {
+                    return err(b.span, "labels are not supported");
                 }
                 let d = self.label_depth(Label::Break, b.span)?;
                 self.e(I::Br(d));
@@ -380,40 +359,10 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::SwitchStatement(sw) => self.switch(sw),
-            Statement::LabeledStatement(ls) if ls.label.name.as_str() == "stage" => {
-                let Statement::BlockStatement(b) = &ls.body else {
-                    return err(ls.span, "`stage:` needs a block: `stage: { ... }`");
-                };
-                if nawait > 0 {
-                    return err(ls.span, "await is not allowed inside a stage");
-                }
-                let prev = self.tmp(ValType::I32);
-                let mark = self.tmp(ValType::I32);
-                self.e(I::GlobalGet(G_STAGE));
-                self.e(I::LocalSet(prev));
-                self.e(I::GlobalGet(G_HEAP));
-                self.e(I::I32Const(7));
-                self.e(I::I32Add);
-                self.e(I::I32Const(-8));
-                self.e(I::I32And);
-                self.e(I::LocalTee(mark));
-                self.e(I::GlobalSet(G_HEAP));
-                self.e(I::LocalGet(mark));
-                self.e(I::GlobalSet(G_STAGE));
-                self.e(I::Block(BlockType::Empty));
-                self.labels.push(Label::Stage);
-                self.stage_scope.push(self.scopes.len());
-                self.stmts(&b.body)?;
-                self.stage_scope.pop();
-                self.labels.pop();
-                self.e(I::End);
-                self.e(I::LocalGet(mark));
-                self.e(I::GlobalSet(G_HEAP));
-                self.e(I::LocalGet(prev));
-                self.e(I::GlobalSet(G_STAGE));
-                Ok(())
-            }
-            Statement::LabeledStatement(ls) => err(ls.span, "only the `stage:` label is supported"),
+            Statement::LabeledStatement(ls) => err(
+                ls.span,
+                "labels are not supported: `break` and `continue` act on the nearest loop; to leave an outer loop, move the inner loop into a function and return",
+            ),
             Statement::FunctionDeclaration(f) => {
                 err(f.span, "nested functions are not supported yet")
             }
@@ -839,18 +788,6 @@ impl<'s> Cx<'s> {
                 if !l.mutable {
                     return err(id.span, format!("`{n}` is const or a parameter"));
                 }
-                if let Some(&b) = self.stage_scope.last() {
-                    let depth = self.scopes.iter().rposition(|s| s.contains_key(n)).unwrap();
-                    let ptr = l.ty.is_ptr() || matches!(&l.ty, Ty::Null(x) if x.is_ptr());
-                    if depth < b && ptr {
-                        return err(
-                            id.span,
-                            format!(
-                                "`{n}` lives outside this stage: a value made inside a stage cannot be kept in it"
-                            ),
-                        );
-                    }
-                }
                 let declared = l.ty.clone();
                 match op {
                     None => self.expr_as(rhs.unwrap(), &declared)?,
@@ -905,10 +842,8 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(addr));
                     self.load(&ft, off);
                     self.arith_rhs(o, &ft, rhs, span)?;
-                    self.barrier(&ft, addr);
                 } else {
                     self.expr_as(rhs.unwrap(), &ft)?;
-                    self.barrier(&ft, addr);
                 }
                 self.store(&ft, off);
                 Ok(())
@@ -948,10 +883,8 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(addr));
                     self.load(&el, 0);
                     self.arith_rhs(o, &el, rhs, span)?;
-                    self.barrier(&el, addr);
                 } else {
                     self.expr_as(rhs.unwrap(), &el)?;
-                    self.barrier(&el, addr);
                 }
                 self.store(&el, 0);
                 Ok(())

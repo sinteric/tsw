@@ -265,9 +265,6 @@ impl<'s> Cx<'s> {
             );
         }
         self.await_span = None;
-        if !self.stage_scope.is_empty() {
-            return err(a.span, "await is not allowed inside a stage");
-        }
         let Expression::CallExpression(c) = unparen(&a.argument) else {
             return err(
                 a.span,

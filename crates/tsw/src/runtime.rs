@@ -1,10 +1,10 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8,
-    G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, MAX_BYTES, MAX_UNITS,
-    PACK_BIT, RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8, G_FNS,
+    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT, RET_AREA,
+    STR_HEAD, TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
@@ -95,17 +95,6 @@ pub(crate) fn size_fn() -> WFunction {
         f.instruction(&i);
     }
     f
-}
-
-pub(crate) fn stage_check(arr: u32) -> Vec<I<'static>> {
-    vec![
-        I::LocalGet(arr),
-        I::GlobalGet(G_STAGE),
-        I::I32LtU,
-        I::If(BlockType::Empty),
-        I::Unreachable,
-        I::End,
-    ]
 }
 
 pub(crate) fn build(locals: u32, body: Vec<I<'static>>) -> WFunction {
@@ -230,10 +219,6 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
         I::LocalGet(2),
         I::GlobalSet(G_LIVE_HI),
         I::I32Const(0),
-        I::GlobalSet(G_VBUF),
-        I::I32Const(0),
-        I::GlobalSet(G_STAGE),
-        I::I32Const(0),
         I::GlobalSet(G_FNS),
         I::LocalGet(1),
         I::End,
@@ -302,7 +287,6 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::I32GeU,
         I::If(BlockType::Empty),
     ];
-    b.extend(stage_check(0));
     b.extend([
         I::LocalGet(0),
         I::I32Load(ma(4, 2)),
@@ -356,86 +340,7 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
             I::GlobalGet(G_HEAP_BASE),
             I::GlobalSet(G_LIVE_HI),
             I::I32Const(0),
-            I::GlobalSet(G_VBUF),
-            I::I32Const(0),
-            I::GlobalSet(G_STAGE),
-            I::I32Const(0),
             I::GlobalSet(G_FNS),
-            I::End,
-        ],
-    ));
-    out.push(build(
-        1,
-        vec![
-            I::I32Const(12),
-            I::I32Const(TID_RAW),
-            I::Call(fb + F_ALLOC),
-            I::LocalTee(0),
-            I::I32Const(0),
-            I::I32Store(ma(0, 2)),
-            I::LocalGet(0),
-            I::I32Const(0),
-            I::I32Store(ma(4, 2)),
-            I::LocalGet(0),
-            I::I32Const(0),
-            I::I32Store(ma(8, 2)),
-            I::LocalGet(0),
-            I::GlobalSet(G_VBUF),
-            I::End,
-        ],
-    ));
-    let mut f = WFunction::new([(2u32, ValType::I32)]);
-    for i in [
-        I::GlobalGet(G_VBUF),
-        I::LocalSet(3),
-        I::LocalGet(3),
-        I::I32Eqz,
-        I::If(BlockType::Empty),
-        I::Unreachable,
-        I::End,
-        I::LocalGet(3),
-        I::I32Const(16),
-        I::Call(fb + F_RESERVE),
-        I::LocalGet(3),
-        I::I32Load(ma(8, 2)),
-        I::LocalGet(3),
-        I::I32Load(ma(0, 2)),
-        I::I32Const(4),
-        I::I32Shl,
-        I::I32Add,
-        I::LocalTee(4),
-        I::LocalGet(0),
-        I::I32Store(ma(0, 2)),
-        I::LocalGet(4),
-        I::LocalGet(1),
-        I::I32Store(ma(4, 2)),
-        I::LocalGet(4),
-        I::LocalGet(2),
-        I::F64Store(ma(8, 3)),
-        I::LocalGet(3),
-        I::LocalGet(3),
-        I::I32Load(ma(0, 2)),
-        I::I32Const(1),
-        I::I32Add,
-        I::I32Store(ma(0, 2)),
-        I::End,
-    ] {
-        f.instruction(&i);
-    }
-    out.push(f);
-    out.push(build(
-        0,
-        vec![
-            I::LocalGet(0),
-            I::GlobalGet(G_STAGE),
-            I::I32LtU,
-            I::LocalGet(1),
-            I::GlobalGet(G_STAGE),
-            I::I32GeU,
-            I::I32And,
-            I::If(BlockType::Empty),
-            I::Unreachable,
-            I::End,
             I::End,
         ],
     ));
@@ -589,44 +494,6 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::End,
     ]);
     out.push(build(7, b));
-    let mut b = vec![
-        I::LocalGet(0),
-        I::I32Load(ma(4, 2)),
-        I::LocalGet(1),
-        I::I32LtU,
-        I::If(BlockType::Empty),
-    ];
-    b.extend(stage_check(0));
-    b.extend([
-        I::LocalGet(1),
-        I::I64ExtendI32U,
-        I::LocalGet(2),
-        I::I64ExtendI32U,
-        I::I64Shl,
-        I::Call(fb + F_SIZE),
-        I::I32Const(TID_RAW),
-        I::Call(fb + F_ALLOC),
-        I::LocalTee(3),
-        I::LocalGet(0),
-        I::I32Load(ma(8, 2)),
-        I::LocalGet(0),
-        I::I32Load(ma(0, 2)),
-        I::LocalGet(2),
-        I::I32Shl,
-        I::MemoryCopy {
-            src_mem: 0,
-            dst_mem: 0,
-        },
-        I::LocalGet(0),
-        I::LocalGet(3),
-        I::I32Store(ma(8, 2)),
-        I::LocalGet(0),
-        I::LocalGet(1),
-        I::I32Store(ma(4, 2)),
-        I::End,
-        I::End,
-    ]);
-    out.push(build(1, b));
     out.extend(reloc_helpers(fb, rscan));
     out
 }

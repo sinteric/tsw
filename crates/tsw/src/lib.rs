@@ -29,6 +29,8 @@ mod syntax;
 mod text;
 mod types;
 
+pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
+
 #[derive(Debug)]
 pub struct CompileError {
     pub msg: String,

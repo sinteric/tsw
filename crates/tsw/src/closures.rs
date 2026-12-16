@@ -370,7 +370,6 @@ impl<'s> Cx<'s> {
         };
         let labels = std::mem::take(&mut self.labels);
         let typed = std::mem::take(&mut self.typed);
-        let stage = std::mem::take(&mut self.stage_scope);
         let in_ctor = std::mem::replace(&mut self.in_ctor, false);
         let guarded = std::mem::replace(&mut self.guarded, true);
         let depth = self.scopes.len();
@@ -394,7 +393,6 @@ impl<'s> Cx<'s> {
         self.scopes.extend(hidden);
         self.labels = labels;
         self.typed = typed;
-        self.stage_scope = stage;
         self.in_ctor = in_ctor;
         self.guarded = guarded;
         r
@@ -582,7 +580,6 @@ impl<'s> Cx<'s> {
         for x in value {
             self.e(x.clone());
         }
-        self.barrier(el, slot);
         self.store(el, 0);
     }
 

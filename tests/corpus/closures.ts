@@ -219,15 +219,6 @@ export function floats(p: number): number {
   return ps.map(x => x / 3).reduce((s, x) => s + x, 0);
 }
 
-export function staged(n: i64): i64 {
-  let best = 0;
-  stage: {
-    const xs: i64[] = [n, n + 4, n + 2];
-    best = xs.reduce((m, x) => (x > m ? x : m), n);
-  }
-  return best;
-}
-
 export function earlyOut(n: i64): i64 {
   const xs: i64[] = [1, 2, 3, n, 5];
   let seen = 0;

@@ -11,9 +11,9 @@ use oxc_span::Span;
 
 use crate::cx::Cx;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_COMPACT, F_ENSURE, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET,
-    F_UNPACK, F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RMODE, G_TO, G_VBUF, INBOX_LEN, TID_RAW, ma,
+    ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
+    G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE,
+    G_TO, INBOX_LEN, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
@@ -33,13 +33,9 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
             (vec![], vec![]),
-            (vec![], vec![]),
-            (vec![ValType::I32, ValType::I32, ValType::F64], vec![]),
-            (vec![ValType::I32, ValType::I32], vec![]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
             (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32, ValType::I32], vec![]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
             (vec![ValType::I32], vec![ValType::I32]),
@@ -169,8 +165,6 @@ impl<'s> Cx<'s> {
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(0));
-        g.global(gt(true), &ConstExpr::i32_const(0));
-        g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
         for _ in 0..5 {
@@ -184,16 +178,13 @@ impl<'s> Cx<'s> {
         let mut ex = ExportSection::new();
         ex.export("memory", ExportKind::Memory, 0);
         ex.export("__reset", ExportKind::Func, fb + F_RESET);
-        ex.export("__view_begin", ExportKind::Func, fb + F_VIEW_BEGIN);
         ex.export("__gc", ExportKind::Func, fb + F_GC);
-        ex.export("__ensure", ExportKind::Func, fb + F_ENSURE);
         ex.export("__pack", ExportKind::Func, fb + F_PACK);
         ex.export("__blob", ExportKind::Func, fb + F_BLOB);
         ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
         ex.export("__hold", ExportKind::Func, fb + F_HOLD);
         ex.export("__compact", ExportKind::Func, fb + F_COMPACT);
         ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
-        ex.export("__vbuf", ExportKind::Global, G_VBUF);
         ex.export("__heap", ExportKind::Global, G_HEAP);
         ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
         ex.export("__held_lo", ExportKind::Global, G_HELD_LO);

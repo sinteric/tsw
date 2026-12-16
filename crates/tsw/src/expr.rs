@@ -8,7 +8,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::is_array_method;
 use crate::cx::{Cx, Typed, too_deep_msg};
-use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
+use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{flexible, ident_of, unparen};
 use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err};
@@ -730,7 +730,6 @@ impl<'s> Cx<'s> {
                 let slot = self.tmp(ValType::I32);
                 self.e(I::LocalTee(slot));
                 self.expr_as(args[0], &el)?;
-                self.barrier(&el, slot);
                 self.store(&el, 0);
                 self.e(I::LocalGet(arr));
                 self.e(I::LocalGet(arr));
@@ -887,39 +886,6 @@ impl<'s> Cx<'s> {
                 };
                 self.e(I::Call(self.resources[ri].drop_idx));
                 return Ok(Ty::Void);
-            }
-            "open" => {
-                self.e(I::I32Const(1));
-                return simple(
-                    self,
-                    &[Ty::Str],
-                    Ty::Void,
-                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
-                );
-            }
-            "text" => {
-                self.e(I::I32Const(3));
-                return simple(
-                    self,
-                    &[Ty::Str],
-                    Ty::Void,
-                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
-                );
-            }
-            "close" => {
-                self.e(I::I32Const(2));
-                self.e(I::I32Const(0));
-                return simple(
-                    self,
-                    &[],
-                    Ty::Void,
-                    vec![I::F64Const(0.0.into()), I::Call(self.fb + F_VPUSH)],
-                );
-            }
-            "number" => {
-                self.e(I::I32Const(4));
-                self.e(I::I32Const(0));
-                return simple(self, &[Ty::F64], Ty::Void, vec![I::Call(self.fb + F_VPUSH)]);
             }
             _ => {}
         }

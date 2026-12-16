@@ -188,7 +188,6 @@ pub(crate) enum Label {
     Other,
     Break,
     Continue,
-    Stage,
     Ret,
 }
 
