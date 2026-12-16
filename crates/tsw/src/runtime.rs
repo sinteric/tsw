@@ -248,8 +248,24 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
     out
 }
 
-pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
-    let mut out = vec![];
+fn reset_fn() -> WFunction {
+    build(
+        0,
+        vec![
+            I::GlobalGet(G_HEAP_BASE),
+            I::GlobalSet(G_HEAP),
+            I::GlobalGet(G_HEAP_BASE),
+            I::GlobalSet(G_LIVE_LO),
+            I::GlobalGet(G_HEAP_BASE),
+            I::GlobalSet(G_LIVE_HI),
+            I::I32Const(0),
+            I::GlobalSet(G_FNS),
+            I::End,
+        ],
+    )
+}
+
+fn alloc_fn() -> WFunction {
     let mut b = vec![
         I::GlobalGet(G_HEAP),
         I::I32Const(7),
@@ -278,7 +294,10 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::I32Add,
         I::End,
     ]);
-    out.push(build(2, b));
+    build(2, b)
+}
+
+fn reserve_fn(fb: u32) -> WFunction {
     let mut b = vec![
         I::LocalGet(0),
         I::I32Load(ma(0, 2)),
@@ -329,22 +348,11 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::End,
         I::End,
     ]);
-    out.push(build(2, b));
-    out.push(build(
-        0,
-        vec![
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_HEAP),
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_LIVE_LO),
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_LIVE_HI),
-            I::I32Const(0),
-            I::GlobalSet(G_FNS),
-            I::End,
-        ],
-    ));
-    out.push(build(
+    build(2, b)
+}
+
+fn fwd_fn() -> WFunction {
+    build(
         3,
         vec![
             I::LocalGet(0),
@@ -406,8 +414,10 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
             I::I32Add,
             I::End,
         ],
-    ));
-    out.push(scan);
+    )
+}
+
+fn gc_fn(fb: u32) -> WFunction {
     let mut b = vec![
         I::GlobalGet(G_LIVE_LO),
         I::LocalSet(1),
@@ -493,7 +503,18 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::LocalGet(6),
         I::End,
     ]);
-    out.push(build(7, b));
+    build(7, b)
+}
+
+pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
+    let mut out = vec![
+        alloc_fn(),
+        reserve_fn(fb),
+        reset_fn(),
+        fwd_fn(),
+        scan,
+        gc_fn(fb),
+    ];
     out.extend(reloc_helpers(fb, rscan));
     out
 }
@@ -568,20 +589,21 @@ fn realloc_fn(fb: u32) -> WFunction {
     )
 }
 
-fn utf8_fn() -> WFunction {
-    let lead = |n: i32, mask: i32, min: i32| {
-        vec![
-            I::I32Const(n),
-            I::LocalSet(5),
-            I::LocalGet(4),
-            I::I32Const(mask),
-            I::I32And,
-            I::LocalSet(6),
-            I::I32Const(min),
-            I::LocalSet(7),
-        ]
-    };
-    let mut b = vec![
+fn utf8_lead(n: i32, mask: i32, min: i32) -> Vec<I<'static>> {
+    vec![
+        I::I32Const(n),
+        I::LocalSet(5),
+        I::LocalGet(4),
+        I::I32Const(mask),
+        I::I32And,
+        I::LocalSet(6),
+        I::I32Const(min),
+        I::LocalSet(7),
+    ]
+}
+
+fn utf8_ascii_run() -> Vec<I<'static>> {
+    vec![
         I::LocalGet(0),
         I::LocalSet(2),
         I::LocalGet(0),
@@ -633,7 +655,11 @@ fn utf8_fn() -> WFunction {
         I::LocalSet(8),
         I::Br(1),
         I::End,
-    ];
+    ]
+}
+
+fn utf8_fn() -> WFunction {
+    let mut b = utf8_ascii_run();
     b.extend(trap_if(vec![
         I::LocalGet(4),
         I::I32Const(0xc2),
@@ -649,7 +675,7 @@ fn utf8_fn() -> WFunction {
         I::I32LtU,
         I::If(BlockType::Empty),
     ]);
-    b.extend(lead(1, 0x1f, 0x80));
+    b.extend(utf8_lead(1, 0x1f, 0x80));
     b.extend([
         I::Else,
         I::LocalGet(4),
@@ -657,9 +683,9 @@ fn utf8_fn() -> WFunction {
         I::I32LtU,
         I::If(BlockType::Empty),
     ]);
-    b.extend(lead(2, 0x0f, 0x800));
+    b.extend(utf8_lead(2, 0x0f, 0x800));
     b.push(I::Else);
-    b.extend(lead(3, 0x07, 0x10000));
+    b.extend(utf8_lead(3, 0x07, 0x10000));
     b.extend([
         I::End,
         I::End,

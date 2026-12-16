@@ -29,64 +29,6 @@ impl<'s> Cx<'s> {
         exports: Vec<(String, u32)>,
         lift_base: u32,
     ) -> R<Vec<u8>> {
-        let ht = [
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![]),
-            (vec![], vec![]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I64]),
-            (vec![ValType::I64], vec![ValType::I32]),
-            (vec![ValType::F64], vec![ValType::I32]),
-            (
-                vec![ValType::I64, ValType::I32, ValType::I32],
-                vec![ValType::I64],
-            ),
-            (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32; 4], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32; 3], vec![ValType::I32]),
-            (vec![ValType::I32; 3], vec![ValType::I32]),
-            (vec![ValType::I32; 3], vec![ValType::I32]),
-            (
-                vec![ValType::I32, ValType::I64, ValType::I64],
-                vec![ValType::I32],
-            ),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32; 3], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (
-                vec![ValType::I32, ValType::I64, ValType::I32, ValType::I32],
-                vec![ValType::I32],
-            ),
-            (vec![ValType::I32, ValType::I64], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32; 4], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I32], vec![ValType::I32]),
-            (vec![ValType::I64], vec![ValType::I32]),
-            (vec![ValType::I64], vec![ValType::I32]),
-        ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
             let (p, r) = (
@@ -96,7 +38,7 @@ impl<'s> Cx<'s> {
             imps.push((self.imports[i].name.clone(), self.type_idx(p, r)));
         }
         let mut fsec = FunctionSection::new();
-        for (p, r) in ht {
+        for (p, r) in helper_types() {
             let ti = self.type_idx(p, r);
             fsec.function(ti);
         }
@@ -154,49 +96,9 @@ impl<'s> Cx<'s> {
             page_size_log2: None,
         });
         module.section(&mem);
-        let mut g = GlobalSection::new();
-        let gt = |m| GlobalType {
-            val_type: ValType::I32,
-            mutable: m,
-            shared: false,
-        };
-        g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        g.global(gt(true), &ConstExpr::i32_const(0));
-        g.global(gt(true), &ConstExpr::i32_const(0));
-        g.global(gt(true), &ConstExpr::i32_const(0));
-        g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        for _ in 0..5 {
-            g.global(gt(true), &ConstExpr::i32_const(0));
-        }
-        g.global(gt(false), &ConstExpr::i32_const(heap_base));
-        g.global(gt(false), &ConstExpr::i32_const(inbox));
-        g.global(gt(false), &ConstExpr::i32_const(inbox_len));
-        module.section(&g);
+        module.section(&globals(heap_base, inbox, inbox_len));
         let fb = self.fb;
-        let mut ex = ExportSection::new();
-        ex.export("memory", ExportKind::Memory, 0);
-        ex.export("__reset", ExportKind::Func, fb + F_RESET);
-        ex.export("__gc", ExportKind::Func, fb + F_GC);
-        ex.export("__pack", ExportKind::Func, fb + F_PACK);
-        ex.export("__blob", ExportKind::Func, fb + F_BLOB);
-        ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
-        ex.export("__hold", ExportKind::Func, fb + F_HOLD);
-        ex.export("__compact", ExportKind::Func, fb + F_COMPACT);
-        ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
-        ex.export("__heap", ExportKind::Global, G_HEAP);
-        ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
-        ex.export("__held_lo", ExportKind::Global, G_HELD_LO);
-        ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
-        ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
-        ex.export("__fns", ExportKind::Global, G_FNS);
-        ex.export("__inbox", ExportKind::Global, G_INBOX);
-        ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
-        for (n, i) in &exports {
-            ex.export(n, ExportKind::Func, *i);
-        }
-        module.section(&ex);
+        module.section(&export_section(fb, &exports));
         if n_lifts > 0 {
             let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
             let mut el = ElementSection::new();
@@ -207,6 +109,22 @@ impl<'s> Cx<'s> {
             );
             module.section(&el);
         }
+        let code = self.code_section(words.as_ref(), cases.as_ref(), &bodies);
+        module.section(&code);
+        let mut data = DataSection::new();
+        data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
+        module.section(&data);
+        let _ = self.src;
+        Ok(module.finish())
+    }
+
+    fn code_section(
+        &mut self,
+        words: Option<&text::Words>,
+        cases: Option<&casemap::Tables>,
+        bodies: &[WFunction],
+    ) -> CodeSection {
+        let fb = self.fb;
         let fpush = self.fpush_fn();
         let scan = self.scan_fn(false);
         let rscan = self.scan_fn(true);
@@ -215,7 +133,7 @@ impl<'s> Cx<'s> {
         for f in &hs {
             code.function(f);
         }
-        for f in &text::bodies(fb, words.as_ref()) {
+        for f in &text::bodies(fb, words) {
             code.function(f);
         }
         code.function(&fpush);
@@ -228,22 +146,17 @@ impl<'s> Cx<'s> {
         for f in &strops::bodies(fb) {
             code.function(f);
         }
-        for f in &casemap::bodies(fb, cases.as_ref()) {
+        for f in &casemap::bodies(fb, cases) {
             code.function(f);
         }
         code.function(&runtime::sret_fn());
         code.function(&strops::set_units());
         code.function(&runtime::size_fn());
         code.function(&runtime::units_fn());
-        for b in &bodies {
+        for b in bodies {
             code.function(b);
         }
-        module.section(&code);
-        let mut data = DataSection::new();
-        data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
-        module.section(&data);
-        let _ = self.src;
-        Ok(module.finish())
+        code
     }
 
     fn text_data(&mut self) -> Option<text::Words> {
@@ -380,74 +293,9 @@ impl<'s> Cx<'s> {
         let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
         let sh = el.elem_shift() as i32;
         let mut c = if reloc {
-            vec![
-                I::LocalGet(0),
-                I::I32Load(ma(8, 2)),
-                I::LocalSet(3),
-                I::LocalGet(0),
-                I::LocalGet(3),
-                I::Call(fwd),
-                I::LocalTee(4),
-                I::I32Store(ma(8, 2)),
-                I::LocalGet(4),
-                I::LocalGet(3),
-                I::GlobalGet(G_RMODE),
-                I::Select,
-                I::LocalSet(3),
-                I::LocalGet(0),
-                I::I32Load(ma(0, 2)),
-                I::LocalSet(2),
-            ]
+            reloc_head(fwd)
         } else {
-            vec![
-                I::LocalGet(0),
-                I::I32Load(ma(0, 2)),
-                I::LocalTee(2),
-                I::I32Eqz,
-                I::If(BlockType::Empty),
-                I::LocalGet(0),
-                I::I32Const(0),
-                I::I32Store(ma(8, 2)),
-                I::LocalGet(0),
-                I::I32Const(0),
-                I::I32Store(ma(4, 2)),
-                I::Else,
-                I::LocalGet(2),
-                I::I32Const(sh),
-                I::I32Shl,
-                I::LocalSet(4),
-                I::GlobalGet(G_TO),
-                I::I32Const(TID_RAW),
-                I::I32Store(ma(0, 2)),
-                I::GlobalGet(G_TO),
-                I::LocalGet(4),
-                I::I32Store(ma(4, 2)),
-                I::GlobalGet(G_TO),
-                I::I32Const(8),
-                I::I32Add,
-                I::LocalTee(3),
-                I::LocalGet(0),
-                I::I32Load(ma(8, 2)),
-                I::LocalGet(4),
-                I::MemoryCopy {
-                    src_mem: 0,
-                    dst_mem: 0,
-                },
-                I::LocalGet(3),
-                I::LocalGet(4),
-                I::I32Const(7),
-                I::I32Add,
-                I::I32Const(-8),
-                I::I32And,
-                I::I32Add,
-                I::GlobalSet(G_TO),
-                I::LocalGet(0),
-                I::LocalGet(3),
-                I::I32Store(ma(8, 2)),
-                I::LocalGet(0),
-                I::LocalGet(2),
-                I::I32Store(ma(4, 2)),
-            ]
+            copy_head(sh)
         };
         let per: Vec<I<'static>> = match el {
             Ty::Res(_) if reloc => vec![],
@@ -510,7 +358,7 @@ impl<'s> Cx<'s> {
                 _ => unreachable!(),
             });
         }
-        assert_eq!(cases.len(), total);
+        assert_eq!(cases.len(), total, "one scan case per heap type");
         let mut f = WFunction::new([(5u32, ValType::I32)]);
         self.env_scan(&mut f, reloc);
         let t = total as u32;
@@ -532,4 +380,186 @@ impl<'s> Cx<'s> {
         f.instruction(&I::End);
         f
     }
+}
+
+fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
+    vec![
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![], vec![]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I64]),
+        (vec![ValType::I64], vec![ValType::I32]),
+        (vec![ValType::F64], vec![ValType::I32]),
+        (
+            vec![ValType::I64, ValType::I32, ValType::I32],
+            vec![ValType::I64],
+        ),
+        (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32; 4], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32; 3], vec![ValType::I32]),
+        (vec![ValType::I32; 3], vec![ValType::I32]),
+        (vec![ValType::I32; 3], vec![ValType::I32]),
+        (
+            vec![ValType::I32, ValType::I64, ValType::I64],
+            vec![ValType::I32],
+        ),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32; 3], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (
+            vec![ValType::I32, ValType::I64, ValType::I32, ValType::I32],
+            vec![ValType::I32],
+        ),
+        (vec![ValType::I32, ValType::I64], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32; 4], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I64], vec![ValType::I32]),
+        (vec![ValType::I64], vec![ValType::I32]),
+    ]
+}
+
+fn globals(heap_base: i32, inbox: i32, inbox_len: i32) -> GlobalSection {
+    let mut g = GlobalSection::new();
+    let gt = |m| GlobalType {
+        val_type: ValType::I32,
+        mutable: m,
+        shared: false,
+    };
+    g.global(gt(true), &ConstExpr::i32_const(heap_base));
+    g.global(gt(true), &ConstExpr::i32_const(heap_base));
+    g.global(gt(true), &ConstExpr::i32_const(0));
+    g.global(gt(true), &ConstExpr::i32_const(0));
+    g.global(gt(true), &ConstExpr::i32_const(0));
+    g.global(gt(true), &ConstExpr::i32_const(heap_base));
+    g.global(gt(true), &ConstExpr::i32_const(heap_base));
+    for _ in 0..5 {
+        g.global(gt(true), &ConstExpr::i32_const(0));
+    }
+    g.global(gt(false), &ConstExpr::i32_const(heap_base));
+    g.global(gt(false), &ConstExpr::i32_const(inbox));
+    g.global(gt(false), &ConstExpr::i32_const(inbox_len));
+    g
+}
+
+fn export_section(fb: u32, exports: &[(String, u32)]) -> ExportSection {
+    let mut ex = ExportSection::new();
+    ex.export("memory", ExportKind::Memory, 0);
+    ex.export("__reset", ExportKind::Func, fb + F_RESET);
+    ex.export("__gc", ExportKind::Func, fb + F_GC);
+    ex.export("__pack", ExportKind::Func, fb + F_PACK);
+    ex.export("__blob", ExportKind::Func, fb + F_BLOB);
+    ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
+    ex.export("__hold", ExportKind::Func, fb + F_HOLD);
+    ex.export("__compact", ExportKind::Func, fb + F_COMPACT);
+    ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
+    ex.export("__heap", ExportKind::Global, G_HEAP);
+    ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
+    ex.export("__held_lo", ExportKind::Global, G_HELD_LO);
+    ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
+    ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
+    ex.export("__fns", ExportKind::Global, G_FNS);
+    ex.export("__inbox", ExportKind::Global, G_INBOX);
+    ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
+    for (n, i) in exports {
+        ex.export(n, ExportKind::Func, *i);
+    }
+    ex
+}
+
+fn reloc_head(fwd: u32) -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(0),
+        I::I32Load(ma(8, 2)),
+        I::LocalSet(3),
+        I::LocalGet(0),
+        I::LocalGet(3),
+        I::Call(fwd),
+        I::LocalTee(4),
+        I::I32Store(ma(8, 2)),
+        I::LocalGet(4),
+        I::LocalGet(3),
+        I::GlobalGet(G_RMODE),
+        I::Select,
+        I::LocalSet(3),
+        I::LocalGet(0),
+        I::I32Load(ma(0, 2)),
+        I::LocalSet(2),
+    ]
+}
+
+fn copy_head(sh: i32) -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(0),
+        I::I32Load(ma(0, 2)),
+        I::LocalTee(2),
+        I::I32Eqz,
+        I::If(BlockType::Empty),
+        I::LocalGet(0),
+        I::I32Const(0),
+        I::I32Store(ma(8, 2)),
+        I::LocalGet(0),
+        I::I32Const(0),
+        I::I32Store(ma(4, 2)),
+        I::Else,
+        I::LocalGet(2),
+        I::I32Const(sh),
+        I::I32Shl,
+        I::LocalSet(4),
+        I::GlobalGet(G_TO),
+        I::I32Const(TID_RAW),
+        I::I32Store(ma(0, 2)),
+        I::GlobalGet(G_TO),
+        I::LocalGet(4),
+        I::I32Store(ma(4, 2)),
+        I::GlobalGet(G_TO),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalTee(3),
+        I::LocalGet(0),
+        I::I32Load(ma(8, 2)),
+        I::LocalGet(4),
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
+        I::LocalGet(3),
+        I::LocalGet(4),
+        I::I32Const(7),
+        I::I32Add,
+        I::I32Const(-8),
+        I::I32And,
+        I::I32Add,
+        I::GlobalSet(G_TO),
+        I::LocalGet(0),
+        I::LocalGet(3),
+        I::I32Store(ma(8, 2)),
+        I::LocalGet(0),
+        I::LocalGet(2),
+        I::I32Store(ma(4, 2)),
+    ]
 }

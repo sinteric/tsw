@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
-    Expression, ForOfStatement, ForStatementInit, ForStatementLeft, NewExpression,
-    SimpleAssignmentTarget, Statement, SwitchStatement, UpdateOperator, VariableDeclaration,
-    VariableDeclarationKind,
+    ComputedMemberExpression, Expression, ForOfStatement, ForStatement, ForStatementInit,
+    ForStatementLeft, IdentifierReference, IfStatement, NewExpression, ReturnStatement,
+    SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, UpdateOperator,
+    VariableDeclaration, VariableDeclarationKind, WhileStatement,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -98,15 +99,16 @@ impl<'s> Cx<'s> {
                 }
             }
             self.stmt(s)?;
-            if let Statement::IfStatement(i) = s {
-                if i.alternate.is_none() && jumps_out(&i.consequent) {
-                    let mut names = vec![];
-                    if or_isnull(&i.test, &mut names) {
-                        self.narrow_null(&names);
-                    }
-                    if let Some((n, k, eq)) = kind_test(&i.test) {
-                        self.narrow_kind(n, &k, !eq);
-                    }
+            if let Statement::IfStatement(i) = s
+                && i.alternate.is_none()
+                && jumps_out(&i.consequent)
+            {
+                let mut names = vec![];
+                if or_isnull(&i.test, &mut names) {
+                    self.narrow_null(&names);
+                }
+                if let Some((n, k, eq)) = kind_test(&i.test) {
+                    self.narrow_kind(n, &k, !eq);
                 }
             }
         }
@@ -143,7 +145,7 @@ impl<'s> Cx<'s> {
                 ty: Ty::Variant(u, t, r),
                 ..l
             };
-            self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
+            self.scopes.last_mut().unwrap().insert(name.to_owned(), nl);
         }
     }
 
@@ -209,139 +211,10 @@ impl<'s> Cx<'s> {
             Statement::EmptyStatement(_) => Ok(()),
             Statement::VariableDeclaration(v) => self.var_decl(v),
             Statement::ExpressionStatement(es) => self.expr_stmt(&es.expression),
-            Statement::ReturnStatement(r) => {
-                if !self.lam_stack.is_empty() {
-                    return self.lambda_return(r);
-                }
-                if self.in_ctor {
-                    return err(r.span, "a constructor does not return: it makes `this`");
-                }
-                let rt = self.ret.clone();
-                if let Some(Expression::AwaitExpression(a)) = &r.argument {
-                    self.await_span = Some(a.span);
-                }
-                let fp = self.asy.as_ref().map(|a| a.fp);
-                if let (Some(fp), Some(_)) = (fp, &r.argument) {
-                    self.e(I::LocalGet(fp));
-                }
-                match (&r.argument, &rt) {
-                    (None, Ty::Void) => {}
-                    (None, _) => return err(r.span, "missing return value"),
-                    (Some(a), Ty::Void) => return err(a.span(), "void function returns a value"),
-                    (Some(a), rt) => self.expr_as(a, rt)?,
-                }
-                if fp.is_some() {
-                    if r.argument.is_some() {
-                        self.store(&rt, 8);
-                    }
-                    self.set_state(-1);
-                }
-                self.e(I::Return);
-                Ok(())
-            }
-            Statement::IfStatement(i) => {
-                if nawait > 0 {
-                    let lo = self.next_state();
-                    let nthen = count_awaits(&i.consequent);
-                    self.rewind_cond(lo, nthen, |me| me.cond(&i.test))?;
-                } else {
-                    self.cond(&i.test)?;
-                }
-                self.e(I::If(BlockType::Empty));
-                self.labels.push(Label::Other);
-                let mut nn = vec![];
-                and_nonnull(&i.test, &mut nn);
-                self.scopes.push(HashMap::new());
-                self.narrow_null(&nn);
-                if let Some((n, k, eq)) = kind_test(&i.test) {
-                    self.narrow_kind(n, &k, eq);
-                }
-                self.stmt(&i.consequent)?;
-                self.scopes.pop();
-                if let Some(alt) = &i.alternate {
-                    self.e(I::Else);
-                    let mut isn = vec![];
-                    self.scopes.push(HashMap::new());
-                    if or_isnull(&i.test, &mut isn) {
-                        self.narrow_null(&isn);
-                    }
-                    if let Some((n, k, eq)) = kind_test(&i.test) {
-                        self.narrow_kind(n, &k, !eq);
-                    }
-                    self.stmt(alt)?;
-                    self.scopes.pop();
-                }
-                self.labels.pop();
-                self.e(I::End);
-                Ok(())
-            }
-            Statement::WhileStatement(w) => {
-                let lo = self.next_state();
-                self.e(I::Block(BlockType::Empty));
-                self.labels.push(Label::Break);
-                self.e(I::Loop(BlockType::Empty));
-                self.labels.push(Label::Continue);
-                if nawait > 0 {
-                    self.rewind_cond(lo, nawait, |me| me.cond(&w.test))?;
-                } else {
-                    self.cond(&w.test)?;
-                }
-                self.e(I::I32Eqz);
-                self.e(I::BrIf(1));
-                self.stmt(&w.body)?;
-                self.e(I::Br(0));
-                self.labels.pop();
-                self.e(I::End);
-                self.labels.pop();
-                self.e(I::End);
-                Ok(())
-            }
-            Statement::ForStatement(f) => {
-                let lo = self.next_state();
-                self.scopes.push(HashMap::new());
-                if nawait > 0 && f.init.is_some() {
-                    self.guard_open();
-                }
-                match &f.init {
-                    None => {}
-                    Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v)?,
-                    Some(other) => {
-                        let e = other.as_expression().unwrap();
-                        self.expr_stmt(e)?
-                    }
-                }
-                if nawait > 0 && f.init.is_some() {
-                    self.guard_close();
-                }
-                self.e(I::Block(BlockType::Empty));
-                self.labels.push(Label::Break);
-                self.e(I::Loop(BlockType::Empty));
-                self.labels.push(Label::Other);
-                if let Some(t) = &f.test {
-                    if nawait > 0 {
-                        self.rewind_cond(lo, nawait, |me| me.cond(t))?;
-                    } else {
-                        self.cond(t)?;
-                    }
-                    self.e(I::I32Eqz);
-                    self.e(I::BrIf(1));
-                }
-                self.e(I::Block(BlockType::Empty));
-                self.labels.push(Label::Continue);
-                self.stmt(&f.body)?;
-                self.labels.pop();
-                self.e(I::End);
-                if let Some(u) = &f.update {
-                    self.expr_stmt(u)?;
-                }
-                self.e(I::Br(0));
-                self.labels.pop();
-                self.e(I::End);
-                self.labels.pop();
-                self.e(I::End);
-                self.scopes.pop();
-                Ok(())
-            }
+            Statement::ReturnStatement(r) => self.return_stmt(r),
+            Statement::IfStatement(i) => self.if_stmt(i, nawait),
+            Statement::WhileStatement(w) => self.while_stmt(w, nawait),
+            Statement::ForStatement(f) => self.for_stmt(f, nawait),
             Statement::BreakStatement(b) => {
                 if b.label.is_some() {
                     return err(b.span, "labels are not supported");
@@ -373,6 +246,143 @@ impl<'s> Cx<'s> {
             Statement::DoWhileStatement(d) => err(d.span, "do-while is not supported yet"),
             other => err(other.span(), "statement not supported"),
         }
+    }
+
+    fn return_stmt(&mut self, r: &'s ReturnStatement<'s>) -> R<()> {
+        if !self.lam_stack.is_empty() {
+            return self.lambda_return(r);
+        }
+        if self.in_ctor {
+            return err(r.span, "a constructor does not return: it makes `this`");
+        }
+        let rt = self.ret.clone();
+        if let Some(Expression::AwaitExpression(a)) = &r.argument {
+            self.await_span = Some(a.span);
+        }
+        let fp = self.asy.as_ref().map(|a| a.fp);
+        if let (Some(fp), Some(_)) = (fp, &r.argument) {
+            self.e(I::LocalGet(fp));
+        }
+        match (&r.argument, &rt) {
+            (None, Ty::Void) => {}
+            (None, _) => return err(r.span, "missing return value"),
+            (Some(a), Ty::Void) => return err(a.span(), "void function returns a value"),
+            (Some(a), rt) => self.expr_as(a, rt)?,
+        }
+        if fp.is_some() {
+            if r.argument.is_some() {
+                self.store(&rt, 8);
+            }
+            self.set_state(-1);
+        }
+        self.e(I::Return);
+        Ok(())
+    }
+
+    fn if_stmt(&mut self, i: &'s IfStatement<'s>, nawait: i64) -> R<()> {
+        if nawait > 0 {
+            let lo = self.next_state();
+            let nthen = count_awaits(&i.consequent);
+            self.rewind_cond(lo, nthen, |me| me.cond(&i.test))?;
+        } else {
+            self.cond(&i.test)?;
+        }
+        self.e(I::If(BlockType::Empty));
+        self.labels.push(Label::Other);
+        let mut nn = vec![];
+        and_nonnull(&i.test, &mut nn);
+        self.scopes.push(HashMap::new());
+        self.narrow_null(&nn);
+        if let Some((n, k, eq)) = kind_test(&i.test) {
+            self.narrow_kind(n, &k, eq);
+        }
+        self.stmt(&i.consequent)?;
+        self.scopes.pop();
+        if let Some(alt) = &i.alternate {
+            self.e(I::Else);
+            let mut isn = vec![];
+            self.scopes.push(HashMap::new());
+            if or_isnull(&i.test, &mut isn) {
+                self.narrow_null(&isn);
+            }
+            if let Some((n, k, eq)) = kind_test(&i.test) {
+                self.narrow_kind(n, &k, !eq);
+            }
+            self.stmt(alt)?;
+            self.scopes.pop();
+        }
+        self.labels.pop();
+        self.e(I::End);
+        Ok(())
+    }
+
+    fn while_stmt(&mut self, w: &'s WhileStatement<'s>, nawait: i64) -> R<()> {
+        let lo = self.next_state();
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Break);
+        self.e(I::Loop(BlockType::Empty));
+        self.labels.push(Label::Continue);
+        if nawait > 0 {
+            self.rewind_cond(lo, nawait, |me| me.cond(&w.test))?;
+        } else {
+            self.cond(&w.test)?;
+        }
+        self.e(I::I32Eqz);
+        self.e(I::BrIf(1));
+        self.stmt(&w.body)?;
+        self.e(I::Br(0));
+        self.labels.pop();
+        self.e(I::End);
+        self.labels.pop();
+        self.e(I::End);
+        Ok(())
+    }
+
+    fn for_stmt(&mut self, f: &'s ForStatement<'s>, nawait: i64) -> R<()> {
+        let lo = self.next_state();
+        self.scopes.push(HashMap::new());
+        if nawait > 0 && f.init.is_some() {
+            self.guard_open();
+        }
+        match &f.init {
+            None => {}
+            Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v)?,
+            Some(other) => {
+                let e = other.as_expression().unwrap();
+                self.expr_stmt(e)?
+            }
+        }
+        if nawait > 0 && f.init.is_some() {
+            self.guard_close();
+        }
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Break);
+        self.e(I::Loop(BlockType::Empty));
+        self.labels.push(Label::Other);
+        if let Some(t) = &f.test {
+            if nawait > 0 {
+                self.rewind_cond(lo, nawait, |me| me.cond(t))?;
+            } else {
+                self.cond(t)?;
+            }
+            self.e(I::I32Eqz);
+            self.e(I::BrIf(1));
+        }
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Continue);
+        self.stmt(&f.body)?;
+        self.labels.pop();
+        self.e(I::End);
+        if let Some(u) = &f.update {
+            self.expr_stmt(u)?;
+        }
+        self.e(I::Br(0));
+        self.labels.pop();
+        self.e(I::End);
+        self.labels.pop();
+        self.e(I::End);
+        self.scopes.pop();
+        Ok(())
     }
 
     fn for_of_var(&self, f: &'s ForOfStatement<'s>) -> R<(&'s str, bool)> {
@@ -492,7 +502,7 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<()> {
+    fn switch_on(&self, sw: &'s SwitchStatement<'s>) -> R<(&'s str, Local, usize, Ro)> {
         let disc = unparen(&sw.discriminant);
         let Expression::StaticMemberExpression(m) = disc else {
             return err(sw.span, "switch only works on `x.kind` of a union");
@@ -521,78 +531,106 @@ impl<'s> Cx<'s> {
                 "switch on `.kind` needs a const or a parameter, so it can narrow",
             );
         }
+        Ok((name, l, u, ro))
+    }
+
+    fn case_kind(&self, u: usize, t: &'s Expression<'s>, seen: &[usize]) -> R<usize> {
+        let Expression::StringLiteral(s) = unparen(t) else {
+            return err(t.span(), "case must be a string literal kind");
+        };
+        let k = s.value.as_str().unwrap_or("");
+        let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
+            return err(
+                t.span(),
+                format!("\"{k}\" is not a kind of {}", self.unions[u].name),
+            );
+        };
+        if seen.contains(&v) {
+            return err(t.span(), format!("case \"{k}\" appears twice"));
+        }
+        Ok(v)
+    }
+
+    fn case_test(&mut self, sw_n: i64, case_n: i64, tag: u32, group: &[usize], any: bool) {
+        if sw_n > 0 {
+            self.rs_zero();
+            self.e(I::If(BlockType::Result(ValType::I32)));
+            self.labels.push(Label::Other);
+        }
+        if any {
+            self.e(I::I32Const(1));
+        } else {
+            for (n, v) in group.iter().enumerate() {
+                self.e(I::LocalGet(tag));
+                self.e(I::I32Const(*v as i32));
+                self.e(I::I32Eq);
+                if n > 0 {
+                    self.e(I::I32Or);
+                }
+            }
+        }
+        if sw_n > 0 {
+            let lo = self.next_state();
+            self.e(I::Else);
+            self.in_range(lo, case_n);
+            self.labels.pop();
+            self.e(I::End);
+        }
+    }
+
+    fn switch_missing(&self, sw: &'s SwitchStatement<'s>, u: usize, seen: &[usize]) -> R<()> {
+        let missing: Vec<String> = self.unions[u]
+            .variants
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !seen.contains(i))
+            .map(|(_, v)| format!("\"{}\"", v.kind))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        err(
+            sw.span,
+            format!("switch is not exhaustive: missing {}", missing.join(", ")),
+        )
+    }
+
+    pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<()> {
+        let (name, l, u, ro) = self.switch_on(sw)?;
         let tag = self.tmp(ValType::I32);
         self.e(I::LocalGet(l.idx));
         self.e(I::I32Load(ma(0, 2)));
         self.e(I::LocalSet(tag));
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
+        let sw_n = if self.asy.is_some() {
+            count_awaits_switch(sw)
+        } else {
+            0
+        };
         let mut seen: Vec<usize> = vec![];
         let mut group: Vec<usize> = vec![];
         let mut has_default = false;
         for c in &sw.cases {
             match &c.test {
-                None => {
-                    if !group.is_empty() {
-                        return err(c.span, "default cannot share a body with cases");
-                    }
-                    has_default = true;
+                None if !group.is_empty() => {
+                    return err(c.span, "default cannot share a body with cases");
                 }
+                None => has_default = true,
                 Some(t) => {
-                    let Expression::StringLiteral(s) = unparen(t) else {
-                        return err(t.span(), "case must be a string literal kind");
-                    };
-                    let k = s.value.as_str().unwrap_or("");
-                    let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
-                        return err(
-                            t.span(),
-                            format!("\"{k}\" is not a kind of {}", self.unions[u].name),
-                        );
-                    };
-                    if seen.contains(&v) {
-                        return err(t.span(), format!("case \"{k}\" appears twice"));
-                    }
+                    let v = self.case_kind(u, t, &seen)?;
                     seen.push(v);
                     group.push(v);
                 }
             }
-            if c.consequent.is_empty() {
+            let Some(last) = c.consequent.last() else {
                 continue;
-            }
-            let last = c.consequent.last().unwrap();
+            };
             if !jumps_out(last) {
                 return err(c.span, "each case must end with break, return or continue");
             }
             let case_n: i64 = c.consequent.iter().map(count_awaits).sum();
-            let sw_n = if self.asy.is_some() {
-                count_awaits_switch(sw)
-            } else {
-                0
-            };
-            if sw_n > 0 {
-                self.rs_zero();
-                self.e(I::If(BlockType::Result(ValType::I32)));
-                self.labels.push(Label::Other);
-            }
-            if has_default {
-                self.e(I::I32Const(1));
-            } else {
-                for (n, v) in group.iter().enumerate() {
-                    self.e(I::LocalGet(tag));
-                    self.e(I::I32Const(*v as i32));
-                    self.e(I::I32Eq);
-                    if n > 0 {
-                        self.e(I::I32Or);
-                    }
-                }
-            }
-            if sw_n > 0 {
-                let lo = self.next_state();
-                self.e(I::Else);
-                self.in_range(lo, case_n);
-                self.labels.pop();
-                self.e(I::End);
-            }
+            self.case_test(sw_n, case_n, tag, &group, has_default);
             self.e(I::If(BlockType::Empty));
             self.labels.push(Label::Other);
             self.scopes.push(HashMap::new());
@@ -601,7 +639,7 @@ impl<'s> Cx<'s> {
                     ty: Ty::Variant(u, group[0], ro),
                     ..l.clone()
                 };
-                self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
+                self.scopes.last_mut().unwrap().insert(name.to_owned(), nl);
             }
             self.stmts(&c.consequent)?;
             self.scopes.pop();
@@ -612,18 +650,8 @@ impl<'s> Cx<'s> {
         if !group.is_empty() {
             return err(sw.span, "trailing case without a body");
         }
-        if !has_default && seen.len() != self.unions[u].variants.len() {
-            let missing: Vec<String> = self.unions[u]
-                .variants
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !seen.contains(i))
-                .map(|(_, v)| format!("\"{}\"", v.kind))
-                .collect();
-            return err(
-                sw.span,
-                format!("switch is not exhaustive: missing {}", missing.join(", ")),
-            );
+        if !has_default {
+            self.switch_missing(sw, u, &seen)?;
         }
         self.labels.pop();
         self.e(I::End);
@@ -772,6 +800,147 @@ impl<'s> Cx<'s> {
         self.rmw(target, op, Some(&a.right), a.span)
     }
 
+    fn rmw_local(
+        &mut self,
+        id: &'s IdentifierReference<'s>,
+        op: Option<BinaryOperator>,
+        rhs: Option<&'s Expression<'s>>,
+        span: Span,
+    ) -> R<()> {
+        let n = id.name.as_str();
+        let Some(l) = self.lookup(n).cloned() else {
+            return err(id.span, format!("unknown `{n}`"));
+        };
+        if !l.mutable {
+            return err(id.span, format!("`{n}` is const or a parameter"));
+        }
+        let declared = l.ty.clone();
+        match op {
+            None => self.expr_as(rhs.unwrap(), &declared)?,
+            Some(o) => {
+                for k in 0..declared.vals().len() as u32 {
+                    self.e(I::LocalGet(l.idx + k));
+                }
+                self.arith_rhs(o, &declared, rhs, span)?;
+            }
+        }
+        for k in (0..declared.vals().len() as u32).rev() {
+            self.e(I::LocalSet(l.idx + k));
+        }
+        Ok(())
+    }
+
+    fn rmw_field(
+        &mut self,
+        m: &'s StaticMemberExpression<'s>,
+        op: Option<BinaryOperator>,
+        rhs: Option<&'s Expression<'s>>,
+        span: Span,
+    ) -> R<()> {
+        self.check_frozen(&m.object)?;
+        let ot = self.expr_type_of_code(&m.object)?;
+        self.writable(&m.object, &ot)?;
+        let ot = match self.expr(&m.object, None)? {
+            Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
+            Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
+            t => t,
+        };
+        let fname = m.property.name.as_str();
+        self.field_writable(m.object.span(), &ot, fname, m.span)?;
+        self.class_field_writable(&ot, fname, m)?;
+        let (off, ft) = self.field(&ot, fname, m.span)?;
+        let addr = self.tmp(ValType::I32);
+        self.e(I::LocalSet(addr));
+        self.e(I::LocalGet(addr));
+        if let Some(o) = op {
+            self.e(I::LocalGet(addr));
+            self.load(&ft, off);
+            self.arith_rhs(o, &ft, rhs, span)?;
+        } else {
+            self.expr_as(rhs.unwrap(), &ft)?;
+        }
+        self.store(&ft, off);
+        Ok(())
+    }
+
+    fn rmw_index(
+        &mut self,
+        c: &'s ComputedMemberExpression<'s>,
+        op: Option<BinaryOperator>,
+        rhs: Option<&'s Expression<'s>>,
+        span: Span,
+    ) -> R<()> {
+        self.check_frozen(&c.object)?;
+        let at = self.expr_type_of_code(&c.object)?;
+        self.writable(&c.object, &at)?;
+        let at = self.expr(&c.object, None)?;
+        let Ty::Array(el, _) = at else {
+            return err(c.span, format!("cannot index {}", self.ty_name(&at)));
+        };
+        let el = *el;
+        let arr = self.tmp(ValType::I32);
+        self.e(I::LocalSet(arr));
+        self.expr_as(&c.expression, &Ty::I64)?;
+        let ix = self.tmp(ValType::I64);
+        self.e(I::LocalSet(ix));
+        self.e(I::LocalGet(ix));
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::I64ExtendI32U);
+        self.e(I::I64GeU);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::LocalGet(ix));
+        self.e(I::I32WrapI64);
+        self.e(I::I32Const(el.elem_shift() as i32));
+        self.e(I::I32Shl);
+        self.e(I::I32Add);
+        let addr = self.tmp(ValType::I32);
+        self.e(I::LocalTee(addr));
+        if let Some(o) = op {
+            self.e(I::LocalGet(addr));
+            self.load(&el, 0);
+            self.arith_rhs(o, &el, rhs, span)?;
+        } else {
+            self.expr_as(rhs.unwrap(), &el)?;
+        }
+        self.store(&el, 0);
+        Ok(())
+    }
+
+    fn class_field_writable(
+        &self,
+        ot: &Ty,
+        fname: &str,
+        m: &'s StaticMemberExpression<'s>,
+    ) -> R<()> {
+        let Some(ci) = self.class_of(ot) else {
+            return Ok(());
+        };
+        let st = self.classes[ci].st;
+        let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) else {
+            return Ok(());
+        };
+        let on_this = matches!(m.object, Expression::ThisExpression(_));
+        if self.classes[ci].readonly[p] && !(self.in_ctor && on_this && self.cur_class == Some(ci))
+        {
+            return err(
+                m.span,
+                format!("`{fname}` is readonly: it is set only in the constructor"),
+            );
+        }
+        if self.classes[ci].private[p] && self.cur_class != Some(ci) {
+            return err(
+                m.span,
+                format!("`{fname}` is private to {}", self.ty_name(ot)),
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn rmw(
         &mut self,
         target: &'s SimpleAssignmentTarget<'s>,
@@ -781,114 +950,10 @@ impl<'s> Cx<'s> {
     ) -> R<()> {
         match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                let n = id.name.as_str();
-                let Some(l) = self.lookup(n).cloned() else {
-                    return err(id.span, format!("unknown `{n}`"));
-                };
-                if !l.mutable {
-                    return err(id.span, format!("`{n}` is const or a parameter"));
-                }
-                let declared = l.ty.clone();
-                match op {
-                    None => self.expr_as(rhs.unwrap(), &declared)?,
-                    Some(o) => {
-                        for k in 0..declared.vals().len() as u32 {
-                            self.e(I::LocalGet(l.idx + k));
-                        }
-                        self.arith_rhs(o, &declared, rhs, span)?;
-                    }
-                }
-                for k in (0..declared.vals().len() as u32).rev() {
-                    self.e(I::LocalSet(l.idx + k));
-                }
-                Ok(())
+                self.rmw_local(id, op, rhs, span)
             }
-            SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                self.check_frozen(&m.object)?;
-                let ot = self.expr_type_of_code(&m.object)?;
-                self.writable(&m.object, &ot)?;
-                let ot = match self.expr(&m.object, None)? {
-                    Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
-                    Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
-                    t => t,
-                };
-                let fname = m.property.name.as_str();
-                self.field_writable(m.object.span(), &ot, fname, m.span)?;
-                if let Some(ci) = self.class_of(&ot) {
-                    let st = self.classes[ci].st;
-                    if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) {
-                        let on_this = matches!(m.object, Expression::ThisExpression(_));
-                        if self.classes[ci].readonly[p]
-                            && !(self.in_ctor && on_this && self.cur_class == Some(ci))
-                        {
-                            return err(
-                                m.span,
-                                format!("`{fname}` is readonly: it is set only in the constructor"),
-                            );
-                        }
-                        if self.classes[ci].private[p] && self.cur_class != Some(ci) {
-                            return err(
-                                m.span,
-                                format!("`{fname}` is private to {}", self.ty_name(&ot)),
-                            );
-                        }
-                    }
-                }
-                let (off, ft) = self.field(&ot, fname, m.span)?;
-                let addr = self.tmp(ValType::I32);
-                self.e(I::LocalSet(addr));
-                self.e(I::LocalGet(addr));
-                if let Some(o) = op {
-                    self.e(I::LocalGet(addr));
-                    self.load(&ft, off);
-                    self.arith_rhs(o, &ft, rhs, span)?;
-                } else {
-                    self.expr_as(rhs.unwrap(), &ft)?;
-                }
-                self.store(&ft, off);
-                Ok(())
-            }
-            SimpleAssignmentTarget::ComputedMemberExpression(c) => {
-                self.check_frozen(&c.object)?;
-                let at = self.expr_type_of_code(&c.object)?;
-                self.writable(&c.object, &at)?;
-                let at = self.expr(&c.object, None)?;
-                let Ty::Array(el, _) = at else {
-                    return err(c.span, format!("cannot index {}", self.ty_name(&at)));
-                };
-                let el = *el;
-                let arr = self.tmp(ValType::I32);
-                self.e(I::LocalSet(arr));
-                self.expr_as(&c.expression, &Ty::I64)?;
-                let ix = self.tmp(ValType::I64);
-                self.e(I::LocalSet(ix));
-                self.e(I::LocalGet(ix));
-                self.e(I::LocalGet(arr));
-                self.e(I::I32Load(ma(0, 2)));
-                self.e(I::I64ExtendI32U);
-                self.e(I::I64GeU);
-                self.e(I::If(BlockType::Empty));
-                self.e(I::Unreachable);
-                self.e(I::End);
-                self.e(I::LocalGet(arr));
-                self.e(I::I32Load(ma(8, 2)));
-                self.e(I::LocalGet(ix));
-                self.e(I::I32WrapI64);
-                self.e(I::I32Const(el.elem_shift() as i32));
-                self.e(I::I32Shl);
-                self.e(I::I32Add);
-                let addr = self.tmp(ValType::I32);
-                self.e(I::LocalTee(addr));
-                if let Some(o) = op {
-                    self.e(I::LocalGet(addr));
-                    self.load(&el, 0);
-                    self.arith_rhs(o, &el, rhs, span)?;
-                } else {
-                    self.expr_as(rhs.unwrap(), &el)?;
-                }
-                self.store(&el, 0);
-                Ok(())
-            }
+            SimpleAssignmentTarget::StaticMemberExpression(m) => self.rmw_field(m, op, rhs, span),
+            SimpleAssignmentTarget::ComputedMemberExpression(c) => self.rmw_index(c, op, rhs, span),
             other => err(other.span(), "cannot assign to this"),
         }
     }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use oxc_ast::ast::{
     Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName,
-    TSTypeOperatorOperator,
+    TSTypeOperatorOperator, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -289,7 +289,7 @@ impl<'s> Cx<'s> {
         if let Some(p) = self.strings.get(s) {
             return *p;
         }
-        while self.data.len() % 4 != 0 {
+        while !self.data.len().is_multiple_of(4) {
             self.data.push(0);
         }
         let p = self.data.len() as i32;
@@ -297,7 +297,7 @@ impl<'s> Cx<'s> {
         self.data
             .extend_from_slice(&(s.encode_utf16().count() as u32).to_le_bytes());
         self.data.extend_from_slice(s.as_bytes());
-        self.strings.insert(s.to_string(), p);
+        self.strings.insert(s.to_owned(), p);
         p
     }
 
@@ -384,16 +384,15 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn narrow_null(&mut self, names: &[&str]) {
         for n in names {
-            if let Some(l) = self.lookup(n).cloned() {
-                if !l.mutable {
-                    if let Ty::Null(inner) = &l.ty {
-                        let nl = Local {
-                            ty: (**inner).clone(),
-                            ..l
-                        };
-                        self.scopes.last_mut().unwrap().insert(n.to_string(), nl);
-                    }
-                }
+            if let Some(l) = self.lookup(n).cloned()
+                && !l.mutable
+                && let Ty::Null(inner) = &l.ty
+            {
+                let nl = Local {
+                    ty: (**inner).clone(),
+                    ..l
+                };
+                self.scopes.last_mut().unwrap().insert(n.to_string(), nl);
             }
         }
     }
@@ -406,6 +405,81 @@ impl<'s> Cx<'s> {
         let r = f(self);
         let got = std::mem::replace(&mut self.code, saved);
         Ok((r?, got))
+    }
+
+    fn resolve_union(&mut self, u: &'s TSUnionType<'s>) -> R<Ty> {
+        let mut has_null = false;
+        let mut rest = vec![];
+        for m in &u.types {
+            match m {
+                TSType::TSNullKeyword(_) => has_null = true,
+                TSType::TSUndefinedKeyword(k) => {
+                    return err(k.span, "`undefined` does not exist here: use `T | null`");
+                }
+                _ => rest.push(m),
+            }
+        }
+        if has_null && rest.len() == 1 {
+            let inner = self.resolve(rest[0])?;
+            if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
+                return Ok(inner);
+            }
+            if matches!(inner, Ty::Null(_)) {
+                return err(u.span, "`T | null | null`");
+            }
+            Ok(Ty::Null(Box::new(inner)))
+        } else {
+            err(
+                u.span,
+                "a union of object types must be named with `type X = ...`; other unions are only `T | null`",
+            )
+        }
+    }
+
+    fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> R<Ty> {
+        let TSTypeName::IdentifierReference(id) = &r.type_name else {
+            return err(r.span, "qualified type names are not supported");
+        };
+        if r.type_arguments.is_some() && id.name.as_str() == "Promise" {
+            return err(
+                r.span,
+                "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
+            );
+        }
+        let n = id.name.as_str();
+        if let Some(ta) = &r.type_arguments
+            && matches!(n, "Readonly" | "ReadonlyArray")
+        {
+            return self.readonly_ref(n, &ta.params, r.span);
+        }
+        if let Some(t) = self.generic_ref(n, r.type_arguments.as_deref(), r.span)? {
+            return Ok(t);
+        }
+        Ok(match n {
+            "i64" => Ty::I64,
+            "f64" => Ty::F64,
+            n => match self.aliases.get(n) {
+                Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
+                Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),
+                Some(Alias::Res(i)) => Ty::Res(*i),
+                Some(Alias::Plain(t)) => {
+                    let t: &'s TSType<'s> = t;
+                    if self.alias_depth >= MAX_TYPE_DEPTH {
+                        return err(
+                            r.span,
+                            format!(
+                                "type `{n}` names itself, or names other types more than {MAX_TYPE_DEPTH} levels deep: write out the type it stands for"
+                            ),
+                        );
+                    }
+                    self.alias_depth += 1;
+                    let t = self.resolve(t);
+                    self.alias_depth -= 1;
+                    t?
+                }
+                None => return err(r.span, format!("unknown type `{n}`")),
+            },
+        })
     }
 
     pub(crate) fn resolve(&mut self, t: &'s TSType<'s>) -> R<Ty> {
@@ -436,79 +510,8 @@ impl<'s> Cx<'s> {
                     }
                 }
             }
-            TSType::TSUnionType(u) => {
-                let mut has_null = false;
-                let mut rest = vec![];
-                for m in &u.types {
-                    match m {
-                        TSType::TSNullKeyword(_) => has_null = true,
-                        TSType::TSUndefinedKeyword(k) => {
-                            return err(k.span, "`undefined` does not exist here: use `T | null`");
-                        }
-                        _ => rest.push(m),
-                    }
-                }
-                if has_null && rest.len() == 1 {
-                    let inner = self.resolve(rest[0])?;
-                    if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
-                        return Ok(inner);
-                    }
-                    if matches!(inner, Ty::Null(_)) {
-                        return err(u.span, "`T | null | null`");
-                    }
-                    Ty::Null(Box::new(inner))
-                } else {
-                    return err(
-                        u.span,
-                        "a union of object types must be named with `type X = ...`; other unions are only `T | null`",
-                    );
-                }
-            }
-            TSType::TSTypeReference(r) => {
-                let TSTypeName::IdentifierReference(id) = &r.type_name else {
-                    return err(r.span, "qualified type names are not supported");
-                };
-                if r.type_arguments.is_some() && id.name.as_str() == "Promise" {
-                    return err(
-                        r.span,
-                        "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
-                    );
-                }
-                let n = id.name.as_str();
-                if let Some(ta) = &r.type_arguments
-                    && matches!(n, "Readonly" | "ReadonlyArray")
-                {
-                    return self.readonly_ref(n, &ta.params, r.span);
-                }
-                if let Some(t) = self.generic_ref(n, r.type_arguments.as_deref(), r.span)? {
-                    return Ok(t);
-                }
-                match n {
-                    "i64" => Ty::I64,
-                    "f64" => Ty::F64,
-                    n => match self.aliases.get(n) {
-                        Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
-                        Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),
-                        Some(Alias::Res(i)) => Ty::Res(*i),
-                        Some(Alias::Plain(t)) => {
-                            let t: &'s TSType<'s> = t;
-                            if self.alias_depth >= MAX_TYPE_DEPTH {
-                                return err(
-                                    r.span,
-                                    format!(
-                                        "type `{n}` names itself, or names other types more than {MAX_TYPE_DEPTH} levels deep: write out the type it stands for"
-                                    ),
-                                );
-                            }
-                            self.alias_depth += 1;
-                            let t = self.resolve(t);
-                            self.alias_depth -= 1;
-                            t?
-                        }
-                        None => return err(r.span, format!("unknown type `{n}`")),
-                    },
-                }
-            }
+            TSType::TSUnionType(u) => self.resolve_union(u)?,
+            TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
             TSType::TSTypeLiteral(l) => {
                 return err(l.span, "object types must be named with `type X = { ... }`");
@@ -616,27 +619,26 @@ impl<'s> Cx<'s> {
                 return err(p.span, "field needs a type");
             };
             let name = key.name.as_str();
-            if name == "kind" {
-                if let TSType::TSLiteralType(lt) = &ta.type_annotation {
-                    if let TSLiteral::StringLiteral(s) = &lt.literal {
-                        kind = Some(s.value.as_str().unwrap_or("").to_string());
-                        continue;
-                    }
-                }
+            if name == "kind"
+                && let TSType::TSLiteralType(lt) = &ta.type_annotation
+                && let TSLiteral::StringLiteral(s) = &lt.literal
+            {
+                kind = Some(s.value.as_str().unwrap_or("").to_owned());
+                continue;
             }
             let t = self.resolve(&ta.type_annotation)?;
-            if let Ty::Null(inner) = &t {
-                if !inner.is_ptr() {
-                    return err(
-                        p.span,
-                        "nullable number/boolean fields are not supported yet",
-                    );
-                }
+            if let Ty::Null(inner) = &t
+                && !inner.is_ptr()
+            {
+                return err(
+                    p.span,
+                    "nullable number/boolean fields are not supported yet",
+                );
             }
             if out.iter().any(|(n, _)| n == name) {
                 return err(p.span, format!("duplicate field `{name}`"));
             }
-            out.push((name.to_string(), t));
+            out.push((name.to_owned(), t));
             ro.push(p.readonly);
         }
         match kind_out {

@@ -443,9 +443,9 @@ impl<'s> Cx<'s> {
                 );
                 continue;
             }
-            let (params, ret, is_async) = self.fn_sig(f)?;
+            let shape = self.fn_sig(f)?;
             let ex = if *exported { Some(&mut *exports) } else { None };
-            let sig = self.push_fn(f, name, params, ret, is_async, None, ex)?;
+            let sig = self.push_fn(f, name, shape, None, ex);
             self.fns.insert(name, sig);
         }
         Ok(())
@@ -613,39 +613,10 @@ impl<'s> Cx<'s> {
                     );
                 }
                 MethodDefinitionKind::Constructor => {
-                    if m.value.r#async {
-                        return err(m.span, "a constructor cannot be async");
-                    }
-                    for prm in &m.value.params.items {
-                        if prm.accessibility.is_some() || prm.readonly {
-                            return err(
-                                prm.span,
-                                "parameter properties are not supported: declare the field and assign it",
-                            );
-                        }
-                        let Some(ta) = &prm.type_annotation else {
-                            return err(prm.span, "parameter needs a type");
-                        };
-                        ctor_params.push(self.resolve(&ta.type_annotation)?);
-                    }
+                    ctor_params.extend(self.ctor_params(m)?);
                 }
                 MethodDefinitionKind::Method => {
-                    let (params, ret, is_async) = self.fn_sig(&m.value)?;
-                    let mname = k.name.as_str();
-                    if self.classes[ci].methods.iter().any(|x| x.name == mname)
-                        || self.structs[st].fields.iter().any(|(n, _)| n == mname)
-                    {
-                        return err(m.span, format!("`{mname}` is already a member of {cname}"));
-                    }
-                    let fname = format!("{cname}.{mname}");
-                    let sig =
-                        self.push_fn(&m.value, &fname, params, ret, is_async, Some(ci), None)?;
-                    let private = matches!(m.accessibility, Some(TSAccessibility::Private));
-                    self.classes[ci].methods.push(Method {
-                        name: mname.to_string(),
-                        sig,
-                        private,
-                    });
+                    self.add_method(ci, &cname, k.name.as_str(), m)?;
                 }
             }
         }
@@ -655,6 +626,51 @@ impl<'s> Cx<'s> {
             cls: ci,
             c,
             gcx: self.gcx.clone(),
+        });
+        Ok(())
+    }
+
+    fn ctor_params(&mut self, m: &'s oxc_ast::ast::MethodDefinition<'s>) -> R<Vec<Ty>> {
+        if m.value.r#async {
+            return err(m.span, "a constructor cannot be async");
+        }
+        let mut out = vec![];
+        for prm in &m.value.params.items {
+            if prm.accessibility.is_some() || prm.readonly {
+                return err(
+                    prm.span,
+                    "parameter properties are not supported: declare the field and assign it",
+                );
+            }
+            let Some(ta) = &prm.type_annotation else {
+                return err(prm.span, "parameter needs a type");
+            };
+            out.push(self.resolve(&ta.type_annotation)?);
+        }
+        Ok(out)
+    }
+
+    fn add_method(
+        &mut self,
+        ci: usize,
+        cname: &str,
+        mname: &str,
+        m: &'s oxc_ast::ast::MethodDefinition<'s>,
+    ) -> R<()> {
+        let shape = self.fn_sig(&m.value)?;
+        let st = self.classes[ci].st;
+        if self.classes[ci].methods.iter().any(|x| x.name == mname)
+            || self.structs[st].fields.iter().any(|(n, _)| n == mname)
+        {
+            return err(m.span, format!("`{mname}` is already a member of {cname}"));
+        }
+        let fname = format!("{cname}.{mname}");
+        let sig = self.push_fn(&m.value, &fname, shape, Some(ci), None);
+        let private = matches!(m.accessibility, Some(TSAccessibility::Private));
+        self.classes[ci].methods.push(Method {
+            name: mname.to_owned(),
+            sig,
+            private,
         });
         Ok(())
     }
@@ -697,12 +713,10 @@ impl<'s> Cx<'s> {
         &mut self,
         f: &'s Function<'s>,
         name: &str,
-        params: Vec<Ty>,
-        ret: Ty,
-        is_async: bool,
+        (params, ret, is_async): (Vec<Ty>, Ty, bool),
         this: Option<usize>,
         exports: Option<&mut Vec<(String, u32)>>,
-    ) -> R<FnSig> {
+    ) -> FnSig {
         let base = self.fb + N_HELPERS;
         let gcx = self.gcx.clone();
         if is_async {
@@ -746,15 +760,15 @@ impl<'s> Cx<'s> {
             if let Some(ex) = exports {
                 let result = start + 1;
                 self.boundary
-                    .insert(name.to_string(), (sig.params.clone(), Ty::Void));
+                    .insert(name.to_owned(), (sig.params.clone(), Ty::Void));
                 self.boundary
                     .insert(format!("{name}$result"), (vec![], ret.clone()));
                 self.jobs.push(Job::AResult { ret, frame });
-                ex.push((name.to_string(), start));
+                ex.push((name.to_owned(), start));
                 ex.push((format!("{name}$resume"), body));
                 ex.push((format!("{name}$result"), result));
             }
-            Ok(sig)
+            sig
         } else {
             let idx = base + self.jobs.len() as u32;
             let sig = FnSig {
@@ -771,10 +785,10 @@ impl<'s> Cx<'s> {
             });
             if let Some(ex) = exports {
                 self.boundary
-                    .insert(name.to_string(), (sig.params.clone(), sig.ret.clone()));
-                ex.push((name.to_string(), idx));
+                    .insert(name.to_owned(), (sig.params.clone(), sig.ret.clone()));
+                ex.push((name.to_owned(), idx));
             }
-            Ok(sig)
+            sig
         }
     }
 
@@ -837,13 +851,13 @@ impl<'s> Cx<'s> {
                         return err(p.span, "a class field needs a type: `name: T`");
                     };
                     let t = self.resolve(&ta.type_annotation)?;
-                    if let Ty::Null(inner) = &t {
-                        if !inner.is_ptr() {
-                            return err(
-                                p.span,
-                                "nullable number/boolean fields are not supported yet",
-                            );
-                        }
+                    if let Ty::Null(inner) = &t
+                        && !inner.is_ptr()
+                    {
+                        return err(
+                            p.span,
+                            "nullable number/boolean fields are not supported yet",
+                        );
                     }
                     let n = k.name.to_string();
                     if fields.iter().any(|(f, _): &(String, Ty)| *f == n) {
@@ -872,24 +886,23 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn promise_of(&mut self, t: &'s TSType<'s>) -> R<Option<Ty>> {
-        if let TSType::TSTypeReference(r) = t {
-            if let TSTypeName::IdentifierReference(id) = &r.type_name {
-                if id.name.as_str() == "Promise" {
-                    let Some(ta) = &r.type_arguments else {
-                        return err(r.span, "write `Promise<T>`");
-                    };
-                    if ta.params.len() != 1 {
-                        return err(r.span, "write `Promise<T>`");
-                    }
-                    let inner = self.resolve(&ta.params[0])?;
-                    if let Ty::Null(x) = &inner {
-                        if !x.is_ptr() {
-                            return err(r.span, "an async result cannot be a nullable number yet");
-                        }
-                    }
-                    return Ok(Some(inner));
-                }
+        if let TSType::TSTypeReference(r) = t
+            && let TSTypeName::IdentifierReference(id) = &r.type_name
+            && id.name.as_str() == "Promise"
+        {
+            let Some(ta) = &r.type_arguments else {
+                return err(r.span, "write `Promise<T>`");
+            };
+            if ta.params.len() != 1 {
+                return err(r.span, "write `Promise<T>`");
             }
+            let inner = self.resolve(&ta.params[0])?;
+            if let Ty::Null(x) = &inner
+                && !x.is_ptr()
+            {
+                return err(r.span, "an async result cannot be a nullable number yet");
+            }
+            return Ok(Some(inner));
         }
         Ok(None)
     }
@@ -1004,7 +1017,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
         self.var_types.insert(idx, ty.clone());
         self.scopes.last_mut().unwrap().insert(
-            name.to_string(),
+            name.to_owned(),
             Local {
                 ty,
                 idx,
@@ -1092,27 +1105,25 @@ impl<'s> Cx<'s> {
         self.bind("this", cty.clone(), me, false);
         let mut assigned: Vec<String> = vec![];
         for el in &c.body.body {
-            if let ClassElement::PropertyDefinition(p) = el {
-                if let (PropertyKey::StaticIdentifier(k), Some(v)) = (&p.key, &p.value) {
-                    let (off, ft) = self.field(&cty, k.name.as_str(), p.span)?;
-                    self.e(I::LocalGet(me));
-                    self.expr_as(v, &ft)?;
-                    self.store(&ft, off);
-                    assigned.push(k.name.to_string());
-                }
+            if let ClassElement::PropertyDefinition(p) = el
+                && let (PropertyKey::StaticIdentifier(k), Some(v)) = (&p.key, &p.value)
+            {
+                let (off, ft) = self.field(&cty, k.name.as_str(), p.span)?;
+                self.e(I::LocalGet(me));
+                self.expr_as(v, &ft)?;
+                self.store(&ft, off);
+                assigned.push(k.name.to_string());
             }
         }
         if let Some(m) = ctor {
             let body = m.value.body.as_ref().unwrap();
             for s in &body.statements {
-                if let Statement::ExpressionStatement(es) = s {
-                    if let Expression::AssignmentExpression(a) = &es.expression {
-                        if let AssignmentTarget::StaticMemberExpression(sm) = &a.left {
-                            if matches!(sm.object, Expression::ThisExpression(_)) {
-                                assigned.push(sm.property.name.to_string());
-                            }
-                        }
-                    }
+                if let Statement::ExpressionStatement(es) = s
+                    && let Expression::AssignmentExpression(a) = &es.expression
+                    && let AssignmentTarget::StaticMemberExpression(sm) = &a.left
+                    && matches!(sm.object, Expression::ThisExpression(_))
+                {
+                    assigned.push(sm.property.name.to_string());
                 }
             }
             self.stmts(&body.statements)?;
