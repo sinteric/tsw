@@ -89,7 +89,8 @@ export function scale(n: i64, x: f64): f64 {
 - A template takes `string`, `i64`, `f64` and `boolean` values. An `f64`
   prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
 - `a === b` and `a !== b` compare the text. `s.length` counts UTF-16 units,
-  as JavaScript does, so `"😀".length` is 2.
+  as JavaScript does, so `"😀".length` is 2. Each string keeps that count,
+  so `s.length` takes the same time however long `s` is.
 - `<`, `<=`, `>` and `>=` order strings by their UTF-16 units, as
   JavaScript does: `"B" < "a"`, `"가" < "나"`, and `"\uFFFF"` comes after
   `"😀"`, whose first unit is a surrogate.

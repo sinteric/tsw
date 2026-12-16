@@ -243,7 +243,7 @@ fn word(f: &mut B, s: u32, i: u32, n: u32, x: u32, j: u32) {
     f.g(i).i(I::Else).g(n).k(8).i(I::I32Sub).end().s(j);
     f.g(n).k(8).i(I::I32GeU);
     f.i(I::If(BlockType::Result(ValType::I32)));
-    f.g(s).g(j).i(I::I32Add).i(I::I64Load(ma(4, 0))).t(x);
+    f.g(s).g(j).i(I::I32Add).i(I::I64Load(ma(8, 0))).t(x);
     f.k64(HI).i(I::I64And).i(I::I64Eqz);
     f.i(I::Else).k(0).end();
 }
@@ -252,7 +252,7 @@ fn plain3(f: &mut B, t: &Tables, s: u32, i: u32, b: u32, k: u32) {
     f.g(b).k(0xf0).i(I::I32And).k(0xe0).i(I::I32Eq);
     f.i(I::If(BlockType::Result(ValType::I32)));
     f.g(b).k(0x0f).i(I::I32And).k(4).i(I::I32Shl);
-    f.g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(5, 0)));
+    f.g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(9, 0)));
     f.k(0x3f).i(I::I32And).k(2).i(I::I32ShrU).i(I::I32Or).s(k);
     f.k(t.blocks)
         .g(k)
@@ -353,9 +353,9 @@ fn write(f: &mut B, fb: u32, t: &Tables) {
     f.i(I::Else);
     plain3(f, t, s, i, b, m);
     f.i(I::If(BlockType::Empty));
-    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load16U(ma(4, 0)));
+    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load16U(ma(8, 0)));
     f.i(I::I32Store16(ma(0, 0)));
-    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(6, 0)));
+    f.g(w).g(s).g(i).i(I::I32Add).i(I::I32Load8U(ma(10, 0)));
     f.i(I::I32Store8(ma(2, 0)));
     f.k(3).g(w).i(I::I32Add).s(w).k(3).g(i).i(I::I32Add).s(i);
     f.i(I::Else);
@@ -394,6 +394,7 @@ fn case(fb: u32, t: &Tables) -> WFunction {
     f.i(I::I32Eqz).ret_if(s);
     f.g(u).k(MAX_UNITS as i32).i(I::I32GtU).trap_if();
     f.alloc_str(fb, tot, p, w);
+    f.g(p).g(u).i(I::I32Store(ma(4, 2)));
     f.k(0).s(i);
     write(&mut f, fb, t);
     f.g(p);

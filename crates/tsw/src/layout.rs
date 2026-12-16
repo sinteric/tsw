@@ -59,7 +59,8 @@ pub(crate) const F_CLOOK: u32 = 44;
 pub(crate) const F_CCLASS: u32 = 45;
 pub(crate) const F_SIGMA: u32 = 46;
 pub(crate) const F_SRET: u32 = 47;
-pub(crate) const N_HELPERS: u32 = 48;
+pub(crate) const F_SETU: u32 = 48;
+pub(crate) const N_HELPERS: u32 = 49;
 pub(crate) const G_RMODE: u32 = 9;
 pub(crate) const G_RLO: u32 = 10;
 pub(crate) const G_RHI: u32 = 11;
@@ -72,6 +73,7 @@ pub(crate) const INBOX_LEN: i32 = 16 * 1024;
 pub(crate) const ENV_TID: i32 = 1 << 20;
 pub(crate) const PACK_BIT: i32 = i32::MIN;
 pub(crate) const TID_RAW: i32 = 0;
+pub(crate) const STR_HEAD: i32 = 8;
 pub(crate) const TID_FWD: i32 = -1;
 
 pub(crate) fn ma(off: u32, align: u32) -> MemArg {
