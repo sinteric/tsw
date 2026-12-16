@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
-    Expression, ForStatementInit, NewExpression, SimpleAssignmentTarget, Statement,
-    SwitchStatement, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    Expression, ForOfStatement, ForStatementInit, ForStatementLeft, NewExpression,
+    SimpleAssignmentTarget, Statement, SwitchStatement, UpdateOperator, VariableDeclaration,
+    VariableDeclarationKind,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -273,17 +274,13 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::WhileStatement(w) => {
+                let lo = self.next_state();
                 self.e(I::Block(BlockType::Empty));
                 self.labels.push(Label::Break);
                 self.e(I::Loop(BlockType::Empty));
                 self.labels.push(Label::Continue);
                 if nawait > 0 {
-                    self.rs_zero();
-                    self.e(I::If(BlockType::Result(ValType::I32)));
-                    self.cond(&w.test)?;
-                    self.e(I::Else);
-                    self.e(I::I32Const(1));
-                    self.e(I::End);
+                    self.rewind_cond(lo, nawait, |me| me.cond(&w.test))?;
                 } else {
                     self.cond(&w.test)?;
                 }
@@ -298,6 +295,7 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::ForStatement(f) => {
+                let lo = self.next_state();
                 self.scopes.push(HashMap::new());
                 if nawait > 0 && f.init.is_some() {
                     self.guard_open();
@@ -319,12 +317,7 @@ impl<'s> Cx<'s> {
                 self.labels.push(Label::Other);
                 if let Some(t) = &f.test {
                     if nawait > 0 {
-                        self.rs_zero();
-                        self.e(I::If(BlockType::Result(ValType::I32)));
-                        self.cond(t)?;
-                        self.e(I::Else);
-                        self.e(I::I32Const(1));
-                        self.e(I::End);
+                        self.rewind_cond(lo, nawait, |me| me.cond(t))?;
                     } else {
                         self.cond(t)?;
                     }
@@ -408,11 +401,128 @@ impl<'s> Cx<'s> {
             }
             Statement::ThrowStatement(t) => err(t.span, "throw is not supported"),
             Statement::TryStatement(t) => err(t.span, "try is not supported"),
-            Statement::ForOfStatement(f) => err(f.span, "for-of is not supported yet"),
+            Statement::ForOfStatement(f) => self.for_of(f, nawait),
             Statement::ForInStatement(f) => err(f.span, "for-in is not allowed"),
             Statement::DoWhileStatement(d) => err(d.span, "do-while is not supported yet"),
             other => err(other.span(), "statement not supported"),
         }
+    }
+
+    fn for_of_var(&self, f: &'s ForOfStatement<'s>) -> R<(&'s str, bool)> {
+        if f.r#await {
+            return err(f.span, "`for await` is not supported");
+        }
+        let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+            return err(
+                f.left.span(),
+                "for-of declares its variable: `for (const x of xs)`",
+            );
+        };
+        let mutable = match v.kind {
+            VariableDeclarationKind::Let => true,
+            VariableDeclarationKind::Const => false,
+            _ => return err(v.span, "use let or const"),
+        };
+        let [d] = v.declarations.as_slice() else {
+            return err(v.span, "for-of declares one variable");
+        };
+        let BindingPattern::BindingIdentifier(b) = &d.id else {
+            return err(d.span, "destructuring is not supported");
+        };
+        Ok((b.name.as_str(), mutable))
+    }
+
+    fn for_of_items(&mut self, e: &'s Expression<'s>) -> R<Ty> {
+        match self.expr(e, None)? {
+            Ty::Array(el) => Ok(*el),
+            Ty::Str => err(
+                e.span(),
+                "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
+            ),
+            t => err(
+                e.span(),
+                format!(
+                    "for-of loops over arrays, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
+                    self.ty_name(&t)
+                ),
+            ),
+        }
+    }
+
+    fn for_of(&mut self, f: &'s ForOfStatement<'s>, nawait: i64) -> R<()> {
+        let (name, mutable) = self.for_of_var(f)?;
+        let lo = self.next_state();
+        self.scopes.push(HashMap::new());
+        if nawait > 0 {
+            self.guard_open();
+        }
+        let el = self.for_of_items(&f.right)?;
+        let arr_ty = Ty::Array(Box::new(el.clone()));
+        let arr = self.new_local(&arr_ty);
+        self.e(I::LocalSet(arr));
+        let i = self.new_local(&Ty::I64);
+        self.e(I::I64Const(0));
+        self.e(I::LocalSet(i));
+        self.bind(&format!(" of{arr}"), arr_ty, arr, false);
+        self.bind(&format!(" at{i}"), Ty::I64, i, false);
+        if nawait > 0 {
+            self.guard_close();
+        }
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Break);
+        self.e(I::Loop(BlockType::Empty));
+        self.labels.push(Label::Other);
+        let more = |me: &mut Self| {
+            me.e(I::LocalGet(i));
+            me.e(I::LocalGet(arr));
+            me.e(I::I32Load(ma(0, 2)));
+            me.e(I::I64ExtendI32U);
+            me.e(I::I64LtU);
+            Ok(())
+        };
+        if nawait > 0 {
+            self.rewind_cond(lo, nawait, more)?;
+        } else {
+            more(self)?;
+        }
+        self.e(I::I32Eqz);
+        self.e(I::BrIf(1));
+        self.scopes.push(HashMap::new());
+        let x = self.new_local(&el);
+        if nawait > 0 {
+            self.guard_open();
+        }
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::LocalGet(i));
+        self.e(I::I32WrapI64);
+        self.e(I::I32Const(el.elem_shift() as i32));
+        self.e(I::I32Shl);
+        self.e(I::I32Add);
+        self.load(&el, 0);
+        self.e(I::LocalSet(x));
+        if nawait > 0 {
+            self.guard_close();
+        }
+        self.freeze_alias(&f.right, x, &el);
+        self.bind(name, el, x, mutable);
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Continue);
+        self.stmt(&f.body)?;
+        self.labels.pop();
+        self.e(I::End);
+        self.scopes.pop();
+        self.e(I::LocalGet(i));
+        self.e(I::I64Const(1));
+        self.e(I::I64Add);
+        self.e(I::LocalSet(i));
+        self.e(I::Br(0));
+        self.labels.pop();
+        self.e(I::End);
+        self.labels.pop();
+        self.e(I::End);
+        self.scopes.pop();
+        Ok(())
     }
 
     pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<()> {
