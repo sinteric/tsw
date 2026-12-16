@@ -5,7 +5,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_ALLOC, TID_RAW, ma};
+use crate::layout::{F_ALLOC, F_SIZE, TID_RAW, ma};
 use crate::syntax::{always_returns, flexible, unparen};
 use crate::types::{Label, Local, Ty};
 use crate::{R, err};
@@ -506,8 +506,10 @@ impl<'s> Cx<'s> {
         self.e(I::I32Store(ma(4, 2)));
         self.e(I::LocalGet(h));
         self.e(I::LocalGet(cap));
-        self.e(I::I32Const(el.elem_shift() as i32));
-        self.e(I::I32Shl);
+        self.e(I::I64ExtendI32U);
+        self.e(I::I64Const(i64::from(el.elem_shift())));
+        self.e(I::I64Shl);
+        self.e(I::Call(self.fb + F_SIZE));
         self.e(I::I32Const(TID_RAW));
         self.e(I::Call(self.fb + F_ALLOC));
         self.e(I::I32Store(ma(8, 2)));

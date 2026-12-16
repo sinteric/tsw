@@ -504,6 +504,7 @@ dependencies = [
  "oxc_span",
  "serde_json",
  "tsw",
+ "wasmi",
  "wasmtime",
 ]
 

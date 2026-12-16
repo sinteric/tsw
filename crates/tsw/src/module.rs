@@ -19,6 +19,8 @@ use crate::runtime::{self, helpers};
 use crate::types::Ty;
 use crate::{R, casemap, err, strops, text};
 
+const MAX_PAGES: u64 = 1 << 16;
+
 impl<'s> Cx<'s> {
     pub(crate) fn finish(
         &mut self,
@@ -86,6 +88,8 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I64], vec![ValType::I32]),
+            (vec![ValType::I64], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -137,19 +141,18 @@ impl<'s> Cx<'s> {
         let inbox_len = if self.uses_inbox { INBOX_LEN } else { 0 };
         let heap_base = inbox + inbox_len;
         let pages = (heap_base as u64 + 16).div_ceil(1 << 16);
-        if pages > u64::from(self.max_pages) {
+        if pages > MAX_PAGES {
             return err(
                 Span::default(),
                 format!(
-                    "the program's text, tables and host inbox take {} bytes, more than the memory limit of {} pages",
-                    heap_base, self.max_pages
+                    "the program's text, tables and host inbox take {heap_base} bytes, more than the 4 GiB a wasm memory holds"
                 ),
             );
         }
         let mut mem = MemorySection::new();
         mem.memory(MemoryType {
             minimum: pages,
-            maximum: Some(u64::from(self.max_pages)),
+            maximum: Some(MAX_PAGES),
             memory64: false,
             shared: false,
             page_size_log2: None,
@@ -239,6 +242,8 @@ impl<'s> Cx<'s> {
         }
         code.function(&runtime::sret_fn());
         code.function(&strops::set_units());
+        code.function(&runtime::size_fn());
+        code.function(&runtime::units_fn());
         for b in &bodies {
             code.function(b);
         }

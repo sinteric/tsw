@@ -29,8 +29,9 @@ give the same results as Node.
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
 - Every variable starts with a value: `let n: i64 = 0`.
-- Memory has a maximum, 256 MiB unless the host compiles with another. A
-  program that needs more stops.
+- A program's memory can grow to the 4 GiB a WebAssembly memory holds. The
+  host sets each app's limit when it starts the app, and a program that needs
+  more stops. A size computed past 4 GiB stops the program too.
 
 ### `int-division`
 
@@ -106,6 +107,10 @@ export function scale(n: i64, x: f64): f64 {
 - `padStart(n, fill)` and `padEnd(n, fill)` fill to `n` UTF-16 units, with
   `" "` when `fill` is left out. `repeat(n)` repeats; a negative `n` traps,
   as JavaScript throws.
+- A string holds at most 536,870,888 UTF-16 units, the most V8 allows.
+  `+`, a template, `s += t`, `join`, `repeat`, `padStart`, `padEnd`,
+  `toLowerCase` and `toUpperCase` stop the program when the result would be
+  longer, where JavaScript throws.
 - A string never holds half of a character outside the Basic Multilingual
   Plane, such as an emoji, which JavaScript stores as two units. `slice`,
   `split("")`, `padStart` and `padEnd` trap where JavaScript would cut such a
@@ -1108,7 +1113,8 @@ and for a result either way.
   `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer it returns, and
   pass the pointer and `len`. `cabi_realloc(p, old, 1, len)` shrinks a string
   made this way in place, or copies it to a larger one; an alignment over 4 or
-  a length of 2^30 bytes or more stops the program. Call `cabi_realloc` after
+  a length over 1,610,612,664 bytes (three for each unit of the longest
+  string) stops the program. Call `cabi_realloc` after
   `__reset` when running a kept function later, and do not call `__gc`,
   `__pack`, `__hold` or `__compact` between `cabi_realloc` and the call, since
   they move the heap.
@@ -1129,6 +1135,13 @@ the host function returns: bytes that are not valid UTF-8 (a stray
 continuation byte, an overlong form, a surrogate, a value past U+10FFFF or a
 cut-off sequence) stop the program, and so does a pointer and length that
 `cabi_realloc` did not give out together and that do not lie in the inbox.
+
+The host sets how much memory each app may use, with the engine's own store
+limits: `StoreLimitsBuilder::memory_size` in wasmtime and in wasmi. The
+module itself allows the full 4 GiB, so an app that needs much memory runs as
+long as its host lets it. When the program needs more than the limit, it stops
+with a trap; a host that has the engine trap when growing fails, as wasmtime's
+`trap_on_grow_failure(true)` does, sees that trap instead.
 
 A host can write a string without a call into the program, in the inbox: a
 fixed 16 KiB area that a program with strings coming in exports as the `i32`

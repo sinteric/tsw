@@ -1,29 +1,39 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_UNPACK, F_UTF8, G_FNS,
-    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, RET_AREA, STR_HEAD,
-    TID_FWD, TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8,
+    G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, MAX_BYTES, MAX_UNITS,
+    PACK_BIT, RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
 };
 
-pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
-    vec![
-        I::LocalGet(local),
-        I::MemorySize(0),
-        I::I32Const(16),
-        I::I32Shl,
-        I::I32GtU,
+pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
+    let mut b = end.to_vec();
+    b.extend([
+        I::I64Const(1 << 32),
+        I::I64GeU,
         I::If(BlockType::Empty),
-        I::LocalGet(local),
+        I::Unreachable,
+        I::End,
+    ]);
+    let here = [
         I::MemorySize(0),
-        I::I32Const(16),
-        I::I32Shl,
-        I::I32Sub,
-        I::I32Const(16),
-        I::I32ShrU,
-        I::I32Const(1),
-        I::I32Add,
+        I::I64ExtendI32U,
+        I::I64Const(16),
+        I::I64Shl,
+    ];
+    b.extend_from_slice(end);
+    b.extend_from_slice(&here);
+    b.extend([I::I64GtU, I::If(BlockType::Empty)]);
+    b.extend_from_slice(end);
+    b.extend_from_slice(&here);
+    b.extend([
+        I::I64Sub,
+        I::I64Const(0xffff),
+        I::I64Add,
+        I::I64Const(16),
+        I::I64ShrU,
+        I::I32WrapI64,
         I::MemoryGrow(0),
         I::I32Const(-1),
         I::I32Eq,
@@ -31,7 +41,60 @@ pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
         I::Unreachable,
         I::End,
         I::End,
-    ]
+    ]);
+    b
+}
+
+fn wide(x: I<'static>) -> [I<'static>; 2] {
+    [x, I::I64ExtendI32U]
+}
+
+fn sum(parts: &[I<'static>], extra: i64) -> Vec<I<'static>> {
+    let mut b = vec![];
+    for (k, x) in parts.iter().enumerate() {
+        b.extend(wide(x.clone()));
+        if k > 0 {
+            b.push(I::I64Add);
+        }
+    }
+    b.extend([I::I64Const(extra), I::I64Add]);
+    b
+}
+
+pub(crate) fn units_fn() -> WFunction {
+    let mut f = WFunction::new([]);
+    for i in [
+        I::LocalGet(0),
+        I::I64Const(i64::from(MAX_UNITS)),
+        I::I64GtU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(0),
+        I::I32WrapI64,
+        I::End,
+    ] {
+        f.instruction(&i);
+    }
+    f
+}
+
+pub(crate) fn size_fn() -> WFunction {
+    let mut f = WFunction::new([]);
+    for i in [
+        I::LocalGet(0),
+        I::I64Const(1 << 32),
+        I::I64GeU,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(0),
+        I::I32WrapI64,
+        I::End,
+    ] {
+        f.instruction(&i);
+    }
+    f
 }
 
 pub(crate) fn stage_check(arr: u32) -> Vec<I<'static>> {
@@ -158,7 +221,7 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
         I::I32Add,
         I::LocalSet(2),
     ];
-    b.extend(grow_to(2));
+    b.extend(reach(&sum(&[I::GlobalGet(G_HEAP_BASE), I::LocalGet(0)], 0)));
     b.extend([
         I::LocalGet(2),
         I::GlobalSet(G_HEAP),
@@ -215,7 +278,7 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::I32Add,
         I::LocalSet(3),
     ];
-    b.extend(grow_to(3));
+    b.extend(reach(&sum(&[I::LocalGet(2), I::LocalGet(0)], 8)));
     b.extend([
         I::LocalGet(2),
         I::LocalGet(1),
@@ -254,8 +317,11 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::Select,
         I::LocalSet(2),
         I::LocalGet(2),
+        I::I64ExtendI32U,
         I::LocalGet(1),
-        I::I32Mul,
+        I::I64ExtendI32U,
+        I::I64Mul,
+        I::Call(fb + F_SIZE),
         I::I32Const(TID_RAW),
         I::Call(fb + F_ALLOC),
         I::LocalSet(3),
@@ -466,7 +532,7 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
         I::I32Add,
         I::LocalSet(5),
     ];
-    b.extend(grow_to(5));
+    b.extend(reach(&sum(&[I::LocalGet(4), I::LocalGet(3)], 16)));
     b.extend([
         I::LocalGet(1),
         I::GlobalSet(G_FROM_LO),
@@ -533,8 +599,11 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
     b.extend(stage_check(0));
     b.extend([
         I::LocalGet(1),
+        I::I64ExtendI32U,
         I::LocalGet(2),
-        I::I32Shl,
+        I::I64ExtendI32U,
+        I::I64Shl,
+        I::Call(fb + F_SIZE),
         I::I32Const(TID_RAW),
         I::Call(fb + F_ALLOC),
         I::LocalTee(3),
@@ -574,8 +643,8 @@ fn realloc_fn(fb: u32) -> WFunction {
             I::I32Const(4),
             I::I32GtU,
             I::LocalGet(3),
-            I::I32Const(1 << 30),
-            I::I32GeU,
+            I::I32Const(MAX_BYTES),
+            I::I32GtU,
             I::I32Or,
             I::If(BlockType::Empty),
             I::Unreachable,
@@ -744,7 +813,13 @@ fn utf8_fn() -> WFunction {
         I::I32LeU,
     ]));
     b.extend(utf8_tail());
-    b.extend([I::Br(0), I::End, I::End, I::LocalGet(8), I::End]);
+    b.extend([I::Br(0), I::End, I::End]);
+    b.extend(trap_if(vec![
+        I::LocalGet(8),
+        I::I32Const(MAX_UNITS),
+        I::I32GtU,
+    ]));
+    b.extend([I::LocalGet(8), I::End]);
     build(7, b)
 }
 
@@ -859,8 +934,8 @@ fn room_after(p: u32) -> Vec<I<'static>> {
 fn lift_str_fn(fb: u32) -> WFunction {
     let mut b = vec![
         I::LocalGet(1),
-        I::I32Const(1 << 30),
-        I::I32GeU,
+        I::I32Const(MAX_BYTES),
+        I::I32GtU,
         I::If(BlockType::Empty),
         I::Unreachable,
         I::End,
@@ -1148,6 +1223,10 @@ fn from_held(start: u32, end: u32) -> Vec<I<'static>> {
         I::I32Add,
         I::LocalSet(end),
     ]);
-    b.extend(grow_to(end));
+    let mut held = wide(I::LocalGet(start)).to_vec();
+    held.extend(wide(I::GlobalGet(G_HEAP_BASE)));
+    held.extend(wide(I::GlobalGet(G_HELD_LO)));
+    held.extend([I::I64Sub, I::I64Add, I::I64Const(16), I::I64Add]);
+    b.extend(reach(&held));
     b
 }
