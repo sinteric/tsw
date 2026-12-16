@@ -127,7 +127,7 @@ impl Host {
             .and_then(|i| self.slots.get(i).copied().flatten());
         if self.strict && !self.reported.contains(&h) {
             self.misuse.get_or_insert_with(|| {
-                format!("a later run used {kind:?} handle {h}, which `__pack` did not report")
+                format!("a later run used {kind:?} handle {h}, which `__hold` or `__compact` did not report")
             });
         }
         match got {
@@ -542,19 +542,20 @@ impl Program {
     }
 
     fn run_later(&mut self) -> Result<(), Fail> {
-        let mut blobs: Vec<(Vec<u8>, i32)> = vec![];
+        let mut held: Vec<i32> = vec![];
         let mut queue: Vec<(usize, Kept, i32)> = vec![];
-        self.keep_blob(&mut blobs, &mut queue)?;
+        self.hold(&mut held, &mut queue)?;
         let mut i = 0;
         while i < queue.len() && i < LATER_MAX {
             let (b, kind, h) = queue[i];
             i += 1;
-            let (blob, off) = &blobs[b];
-            let (blob, off) = (blob.clone(), *off);
-            match self.run_kept(&blob, off, kind, h, i) {
+            match self.run_kept(held[b], kind, h, i) {
                 Ok(v) => {
                     self.later.push(Outcome::Value(v));
-                    self.keep_blob(&mut blobs, &mut queue)?;
+                    self.hold(&mut held, &mut queue)?;
+                    if i % 3 == 0 {
+                        self.compact(&mut held, &queue[i..])?;
+                    }
                 }
                 Err(Fail::Trap(t)) => {
                     self.store.data_mut().kept.clear();
@@ -563,12 +564,18 @@ impl Program {
                 Err(f) => return Err(f),
             }
         }
+        self.compact(&mut held, &[])?;
+        if self.global("__heap_base")? != self.global("__held_lo")? {
+            return Err(Fail::Harness(
+                "`__compact` with no roots left held data".into(),
+            ));
+        }
         Ok(())
     }
 
-    fn keep_blob(
+    fn hold(
         &mut self,
-        blobs: &mut Vec<(Vec<u8>, i32)>,
+        held: &mut Vec<i32>,
         queue: &mut Vec<(usize, Kept, i32)>,
     ) -> Result<(), Fail> {
         let kept = std::mem::take(&mut self.store.data_mut().kept);
@@ -577,26 +584,53 @@ impl Program {
         }
         let fns = i32::try_from(self.global("__fns")?)
             .map_err(|_| Fail::Harness("`__fns` out of range".into()))?;
-        let off = self.one_i32("__pack", &[Val::I32(fns)])?;
         self.store.data_mut().strict = true;
-        let blob = self.live()?;
-        blobs.push((blob, off));
-        let b = blobs.len() - 1;
+        held.push(self.one_i32("__hold", &[Val::I32(fns)])?);
+        let b = held.len() - 1;
         queue.extend(kept.into_iter().map(|(k, h)| (b, k, h)));
         Ok(())
     }
 
-    fn run_kept(
-        &mut self,
-        blob: &[u8],
-        off: i32,
-        kind: Kept,
-        h: i32,
-        round: usize,
-    ) -> Result<Value, Fail> {
+    fn compact(&mut self, held: &mut [i32], left: &[(usize, Kept, i32)]) -> Result<(), Fail> {
+        let mut roots: Vec<usize> = left.iter().map(|(b, _, _)| *b).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let n = i32::try_from(roots.len()).map_err(|_| Fail::Harness("too many roots".into()))?;
+        let p = self.one_i32(
+            "cabi_realloc",
+            &[Val::I32(0), Val::I32(0), Val::I32(4), Val::I32(n * 4)],
+        )?;
+        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative root buffer".into()))?;
+        let bytes: Vec<u8> = roots.iter().flat_map(|b| held[*b].to_le_bytes()).collect();
+        let m = self.memory()?;
+        m.write(&mut self.store, at, &bytes)
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        self.store.data_mut().reported.clear();
+        self.invoke("__compact", &[Val::I32(p), Val::I32(n)])?;
+        let mut out = vec![0u8; bytes.len()];
+        let m = self.memory()?;
+        m.read(&self.store, at, &mut out)
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        let (words, _) = out.as_chunks::<4>();
+        for (b, w) in roots.iter().zip(words) {
+            held[*b] = i32::from_le_bytes(*w);
+        }
+        for (b, p) in held.iter_mut().enumerate() {
+            if !roots.contains(&b) {
+                *p = -1;
+            }
+        }
+        Ok(())
+    }
+
+    fn run_kept(&mut self, fns: i32, kind: Kept, h: i32, round: usize) -> Result<Value, Fail> {
         self.reset()?;
         let scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
-        let fns = self.restore(blob, off, scramble)?;
+        let base = self.global("__heap_base")?;
+        let m = self.memory()?;
+        if let Some(rest) = m.data_mut(&mut self.store).get_mut(base..) {
+            rest.fill(scramble);
+        }
         let mut args = vec![Val::I32(fns), Val::I32(h)];
         match kind {
             Kept::With => args.push(Val::I64(7)),

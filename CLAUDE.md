@@ -71,8 +71,12 @@ returns its item) keep it, and after a sync call both hosts run the kept
 functions, oldest first, and the results are compared. `paintText` and
 `laterHear` pass the function each of the strings `"가나 abc"` and `""`, which
 the wasm host writes with `cabi_realloc` and passes as a pointer and a length.
-In `wasm.rs`, a later run may use only the resource handles that `__pack`
-reported with `__keep`, or that the run got itself.
+In `wasm.rs`, kept functions are held with `__hold`, the free memory is
+filled with a different byte before each later run, every third later run is
+followed by `__compact` with the pointers still queued, and the test ends with
+`__compact(0, 0)`, which must empty the held area. A later run may use only the
+resource handles that `__hold` or `__compact` reported with `__keep`, or that
+the run got itself.
 
 ## License
 

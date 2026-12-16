@@ -493,7 +493,7 @@ impl<'s> Cx<'s> {
                 bodies.push(b);
             } else if li < self.lifts.len() {
                 let g = self.lifts[li].gcx.clone();
-                let (t, b) = self.in_gen(g, |s| s.lift_fn(li))?;
+                let (t, b) = self.in_gen(g, |s| s.lift_any(li))?;
                 li += 1;
                 ltypes.push(t);
                 lbodies.push(b);

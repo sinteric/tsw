@@ -10,6 +10,7 @@ use crate::syntax::{always_returns, flexible, unparen};
 use crate::types::{Label, Local, Ty};
 use crate::{R, err};
 
+#[derive(Clone)]
 pub(crate) struct LamDef<'s> {
     pub(crate) f: &'s ArrowFunctionExpression<'s>,
     pub(crate) scope: usize,
@@ -17,6 +18,7 @@ pub(crate) struct LamDef<'s> {
     pub(crate) ret: Option<Ty>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LamCx {
     want: Option<Ty>,
     discard: bool,

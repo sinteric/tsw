@@ -11,6 +11,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::Ty;
 use crate::{R, err};
 
+#[derive(Clone)]
 pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,

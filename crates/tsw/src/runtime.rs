@@ -1,9 +1,9 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_RESERVE, F_RSCAN, F_SCAN, F_UTF8, G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP,
-    G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF,
-    PACK_BIT, TID_FWD, TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_UNPACK, F_UTF8, G_FNS,
+    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI,
+    G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
@@ -798,4 +798,304 @@ fn lift_str_fn(fb: u32) -> WFunction {
             I::End,
         ],
     )
+}
+
+fn cheney(start: u32, p: u32, tid: u32, fb: u32) -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(start),
+        I::LocalSet(p),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(p),
+        I::GlobalGet(G_TO),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(p),
+        I::I32Load(ma(0, 2)),
+        I::LocalTee(tid),
+        I::If(BlockType::Empty),
+        I::LocalGet(p),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalGet(tid),
+        I::Call(fb + F_SCAN),
+        I::End,
+        I::LocalGet(p),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalGet(p),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(7),
+        I::I32Add,
+        I::I32Const(-8),
+        I::I32And,
+        I::I32Add,
+        I::LocalSet(p),
+        I::Br(0),
+        I::End,
+        I::End,
+    ]
+}
+
+fn align8(v: Vec<I<'static>>) -> Vec<I<'static>> {
+    let mut v = v;
+    v.extend([I::I32Const(7), I::I32Add, I::I32Const(-8), I::I32And]);
+    v
+}
+
+pub(crate) fn hold_fns(fb: u32) -> Vec<WFunction> {
+    let mut b = vec![
+        I::LocalGet(0),
+        I::Call(fb + F_PACK),
+        I::LocalSet(1),
+        I::GlobalGet(G_LIVE_HI),
+        I::GlobalGet(G_LIVE_LO),
+        I::I32Sub,
+        I::LocalSet(2),
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalGet(G_LIVE_LO),
+        I::LocalGet(2),
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
+        I::LocalGet(2),
+        I::LocalGet(1),
+        I::Call(fb + F_UNPACK),
+        I::LocalSet(3),
+    ];
+    b.extend(align8(vec![
+        I::GlobalGet(G_HEAP_BASE),
+        I::LocalGet(2),
+        I::I32Add,
+    ]));
+    b.extend([
+        I::GlobalSet(G_HEAP_BASE),
+        I::Call(fb + F_RESET),
+        I::LocalGet(3),
+        I::End,
+    ]);
+    vec![build(3, b), compact_fn(fb), clone_fn(fb)]
+}
+
+fn compact_fn(fb: u32) -> WFunction {
+    let (ptrs, n, start, i, p, tid, len) = (0, 1, 2, 3, 4, 5, 6);
+    let mut b = from_held(start, p);
+    b.extend([
+        I::I32Const(0),
+        I::LocalSet(i),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(i),
+        I::LocalGet(n),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(ptrs),
+        I::LocalGet(i),
+        I::I32Const(2),
+        I::I32Shl,
+        I::I32Add,
+        I::LocalTee(p),
+        I::LocalGet(p),
+        I::I32Load(ma(0, 2)),
+        I::Call(fb + F_FWD),
+        I::I32Store(ma(0, 2)),
+        I::LocalGet(i),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalSet(i),
+        I::Br(0),
+        I::End,
+        I::End,
+    ]);
+    b.extend(cheney(start, p, tid, fb));
+    b.extend([
+        I::GlobalGet(G_TO),
+        I::LocalGet(start),
+        I::I32Sub,
+        I::LocalSet(len),
+        I::I32Const(0),
+        I::GlobalSet(G_RMODE),
+        I::LocalGet(start),
+        I::GlobalSet(G_RLO),
+        I::GlobalGet(G_TO),
+        I::GlobalSet(G_RHI),
+        I::GlobalGet(G_TO),
+        I::LocalSet(i),
+    ]);
+    b.extend(walk(start, i, p, tid, fb));
+    b.extend([
+        I::GlobalGet(G_HELD_LO),
+        I::LocalGet(start),
+        I::LocalGet(len),
+        I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        },
+    ]);
+    b.extend(rebase(ptrs, n, start, i, p, tid, len));
+    b.extend([
+        I::I32Const(1),
+        I::GlobalSet(G_RMODE),
+        I::GlobalGet(G_HELD_LO),
+        I::LocalTee(start),
+        I::GlobalSet(G_RBASE),
+        I::LocalGet(start),
+        I::LocalGet(len),
+        I::I32Add,
+        I::LocalSet(i),
+    ]);
+    b.extend(walk(start, i, p, tid, fb));
+    b.extend([
+        I::I32Const(0),
+        I::GlobalSet(G_RMODE),
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_LO),
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_HI),
+    ]);
+    b.extend(align8(vec![
+        I::GlobalGet(G_HELD_LO),
+        I::LocalGet(len),
+        I::I32Add,
+    ]));
+    b.extend([I::GlobalSet(G_HEAP_BASE), I::Call(fb + F_RESET), I::End]);
+    build(5, b)
+}
+
+fn rebase(ptrs: u32, n: u32, start: u32, i: u32, p: u32, tid: u32, len: u32) -> Vec<I<'static>> {
+    vec![
+        I::I32Const(0),
+        I::LocalSet(i),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(i),
+        I::LocalGet(n),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(ptrs),
+        I::LocalGet(i),
+        I::I32Const(2),
+        I::I32Shl,
+        I::I32Add,
+        I::LocalTee(p),
+        I::I32Load(ma(0, 2)),
+        I::LocalTee(tid),
+        I::LocalGet(start),
+        I::I32GeU,
+        I::LocalGet(tid),
+        I::LocalGet(start),
+        I::LocalGet(len),
+        I::I32Add,
+        I::I32LtU,
+        I::I32And,
+        I::If(BlockType::Empty),
+        I::LocalGet(p),
+        I::LocalGet(tid),
+        I::LocalGet(start),
+        I::I32Sub,
+        I::GlobalGet(G_HELD_LO),
+        I::I32Add,
+        I::I32Store(ma(0, 2)),
+        I::End,
+        I::LocalGet(i),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalSet(i),
+        I::Br(0),
+        I::End,
+        I::End,
+    ]
+}
+
+fn from_held(start: u32, end: u32) -> Vec<I<'static>> {
+    let mut b = vec![
+        I::GlobalGet(G_HELD_LO),
+        I::GlobalSet(G_FROM_LO),
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalSet(G_FROM_HI),
+    ];
+    b.extend(align8(vec![I::GlobalGet(G_HEAP)]));
+    b.extend([
+        I::LocalTee(start),
+        I::GlobalSet(G_TO),
+        I::LocalGet(start),
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalGet(G_HELD_LO),
+        I::I32Sub,
+        I::I32Add,
+        I::I32Const(16),
+        I::I32Add,
+        I::LocalSet(end),
+    ]);
+    b.extend(grow_to(end));
+    b
+}
+
+fn clone_fn(fb: u32) -> WFunction {
+    let (p, r, start, q, tid, c) = (0, 1, 2, 3, 4, 5);
+    let mut b = vec![
+        I::GlobalGet(G_HELD_LO),
+        I::GlobalGet(G_HEAP_BASE),
+        I::I32Eq,
+        I::If(BlockType::Empty),
+        I::LocalGet(p),
+        I::Return,
+        I::End,
+    ];
+    b.extend(from_held(start, q));
+    b.extend([I::LocalGet(p), I::Call(fb + F_FWD), I::LocalSet(r)]);
+    b.extend(cheney(start, q, tid, fb));
+    b.extend([
+        I::GlobalGet(G_TO),
+        I::GlobalSet(G_HEAP),
+        I::GlobalGet(G_HELD_LO),
+        I::LocalSet(q),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(q),
+        I::GlobalGet(G_HEAP_BASE),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(q),
+        I::I32Load(ma(0, 2)),
+        I::I32Const(TID_FWD),
+        I::I32Eq,
+        I::If(BlockType::Empty),
+        I::LocalGet(q),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(8),
+        I::I32Sub,
+        I::LocalSet(c),
+        I::LocalGet(q),
+        I::LocalGet(c),
+        I::I32Load(ma(0, 2)),
+        I::I32Store(ma(0, 2)),
+        I::LocalGet(q),
+        I::LocalGet(c),
+        I::I32Load(ma(4, 2)),
+        I::I32Store(ma(4, 2)),
+        I::End,
+        I::LocalGet(q),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalGet(q),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(7),
+        I::I32Add,
+        I::I32Const(-8),
+        I::I32And,
+        I::I32Add,
+        I::LocalSet(q),
+        I::Br(0),
+        I::End,
+        I::End,
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_LO),
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_HI),
+        I::LocalGet(r),
+        I::End,
+    ]);
+    build(5, b)
 }
