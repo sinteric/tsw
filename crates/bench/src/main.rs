@@ -358,7 +358,6 @@ impl Inst {
 
 struct Task {
     f: &'static str,
-    args: Vec<i64>,
     blob: Vec<u8>,
     off: i32,
     pending: (u8, i64),
@@ -446,7 +445,6 @@ impl<'a> Async<'a> {
         let fp = self.i.start(f, args);
         let mut t = Task {
             f,
-            args: args.to_vec(),
             blob: vec![],
             off: 0,
             pending: (0, 0),
@@ -533,7 +531,7 @@ fn correctness(engine: &Engine, m: &Module, l: &Linker<Host>) {
                 bad += 1;
             }
         }
-        assert_eq!(a.st.suspends, 0);
+        assert_eq!(a.st.suspends, 0, "ready mode never suspends");
     }
     println!(
         "ready mode (host answers at once, no suspend): {} calls, {bad} wrong, live handles {}",
@@ -574,7 +572,7 @@ fn correctness(engine: &Engine, m: &Module, l: &Linker<Host>) {
     let mut peak = 0;
     let mut k = 0usize;
     while done < n_tasks {
-        let launch = k < n_tasks && (open.is_empty() || rng.next() % 3 != 0);
+        let launch = k < n_tasks && (open.is_empty() || !rng.next().is_multiple_of(3));
         if launch {
             let (f, args) = &cs[(k * 7919) % cs.len()];
             k += 1;
@@ -629,113 +627,26 @@ fn timing(engine: &Engine, ma: &Module, ms: &Module, me: &Module, l: &Linker<Hos
     let nat = Native(&d);
     let n: u64 = 200_000;
     let ids: Vec<i64> = (0..n as i64).map(|i| (i * 7919) % NORD).collect();
-    let mut i = Inst::new(engine, ms, l);
-    let f = i.f::<i64, i64>("quoteFlat");
-    let reset = i.f::<(), ()>("__reset");
-    let mut rs = vec![];
-    for _ in 0..7 {
-        let t = Instant::now();
-        let mut s = 0i64;
-        for id in &ids {
-            reset.call(&mut i.store, ()).unwrap();
-            s = s.wrapping_add(f.call(&mut i.store, *id).unwrap());
-            let h = i.store.data_mut();
-            for x in std::mem::take(&mut h.owned) {
-                h.free_handle(x);
-            }
-        }
-        rs.push(per(t.elapsed(), n));
-        std::hint::black_box(s);
-    }
-    let sync_ns = median(rs);
+    let sync_ns = sync_twin(&mut Inst::new(engine, ms, l), &ids);
     println!("sync twin (blocking host calls): {sync_ns:.0}");
-
-    let mut i = Inst::new(engine, me, l);
-    let f1 = i.f::<i32, i64>("onOrder");
-    let f2 = i.f::<i32, i64>("onCustomer");
-    let f3 = i.f::<(i32, i32, i64), i64>("onRate");
-    let reset = i.f::<(), ()>("__reset");
-    let mut rs = vec![];
-    for _ in 0..7 {
-        let t = Instant::now();
-        let mut s = 0i64;
-        for id in &ids {
-            reset.call(&mut i.store, ()).unwrap();
-            let o = i.store.data_mut().answer(OP_ORDER, *id) as i32;
-            let cid = f1.call(&mut i.store, o).unwrap();
-            reset.call(&mut i.store, ()).unwrap();
-            let c = i.store.data_mut().answer(OP_CUST, cid) as i32;
-            let reg = f2.call(&mut i.store, c).unwrap();
-            reset.call(&mut i.store, ()).unwrap();
-            let rate = i.store.data_mut().answer(OP_RATE, reg);
-            s = s.wrapping_add(f3.call(&mut i.store, (o, c, rate)).unwrap());
-            let h = i.store.data_mut();
-            for x in std::mem::take(&mut h.owned) {
-                h.free_handle(x);
-            }
-        }
-        rs.push(per(t.elapsed(), n));
-        std::hint::black_box(s);
-    }
-    let ev_ns = median(rs);
+    let ev_ns = event_twin(&mut Inst::new(engine, me, l), &ids);
     println!("event twin (3 guest calls, host keeps the values between them): {ev_ns:.0}");
 
     let mut i = Inst::new(engine, ma, l);
-    let mut rs = vec![];
-    let mut check = 0i64;
-    for _ in 0..7 {
-        let mut a = Async::new(&mut i, false);
-        let start = a.i.f::<i64, i32>("quoteFlat");
-        let result = a.i.f::<i32, i64>("quoteFlat$result");
-        let t = Instant::now();
-        let mut s = 0i64;
-        for id in &ids {
-            a.reset.call(&mut a.i.store, ()).unwrap();
-            let fp = start.call(&mut a.i.store, *id).unwrap();
-            s = s.wrapping_add(result.call(&mut a.i.store, fp).unwrap());
-            let h = a.i.store.data_mut();
-            for x in std::mem::take(&mut h.owned) {
-                h.free_handle(x);
-            }
-        }
-        rs.push(per(t.elapsed(), n));
-        check = s;
-    }
-    let want: i64 = ids
-        .iter()
-        .fold(0i64, |s, id| s.wrapping_add(nat.quote_flat(*id)));
-    assert_eq!(check, want);
-    let ready_ns = median(rs);
+    let ready_ns = async_ready(&mut i, &ids, &nat);
     println!("async, host answers at once (no suspend, frame on heap only): {ready_ns:.0}");
 
     i.store.data_mut().ready = false;
-    let m: u64 = 50_000;
-    let mut rs = vec![];
-    let mut sizes = (0, 0);
-    for _ in 0..7 {
-        let mut a = Async::new(&mut i, false);
-        let t = Instant::now();
-        let mut s = 0i64;
-        for id in &ids[..m as usize] {
-            let (mut tk, mut r) = a.start("quoteFlat", &[*id]);
-            while r.is_none() {
-                r = a.resume(&mut tk);
-            }
-            s = s.wrapping_add(r.unwrap());
-        }
-        rs.push(per(t.elapsed(), m));
-        sizes = (a.st.max_blob, a.st.blob_bytes / a.st.suspends);
-        std::hint::black_box(s);
-    }
-    let susp_ns = median(rs);
+    let m = 50_000usize;
+    let (susp_ns, sizes) = async_suspend(&mut i, &ids[..m]);
     println!(
         "async, every await suspends, generic test runner (looks functions up by name each step): {susp_ns:.0}; frame {} bytes largest, {} average",
         sizes.0, sizes.1
     );
 
     for f in ["quoteFlat", "quote"] {
-        lean(&mut i, f, &ids[..m as usize], &nat, false, None);
-        lean(&mut i, f, &ids[..m as usize], &nat, true, None);
+        lean(&mut i, f, &ids[..m], &nat, false, None);
+        lean(&mut i, f, &ids[..m], &nat, true, None);
     }
     println!(
         "-- batch(first, n): an array grows by one per loop round and is carried across every await"
@@ -757,6 +668,103 @@ fn timing(engine: &Engine, ma: &Module, ms: &Module, me: &Module, l: &Linker<Hos
     println!("native Rust, same logic, data in memory: {native_ns:.1}");
 }
 
+fn free_owned(h: &mut Host) {
+    for x in std::mem::take(&mut h.owned) {
+        h.free_handle(x);
+    }
+}
+
+fn sync_twin(i: &mut Inst, ids: &[i64]) -> f64 {
+    let f = i.f::<i64, i64>("quoteFlat");
+    let reset = i.f::<(), ()>("__reset");
+    let mut rs = vec![];
+    for _ in 0..7 {
+        let t = Instant::now();
+        let mut s = 0i64;
+        for id in ids {
+            reset.call(&mut i.store, ()).unwrap();
+            s = s.wrapping_add(f.call(&mut i.store, *id).unwrap());
+            free_owned(i.store.data_mut());
+        }
+        rs.push(per(t.elapsed(), ids.len() as u64));
+        std::hint::black_box(s);
+    }
+    median(rs)
+}
+
+fn event_twin(i: &mut Inst, ids: &[i64]) -> f64 {
+    let f1 = i.f::<i32, i64>("onOrder");
+    let f2 = i.f::<i32, i64>("onCustomer");
+    let f3 = i.f::<(i32, i32, i64), i64>("onRate");
+    let reset = i.f::<(), ()>("__reset");
+    let mut rs = vec![];
+    for _ in 0..7 {
+        let t = Instant::now();
+        let mut s = 0i64;
+        for id in ids {
+            reset.call(&mut i.store, ()).unwrap();
+            let o = i.store.data_mut().answer(OP_ORDER, *id) as i32;
+            let cid = f1.call(&mut i.store, o).unwrap();
+            reset.call(&mut i.store, ()).unwrap();
+            let c = i.store.data_mut().answer(OP_CUST, cid) as i32;
+            let reg = f2.call(&mut i.store, c).unwrap();
+            reset.call(&mut i.store, ()).unwrap();
+            let rate = i.store.data_mut().answer(OP_RATE, reg);
+            s = s.wrapping_add(f3.call(&mut i.store, (o, c, rate)).unwrap());
+            free_owned(i.store.data_mut());
+        }
+        rs.push(per(t.elapsed(), ids.len() as u64));
+        std::hint::black_box(s);
+    }
+    median(rs)
+}
+
+fn async_ready(i: &mut Inst, ids: &[i64], nat: &Native) -> f64 {
+    let mut rs = vec![];
+    let mut check = 0i64;
+    for _ in 0..7 {
+        let a = Async::new(i, false);
+        let start = a.i.f::<i64, i32>("quoteFlat");
+        let result = a.i.f::<i32, i64>("quoteFlat$result");
+        let t = Instant::now();
+        let mut s = 0i64;
+        for id in ids {
+            a.reset.call(&mut a.i.store, ()).unwrap();
+            let fp = start.call(&mut a.i.store, *id).unwrap();
+            s = s.wrapping_add(result.call(&mut a.i.store, fp).unwrap());
+            free_owned(a.i.store.data_mut());
+        }
+        rs.push(per(t.elapsed(), ids.len() as u64));
+        check = s;
+    }
+    let want: i64 = ids
+        .iter()
+        .fold(0i64, |s, id| s.wrapping_add(nat.quote_flat(*id)));
+    assert_eq!(check, want, "wasm and native agree");
+    median(rs)
+}
+
+fn async_suspend(i: &mut Inst, ids: &[i64]) -> (f64, (usize, u64)) {
+    let mut rs = vec![];
+    let mut sizes = (0, 0);
+    for _ in 0..7 {
+        let mut a = Async::new(i, false);
+        let t = Instant::now();
+        let mut s = 0i64;
+        for id in ids {
+            let (mut tk, mut r) = a.start("quoteFlat", &[*id]);
+            while r.is_none() {
+                r = a.resume(&mut tk);
+            }
+            s = s.wrapping_add(r.unwrap());
+        }
+        rs.push(per(t.elapsed(), ids.len() as u64));
+        sizes = (a.st.max_blob, a.st.blob_bytes / a.st.suspends);
+        std::hint::black_box(s);
+    }
+    (median(rs), sizes)
+}
+
 struct LeanTask {
     blob: Vec<u8>,
     off: i32,
@@ -765,165 +773,174 @@ struct LeanTask {
     want: i64,
 }
 
+struct LeanFns {
+    reset: TypedFunc<(), ()>,
+    pack: TypedFunc<i32, i32>,
+    blob: TypedFunc<i32, i32>,
+    unpack: TypedFunc<(i32, i32), i32>,
+    start1: Option<TypedFunc<i64, i32>>,
+    start2: Option<TypedFunc<(i64, i64), i32>>,
+    resume: TypedFunc<i32, ()>,
+    result: TypedFunc<i32, i64>,
+    mem: wasmtime::Memory,
+    glo: wasmtime::Global,
+    ghi: wasmtime::Global,
+}
+
+impl LeanFns {
+    fn new(i: &mut Inst, f: &str, second: Option<i64>) -> Self {
+        let start1 = second.is_none().then(|| i.f::<i64, i32>(f));
+        let start2 = second.is_some().then(|| i.f::<(i64, i64), i32>(f));
+        Self {
+            reset: i.f("__reset"),
+            pack: i.f("__pack"),
+            blob: i.f("__blob"),
+            unpack: i.f("__unpack"),
+            start1,
+            start2,
+            resume: i.f(&format!("{f}$resume")),
+            result: i.f(&format!("{f}$result")),
+            mem: i.mem(),
+            glo: i.inst.get_global(&mut i.store, "__live_lo").unwrap(),
+            ghi: i.inst.get_global(&mut i.store, "__live_hi").unwrap(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct LeanRun {
+    open: Vec<LeanTask>,
+    pool: Vec<LeanTask>,
+    bad: i32,
+    done: usize,
+    awaits: u64,
+    t_pack: u64,
+    t_unpack: u64,
+    maxb: usize,
+    timed: bool,
+}
+
+impl LeanRun {
+    fn step(&mut self, fx: &LeanFns, i: &mut Inst, fp: i32, mut tk: LeanTask) {
+        let d = fx.mem.data(&i.store);
+        let st = i64::from_le_bytes(d[fp as usize..fp as usize + 8].try_into().unwrap());
+        let h = i.store.data_mut();
+        tk.handles.append(&mut h.owned);
+        if st == -1 {
+            let r = fx.result.call(&mut i.store, fp).unwrap();
+            if r != tk.want {
+                self.bad += 1;
+            }
+            let h = i.store.data_mut();
+            for x in tk.handles.drain(..) {
+                h.free_handle(x);
+            }
+            self.done += 1;
+            self.pool.push(tk);
+            return;
+        }
+        tk.pending = h.pending.take().unwrap();
+        let c0 = if self.timed { tsc() } else { 0 };
+        tk.off = fx.pack.call(&mut i.store, fp).unwrap();
+        let lo = fx.glo.get(&mut i.store).unwrap_i32() as usize;
+        let hi = fx.ghi.get(&mut i.store).unwrap_i32() as usize;
+        tk.blob.clear();
+        tk.blob.extend_from_slice(&fx.mem.data(&i.store)[lo..hi]);
+        if self.timed {
+            self.t_pack += tsc() - c0;
+        }
+        self.maxb = self.maxb.max(hi - lo);
+        self.awaits += 1;
+        self.open.push(tk);
+    }
+
+    fn launch(&mut self, fx: &LeanFns, i: &mut Inst, id: i64, want: i64, second: Option<i64>) {
+        let mut tk = self.pool.pop().unwrap_or(LeanTask {
+            blob: vec![],
+            off: 0,
+            pending: (0, 0),
+            handles: vec![],
+            want: 0,
+        });
+        tk.want = want;
+        fx.reset.call(&mut i.store, ()).unwrap();
+        let fp = match second {
+            Some(n) => fx
+                .start2
+                .as_ref()
+                .unwrap()
+                .call(&mut i.store, (id, n))
+                .unwrap(),
+            None => fx.start1.as_ref().unwrap().call(&mut i.store, id).unwrap(),
+        };
+        self.step(fx, i, fp, tk);
+    }
+
+    fn wake(&mut self, fx: &LeanFns, i: &mut Inst, j: usize) {
+        let tk = self.open.swap_remove(j);
+        let (op, arg) = tk.pending;
+        let v = i.store.data_mut().answer(op, arg);
+        i.store.data_mut().result = v;
+        let c0 = if self.timed { tsc() } else { 0 };
+        let base = fx.blob.call(&mut i.store, tk.blob.len() as i32).unwrap() as usize;
+        fx.mem.data_mut(&mut i.store)[base..base + tk.blob.len()].copy_from_slice(&tk.blob);
+        let fp = fx
+            .unpack
+            .call(&mut i.store, (tk.blob.len() as i32, tk.off))
+            .unwrap();
+        if self.timed {
+            self.t_unpack += tsc() - c0;
+        }
+        fx.resume.call(&mut i.store, fp).unwrap();
+        self.step(fx, i, fp, tk);
+    }
+}
+
 fn lean(i: &mut Inst, f: &str, ids: &[i64], nat: &Native, interleave: bool, second: Option<i64>) {
-    let reset = i.f::<(), ()>("__reset");
-    let pack = i.f::<i32, i32>("__pack");
-    let blob = i.f::<i32, i32>("__blob");
-    let unpack = i.f::<(i32, i32), i32>("__unpack");
-    let start1 = if second.is_none() {
-        Some(i.f::<i64, i32>(f))
-    } else {
-        None
-    };
-    let start2 = if second.is_some() {
-        Some(i.f::<(i64, i64), i32>(f))
-    } else {
-        None
-    };
-    let resume = i.f::<i32, ()>(&format!("{f}$resume"));
-    let result = i.f::<i32, i64>(&format!("{f}$result"));
-    let mem = i.mem();
-    let glo = i.inst.get_global(&mut i.store, "__live_lo").unwrap();
-    let ghi = i.inst.get_global(&mut i.store, "__live_hi").unwrap();
+    let fx = LeanFns::new(i, f, second);
     i.store.data_mut().ready = false;
     let mut times = vec![];
     let mut parts = (0f64, 0f64, 0u64, 0usize);
     for rep in 0..7 {
-        let mut open: Vec<LeanTask> = Vec::with_capacity(ids.len());
-        let mut pool: Vec<LeanTask> = vec![];
-        let mut bad = 0;
-        let mut awaits = 0u64;
+        let mut run = LeanRun {
+            open: Vec::with_capacity(ids.len()),
+            timed: rep == 0,
+            ..LeanRun::default()
+        };
         let mut rng = Rng(77 + rep);
-        let mut t_pack = 0u64;
-        let mut t_unpack = 0u64;
-        let mut maxb = 0usize;
         let t = Instant::now();
         let mut k = 0;
-        let mut done = 0;
-        let timed = rep == 0;
-        let step = |fp: i32,
-                    mut tk: LeanTask,
-                    i: &mut Inst,
-                    open: &mut Vec<LeanTask>,
-                    pool: &mut Vec<LeanTask>,
-                    bad: &mut i32,
-                    done: &mut usize,
-                    awaits: &mut u64,
-                    t_pack: &mut u64,
-                    maxb: &mut usize| {
-            let d = mem.data(&i.store);
-            let st = i64::from_le_bytes(d[fp as usize..fp as usize + 8].try_into().unwrap());
-            let h = i.store.data_mut();
-            tk.handles.extend(h.owned.drain(..));
-            if st == -1 {
-                let r = result.call(&mut i.store, fp).unwrap();
-                if r != tk.want {
-                    *bad += 1;
-                }
-                let h = i.store.data_mut();
-                for x in tk.handles.drain(..) {
-                    h.free_handle(x);
-                }
-                *done += 1;
-                pool.push(tk);
-                return;
-            }
-            tk.pending = h.pending.take().unwrap();
-            let c0 = if timed { tsc() } else { 0 };
-            tk.off = pack.call(&mut i.store, fp).unwrap();
-            let lo = glo.get(&mut i.store).unwrap_i32() as usize;
-            let hi = ghi.get(&mut i.store).unwrap_i32() as usize;
-            tk.blob.clear();
-            tk.blob.extend_from_slice(&mem.data(&i.store)[lo..hi]);
-            if timed {
-                *t_pack += tsc() - c0;
-            }
-            *maxb = (*maxb).max(hi - lo);
-            *awaits += 1;
-            open.push(tk);
-        };
-        while done < ids.len() {
-            let launch = k < ids.len() && (open.is_empty() || !interleave || rng.next() % 3 != 0);
-            if launch && (open.is_empty() || interleave) {
+        while run.done < ids.len() {
+            let launch = k < ids.len()
+                && (run.open.is_empty() || !interleave || !rng.next().is_multiple_of(3));
+            if launch && (run.open.is_empty() || interleave) {
                 let id = ids[k];
                 k += 1;
-                let mut tk = pool.pop().unwrap_or(LeanTask {
-                    blob: vec![],
-                    off: 0,
-                    pending: (0, 0),
-                    handles: vec![],
-                    want: 0,
-                });
-                tk.want = match second {
+                let want = match second {
                     Some(n) => nat.run(f, &[id, n]),
                     None => nat.run(f, &[id]),
                 };
-                reset.call(&mut i.store, ()).unwrap();
-                let fp = match second {
-                    Some(n) => start2
-                        .as_ref()
-                        .unwrap()
-                        .call(&mut i.store, (id, n))
-                        .unwrap(),
-                    None => start1.as_ref().unwrap().call(&mut i.store, id).unwrap(),
-                };
-                step(
-                    fp,
-                    tk,
-                    i,
-                    &mut open,
-                    &mut pool,
-                    &mut bad,
-                    &mut done,
-                    &mut awaits,
-                    &mut t_pack,
-                    &mut maxb,
-                );
+                run.launch(&fx, i, id, want, second);
             } else {
                 let j = if interleave {
-                    (rng.next() % open.len() as u64) as usize
+                    (rng.next() % run.open.len() as u64) as usize
                 } else {
-                    open.len() - 1
+                    run.open.len() - 1
                 };
-                let tk = open.swap_remove(j);
-                let (op, arg) = tk.pending;
-                let v = i.store.data_mut().answer(op, arg);
-                i.store.data_mut().result = v;
-                let c0 = if timed { tsc() } else { 0 };
-                let base = blob.call(&mut i.store, tk.blob.len() as i32).unwrap() as usize;
-                mem.data_mut(&mut i.store)[base..base + tk.blob.len()].copy_from_slice(&tk.blob);
-                let fp = unpack
-                    .call(&mut i.store, (tk.blob.len() as i32, tk.off))
-                    .unwrap();
-                if timed {
-                    t_unpack += tsc() - c0;
-                }
-                resume.call(&mut i.store, fp).unwrap();
-                step(
-                    fp,
-                    tk,
-                    i,
-                    &mut open,
-                    &mut pool,
-                    &mut bad,
-                    &mut done,
-                    &mut awaits,
-                    &mut t_pack,
-                    &mut maxb,
-                );
+                run.wake(&fx, i, j);
             }
         }
         let el = t.elapsed();
-        assert_eq!(bad, 0, "{f} gave wrong results");
-        if !timed {
-            times.push(per(el, ids.len() as u64));
-        } else {
+        assert_eq!(run.bad, 0, "{f} gave wrong results");
+        if run.timed {
             parts = (
-                t_pack as f64 / awaits as f64,
-                t_unpack as f64 / awaits as f64,
-                awaits / ids.len() as u64,
-                maxb,
+                run.t_pack as f64 / run.awaits as f64,
+                run.t_unpack as f64 / run.awaits as f64,
+                run.awaits / ids.len() as u64,
+                run.maxb,
             );
+        } else {
+            times.push(per(el, ids.len() as u64));
         }
     }
     let ghz = tsc_ghz();
@@ -932,8 +949,8 @@ fn lean(i: &mut Inst, f: &str, ids: &[i64], nat: &Native, interleave: bool, seco
         "async {f}, every await suspends{}: {med:.0} ns per call ({} awaits, frame up to {} bytes); per await: pack + copy out {:.0} ns, blob + copy in + unpack {:.0} ns",
         match (interleave, second) {
             (_, Some(n)) => format!(" (n = {n})"),
-            (true, _) => ", tasks interleaved in random order".to_string(),
-            _ => ", one task at a time".to_string(),
+            (true, _) => ", tasks interleaved in random order".to_owned(),
+            _ => ", one task at a time".to_owned(),
         },
         parts.2,
         parts.3,
@@ -970,7 +987,7 @@ fn code_sizes(name: &str, wasm: &[u8], funcs: &[&str]) {
             Payload::ExportSection(s) => {
                 for e in s {
                     let e = e.unwrap();
-                    exports.insert(e.name.to_string(), e.index);
+                    exports.insert(e.name.to_owned(), e.index);
                 }
             }
             Payload::CodeSectionEntry(b) => {
@@ -1097,7 +1114,7 @@ fn native_business(n: i64) -> i64 {
         let d = inv.set_disc((i * 37) % 6000);
         rec(d, &mut ok, &mut sum);
         inv.closed = true;
-        assert!(inv.add(1, 1).is_err());
+        assert!(inv.add(1, 1).is_err(), "a closed invoice takes no lines");
         sum += inv.q.len() as i64 + inv.customer;
     }
     let mut c = ok.wrapping_mul(1000003).wrapping_add(sum);
@@ -1107,97 +1124,104 @@ fn native_business(n: i64) -> i64 {
     c
 }
 
+fn tool_check(files: &[String]) {
+    for f in files {
+        let src = std::fs::read_to_string(f).unwrap();
+        match tsw::compile(&src) {
+            Ok(o) => println!("ok    {f} {} bytes", o.wasm.len()),
+            Err(e) => println!("error {f} {e}"),
+        }
+    }
+}
+
+fn print_ops(b: &wasmparser::FunctionBody<'_>) {
+    let mut depth = 0usize;
+    for op in b.get_operators_reader().unwrap() {
+        let op = op.unwrap();
+        let s = format!("{op:?}");
+        if s.starts_with("End") || s.starts_with("Else") {
+            depth = depth.saturating_sub(1);
+        }
+        println!("{}{}", "  ".repeat(depth), s);
+        if s.starts_with("Block")
+            || s.starts_with("Loop")
+            || s.starts_with("If")
+            || s.starts_with("Else")
+        {
+            depth += 1;
+        }
+    }
+}
+
+fn tool_dump(args: &[String]) {
+    use wasmparser::{Parser, Payload};
+    let w = compile(&args[2]);
+    let want: String = args[3].clone();
+    let mut nimp = 0u32;
+    let mut target = None;
+    let mut k = 0u32;
+    for p in Parser::new(0).parse_all(&w) {
+        match p.unwrap() {
+            Payload::ImportSection(s) => {
+                for i in s.into_imports() {
+                    let i = i.unwrap();
+                    println!("import {} = {}", nimp, i.name);
+                    nimp += 1;
+                }
+            }
+            Payload::ExportSection(s) => {
+                for e in s {
+                    let e = e.unwrap();
+                    println!("export {} = {}", e.name, e.index);
+                    if e.name == want {
+                        target = Some(e.index);
+                    }
+                }
+            }
+            Payload::CodeSectionEntry(b) => {
+                if Some(k + nimp) == target {
+                    print_ops(&b);
+                }
+                k += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn tool_one(args: &[String]) {
+    let engine = Engine::default();
+    let l = linker(&engine);
+    let m = Module::new(&engine, compile("async.ts")).unwrap();
+    let mut i = Inst::new(&engine, &m, &l);
+    i.store.data_mut().ready = false;
+    let f: &'static str = Box::leak(args[2].clone().into_boxed_str());
+    let a_: Vec<i64> = args[3..].iter().map(|x| x.parse().unwrap()).collect();
+    let mut a = Async::new(&mut i, false);
+    let (mut t, mut r) = a.start(f, &a_);
+    while r.is_none() {
+        println!(
+            "suspended: pending {:?} blob {} bytes off {} : {:?}",
+            t.pending,
+            t.blob.len(),
+            t.off,
+            t.blob
+                .chunks(8)
+                .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                .collect::<Vec<_>>()
+        );
+        r = a.resume(&mut t);
+    }
+    let d = data();
+    println!("result {:?} native {}", r, Native(&d).run(f, &a_));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(|s| s.as_str()) {
-        Some("check") => {
-            for f in &args[2..] {
-                let src = std::fs::read_to_string(f).unwrap();
-                match tsw::compile(&src) {
-                    Ok(o) => println!("ok    {f} {} bytes", o.wasm.len()),
-                    Err(e) => println!("error {f} {e}"),
-                }
-            }
-            return;
-        }
-        Some("dump") => {
-            use wasmparser::{Parser, Payload};
-            let w = compile(&args[2]);
-            let want: String = args[3].clone();
-            let mut nimp = 0u32;
-            let mut target = None;
-            let mut k = 0u32;
-            for p in Parser::new(0).parse_all(&w) {
-                match p.unwrap() {
-                    Payload::ImportSection(s) => {
-                        for i in s.into_imports() {
-                            let i = i.unwrap();
-                            println!("import {} = {}", nimp, i.name);
-                            nimp += 1;
-                        }
-                    }
-                    Payload::ExportSection(s) => {
-                        for e in s {
-                            let e = e.unwrap();
-                            println!("export {} = {}", e.name, e.index);
-                            if e.name == want {
-                                target = Some(e.index);
-                            }
-                        }
-                    }
-                    Payload::CodeSectionEntry(b) => {
-                        if Some(k + nimp) == target {
-                            let mut depth = 0usize;
-                            for op in b.get_operators_reader().unwrap() {
-                                let op = op.unwrap();
-                                let s = format!("{op:?}");
-                                if s.starts_with("End") || s.starts_with("Else") {
-                                    depth = depth.saturating_sub(1);
-                                }
-                                println!("{}{}", "  ".repeat(depth), s);
-                                if s.starts_with("Block")
-                                    || s.starts_with("Loop")
-                                    || s.starts_with("If")
-                                    || s.starts_with("Else")
-                                {
-                                    depth += 1;
-                                }
-                            }
-                        }
-                        k += 1;
-                    }
-                    _ => {}
-                }
-            }
-            return;
-        }
-        Some("one") => {
-            let engine = Engine::default();
-            let l = linker(&engine);
-            let m = Module::new(&engine, compile("async.ts")).unwrap();
-            let mut i = Inst::new(&engine, &m, &l);
-            i.store.data_mut().ready = false;
-            let f: &'static str = Box::leak(args[2].clone().into_boxed_str());
-            let a_: Vec<i64> = args[3..].iter().map(|x| x.parse().unwrap()).collect();
-            let mut a = Async::new(&mut i, false);
-            let (mut t, mut r) = a.start(f, &a_);
-            while r.is_none() {
-                println!(
-                    "suspended: pending {:?} blob {} bytes off {} : {:?}",
-                    t.pending,
-                    t.blob.len(),
-                    t.off,
-                    t.blob
-                        .chunks(8)
-                        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
-                        .collect::<Vec<_>>()
-                );
-                r = a.resume(&mut t);
-            }
-            let d = data();
-            println!("result {:?} native {}", r, Native(&d).run(f, &a_));
-            return;
-        }
+    match args.get(1).map(std::string::String::as_str) {
+        Some("check") => return tool_check(&args[2..]),
+        Some("dump") => return tool_dump(&args),
+        Some("one") => return tool_one(&args),
         _ => {}
     }
     let engine = Engine::default();

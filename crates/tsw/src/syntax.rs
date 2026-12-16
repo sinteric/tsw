@@ -1,6 +1,9 @@
 use oxc_ast::ast::{
-    BinaryOperator, Expression, LogicalOperator, Statement, SwitchStatement, UnaryOperator,
+    BinaryOperator, CallExpression, Expression, LogicalOperator, Statement, SwitchStatement,
+    UnaryOperator,
 };
+
+use crate::{R, err};
 
 pub(crate) fn unparen<'a, 'b>(e: &'b Expression<'a>) -> &'b Expression<'a> {
     match e {
@@ -160,7 +163,7 @@ pub(crate) fn count_awaits(s: &Statement) -> i64 {
         }
         Statement::BlockStatement(b) => b.body.iter().map(count_awaits).sum(),
         Statement::IfStatement(i) => {
-            count_awaits(&i.consequent) + i.alternate.as_ref().map(count_awaits).unwrap_or(0)
+            count_awaits(&i.consequent) + i.alternate.as_ref().map_or(0, count_awaits)
         }
         Statement::WhileStatement(w) => count_awaits(&w.body),
         Statement::ForStatement(f) => count_awaits(&f.body),
@@ -197,5 +200,16 @@ pub(crate) fn kind_test<'a>(e: &Expression<'a>) -> Option<(&'a str, String, bool
         return None;
     }
     let n = ident_of(&m.object)?;
-    Some((n, s.value.as_str().unwrap_or("").to_string(), eq))
+    Some((n, s.value.as_str().unwrap_or("").to_owned(), eq))
+}
+
+pub(crate) fn plain_args<'s>(c: &'s CallExpression<'s>) -> R<Vec<&'s Expression<'s>>> {
+    let mut args = vec![];
+    for a in &c.arguments {
+        match a.as_expression() {
+            Some(e) => args.push(e),
+            None => return err(c.span, "spread is not supported"),
+        }
+    }
+    Ok(args)
 }

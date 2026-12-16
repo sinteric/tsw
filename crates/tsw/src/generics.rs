@@ -331,8 +331,8 @@ impl<'s> Cx<'s> {
             self.in_gen(g, |s| s.host_decl(f, &iname))?
         } else {
             self.in_gen(g, |s| {
-                let (p, r, a) = s.fn_sig(f)?;
-                s.push_fn(f, &iname, p, r, a, None, None)
+                let shape = s.fn_sig(f)?;
+                Ok(s.push_fn(f, &iname, shape, None, None))
             })?
         };
         self.fn_insts.insert(key, sig.clone());

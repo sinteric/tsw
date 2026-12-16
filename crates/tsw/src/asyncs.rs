@@ -1,13 +1,17 @@
 use std::collections::HashMap;
 
-use oxc_ast::ast::{AwaitExpression, BindingPattern, Expression, Function};
+use oxc_ast::ast::{
+    AwaitExpression, BindingPattern, CallExpression, Expression, Function, StaticMemberExpression,
+};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, G_FNS, ma};
-use crate::syntax::{always_returns, unparen};
+use crate::syntax::{always_returns, plain_args, unparen};
 use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ro, Ty};
 use crate::{R, err};
+
+type Target<'s> = (FnSig, Option<(&'s Expression<'s>, Ty)>, String);
 
 impl<'s> Cx<'s> {
     pub(crate) fn slot_for(&mut self, idx: u32, ty: &Ty) -> u32 {
@@ -57,10 +61,10 @@ impl<'s> Cx<'s> {
                 if out.iter().any(|(i, _)| *i == l.idx) {
                     continue;
                 }
-                if let Some(t) = self.var_types.get(&l.idx) {
-                    if !t.vals().is_empty() {
-                        out.push((l.idx, t.clone()));
-                    }
+                if let Some(t) = self.var_types.get(&l.idx)
+                    && !t.vals().is_empty()
+                {
+                    out.push((l.idx, t.clone()));
                 }
             }
         }
@@ -115,7 +119,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn next_state(&self) -> i64 {
-        self.asy.as_ref().map(|a| a.next).unwrap_or(0)
+        self.asy.as_ref().map_or(0, |a| a.next)
     }
 
     pub(crate) fn rewind_cond(
@@ -254,6 +258,92 @@ impl<'s> Cx<'s> {
         self.end_fn()
     }
 
+    fn await_target(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        callee: &'s Expression<'s>,
+        args: &[&'s Expression<'s>],
+    ) -> R<Target<'s>> {
+        match callee {
+            Expression::Identifier(id) if self.gfns.contains_key(id.name.as_str()) => {
+                let n = id.name.as_str();
+                let sig = self.generic_call(n, c.type_arguments.as_deref(), args, c.span)?;
+                Ok((sig, None, n.to_owned()))
+            }
+            Expression::Identifier(id) => {
+                let n = id.name.as_str();
+                if c.type_arguments.is_some() {
+                    return err(c.span, format!("`{n}` takes no type arguments"));
+                }
+                match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
+                    Some(s) => Ok((s.clone(), None, n.to_owned())),
+                    None => err(id.span, format!("unknown function `{n}`")),
+                }
+            }
+            Expression::StaticMemberExpression(m) => self.await_method(m),
+            _ => err(
+                c.span,
+                "await takes a direct call of an async function: `await f(...)`",
+            ),
+        }
+    }
+
+    fn await_method(&mut self, m: &'s StaticMemberExpression<'s>) -> R<Target<'s>> {
+        let ot = self.expr_type_of_code(&m.object)?;
+        let Some(ci) = self.class_of(&ot) else {
+            return err(
+                m.span,
+                format!(
+                    "{} has no async method `{}`",
+                    self.ty_name(&ot),
+                    m.property.name
+                ),
+            );
+        };
+        let mname = m.property.name.as_str();
+        let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == mname) else {
+            return err(
+                m.span,
+                format!("{} has no method `{mname}`", self.ty_name(&ot)),
+            );
+        };
+        if md.private && self.cur_class != Some(ci) {
+            return err(
+                m.span,
+                format!("`{mname}` is private to {}", self.ty_name(&ot)),
+            );
+        }
+        Ok((md.sig.clone(), Some((&m.object, ot)), mname.to_owned()))
+    }
+
+    fn await_slot(&mut self, asig: &AsyncSig, k: i64) -> u32 {
+        match asig {
+            AsyncSig::App { frame, .. } => {
+                let fr = self.asy.as_ref().unwrap().frame;
+                let fi = self.structs[fr].fields.len() as u32;
+                self.structs[fr].fields.push((
+                    format!("$sub{k}"),
+                    Ty::Null(Box::new(Ty::Struct(*frame, Ro::Mut))),
+                ));
+                8 * fi
+            }
+            AsyncSig::Host { .. } => 0,
+        }
+    }
+
+    fn await_result(&mut self, asig: &AsyncSig, ret: &Ty, fp: u32, sub_off: u32) {
+        match asig {
+            AsyncSig::Host { result } => self.e(I::Call(*result)),
+            AsyncSig::App { .. } => {
+                if *ret != Ty::Void {
+                    self.e(I::LocalGet(fp));
+                    self.e(I::I32Load(ma(sub_off, 2)));
+                    self.load(ret, 8);
+                }
+            }
+        }
+    }
+
     pub(crate) fn await_value(&mut self, a: &'s AwaitExpression<'s>) -> R<Ty> {
         if self.asy.is_none() {
             return err(a.span, "await is only allowed inside an async function");
@@ -271,65 +361,9 @@ impl<'s> Cx<'s> {
                 "await takes a direct call of an async function: `await f(...)`",
             );
         };
-        let mut args = vec![];
-        for x in &c.arguments {
-            match x.as_expression() {
-                Some(e) => args.push(e),
-                None => return err(c.span, "spread is not supported"),
-            }
-        }
+        let args = plain_args(c)?;
         let callee = unparen(&c.callee);
-        let (sig, this_obj, name): (FnSig, Option<(&'s Expression<'s>, Ty)>, String) = match callee
-        {
-            Expression::Identifier(id) if self.gfns.contains_key(id.name.as_str()) => {
-                let n = id.name.as_str();
-                let sig = self.generic_call(n, c.type_arguments.as_deref(), &args, c.span)?;
-                (sig, None, n.to_string())
-            }
-            Expression::Identifier(id) => {
-                let n = id.name.as_str();
-                if c.type_arguments.is_some() {
-                    return err(c.span, format!("`{n}` takes no type arguments"));
-                }
-                match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
-                    Some(s) => (s.clone(), None, n.to_string()),
-                    None => return err(id.span, format!("unknown function `{n}`")),
-                }
-            }
-            Expression::StaticMemberExpression(m) => {
-                let ot = self.expr_type_of_code(&m.object)?;
-                let Some(ci) = self.class_of(&ot) else {
-                    return err(
-                        m.span,
-                        format!(
-                            "{} has no async method `{}`",
-                            self.ty_name(&ot),
-                            m.property.name
-                        ),
-                    );
-                };
-                let mname = m.property.name.as_str();
-                let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == mname) else {
-                    return err(
-                        m.span,
-                        format!("{} has no method `{mname}`", self.ty_name(&ot)),
-                    );
-                };
-                if md.private && self.cur_class != Some(ci) {
-                    return err(
-                        m.span,
-                        format!("`{mname}` is private to {}", self.ty_name(&ot)),
-                    );
-                }
-                (md.sig.clone(), Some((&m.object, ot)), mname.to_string())
-            }
-            _ => {
-                return err(
-                    c.span,
-                    "await takes a direct call of an async function: `await f(...)`",
-                );
-            }
-        };
+        let (sig, this_obj, name) = self.await_target(c, callee, &args)?;
         let Some(asig) = sig.asy.clone() else {
             return err(
                 c.span,
@@ -348,18 +382,7 @@ impl<'s> Cx<'s> {
             x.next += 1;
             (x.fp, x.rs, k)
         };
-        let sub_off = match &asig {
-            AsyncSig::App { frame, .. } => {
-                let fr = self.asy.as_ref().unwrap().frame;
-                let fi = self.structs[fr].fields.len() as u32;
-                self.structs[fr].fields.push((
-                    format!("$sub{k}"),
-                    Ty::Null(Box::new(Ty::Struct(*frame, Ro::Mut))),
-                ));
-                8 * fi
-            }
-            AsyncSig::Host { .. } => 0,
-        };
+        let sub_off = self.await_slot(&asig, k);
         self.rs_zero();
         self.e(I::If(BlockType::Empty));
         self.labels.push(Label::Other);
@@ -418,16 +441,7 @@ impl<'s> Cx<'s> {
         }
         self.labels.pop();
         self.e(I::End);
-        match &asig {
-            AsyncSig::Host { result } => self.e(I::Call(*result)),
-            AsyncSig::App { .. } => {
-                if sig.ret != Ty::Void {
-                    self.e(I::LocalGet(fp));
-                    self.e(I::I32Load(ma(sub_off, 2)));
-                    self.load(&sig.ret.clone(), 8);
-                }
-            }
-        }
+        self.await_result(&asig, &sig.ret, fp, sub_off);
         Ok(sig.ret)
     }
 }

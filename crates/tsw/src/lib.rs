@@ -60,6 +60,8 @@ impl std::fmt::Display for CompileError {
     }
 }
 
+impl std::error::Error for CompileError {}
+
 pub struct Output {
     pub wasm: Vec<u8>,
     pub parse_us: f64,
@@ -119,7 +121,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
         let span = d
             .labels
             .first()
-            .map(|l| Span::new(l.offset() as u32, (l.offset() + l.len()) as u32));
+            .map(|l| Span::new(l.offset(), l.offset() + l.len()));
         let (line, col) = span.map_or((0, 0), |s| line_col(src, s));
         return Err(CompileError {
             msg: format!("syntax: {}", d.message),
