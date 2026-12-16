@@ -105,6 +105,8 @@ class __Item {
   constructor(k) { this.k = k; }
   price() { return __mod(this.k * 31n, 997n) - 100n; }
   stock() { return __mod(this.k, 7n); }
+  paint(f) { return f(this.price()) ^ f(this.stock()); }
+  onSold(f) { __kept.push([f, [this.stock()]]); return this; }
 }
 class __Order {
   constructor(k) { this.k = k; }

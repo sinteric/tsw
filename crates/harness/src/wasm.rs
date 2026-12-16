@@ -34,6 +34,7 @@ enum Kept {
     With,
     Text,
     Void,
+    Sold(i64),
     Hear(&'static str),
 }
 
@@ -44,13 +45,14 @@ impl Kept {
             Kept::With => "[fn]laterWith.f",
             Kept::Text => "[fn]laterText.f",
             Kept::Void => "[fn]laterVoid.f",
+            Kept::Sold(_) => "[fn][method]Item.onSold.f",
             Kept::Hear(_) => "[fn]laterHear.f",
         }
     }
 
     fn ret(self) -> Scalar {
         match self {
-            Kept::Num | Kept::With => Scalar::I64,
+            Kept::Num | Kept::With | Kept::Sold(_) => Scalar::I64,
             Kept::Text | Kept::Hear(_) => Scalar::Str,
             Kept::Void => Scalar::Void,
         }
@@ -232,14 +234,36 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         )
         .map_err(e)?;
     }
-    keepers(&mut l)?;
+    l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
+        .map_err(e)?;
+    handler_hosts(&mut l).map_err(e)?;
     Ok(l)
 }
 
-fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
-    let e = |x: wasmtime::Error| x.to_string();
-    l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
-        .map_err(e)?;
+fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
+    l.func_wrap(
+        "host",
+        "[method]Item.paint",
+        |mut c: Caller<'_, Host>, it: i32, h: i32| -> wasmtime::Result<i64> {
+            let k = c.data_mut().res(Kind::Item, it);
+            let fns = fns_of(&mut c)?;
+            let f =
+                kept_fn(&mut c, "[fn][method]Item.paint.f")?.typed::<(i32, i32, i64), i64>(&c)?;
+            let a = f.call(&mut c, (fns, h, method(Kind::Item, "price", k)))?;
+            let b = f.call(&mut c, (fns, h, method(Kind::Item, "stock", k)))?;
+            Ok(a ^ b)
+        },
+    )?;
+    l.func_wrap(
+        "host",
+        "[method]Item.onSold",
+        |mut c: Caller<'_, Host>, it: i32, h: i32| -> i32 {
+            let k = c.data_mut().res(Kind::Item, it);
+            let left = method(Kind::Item, "stock", k);
+            c.data_mut().kept.push((Kept::Sold(left), h));
+            it
+        },
+    )?;
     for (name, kind) in [
         ("later", Kept::Num),
         ("laterWith", Kept::With),
@@ -248,15 +272,13 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
     ] {
         l.func_wrap("host", name, move |mut c: Caller<'_, Host>, h: i32| {
             c.data_mut().kept.push((kind, h));
-        })
-        .map_err(e)?;
+        })?;
     }
     l.func_wrap("host", "laterHear", |mut c: Caller<'_, Host>, h: i32| {
         for text in TEXTS {
             c.data_mut().kept.push((Kept::Hear(text), h));
         }
-    })
-    .map_err(e)?;
+    })?;
     l.func_wrap(
         "host",
         "paintText",
@@ -270,8 +292,7 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
             }
             Ok(out)
         },
-    )
-    .map_err(e)?;
+    )?;
     l.func_wrap(
         "host",
         "paintNow",
@@ -282,8 +303,7 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
             let b = f.call(&mut c, (fns, h, 5))?;
             Ok(a ^ b)
         },
-    )
-    .map_err(e)?;
+    )?;
     l.func_wrap(
         "host",
         "paintItem",
@@ -293,8 +313,7 @@ fn keepers(l: &mut Linker<Host>) -> Result<(), String> {
             let f = kept_fn(&mut c, "[fn]paintItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
             f.call(&mut c, (fns, h, it))
         },
-    )
-    .map_err(e)?;
+    )?;
     Ok(())
 }
 
@@ -489,6 +508,7 @@ impl Program {
         let mut args = vec![Val::I32(fns), Val::I32(h)];
         match kind {
             Kept::With => args.push(Val::I64(7)),
+            Kept::Sold(left) => args.push(Val::I64(left)),
             Kept::Hear(text) => {
                 let (p, len) = self.put_str(text)?;
                 args.extend([Val::I32(p), Val::I32(len)]);
