@@ -24,6 +24,8 @@ give the same results as Node.
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
 - Every variable starts with a value: `let n: i64 = 0`.
+- Memory has a maximum, 256 MiB unless the host compiles with another. A
+  program that needs more stops.
 
 ### `int-division`
 

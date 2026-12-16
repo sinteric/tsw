@@ -99,7 +99,7 @@ impl<'s> Cx<'s> {
         let mut mem = MemorySection::new();
         mem.memory(MemoryType {
             minimum: 1,
-            maximum: None,
+            maximum: Some(u64::from(self.max_pages)),
             memory64: false,
             shared: false,
             page_size_log2: None,

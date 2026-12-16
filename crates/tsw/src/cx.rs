@@ -10,7 +10,7 @@ use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, StructDef, Ty, UnionDef,
 };
-use crate::{R, err};
+use crate::{Options, R, err};
 
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
@@ -43,6 +43,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) var_types: HashMap<u32, Ty>,
     pub(crate) uses_ftos: bool,
     pub(crate) float_lits: Vec<u32>,
+    pub(crate) max_pages: u32,
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
@@ -115,6 +116,7 @@ impl<'s> Cx<'s> {
             var_types: HashMap::new(),
             uses_ftos: false,
             float_lits: vec![],
+            max_pages: Options::default().max_memory_pages,
             lam_defs: vec![],
             lam_stack: vec![],
             lam_active: vec![],
