@@ -750,6 +750,7 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(addr));
                     self.load(&ft, off);
                     self.arith_rhs(o, &ft, rhs, span)?;
+                    self.barrier(&ft, addr);
                 } else {
                     self.expr_as(rhs.unwrap(), &ft)?;
                     self.barrier(&ft, addr);
@@ -789,6 +790,7 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(addr));
                     self.load(&el, 0);
                     self.arith_rhs(o, &el, rhs, span)?;
+                    self.barrier(&el, addr);
                 } else {
                     self.expr_as(rhs.unwrap(), &el)?;
                     self.barrier(&el, addr);
@@ -808,6 +810,12 @@ impl<'s> Cx<'s> {
         span: Span,
     ) -> R<()> {
         match rhs {
+            Some(r) if op == BinaryOperator::Addition && *t == Ty::Str => {
+                let (rt, code) = self.buffered(|s| s.expr(r, Some(t)))?;
+                self.mixed_add(t, &rt, span)?;
+                self.code.extend(code);
+                self.fit(&rt, t, r.span())?;
+            }
             Some(r) => self.expr_as(r, t)?,
             None => match t {
                 Ty::I64 => self.e(I::I64Const(1)),

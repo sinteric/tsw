@@ -1,0 +1,1 @@
+5:16: a template takes string, i64, f64 or boolean, not Point: put a field of it in the template

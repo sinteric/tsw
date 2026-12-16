@@ -4,7 +4,6 @@ use wasm_encoder::{
     Instruction as I, MemorySection, MemoryType, Module, TypeSection, ValType,
 };
 
-use crate::R;
 use crate::cx::Cx;
 use crate::layout::{
     F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_HEAP,
@@ -12,6 +11,7 @@ use crate::layout::{
 };
 use crate::runtime::helpers;
 use crate::types::Ty;
+use crate::{R, text};
 
 impl<'s> Cx<'s> {
     pub(crate) fn finish(
@@ -36,6 +36,16 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I64]),
+            (vec![ValType::I64], vec![ValType::I32]),
+            (vec![ValType::F64], vec![ValType::I32]),
+            (
+                vec![ValType::I64, ValType::I32, ValType::I32],
+                vec![ValType::I64],
+            ),
+            (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -77,6 +87,7 @@ impl<'s> Cx<'s> {
             page_size_log2: None,
         });
         module.section(&mem);
+        let words = self.text_data();
         let heap_base = ((self.data.len() + 15) & !15) as i32;
         let mut g = GlobalSection::new();
         let gt = |m| GlobalType {
@@ -123,6 +134,9 @@ impl<'s> Cx<'s> {
         for f in &hs {
             code.function(f);
         }
+        for f in &text::bodies(fb, words.as_ref()) {
+            code.function(f);
+        }
         for b in &bodies {
             code.function(b);
         }
@@ -134,11 +148,35 @@ impl<'s> Cx<'s> {
         Ok(module.finish())
     }
 
+    fn text_data(&mut self) -> Option<text::Words> {
+        if !self.uses_ftos {
+            return None;
+        }
+        let nan = self.intern("NaN");
+        let inf = self.intern("Infinity");
+        let neg_inf = self.intern("-Infinity");
+        let zero = self.intern("0");
+        while !self.data.len().is_multiple_of(16) {
+            self.data.push(0);
+        }
+        let (inv_rows, pow_rows) = text::tables();
+        let inv = self.data.len() as i32;
+        self.data.extend(inv_rows);
+        let pow = self.data.len() as i32;
+        self.data.extend(pow_rows);
+        Some(text::Words {
+            nan,
+            inf,
+            neg_inf,
+            zero,
+            inv,
+            pow,
+        })
+    }
+
     pub(crate) fn scan_field(&self, out: &mut Vec<I<'static>>, t: &Ty, off: u32, reloc: bool) {
         let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
         match t {
-            Ty::Str => {}
-            Ty::Null(x) if **x == Ty::Str => {}
             Ty::Res(_) if reloc => {}
             Ty::Null(x) if reloc && matches!(**x, Ty::Res(_)) => {}
             Ty::Res(_) => {
@@ -269,7 +307,6 @@ impl<'s> Cx<'s> {
                 ]
             };
             let per: Vec<I<'static>> = match &**el {
-                Ty::Str => vec![],
                 Ty::Res(_) if reloc => vec![],
                 Ty::Res(_) => vec![
                     I::LocalGet(6),

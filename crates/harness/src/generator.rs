@@ -495,6 +495,10 @@ impl Gen<'_> {
                 self.w(")");
             }
             11 => self.cond(Ty::I64, d),
+            12 => {
+                self.template(d);
+                self.w(".length");
+            }
             _ => self.leaf(Ty::I64),
         }
     }
@@ -526,7 +530,7 @@ impl Gen<'_> {
     }
 
     fn bool_expr(&mut self, d: u32) {
-        match self.pick(8) {
+        match self.pick(9) {
             0 | 1 => {
                 let t = if self.chance(70) { Ty::I64 } else { Ty::F64 };
                 let op = ["<", "<=", ">", ">=", "===", "!=="][self.pick(6)];
@@ -545,8 +549,32 @@ impl Gen<'_> {
                 }
             }
             6 => self.binary(Ty::Bool, "===", d),
+            7 => {
+                self.w("(");
+                self.template(d);
+                let op = if self.chance(50) { " === " } else { " !== " };
+                self.w(op);
+                self.template(d);
+                self.w(")");
+            }
             _ => self.leaf(Ty::Bool),
         }
+    }
+
+    fn template(&mut self, d: u32) {
+        self.w("`");
+        let parts = 1 + self.pick(3);
+        for _ in 0..parts {
+            if self.chance(50) {
+                let text = ["", "a", "-", " = ", "é", "😀"][self.pick(6)];
+                self.w(text);
+            }
+            self.w("${");
+            let t = self.ty();
+            self.expr(t, d + 1);
+            self.w("}");
+        }
+        self.w("`");
     }
 
     fn cond(&mut self, t: Ty, d: u32) {

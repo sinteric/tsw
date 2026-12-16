@@ -320,7 +320,39 @@ impl Program {
         self.reset()?;
         let a = to_vals(args);
         let out = self.invoke(&ex.name, &a)?;
-        from_vals(&out, ex.ret).map_err(Fail::Harness)
+        self.value_of(&out, ex.ret)
+    }
+
+    fn value_of(&mut self, out: &[Val], ret: Scalar) -> Result<Value, Fail> {
+        match (ret, out) {
+            (Scalar::I64, [Val::I64(x)]) => Ok(Value::I64(*x)),
+            (Scalar::F64, [Val::F64(b)]) => Ok(Value::F64(*b)),
+            (Scalar::Bool, [Val::I32(x)]) => Ok(Value::Bool(*x != 0)),
+            (Scalar::Str, [Val::I32(p)]) => self.string(*p),
+            (Scalar::Void, []) => Ok(Value::Void),
+            (r, o) => Err(Fail::Harness(format!(
+                "export returned {} values for {r:?}",
+                o.len()
+            ))),
+        }
+    }
+
+    fn string(&mut self, p: i32) -> Result<Value, Fail> {
+        let m = self.memory()?;
+        let d = m.data(&self.store);
+        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))?;
+        let len = d
+            .get(at..at + 4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(u32::from_le_bytes)
+            .ok_or_else(|| Fail::Harness("string out of memory".into()))?;
+        let len = usize::try_from(len).map_err(|_| Fail::Harness("string too long".into()))?;
+        let bytes = d
+            .get(at + 4..at + 4 + len)
+            .ok_or_else(|| Fail::Harness("string out of memory".into()))?;
+        String::from_utf8(bytes.to_vec())
+            .map(Value::Str)
+            .map_err(|e| Fail::Harness(format!("string is not UTF-8: {e}")))
     }
 
     fn state(&mut self, fp: i32) -> Result<i64, Fail> {
@@ -369,7 +401,7 @@ impl Program {
         loop {
             if self.state(fp)? == -1 {
                 let out = self.invoke(&format!("{}$result", ex.name), &[Val::I32(fp)])?;
-                return from_vals(&out, ex.ret).map_err(Fail::Harness);
+                return self.value_of(&out, ex.ret);
             }
             let Some(p) = self.store.data_mut().pending.take() else {
                 return Err(Fail::Harness(
@@ -422,17 +454,7 @@ fn to_vals(args: &[Value]) -> Vec<Val> {
             Value::I64(x) => Val::I64(*x),
             Value::F64(b) => Val::F64(*b),
             Value::Bool(b) => Val::I32(i32::from(*b)),
-            Value::Void => Val::I32(0),
+            Value::Str(_) | Value::Void => Val::I32(0),
         })
         .collect()
-}
-
-fn from_vals(out: &[Val], ret: Scalar) -> Result<Value, String> {
-    match (ret, out) {
-        (Scalar::I64, [Val::I64(x)]) => Ok(Value::I64(*x)),
-        (Scalar::F64, [Val::F64(b)]) => Ok(Value::F64(*b)),
-        (Scalar::Bool, [Val::I32(x)]) => Ok(Value::Bool(*x != 0)),
-        (Scalar::Void, []) => Ok(Value::Void),
-        (r, o) => Err(format!("export returned {} values for {r:?}", o.len())),
-    }
 }

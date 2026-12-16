@@ -8,7 +8,8 @@ use oxc_ast::ast::{
     FormalParameters, Function, LabelIdentifier, LogicalOperator, MethodDefinition,
     MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
     SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, TSType,
-    UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
+    VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
@@ -18,6 +19,7 @@ pub enum Scalar {
     I64,
     F64,
     Bool,
+    Str,
     Void,
 }
 
@@ -71,7 +73,10 @@ fn export_sig(src: &str, f: &Function) -> Option<Export> {
     let name = f.id.as_ref()?.name.to_string();
     let mut params = Vec::new();
     for prm in &f.params.items {
-        params.push(scalar(src, &prm.type_annotation.as_ref()?.type_annotation)?);
+        match scalar(src, &prm.type_annotation.as_ref()?.type_annotation)? {
+            Scalar::Str => return None,
+            s => params.push(s),
+        }
     }
     let ret_ty = &f.return_type.as_ref()?.type_annotation;
     let ret = if f.r#async {
@@ -97,6 +102,7 @@ fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
         "i64" => Some(Scalar::I64),
         "f64" => Some(Scalar::F64),
         "boolean" => Some(Scalar::Bool),
+        "string" => Some(Scalar::Str),
         "void" => Some(Scalar::Void),
         _ => None,
     }
@@ -550,6 +556,7 @@ impl Printer<'_> {
                 let lit = json_string(s.value.as_str().unwrap_or(""));
                 self.w(&lit);
             }
+            Expression::TemplateLiteral(t) => self.template(t)?,
             Expression::Identifier(id) => self.w(&id.name),
             Expression::ThisExpression(_) => self.w("this"),
             Expression::UnaryExpression(u) => self.unary(u)?,
@@ -689,6 +696,20 @@ impl Printer<'_> {
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)
+    }
+
+    fn template(&mut self, t: &TemplateLiteral) -> R {
+        self.w("`");
+        for (k, q) in t.quasis.iter().enumerate() {
+            self.w(q.value.raw.as_str());
+            if let Some(e) = t.expressions.get(k) {
+                self.w("${");
+                self.expr(e)?;
+                self.w("}");
+            }
+        }
+        self.w("`");
+        Ok(())
     }
 
     fn object(&mut self, o: &ObjectExpression) -> R {

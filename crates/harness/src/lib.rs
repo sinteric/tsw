@@ -10,11 +10,12 @@ pub use js::{Export, Js, Scalar, to_js};
 pub use node::Node;
 pub use wasm::{Mode, Program, Runner};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     I64(i64),
     F64(u64),
     Bool(bool),
+    Str(String),
     Void,
 }
 
@@ -25,10 +26,10 @@ pub enum Outcome {
 }
 
 impl Value {
-    fn same(self, other: Value) -> bool {
+    fn same(&self, other: &Value) -> bool {
         match (self, other) {
             (Value::F64(a), Value::F64(b)) => {
-                a == b || (f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan())
+                a == b || (f64::from_bits(*a).is_nan() && f64::from_bits(*b).is_nan())
             }
             (a, b) => a == b,
         }
@@ -41,6 +42,7 @@ impl std::fmt::Display for Value {
             Value::I64(x) => write!(f, "{x}"),
             Value::F64(b) => write!(f, "{:?}", f64::from_bits(*b)),
             Value::Bool(b) => write!(f, "{b}"),
+            Value::Str(s) => write!(f, "{s:?}"),
             Value::Void => f.write_str("void"),
         }
     }

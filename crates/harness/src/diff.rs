@@ -58,7 +58,7 @@ fn arg_sets(ex: &Export) -> Vec<Vec<Value>> {
                         Scalar::I64 => Value::I64(INTS[at % INTS.len()]),
                         Scalar::F64 => Value::F64(FLOATS[at % FLOATS.len()].to_bits()),
                         Scalar::Bool => Value::Bool((i + j) % 2 == 0),
-                        Scalar::Void => Value::Void,
+                        Scalar::Str | Scalar::Void => Value::Void,
                     }
                 })
                 .collect()
@@ -76,6 +76,7 @@ fn describe(args: &[Value]) -> String {
 fn run_wasm<'e>(
     prog: &mut Program,
     exports: &'e [Export],
+    args_for: &dyn Fn(&Export) -> Vec<Vec<Value>>,
     report: &mut Report,
 ) -> Result<Vec<Call<'e>>, String> {
     let mut calls = Vec::new();
@@ -85,7 +86,7 @@ fn run_wasm<'e>(
         } else {
             &[Mode::Ready]
         };
-        for args in arg_sets(ex) {
+        for args in args_for(ex) {
             for &mode in modes {
                 match prog.call(ex, &args, mode) {
                     Ok(wasm) => calls.push(Call {
@@ -114,6 +115,14 @@ impl Checker {
     }
 
     pub fn check(&mut self, src: &str) -> Result<Report, Box<Mismatch>> {
+        self.check_with(src, &arg_sets)
+    }
+
+    pub fn check_with(
+        &mut self,
+        src: &str,
+        args_for: &dyn Fn(&Export) -> Vec<Vec<Value>>,
+    ) -> Result<Report, Box<Mismatch>> {
         let fail = |what: String, js: &str| {
             Box::new(Mismatch {
                 what,
@@ -125,7 +134,8 @@ impl Checker {
         let js = to_js(src).map_err(|e| fail(format!("printer: {e}"), ""))?;
         let mut prog = self.runner.load(&out.wasm).map_err(|e| fail(e, &js.code))?;
         let mut report = Report::default();
-        let calls = run_wasm(&mut prog, &js.exports, &mut report).map_err(|e| fail(e, &js.code))?;
+        let calls = run_wasm(&mut prog, &js.exports, args_for, &mut report)
+            .map_err(|e| fail(e, &js.code))?;
         let req: Vec<(&str, &[Value])> = calls
             .iter()
             .map(|c| (c.export.name.as_str(), c.args.as_slice()))
@@ -136,7 +146,7 @@ impl Checker {
             .map_err(|e| fail(format!("node: {e}"), &js.code))?;
         for (c, a) in calls.iter().zip(&answers) {
             let same = match (a, &c.wasm) {
-                (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(*w),
+                (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
                 (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
                 _ => false,
             };
