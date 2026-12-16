@@ -87,6 +87,7 @@ impl<'s> Cx<'s> {
         let n_params = std::mem::replace(&mut self.n_params, 0);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let outer = std::mem::replace(&mut self.in_const, true);
+        let typed = std::mem::take(&mut self.typed);
         let r = match want {
             Some(t) => self.expr_as(init, t).map(|()| t.clone()),
             None => self.expr(init, None),
@@ -96,6 +97,7 @@ impl<'s> Cx<'s> {
         self.n_params = n_params;
         self.scopes = scopes;
         self.in_const = outer;
+        self.typed = typed;
         r
     }
 

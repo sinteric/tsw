@@ -9,7 +9,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::is_array_method;
-use crate::cx::Cx;
+use crate::cx::{Cx, Typed};
 use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
 use crate::types::{Label, Ro, Ty};
@@ -259,6 +259,16 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
+        if let Some(t) = self.take_typed(e, exp) {
+            return Ok(t);
+        }
+        let mark = self.typed.len();
+        let r = self.expr_fresh(e, exp);
+        self.typed.truncate(mark);
+        r
+    }
+
+    fn expr_fresh(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
         if let Some(Ty::Fn(k)) = exp {
             return self.escape(e, *k);
         }
@@ -536,12 +546,55 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn expr_type_of_code(&mut self, e: &'s Expression<'s>) -> R<Ty> {
+        let node = std::ptr::from_ref(e) as usize;
+        if let Some(t) = self
+            .typed
+            .iter()
+            .rev()
+            .find(|t| t.node == node && t.code.is_some())
+        {
+            return Ok(t.ty.clone());
+        }
         let saved = std::mem::take(&mut self.code);
         let saved_locals = self.locals.len();
-        let t = self.expr(e, None);
-        self.code = saved;
-        self.locals.truncate(saved_locals);
-        t
+        let r = self.expr(e, None);
+        let code = std::mem::replace(&mut self.code, saved);
+        let t = match r {
+            Ok(t) => t,
+            Err(e) => {
+                self.locals.truncate(saved_locals);
+                return Err(e);
+            }
+        };
+        self.typed.push(Typed {
+            node,
+            scopes: self.scopes.len(),
+            ty: t.clone(),
+            code: Some(code),
+        });
+        Ok(t)
+    }
+
+    fn take_typed(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> Option<Ty> {
+        let node = std::ptr::from_ref(e) as usize;
+        let scopes = self.scopes.len();
+        let t = self
+            .typed
+            .iter_mut()
+            .rev()
+            .find(|t| t.node == node && t.code.is_some())?;
+        let fits = match exp {
+            None => true,
+            Some(Ty::Fn(_)) => false,
+            Some(w) => *w == t.ty,
+        };
+        if !fits || t.scopes != scopes {
+            return None;
+        }
+        let ty = t.ty.clone();
+        let code = t.code.take()?;
+        self.code.extend(code);
+        Some(ty)
     }
 
     pub(crate) fn binary(&mut self, b: &'s BinaryExpression<'s>, exp: Option<&Ty>) -> R<Ty> {

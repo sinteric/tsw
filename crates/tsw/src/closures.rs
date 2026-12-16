@@ -369,6 +369,7 @@ impl<'s> Cx<'s> {
             None => vec![],
         };
         let labels = std::mem::take(&mut self.labels);
+        let typed = std::mem::take(&mut self.typed);
         let stage = std::mem::take(&mut self.stage_scope);
         let in_ctor = std::mem::replace(&mut self.in_ctor, false);
         let guarded = std::mem::replace(&mut self.guarded, true);
@@ -392,6 +393,7 @@ impl<'s> Cx<'s> {
         self.scopes.truncate(depth);
         self.scopes.extend(hidden);
         self.labels = labels;
+        self.typed = typed;
         self.stage_scope = stage;
         self.in_ctor = in_ctor;
         self.guarded = guarded;
@@ -742,12 +744,14 @@ impl<'s> Cx<'s> {
         let code = self.code.len();
         let locals = self.locals.len();
         let floats = self.float_lits.len();
+        let typed = self.typed.len();
         match self.reduce_as(object, cb, start, &Ty::I64, span) {
             Ok(t) => Ok(t),
             Err(first) => {
                 self.code.truncate(code);
                 self.locals.truncate(locals);
                 self.float_lits.truncate(floats);
+                self.typed.truncate(typed);
                 self.reduce_as(object, cb, start, &Ty::F64, span)
                     .map_err(|_| first)
             }
