@@ -1,10 +1,10 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_ULIM, F_UNPACK,
-    F_UTF8, G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN,
-    G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, MAX_BYTES,
-    MAX_UNITS, PACK_BIT, RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8,
+    G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, MAX_BYTES, MAX_UNITS,
+    PACK_BIT, RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
@@ -813,7 +813,13 @@ fn utf8_fn() -> WFunction {
         I::I32LeU,
     ]));
     b.extend(utf8_tail());
-    b.extend([I::Br(0), I::End, I::End, I::LocalGet(8), I::End]);
+    b.extend([I::Br(0), I::End, I::End]);
+    b.extend(trap_if(vec![
+        I::LocalGet(8),
+        I::I32Const(MAX_UNITS),
+        I::I32GtU,
+    ]));
+    b.extend([I::LocalGet(8), I::End]);
     build(7, b)
 }
 
@@ -900,8 +906,6 @@ fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
         I::I32Add,
         I::LocalGet(len),
         I::Call(fb + F_UTF8),
-        I::I64ExtendI32U,
-        I::Call(fb + F_ULIM),
         I::I32Store(ma(4, 2)),
         I::LocalGet(q),
     ]
@@ -964,8 +968,6 @@ fn lift_str_fn(fb: u32) -> WFunction {
         I::LocalGet(0),
         I::LocalGet(1),
         I::Call(fb + F_UTF8),
-        I::I64ExtendI32U,
-        I::Call(fb + F_ULIM),
         I::I32Store(ma(4, 2)),
         I::LocalGet(2),
         I::End,
