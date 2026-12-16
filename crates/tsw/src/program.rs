@@ -763,10 +763,15 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
         self.var_types.insert(idx, ty.clone());
-        self.scopes
-            .last_mut()
-            .unwrap()
-            .insert(name.to_string(), Local { ty, idx, mutable });
+        self.scopes.last_mut().unwrap().insert(
+            name.to_string(),
+            Local {
+                ty,
+                idx,
+                mutable,
+                lam: None,
+            },
+        );
     }
 
     pub(crate) fn end_fn(&mut self) -> WFunction {

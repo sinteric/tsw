@@ -1,0 +1,1 @@
+3:10: reduce takes a function and a start value: `xs.reduce((sum, x) => sum + x, 0)`

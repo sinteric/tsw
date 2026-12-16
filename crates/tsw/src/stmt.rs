@@ -207,6 +207,9 @@ impl<'s> Cx<'s> {
                         "return is not allowed inside a stage: set a value and `break stage`",
                     );
                 }
+                if !self.lam_stack.is_empty() {
+                    return self.lambda_return(r);
+                }
                 if self.in_ctor {
                     return err(r.span, "a constructor does not return: it makes `this`");
                 }
@@ -563,6 +566,16 @@ impl<'s> Cx<'s> {
             let Some(init) = &d.init else {
                 return err(d.span, "a variable needs an initial value");
             };
+            if let Expression::ArrowFunctionExpression(f) = unparen(init) {
+                if d.type_annotation.is_some() {
+                    return err(
+                        d.span,
+                        "a local function takes no type on its name: type its parameters, `const f = (x: i64): i64 => ...`",
+                    );
+                }
+                self.define_lambda(b.name.as_str(), f, mutable, d.span)?;
+                continue;
+            }
             if let Expression::AwaitExpression(a) = init {
                 self.await_span = Some(a.span);
             }
@@ -594,10 +607,15 @@ impl<'s> Cx<'s> {
                 (t, _) => t.clone(),
             };
             self.var_types.insert(idx, decl);
-            self.scopes
-                .last_mut()
-                .unwrap()
-                .insert(b.name.to_string(), Local { ty, idx, mutable });
+            self.scopes.last_mut().unwrap().insert(
+                b.name.to_string(),
+                Local {
+                    ty,
+                    idx,
+                    mutable,
+                    lam: None,
+                },
+            );
         }
         Ok(())
     }

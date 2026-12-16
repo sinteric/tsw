@@ -1,0 +1,1 @@
+2:7: a local function is a const: `const f = (...) => ...`

@@ -229,25 +229,138 @@ export function add(total: i64, n: i64): i64 {
 }
 ```
 
-### `no-closures`
+## Functions inside functions
 
-Functions are declared at the top level. There are no arrow functions or
-function values.
+A function made inside another function stays in the call it is made in. Pass
+it straight to an array method, or name it with `const` and call it:
 
-```ts reject no-closures
+```ts
+const open = tasks.filter(t => !t.done);
+const hours = open.map(t => t.hours).reduce((sum, h) => sum + h, 0);
+const late = (t: Task): boolean => t.due < today;
+if (late(open[0] ?? first)) { ... }
+```
+
+- Array methods take a function: `map`, `filter`, `forEach`, `some`, `every`,
+  `find` (gives `T | null`), `findIndex` (gives `-1` when nothing matches) and
+  `reduce`. The function gets the element and its index as `i64`; `reduce`'s
+  gets the running value first. The element's type comes from the array, so
+  `t => ...` needs no type.
+- A function can read and change the variables around it, and `return` leaves
+  the function, not the loop.
+- A top-level function's name works too: `xs.map(double)`.
+
+### `local-function-stays`
+
+A local function is called or passed to an array method. It is not a value
+that can be kept, so it cannot leave the call.
+
+```ts reject local-function-stays
+export function pick(n: i64): i64 {
+  const double = (x: i64): i64 => x * 2;
+  const g = double;
+  return g(n);
+}
+```
+
+```ts fix local-function-stays
+export function pick(n: i64): i64 {
+  const double = (x: i64): i64 => x * 2;
+  return double(n);
+}
+```
+
+### `local-function-types`
+
+A local function named with `const` has types on its parameters, because
+nothing around it says what they are.
+
+```ts reject local-function-types
+export function twice(n: i64): i64 {
+  const f = x => x * 2;
+  return f(n);
+}
+```
+
+```ts fix local-function-types
 export function twice(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
 }
 ```
 
-```ts fix no-closures
-function double(x: i64): i64 {
-  return x * 2;
+### `local-function-const`
+
+```ts reject local-function-const
+export function twice(n: i64): i64 {
+  let f = (x: i64): i64 => x * 2;
+  return f(n);
+}
+```
+
+```ts fix local-function-const
+export function twice(n: i64): i64 {
+  const f = (x: i64): i64 => x * 2;
+  return f(n);
+}
+```
+
+### `no-recursive-local`
+
+A local function does not call itself. Make it a top-level function.
+
+```ts reject no-recursive-local
+export function fact(n: i64): i64 {
+  const f = (k: i64): i64 => (k <= 1 ? 1 : k * f(k - 1));
+  return f(n);
+}
+```
+
+```ts fix no-recursive-local
+function f(k: i64): i64 {
+  return k <= 1 ? 1 : k * f(k - 1);
 }
 
-export function twice(n: i64): i64 {
-  return double(n);
+export function fact(n: i64): i64 {
+  return f(n);
+}
+```
+
+### `reduce-start`
+
+`reduce` always starts from a value, so an empty array has an answer.
+
+```ts reject reduce-start
+export function sum(n: i64): i64 {
+  const xs: i64[] = [n, n + 1];
+  return xs.reduce((a, b) => a + b);
+}
+```
+
+```ts fix reduce-start
+export function sum(n: i64): i64 {
+  const xs: i64[] = [n, n + 1];
+  return xs.reduce((a, b) => a + b, 0);
+}
+```
+
+### `callback-not-a-value`
+
+An array method takes a function, not other values.
+
+```ts reject callback-not-a-value
+export function count(n: i64): i64 {
+  const xs: i64[] = [n, n + 1];
+  const k = 2;
+  return xs.filter(k).length;
+}
+```
+
+```ts fix callback-not-a-value
+export function count(n: i64): i64 {
+  const xs: i64[] = [n, n + 1];
+  const k = 2;
+  return xs.filter(x => x > k).length;
 }
 ```
 

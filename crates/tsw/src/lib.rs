@@ -9,6 +9,7 @@ use crate::cx::Cx;
 use crate::types::Ty;
 
 mod asyncs;
+mod closures;
 mod cx;
 mod expr;
 mod layout;
@@ -109,6 +110,9 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
         var_types: HashMap::new(),
         uses_ftos: false,
         float_lits: vec![],
+        lam_defs: vec![],
+        lam_stack: vec![],
+        lam_active: vec![],
     };
     let wasm = cx.program(&ret.program).map_err(|mut e| {
         if e.line == 0 && e.col > 0 {

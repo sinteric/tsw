@@ -4,6 +4,7 @@ use oxc_ast::ast::{Class, Function, PropertyKey, TSLiteral, TSSignature, TSType,
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use crate::closures::{LamCx, LamDef};
 use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, StructDef, Ty, UnionDef,
@@ -41,6 +42,9 @@ pub(crate) struct Cx<'s> {
     pub(crate) var_types: HashMap<u32, Ty>,
     pub(crate) uses_ftos: bool,
     pub(crate) float_lits: Vec<u32>,
+    pub(crate) lam_defs: Vec<LamDef<'s>>,
+    pub(crate) lam_stack: Vec<LamCx>,
+    pub(crate) lam_active: Vec<usize>,
 }
 
 pub(crate) enum Job<'s> {
