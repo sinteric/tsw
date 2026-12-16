@@ -9,7 +9,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
-use crate::cx::{Cx, Job};
+use crate::cx::{Cx, Job, host_vals};
 use crate::generics::{GenDecl, GenFn, GenKind};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
@@ -314,12 +314,13 @@ impl<'s> Cx<'s> {
                 &params,
                 false,
             )?;
-            let mut pv = vec![ValType::I32];
-            pv.extend(params.iter().flat_map(Ty::vals));
+            let mut all = vec![Ty::Res(ri)];
+            all.extend(params.iter().cloned());
+            let (pv, rv) = host_vals(&all, &ret);
             let idx = self.add_import(Import {
                 name: format!("[method]{rname}.{}", k.name),
                 params: pv,
-                results: ret.vals(),
+                results: rv,
             });
             self.resources[ri]
                 .methods
@@ -337,12 +338,12 @@ impl<'s> Cx<'s> {
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
         let (params, ret, promise) = self.decl_sig(f, true)?;
         self.host_fn_params(f, name, &params, promise)?;
-        let pv: Vec<ValType> = params.iter().flat_map(Ty::vals).collect();
         if !promise {
+            let (pv, rv) = host_vals(&params, &ret);
             let idx = self.add_import(Import {
                 name: name.to_owned(),
                 params: pv,
-                results: ret.vals(),
+                results: rv,
             });
             return Ok(FnSig {
                 idx,
@@ -357,6 +358,7 @@ impl<'s> Cx<'s> {
                 "an awaited host result must be i64, f64, boolean or a resource handle for now",
             );
         }
+        let (pv, _) = host_vals(&params, &Ty::Void);
         let idx = self.add_import(Import {
             name: name.to_owned(),
             params: pv,
@@ -513,6 +515,21 @@ impl<'s> Cx<'s> {
             types.push(t);
             bodies.push(b);
             exports.push((name, call_base + j as u32));
+        }
+        let mut next = call_base + self.fn_exports.len() as u32;
+        for ex in &mut exports {
+            let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
+                continue;
+            };
+            if !params.contains(&Ty::Str) && ret != Ty::Str {
+                continue;
+            }
+            let inner = types[(ex.1 - base) as usize].clone();
+            let (t, b) = self.export_wrapper(ex.1, &params, inner, ret == Ty::Str);
+            types.push(t);
+            bodies.push(b);
+            ex.1 = next;
+            next += 1;
         }
         self.finish(types, bodies, exports, lift_base)
     }
@@ -728,6 +745,10 @@ impl<'s> Cx<'s> {
             });
             if let Some(ex) = exports {
                 let result = start + 1;
+                self.boundary
+                    .insert(name.to_string(), (sig.params.clone(), Ty::Void));
+                self.boundary
+                    .insert(format!("{name}$result"), (vec![], ret.clone()));
                 self.jobs.push(Job::AResult { ret, frame });
                 ex.push((name.to_string(), start));
                 ex.push((format!("{name}$resume"), body));
@@ -749,6 +770,8 @@ impl<'s> Cx<'s> {
                 gcx,
             });
             if let Some(ex) = exports {
+                self.boundary
+                    .insert(name.to_string(), (sig.params.clone(), sig.ret.clone()));
                 ex.push((name.to_string(), idx));
             }
             Ok(sig)

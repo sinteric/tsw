@@ -11,7 +11,7 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{F_LIFT_RET, F_WB, TID_RAW};
+use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, TID_RAW, ma};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
 };
@@ -79,6 +79,23 @@ pub(crate) struct Cx<'s> {
     pub(crate) ro_init: HashMap<u32, Span>,
     pub(crate) in_const: bool,
     pub(crate) typed: Vec<Typed>,
+    pub(crate) boundary: HashMap<String, (Vec<Ty>, Ty)>,
+}
+
+pub(crate) fn host_vals(params: &[Ty], ret: &Ty) -> (Vec<ValType>, Vec<ValType>) {
+    let mut pv = vec![];
+    for t in params {
+        if *t == Ty::Str {
+            pv.extend([ValType::I32, ValType::I32]);
+        } else {
+            pv.extend(t.vals());
+        }
+    }
+    if *ret == Ty::Str {
+        pv.push(ValType::I32);
+        return (pv, vec![]);
+    }
+    (pv, ret.vals())
 }
 
 pub(crate) struct Typed {
@@ -129,7 +146,7 @@ impl<'s> Cx<'s> {
             fns: HashMap::new(),
             types: vec![],
             strings: HashMap::new(),
-            data: vec![0u8; 16],
+            data: vec![0u8; 24],
             code: vec![],
             locals: vec![],
             n_params: 0,
@@ -183,6 +200,7 @@ impl<'s> Cx<'s> {
             ro_init: HashMap::new(),
             in_const: false,
             typed: vec![],
+            boundary: HashMap::new(),
         }
     }
 
@@ -294,11 +312,56 @@ impl<'s> Cx<'s> {
         self.code.push(i);
     }
 
-    pub(crate) fn call_import(&mut self, idx: u32, ret: &Ty) {
+    pub(crate) fn call_import(&mut self, idx: u32, params: &[Ty], ret: &Ty) {
+        if idx >= self.fb {
+            self.e(I::Call(idx));
+            return;
+        }
+        self.lower_args(params);
+        if *ret == Ty::Str {
+            self.e(I::I32Const(RET_AREA));
+        }
         self.e(I::Call(idx));
-        if *ret == Ty::Str && idx < self.fb {
+        if *ret == Ty::Str {
             self.uses_inbox = true;
-            self.e(I::Call(self.fb + F_LIFT_RET));
+            self.e(I::I32Const(RET_AREA));
+            self.e(I::I32Load(ma(0, 2)));
+            self.e(I::I32Const(RET_AREA));
+            self.e(I::I32Load(ma(4, 2)));
+            self.e(I::Call(self.fb + F_LIFT_STR));
+        }
+    }
+
+    pub(crate) fn lower_args(&mut self, params: &[Ty]) {
+        if !params.contains(&Ty::Str) {
+            return;
+        }
+        let mut spilled = vec![];
+        for t in params.iter().rev() {
+            let vals = t.vals();
+            let mut ls = vec![];
+            for v in vals.iter().rev() {
+                let l = self.tmp(*v);
+                self.e(I::LocalSet(l));
+                ls.push(l);
+            }
+            ls.reverse();
+            spilled.push((t.clone(), ls));
+        }
+        spilled.reverse();
+        for (t, ls) in spilled {
+            if t == Ty::Str {
+                let p = ls[0];
+                self.e(I::LocalGet(p));
+                self.e(I::I32Const(4));
+                self.e(I::I32Add);
+                self.e(I::LocalGet(p));
+                self.e(I::I32Load(ma(0, 2)));
+            } else {
+                for l in ls {
+                    self.e(I::LocalGet(l));
+                }
+            }
         }
     }
 

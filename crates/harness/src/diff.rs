@@ -7,6 +7,16 @@ use crate::{Outcome, Value};
 
 const INTS: [i64; 12] = [0, 1, 2, 3, 5, 7, 10, -1, -4, 13, 100, 41];
 const FLOATS: [f64; 8] = [0.0, 1.5, -2.25, 10.0, 0.1, -0.0, 1e300, 3.0];
+const STRS: [&str; 8] = [
+    "",
+    "a",
+    "Hello, World",
+    "가나 abc",
+    "  Mixed Case  ",
+    "\u{df}\u{1c5} \u{3a3}x",
+    "\u{1f600}x",
+    "a,b,,c",
+];
 const SETS: usize = 4;
 
 pub struct Checker {
@@ -59,7 +69,8 @@ fn arg_sets(ex: &Export) -> Vec<Vec<Value>> {
                         Scalar::I64 => Value::I64(INTS[at % INTS.len()]),
                         Scalar::F64 => Value::F64(FLOATS[at % FLOATS.len()].to_bits()),
                         Scalar::Bool => Value::Bool((i + j) % 2 == 0),
-                        Scalar::Str | Scalar::Void => Value::Void,
+                        Scalar::Str => Value::Str(STRS[at % STRS.len()].to_owned()),
+                        Scalar::Void => Value::Void,
                     }
                 })
                 .collect()

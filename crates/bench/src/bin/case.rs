@@ -49,12 +49,10 @@ macro_rules! engine {
                 realloc: Option<Realloc>,
             }
 
-            fn lower(mut c: Caller<'_, Host>, p: i32) -> i32 {
+            fn lower(mut c: Caller<'_, Host>, p: i32, len: i32, area: i32) {
                 let m = c.get_export("memory").and_then(Extern::into_memory).unwrap();
                 let at = p as usize;
-                let d = m.data(&c);
-                let len = u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
-                let low = std::str::from_utf8(&d[at + 4..at + 4 + len])
+                let low = std::str::from_utf8(&m.data(&c)[at..at + len as usize])
                     .unwrap()
                     .to_lowercase();
                 let f = match c.data().realloc.clone() {
@@ -72,8 +70,11 @@ macro_rules! engine {
                 };
                 let q = f.call(&mut c, (0, 0, 1, low.len() as i32)).unwrap();
                 let at = q as usize;
-                m.data_mut(&mut c)[at..at + low.len()].copy_from_slice(low.as_bytes());
-                q - 4
+                let d = m.data_mut(&mut c);
+                d[at..at + low.len()].copy_from_slice(low.as_bytes());
+                let a = area as usize;
+                d[a..a + 4].copy_from_slice(&q.to_le_bytes());
+                d[a + 4..a + 8].copy_from_slice(&(low.len() as u32).to_le_bytes());
             }
 
             pub(crate) fn run(wasm: &[u8], export: &str, n: i64, k: i64, runs: usize) -> (f64, i64) {

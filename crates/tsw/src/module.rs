@@ -236,7 +236,7 @@ impl<'s> Cx<'s> {
         for f in &casemap::bodies(fb, cases.as_ref()) {
             code.function(f);
         }
-        code.function(&runtime::lift_ret_fn(fb));
+        code.function(&runtime::sret_fn());
         for b in &bodies {
             code.function(b);
         }

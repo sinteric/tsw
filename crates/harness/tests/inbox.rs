@@ -109,25 +109,32 @@ fn pair(mut c: Caller<'_, Host>, h: i32) -> wasmtime::Result<i64> {
     f.call(&mut c, (fns, h, a[0].0, a[0].1, a[1].0, a[1].1))
 }
 
-fn returned(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
+fn returned(c: &mut Caller<'_, Host>, area: i32) -> wasmtime::Result<()> {
     let bytes = c.data().args[0].clone();
     let len = i32::try_from(bytes.len())?;
     let told = c.data().lens.as_ref().map_or(len, |l| l[0]);
     let at = match c.data().place {
         Place::Inbox(off) => global(c, "__inbox")? + off,
         Place::At(p) => p,
-        Place::Realloc => realloc(c)?.call(&mut *c, (0, 0, 4, len + 4))?,
+        Place::Realloc => realloc(c)?.call(&mut *c, (0, 0, 1, len))?,
     };
     let m = memory(c)?;
     let p = usize::try_from(at)?;
     let room = m.data_size(&*c).saturating_sub(p);
-    let head = told.to_le_bytes();
-    m.write(&mut *c, p, &head[..room.min(4)])?;
-    if room > 4 {
-        let n = bytes.len().min(room - 4);
-        m.write(&mut *c, p + 4, &bytes[..n])?;
+    m.write(&mut *c, p, &bytes[..bytes.len().min(room)])?;
+    let mut pair = at.to_le_bytes().to_vec();
+    pair.extend(told.to_le_bytes());
+    m.write(&mut *c, usize::try_from(area)?, &pair)?;
+    Ok(())
+}
+
+fn echo(mut c: Caller<'_, Host>, p: i32, len: i32, area: i32) -> wasmtime::Result<()> {
+    let mut got = vec![0; usize::try_from(len)?];
+    memory(&mut c)?.read(&c, usize::try_from(p)?, &mut got)?;
+    if got != "가나 abc".as_bytes() {
+        return Err(wasmtime::Error::msg("echo got the wrong bytes"));
     }
-    Ok(at)
+    returned(&mut c, area)
 }
 
 fn run_with(export: &str, host: Host) -> Result<i64, String> {
@@ -139,13 +146,11 @@ fn run_with(export: &str, host: Host) -> Result<i64, String> {
     linker.func_wrap("host", "probe", probe).map_err(e)?;
     linker.func_wrap("host", "pair", pair).map_err(e)?;
     linker
-        .func_wrap("host", "name", |mut c: Caller<'_, Host>| returned(&mut c))
-        .map_err(e)?;
-    linker
-        .func_wrap("host", "echo", |mut c: Caller<'_, Host>, _: i32| {
-            returned(&mut c)
+        .func_wrap("host", "name", |mut c: Caller<'_, Host>, area: i32| {
+            returned(&mut c, area)
         })
         .map_err(e)?;
+    linker.func_wrap("host", "echo", echo).map_err(e)?;
     linker
         .func_wrap("host", "__keep", |_: Caller<'_, Host>, _: i32| {})
         .map_err(e)?;
@@ -243,19 +248,18 @@ fn a_return_past_the_inbox_end_stops_the_program() {
     let len = i32::try_from(TEXT.len()).unwrap();
     let end = 16 * 1024;
     assert_eq!(
-        run_with("named", host(Place::Inbox(end - 4 - len), &[TEXT])),
+        run_with("named", host(Place::Inbox(end - len), &[TEXT])),
         Ok(6)
     );
+    assert_eq!(run_with("named", host(Place::Inbox(end), &[b""])), Ok(0));
+    let mut h = host(Place::Inbox(end - len), &[TEXT]);
+    h.lens = Some(vec![len + 1]);
     assert!(
-        run_with("named", host(Place::Inbox(end - 3 - len), &[TEXT])).is_err(),
+        run_with("named", h).is_err(),
         "a return one byte past the end was let through"
     );
-    assert!(
-        run_with("named", host(Place::Inbox(end - 3), &[b""])).is_err(),
-        "a length header cut by the end was let through"
-    );
-    let mut h = host(Place::Inbox(0), &[TEXT]);
-    h.lens = Some(vec![end]);
+    h = host(Place::Inbox(0), &[TEXT]);
+    h.lens = Some(vec![end + 1]);
     assert!(
         run_with("named", h).is_err(),
         "a length past the end was let through"
@@ -273,5 +277,9 @@ fn an_argument_below_the_inbox_is_checked_as_before() {
     assert!(
         run_with("size", host(Place::At(2), &[TEXT])).is_err(),
         "a string with no header was let through"
+    );
+    assert!(
+        run_with("named", host(Place::At(2), &[TEXT])).is_err(),
+        "a return with no header was let through"
     );
 }

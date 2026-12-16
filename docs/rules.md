@@ -1096,31 +1096,47 @@ Every later run of a kept function shares the values it uses, which stay
 in the held area, so the run copies nothing; this is why they are readonly
 inside it.
 
-A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
-bytes, as in the WebAssembly component model's canonical ABI. To make one, call
-the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer it
-returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)` shrinks
-a string made this way in place, or copies it to a larger one; an alignment
-over 4 or a length of 2^30 bytes or more stops the program. Call `cabi_realloc`
-after `__reset` when running a kept function later, and do not call `__gc`,
-`__pack`, `__hold` or `__compact` between `cabi_realloc` and the call, since
-they move the heap. The function checks the bytes when it starts: bytes that
-are not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate,
-a value past U+10FFFF or a cut-off sequence) stop the program, and so does a
-pointer and length that `cabi_realloc` did not give out together.
+Every `string` that crosses between the host and the program crosses the same
+way, as in the WebAssembly component model's canonical ABI: as two `i32`s, a
+pointer and a length in UTF-8 bytes. That holds for an argument of an export,
+of a function handed to the host, and of a host function or resource method,
+and for a result either way.
 
-A host can also write a string without a call into the program, in the inbox:
-a fixed 16 KiB area that a program with string arguments or string results of
-host functions exports as the `i32` globals `__inbox` (its start) and
-`__inbox_len` (16384). Write the bytes anywhere in the inbox and pass the
-pointer and length; several arguments of one call can share it. A host function
-that returns a `string` can write the length as a 4-byte little-endian `u32`
-and the bytes right after it, anywhere in the inbox, and return the address of
-the length. The program copies a string from the inbox into its own memory and
-checks the UTF-8 as it copies, when the function starts or the host function
-returns, so the host can write over the inbox after that; a string that runs
-past the end of the inbox stops the program. A string that does not start in
-the inbox is taken as before.
+- A `string` the host passes in, as an argument of an export or of a function
+  handed to it, is a pointer and a length. To make one, call the export
+  `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer it returns, and
+  pass the pointer and `len`. `cabi_realloc(p, old, 1, len)` shrinks a string
+  made this way in place, or copies it to a larger one; an alignment over 4 or
+  a length of 2^30 bytes or more stops the program. Call `cabi_realloc` after
+  `__reset` when running a kept function later, and do not call `__gc`,
+  `__pack`, `__hold` or `__compact` between `cabi_realloc` and the call, since
+  they move the heap.
+- A `string` the program passes to a host function or resource method is a
+  pointer and a length into the program's memory, valid until the host
+  function returns.
+- A host function or resource method that returns a `string` takes one more
+  `i32` as its last parameter, a pointer to 8 bytes, and returns nothing: it
+  writes the string's pointer and length there, each a 4-byte little-endian
+  `u32`. The bytes come from `cabi_realloc(0, 0, 1, len)` or sit in the inbox.
+- An export that returns a `string`, including `<name>$result` of an `async`
+  export, returns a pointer to 8 bytes holding the string's pointer and length,
+  each a 4-byte little-endian `u32`. Read the bytes before the next call into
+  the program.
+
+The program checks every string that comes in, when the function starts or
+the host function returns: bytes that are not valid UTF-8 (a stray
+continuation byte, an overlong form, a surrogate, a value past U+10FFFF or a
+cut-off sequence) stop the program, and so does a pointer and length that
+`cabi_realloc` did not give out together and that do not lie in the inbox.
+
+A host can write a string without a call into the program, in the inbox: a
+fixed 16 KiB area that a program with strings coming in exports as the `i32`
+globals `__inbox` (its start) and `__inbox_len` (16384). Write the bytes
+anywhere in the inbox and pass, or write back, their pointer and length;
+several strings of one call can share it. The program copies a string from the
+inbox into its own memory and checks the UTF-8 as it copies, so the host can
+write over the inbox after that; a string that runs past the end of the inbox
+stops the program.
 
 A resource handle that the program keeps, in its state or in a function the
 host keeps, stays as it is: the host keeps it valid while the instance lives,

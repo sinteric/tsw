@@ -372,6 +372,9 @@ impl<'s> Cx<'s> {
         for (x, p) in args.iter().zip(&sig.params) {
             self.expr_as(x, p)?;
         }
+        if let AsyncSig::Host { .. } = asig {
+            self.lower_args(&sig.params);
+        }
         self.e(I::Call(sig.idx));
         match &asig {
             AsyncSig::Host { .. } => {
