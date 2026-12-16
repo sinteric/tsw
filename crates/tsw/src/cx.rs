@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use oxc_ast::ast::{
     Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName,
@@ -12,21 +13,23 @@ use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_LIFT_STR, RET_AREA, STR_HEAD, TID_RAW, ma};
+use crate::typepass::TypePass;
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, MAX_TYPE_DEPTH, ResDef, Ro, StructDef,
     Ty, UnionDef,
 };
 use crate::{R, err};
 
+#[derive(Clone)]
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
-    pub(crate) structs: Vec<StructDef>,
+    pub(crate) structs: Vec<Rc<StructDef>>,
     pub(crate) unions: Vec<UnionDef>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     alias_depth: usize,
-    pub(crate) fns: HashMap<&'s str, FnSig>,
+    pub(crate) fns: Rc<HashMap<&'s str, FnSig>>,
     pub(crate) types: Vec<(Vec<ValType>, Vec<ValType>)>,
-    pub(crate) strings: HashMap<String, i32>,
+    pub(crate) strings: Rc<HashMap<String, i32>>,
     pub(crate) data: Vec<u8>,
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
@@ -37,11 +40,11 @@ pub(crate) struct Cx<'s> {
     pub(crate) ret: Ty,
     pub(crate) resources: Vec<ResDef>,
     pub(crate) imports: Vec<Import>,
-    pub(crate) host_fns: HashMap<&'s str, FnSig>,
+    pub(crate) host_fns: Rc<HashMap<&'s str, FnSig>>,
     pub(crate) fb: u32,
     pub(crate) keep_idx: Option<u32>,
     pub(crate) tids: Vec<Ty>,
-    pub(crate) classes: Vec<ClassDef>,
+    pub(crate) classes: Vec<Rc<ClassDef>>,
     pub(crate) cur_class: Option<usize>,
     pub(crate) in_ctor: bool,
     pub(crate) await_span: Option<Span>,
@@ -57,18 +60,18 @@ pub(crate) struct Cx<'s> {
     pub(crate) lam_active: Vec<usize>,
     pub(crate) fn_ok: bool,
     pub(crate) fn_types: Vec<FnTy>,
-    pub(crate) lifts: Vec<Lift<'s>>,
+    pub(crate) lifts: Vec<Rc<Lift<'s>>>,
     pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
-    pub(crate) free: HashMap<u32, Free>,
+    pub(crate) free: Rc<HashMap<u32, Free>>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
     pub(crate) gcx: GenCx<'s>,
-    pub(crate) gtypes: HashMap<&'s str, GenDecl<'s>>,
-    pub(crate) gfns: HashMap<&'s str, GenFn<'s>>,
-    pub(crate) ty_insts: HashMap<(&'s str, Vec<Ty>), Ty>,
-    pub(crate) inst_args: HashMap<Ty, (&'s str, Vec<Ty>)>,
-    pub(crate) fn_insts: HashMap<(&'s str, Vec<Ty>), FnSig>,
-    pub(crate) jobs: Vec<Job<'s>>,
+    pub(crate) gtypes: Rc<HashMap<&'s str, GenDecl<'s>>>,
+    pub(crate) gfns: Rc<HashMap<&'s str, GenFn<'s>>>,
+    pub(crate) ty_insts: Rc<HashMap<(&'s str, Vec<Ty>), Ty>>,
+    pub(crate) inst_args: Rc<HashMap<Ty, (&'s str, Vec<Ty>)>>,
+    pub(crate) fn_insts: Rc<HashMap<(&'s str, Vec<Ty>), FnSig>>,
+    pub(crate) jobs: Vec<Rc<Job<'s>>>,
     pub(crate) fb_ready: bool,
     pub(crate) pending_classes: Vec<(usize, &'s Class<'s>, GenCx<'s>)>,
     pub(crate) reserved: (usize, usize),
@@ -79,8 +82,8 @@ pub(crate) struct Cx<'s> {
     pub(crate) later_consts: Vec<&'s str>,
     pub(crate) ro_init: HashMap<u32, Span>,
     pub(crate) in_const: bool,
-    pub(crate) typed: Vec<Typed>,
-    pub(crate) boundary: HashMap<String, (Vec<Ty>, Ty)>,
+    pub(crate) tp: TypePass<'s>,
+    pub(crate) boundary: Rc<HashMap<String, (Vec<Ty>, Ty)>>,
 }
 
 pub(crate) fn host_vals(params: &[Ty], ret: &Ty) -> (Vec<ValType>, Vec<ValType>) {
@@ -97,13 +100,6 @@ pub(crate) fn host_vals(params: &[Ty], ret: &Ty) -> (Vec<ValType>, Vec<ValType>)
         return (pv, vec![]);
     }
     (pv, ret.vals())
-}
-
-pub(crate) struct Typed {
-    pub(crate) node: usize,
-    pub(crate) scopes: usize,
-    pub(crate) ty: Ty,
-    pub(crate) code: Option<Vec<I<'static>>>,
 }
 
 #[derive(Clone)]
@@ -145,9 +141,9 @@ impl<'s> Cx<'s> {
             unions: vec![],
             aliases: HashMap::new(),
             alias_depth: 0,
-            fns: HashMap::new(),
+            fns: Rc::default(),
             types: vec![],
-            strings: HashMap::new(),
+            strings: Rc::default(),
             data: vec![0u8; 24],
             code: vec![],
             locals: vec![],
@@ -158,7 +154,7 @@ impl<'s> Cx<'s> {
             ret: Ty::Void,
             resources: vec![],
             imports: vec![],
-            host_fns: HashMap::new(),
+            host_fns: Rc::default(),
             fb: 0,
             keep_idx: None,
             tids: vec![],
@@ -180,15 +176,15 @@ impl<'s> Cx<'s> {
             fn_types: vec![],
             lifts: vec![],
             env_ptrs: vec![],
-            free,
+            free: Rc::new(free),
             frozen: vec![],
             fn_exports: vec![],
             gcx: GenCx::default(),
-            gtypes: HashMap::new(),
-            gfns: HashMap::new(),
-            ty_insts: HashMap::new(),
-            inst_args: HashMap::new(),
-            fn_insts: HashMap::new(),
+            gtypes: Rc::default(),
+            gfns: Rc::default(),
+            ty_insts: Rc::default(),
+            inst_args: Rc::default(),
+            fn_insts: Rc::default(),
             jobs: vec![],
             fb_ready: false,
             pending_classes: vec![],
@@ -200,8 +196,8 @@ impl<'s> Cx<'s> {
             later_consts: vec![],
             ro_init: HashMap::new(),
             in_const: false,
-            typed: vec![],
-            boundary: HashMap::new(),
+            tp: TypePass::default(),
+            boundary: Rc::default(),
         }
     }
 
@@ -297,7 +293,7 @@ impl<'s> Cx<'s> {
         self.data
             .extend_from_slice(&(s.encode_utf16().count() as u32).to_le_bytes());
         self.data.extend_from_slice(s.as_bytes());
-        self.strings.insert(s.to_owned(), p);
+        Rc::make_mut(&mut self.strings).insert(s.to_owned(), p);
         p
     }
 

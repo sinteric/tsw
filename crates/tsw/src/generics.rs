@@ -4,6 +4,7 @@ use oxc_ast::ast::{
     TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
+use std::rc::Rc;
 
 use crate::cx::Cx;
 use crate::types::{Alias, ClassDef, FnSig, Import, ResDef, Ro, StructDef, Ty, UnionDef};
@@ -32,11 +33,13 @@ pub(crate) enum GenKind<'s> {
     Res(&'s Class<'s>),
 }
 
+#[derive(Clone)]
 pub(crate) struct GenDecl<'s> {
     pub(crate) params: Vec<&'s str>,
     pub(crate) kind: GenKind<'s>,
 }
 
+#[derive(Clone)]
 pub(crate) struct GenFn<'s> {
     pub(crate) f: &'s Function<'s>,
     pub(crate) params: Vec<&'s str>,
@@ -220,12 +223,12 @@ impl<'s> Cx<'s> {
         let g = self.child_gen(n, &iname, &params, &key.1, "used", span)?;
         let made = match kind {
             GenKind::Alias(TSType::TSTypeLiteral(_)) | GenKind::Iface(_) => {
-                self.structs.push(StructDef {
+                self.structs.push(Rc::new(StructDef {
                     name: iname,
                     fields: vec![],
                     cls: None,
                     ro: vec![],
-                });
+                }));
                 Ty::Struct(self.structs.len() - 1, Ro::Mut)
             }
             GenKind::Alias(TSType::TSUnionType(u))
@@ -241,7 +244,7 @@ impl<'s> Cx<'s> {
             }
             GenKind::Alias(t) => {
                 let r = self.in_gen(g, |s| s.resolve(t))?;
-                self.ty_insts.insert(key, r.clone());
+                Rc::make_mut(&mut self.ty_insts).insert(key, r.clone());
                 return Ok(r);
             }
             GenKind::Class(c) => return self.inst_class(c, iname, key, g),
@@ -254,8 +257,8 @@ impl<'s> Cx<'s> {
                 Ty::Res(self.resources.len() - 1)
             }
         };
-        self.ty_insts.insert(key.clone(), made.clone());
-        self.inst_args.insert(made.clone(), key);
+        Rc::make_mut(&mut self.ty_insts).insert(key.clone(), made.clone());
+        Rc::make_mut(&mut self.inst_args).insert(made.clone(), key);
         self.in_gen(g, |s| s.fill_type(&made, kind))?;
         Ok(made)
     }
@@ -264,13 +267,13 @@ impl<'s> Cx<'s> {
         match (made, kind) {
             (Ty::Struct(i, _), GenKind::Alias(TSType::TSTypeLiteral(l))) => {
                 let (f, ro) = self.fields(&l.members, None)?;
-                self.structs[*i].fields = f;
-                self.structs[*i].ro = ro;
+                Rc::make_mut(&mut self.structs[*i]).fields = f;
+                Rc::make_mut(&mut self.structs[*i]).ro = ro;
             }
             (Ty::Struct(i, _), GenKind::Iface(d)) => {
                 let (f, ro) = self.fields(&d.body.body, None)?;
-                self.structs[*i].fields = f;
-                self.structs[*i].ro = ro;
+                Rc::make_mut(&mut self.structs[*i]).fields = f;
+                Rc::make_mut(&mut self.structs[*i]).ro = ro;
             }
             (Ty::Union(i, _), GenKind::Alias(TSType::TSUnionType(u))) => {
                 self.unions[*i].variants = self.variants(u)?;
@@ -289,24 +292,24 @@ impl<'s> Cx<'s> {
         g: GenCx<'s>,
     ) -> R<Ty> {
         let ci = self.classes.len();
-        self.structs.push(StructDef {
+        self.structs.push(Rc::new(StructDef {
             name: iname,
             fields: vec![],
             cls: Some(ci),
             ro: vec![],
-        });
+        }));
         let st = self.structs.len() - 1;
-        self.classes.push(ClassDef {
+        self.classes.push(Rc::new(ClassDef {
             st,
             methods: vec![],
             ctor: 0,
             ctor_params: vec![],
             readonly: vec![],
             private: vec![],
-        });
+        }));
         let made = Ty::Struct(st, Ro::Mut);
-        self.ty_insts.insert(key.clone(), made.clone());
-        self.inst_args.insert(made.clone(), key);
+        Rc::make_mut(&mut self.ty_insts).insert(key.clone(), made.clone());
+        Rc::make_mut(&mut self.inst_args).insert(made.clone(), key);
         self.in_gen(g.clone(), |s| s.class_fields(ci, c))?;
         if self.fb_ready {
             self.in_gen(g, |s| s.class_jobs(ci, c))?;
@@ -335,7 +338,7 @@ impl<'s> Cx<'s> {
                 Ok(s.push_fn(f, &iname, shape, None, None))
             })?
         };
-        self.fn_insts.insert(key, sig.clone());
+        Rc::make_mut(&mut self.fn_insts).insert(key, sig.clone());
         Ok(sig)
     }
 
@@ -639,12 +642,12 @@ impl<'s> Cx<'s> {
     pub(crate) fn register_alias(&mut self, name: &'s str, t: &'s TSType<'s>) -> Alias<'s> {
         match t {
             TSType::TSTypeLiteral(_) => {
-                self.structs.push(StructDef {
+                self.structs.push(Rc::new(StructDef {
                     name: name.to_owned(),
                     fields: vec![],
                     cls: None,
                     ro: vec![],
-                });
+                }));
                 Alias::Struct(self.structs.len() - 1)
             }
             TSType::TSUnionType(u)

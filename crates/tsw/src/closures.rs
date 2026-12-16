@@ -10,6 +10,7 @@ use crate::syntax::{always_returns, flexible, unparen};
 use crate::types::{Label, Local, Ty};
 use crate::{R, err};
 
+#[derive(Clone)]
 pub(crate) struct LamDef<'s> {
     pub(crate) f: &'s ArrowFunctionExpression<'s>,
     pub(crate) scope: usize,
@@ -17,6 +18,7 @@ pub(crate) struct LamDef<'s> {
     pub(crate) ret: Option<Ty>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LamCx {
     want: Option<Ty>,
     discard: bool,
@@ -369,7 +371,6 @@ impl<'s> Cx<'s> {
             None => vec![],
         };
         let labels = std::mem::take(&mut self.labels);
-        let typed = std::mem::take(&mut self.typed);
         let in_ctor = std::mem::replace(&mut self.in_ctor, false);
         let guarded = std::mem::replace(&mut self.guarded, true);
         let depth = self.scopes.len();
@@ -388,11 +389,12 @@ impl<'s> Cx<'s> {
                 },
             );
         }
-        let r = self.inline_body(f, want, discard);
+        let tys: Vec<Ty> = given.iter().map(|(_, t)| t.clone()).collect();
+        let at = std::ptr::from_ref(f) as usize;
+        let r = self.in_frame(at, &tys, |s| s.inline_body(f, want, discard));
         self.scopes.truncate(depth);
         self.scopes.extend(hidden);
         self.labels = labels;
-        self.typed = typed;
         self.in_ctor = in_ctor;
         self.guarded = guarded;
         r
@@ -740,21 +742,9 @@ impl<'s> Cx<'s> {
             let t = value_ty(self.expr_type_of_code(start)?);
             return self.reduce_as(object, cb, start, &t, span);
         }
-        let code = self.code.len();
-        let locals = self.locals.len();
-        let floats = self.float_lits.len();
-        let typed = self.typed.len();
-        match self.reduce_as(object, cb, start, &Ty::I64, span) {
-            Ok(t) => Ok(t),
-            Err(first) => {
-                self.code.truncate(code);
-                self.drop_locals(locals);
-                self.float_lits.truncate(floats);
-                self.typed.truncate(typed);
-                self.reduce_as(object, cb, start, &Ty::F64, span)
-                    .map_err(|_| first)
-            }
-        }
+        self.decided(start, &Ty::I64, &Ty::F64, |s, t| {
+            s.reduce_as(object, cb, start, t, span)
+        })
     }
 
     fn reduce_as(

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use oxc_ast::ast::{
     AssignmentTarget, BindingPattern, Class, ClassElement, Declaration, Expression, Function,
@@ -133,7 +134,7 @@ impl<'s> Cx<'s> {
         if self.gtypes.contains_key(n) {
             return err(span, format!("`{n}` is already defined"));
         }
-        self.gtypes.insert(n, GenDecl { params, kind });
+        Rc::make_mut(&mut self.gtypes).insert(n, GenDecl { params, kind });
         Ok(())
     }
 
@@ -182,12 +183,12 @@ impl<'s> Cx<'s> {
         }
         for i in &d.ifaces {
             self.fresh(i.id.name.as_str(), i.id.span)?;
-            self.structs.push(StructDef {
+            self.structs.push(Rc::new(StructDef {
                 name: i.id.name.to_string(),
                 fields: vec![],
                 cls: None,
                 ro: vec![],
-            });
+            }));
             self.aliases
                 .insert(i.id.name.as_str(), Alias::Struct(self.structs.len() - 1));
         }
@@ -209,20 +210,20 @@ impl<'s> Cx<'s> {
             if let Some(id) = &c.id {
                 self.fresh(n, id.span)?;
             }
-            self.structs.push(StructDef {
+            self.structs.push(Rc::new(StructDef {
                 name: n.to_owned(),
                 fields: vec![],
                 cls: Some(self.classes.len()),
                 ro: vec![],
-            });
-            self.classes.push(ClassDef {
+            }));
+            self.classes.push(Rc::new(ClassDef {
                 st: self.structs.len() - 1,
                 methods: vec![],
                 ctor: 0,
                 ctor_params: vec![],
                 readonly: vec![],
                 private: vec![],
-            });
+            }));
             self.aliases
                 .insert(n, Alias::Struct(self.structs.len() - 1));
         }
@@ -235,8 +236,8 @@ impl<'s> Cx<'s> {
                 (Some(Alias::Struct(i)), TSType::TSTypeLiteral(l)) => {
                     let i = *i;
                     let (f, ro) = self.fields(&l.members, None)?;
-                    self.structs[i].fields = f;
-                    self.structs[i].ro = ro;
+                    Rc::make_mut(&mut self.structs[i]).fields = f;
+                    Rc::make_mut(&mut self.structs[i]).ro = ro;
                 }
                 (Some(Alias::Union(i)), TSType::TSUnionType(u)) => {
                     let i = *i;
@@ -251,8 +252,8 @@ impl<'s> Cx<'s> {
                 _ => unreachable!(),
             };
             let (f, ro) = self.fields(&i.body.body, None)?;
-            self.structs[idx].fields = f;
-            self.structs[idx].ro = ro;
+            Rc::make_mut(&mut self.structs[idx]).fields = f;
+            Rc::make_mut(&mut self.structs[idx]).ro = ro;
         }
         for (ci, c) in d.uclasses.iter().enumerate() {
             self.class_fields(ci, c)?;
@@ -398,7 +399,7 @@ impl<'s> Cx<'s> {
             }
             if f.type_parameters.is_some() {
                 let params = self.type_params(f.type_parameters.as_deref())?;
-                self.gfns.insert(
+                Rc::make_mut(&mut self.gfns).insert(
                     name,
                     GenFn {
                         f,
@@ -409,7 +410,7 @@ impl<'s> Cx<'s> {
                 continue;
             }
             let sig = self.host_decl(f, name)?;
-            self.host_fns.insert(name, sig);
+            Rc::make_mut(&mut self.host_fns).insert(name, sig);
         }
         Ok(())
     }
@@ -433,7 +434,7 @@ impl<'s> Cx<'s> {
                     );
                 }
                 let params = self.type_params(f.type_parameters.as_deref())?;
-                self.gfns.insert(
+                Rc::make_mut(&mut self.gfns).insert(
                     name,
                     GenFn {
                         f,
@@ -446,7 +447,7 @@ impl<'s> Cx<'s> {
             let shape = self.fn_sig(f)?;
             let ex = if *exported { Some(&mut *exports) } else { None };
             let sig = self.push_fn(f, name, shape, None, ex);
-            self.fns.insert(name, sig);
+            Rc::make_mut(&mut self.fns).insert(name, sig);
         }
         Ok(())
     }
@@ -488,14 +489,14 @@ impl<'s> Cx<'s> {
         let (mut ji, mut li) = (0, 0);
         loop {
             if ji < self.jobs.len() {
-                let job = self.jobs[ji].clone();
+                let job = Rc::clone(&self.jobs[ji]);
                 ji += 1;
-                let (t, b) = self.job(job)?;
+                let (t, b) = self.unit(|s| s.job((*job).clone()))?;
                 types.push(t);
                 bodies.push(b);
             } else if li < self.lifts.len() {
                 let g = self.lifts[li].gcx.clone();
-                let (t, b) = self.in_gen(g, |s| s.lift_fn(li))?;
+                let (t, b) = self.unit(|s| s.in_gen(g.clone(), |s| s.lift_fn(li)))?;
                 li += 1;
                 ltypes.push(t);
                 lbodies.push(b);
@@ -620,13 +621,13 @@ impl<'s> Cx<'s> {
                 }
             }
         }
-        self.classes[ci].ctor = self.fb + N_HELPERS + self.jobs.len() as u32;
-        self.classes[ci].ctor_params = ctor_params;
-        self.jobs.push(Job::Ctor {
+        Rc::make_mut(&mut self.classes[ci]).ctor = self.fb + N_HELPERS + self.jobs.len() as u32;
+        Rc::make_mut(&mut self.classes[ci]).ctor_params = ctor_params;
+        self.jobs.push(Rc::new(Job::Ctor {
             cls: ci,
             c,
             gcx: self.gcx.clone(),
-        });
+        }));
         Ok(())
     }
 
@@ -667,7 +668,7 @@ impl<'s> Cx<'s> {
         let fname = format!("{cname}.{mname}");
         let sig = self.push_fn(&m.value, &fname, shape, Some(ci), None);
         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
-        self.classes[ci].methods.push(Method {
+        Rc::make_mut(&mut self.classes[ci]).methods.push(Method {
             name: mname.to_owned(),
             sig,
             private,
@@ -720,7 +721,7 @@ impl<'s> Cx<'s> {
         let base = self.fb + N_HELPERS;
         let gcx = self.gcx.clone();
         if is_async {
-            self.structs.push(StructDef {
+            self.structs.push(Rc::new(StructDef {
                 name: format!("{name}$frame"),
                 fields: vec![
                     ("$state".into(), Ty::I64),
@@ -735,7 +736,7 @@ impl<'s> Cx<'s> {
                 ],
                 cls: None,
                 ro: vec![],
-            });
+            }));
             let frame = self.structs.len() - 1;
             let body = base + self.jobs.len() as u32;
             let start = body + 1;
@@ -745,25 +746,25 @@ impl<'s> Cx<'s> {
                 ret: ret.clone(),
                 asy: Some(AsyncSig::App { body, frame }),
             };
-            self.jobs.push(Job::ABody {
+            self.jobs.push(Rc::new(Job::ABody {
                 f,
                 sig: sig.clone(),
                 this,
                 frame,
                 gcx,
-            });
-            self.jobs.push(Job::AStart {
+            }));
+            self.jobs.push(Rc::new(Job::AStart {
                 sig: sig.clone(),
                 frame,
                 this,
-            });
+            }));
             if let Some(ex) = exports {
                 let result = start + 1;
-                self.boundary
+                Rc::make_mut(&mut self.boundary)
                     .insert(name.to_owned(), (sig.params.clone(), Ty::Void));
-                self.boundary
+                Rc::make_mut(&mut self.boundary)
                     .insert(format!("{name}$result"), (vec![], ret.clone()));
-                self.jobs.push(Job::AResult { ret, frame });
+                self.jobs.push(Rc::new(Job::AResult { ret, frame }));
                 ex.push((name.to_owned(), start));
                 ex.push((format!("{name}$resume"), body));
                 ex.push((format!("{name}$result"), result));
@@ -777,14 +778,14 @@ impl<'s> Cx<'s> {
                 ret,
                 asy: None,
             };
-            self.jobs.push(Job::Plain {
+            self.jobs.push(Rc::new(Job::Plain {
                 f,
                 sig: sig.clone(),
                 this,
                 gcx,
-            });
+            }));
             if let Some(ex) = exports {
-                self.boundary
+                Rc::make_mut(&mut self.boundary)
                     .insert(name.to_owned(), (sig.params.clone(), sig.ret.clone()));
                 ex.push((name.to_owned(), idx));
             }
@@ -879,9 +880,9 @@ impl<'s> Cx<'s> {
                 }
             }
         }
-        self.structs[st].fields = fields;
-        self.classes[ci].readonly = ro;
-        self.classes[ci].private = pv;
+        Rc::make_mut(&mut self.structs[st]).fields = fields;
+        Rc::make_mut(&mut self.classes[ci]).readonly = ro;
+        Rc::make_mut(&mut self.classes[ci]).private = pv;
         Ok(())
     }
 

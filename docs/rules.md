@@ -1458,7 +1458,9 @@ export async function arm(k: i64): Promise<i64> {
 
 ### `no-labels`
 
-Loops use plain `break` and `continue`. Labels are rejected.
+Labels are rejected, `stage:` included. `break` and `continue` act on the
+nearest loop. To leave an outer loop, move the inner loop into a function and
+return from it.
 
 ```ts reject no-labels
 export function find(n: i64): i64 {
