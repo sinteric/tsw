@@ -187,3 +187,19 @@ export async function waits(n: i64): Promise<i64> {
 export function steps(): readonly i64[] {
   return PRIMES;
 }
+
+export function loopConstants(n: i64): i64 {
+  let s = n;
+  for (const p of PRIMES) {
+    s = s * 3 + p;
+  }
+  for (const row of GRID) {
+    for (const v of row) {
+      s += v;
+    }
+  }
+  for (const b of BOXES) {
+    s += b.corner.x + b.tags.length;
+  }
+  return s;
+}
