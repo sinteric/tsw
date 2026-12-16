@@ -3,8 +3,8 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::layout::{
     F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_UNPACK, F_UTF8, G_FNS,
     G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, RET_AREA, TID_FWD,
-    TID_RAW, ma,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, RET_AREA, STR_HEAD,
+    TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
@@ -583,7 +583,7 @@ fn realloc_fn(fb: u32) -> WFunction {
             I::LocalGet(0),
             I::If(BlockType::Empty),
             I::LocalGet(0),
-            I::I32Const(4),
+            I::I32Const(STR_HEAD),
             I::I32Sub,
             I::I32Load(ma(0, 2)),
             I::LocalGet(1),
@@ -596,7 +596,7 @@ fn realloc_fn(fb: u32) -> WFunction {
             I::I32LeU,
             I::If(BlockType::Empty),
             I::LocalGet(0),
-            I::I32Const(4),
+            I::I32Const(STR_HEAD),
             I::I32Sub,
             I::LocalGet(3),
             I::I32Store(ma(0, 2)),
@@ -605,7 +605,7 @@ fn realloc_fn(fb: u32) -> WFunction {
             I::End,
             I::End,
             I::LocalGet(3),
-            I::I32Const(4),
+            I::I32Const(STR_HEAD),
             I::I32Add,
             I::I32Const(TID_RAW),
             I::Call(fb + F_ALLOC),
@@ -613,7 +613,7 @@ fn realloc_fn(fb: u32) -> WFunction {
             I::LocalGet(3),
             I::I32Store(ma(0, 2)),
             I::LocalGet(4),
-            I::I32Const(4),
+            I::I32Const(STR_HEAD),
             I::I32Add,
             I::LocalSet(4),
             I::LocalGet(0),
@@ -674,6 +674,10 @@ fn utf8_fn() -> WFunction {
         I::I32Const(8),
         I::I32Add,
         I::LocalSet(2),
+        I::LocalGet(8),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalSet(8),
         I::Br(2),
         I::End,
         I::End,
@@ -687,6 +691,10 @@ fn utf8_fn() -> WFunction {
         I::I32Const(1),
         I::I32Add,
         I::LocalSet(2),
+        I::LocalGet(8),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalSet(8),
         I::Br(1),
         I::End,
     ];
@@ -716,7 +724,18 @@ fn utf8_fn() -> WFunction {
     b.extend(lead(2, 0x0f, 0x800));
     b.push(I::Else);
     b.extend(lead(3, 0x07, 0x10000));
-    b.extend([I::End, I::End]);
+    b.extend([
+        I::End,
+        I::End,
+        I::LocalGet(8),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalGet(5),
+        I::I32Const(3),
+        I::I32Eq,
+        I::I32Add,
+        I::LocalSet(8),
+    ]);
     b.extend(trap_if(vec![
         I::LocalGet(3),
         I::LocalGet(2),
@@ -725,8 +744,8 @@ fn utf8_fn() -> WFunction {
         I::I32LeU,
     ]));
     b.extend(utf8_tail());
-    b.extend([I::Br(0), I::End, I::End, I::End]);
-    build(6, b)
+    b.extend([I::Br(0), I::End, I::End, I::LocalGet(8), I::End]);
+    build(7, b)
 }
 
 fn trap_if(mut cond: Vec<I<'static>>) -> Vec<I<'static>> {
@@ -790,7 +809,7 @@ fn utf8_tail() -> Vec<I<'static>> {
 fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
     vec![
         I::LocalGet(len),
-        I::I32Const(4),
+        I::I32Const(STR_HEAD),
         I::I32Add,
         I::I32Const(TID_RAW),
         I::Call(fb + F_ALLOC),
@@ -798,7 +817,7 @@ fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
         I::LocalGet(len),
         I::I32Store(ma(0, 2)),
         I::LocalGet(q),
-        I::I32Const(4),
+        I::I32Const(STR_HEAD),
         I::I32Add,
         I::LocalGet(from),
         I::LocalGet(len),
@@ -807,10 +826,12 @@ fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
             dst_mem: 0,
         },
         I::LocalGet(q),
-        I::I32Const(4),
+        I::LocalGet(q),
+        I::I32Const(STR_HEAD),
         I::I32Add,
         I::LocalGet(len),
         I::Call(fb + F_UTF8),
+        I::I32Store(ma(4, 2)),
         I::LocalGet(q),
     ]
 }
@@ -853,13 +874,13 @@ fn lift_str_fn(fb: u32) -> WFunction {
     b.extend([
         I::Else,
         I::LocalGet(0),
-        I::I32Const(4),
+        I::I32Const(STR_HEAD),
         I::I32LtU,
         I::If(BlockType::Empty),
         I::Unreachable,
         I::End,
         I::LocalGet(0),
-        I::I32Const(4),
+        I::I32Const(STR_HEAD),
         I::I32Sub,
         I::LocalTee(2),
         I::I32Load(ma(0, 2)),
@@ -868,9 +889,11 @@ fn lift_str_fn(fb: u32) -> WFunction {
         I::If(BlockType::Empty),
         I::Unreachable,
         I::End,
+        I::LocalGet(2),
         I::LocalGet(0),
         I::LocalGet(1),
         I::Call(fb + F_UTF8),
+        I::I32Store(ma(4, 2)),
         I::LocalGet(2),
         I::End,
         I::End,
@@ -884,7 +907,7 @@ pub(crate) fn sret_fn() -> WFunction {
         vec![
             I::I32Const(RET_AREA),
             I::LocalGet(0),
-            I::I32Const(4),
+            I::I32Const(STR_HEAD),
             I::I32Add,
             I::I32Store(ma(0, 2)),
             I::I32Const(RET_AREA),

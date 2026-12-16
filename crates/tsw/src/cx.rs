@@ -11,7 +11,7 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, TID_RAW, ma};
+use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
 };
@@ -303,6 +303,8 @@ impl<'s> Cx<'s> {
         }
         let p = self.data.len() as i32;
         self.data.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        self.data
+            .extend_from_slice(&(s.encode_utf16().count() as u32).to_le_bytes());
         self.data.extend_from_slice(s.as_bytes());
         self.strings.insert(s.to_string(), p);
         p
@@ -353,7 +355,7 @@ impl<'s> Cx<'s> {
             if t == Ty::Str {
                 let p = ls[0];
                 self.e(I::LocalGet(p));
-                self.e(I::I32Const(4));
+                self.e(I::I32Const(STR_HEAD));
                 self.e(I::I32Add);
                 self.e(I::LocalGet(p));
                 self.e(I::I32Load(ma(0, 2)));

@@ -3,7 +3,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_ALLOC, F_CONCAT, F_FTOS, F_ITOS, F_SLEN, F_STREQ, TID_RAW, ma};
+use crate::layout::{F_ALLOC, F_CONCAT, F_FTOS, F_ITOS, F_SLEN, F_STREQ, STR_HEAD, TID_RAW, ma};
 use crate::types::Ty;
 use crate::{R, err};
 
@@ -99,6 +99,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn template(&mut self, t: &'s TemplateLiteral<'s>) -> R<Ty> {
         let mut pieces = vec![];
         let mut fixed = 0u32;
+        let mut fixed_units = 0u32;
         for (i, q) in t.quasis.iter().enumerate() {
             let Some(cooked) = q.value.cooked.as_ref() else {
                 return err(q.span, "this template has an invalid escape");
@@ -116,6 +117,7 @@ impl<'s> Cx<'s> {
                 let p = self.intern(text);
                 pieces.push(Piece::Text(p, text.len() as u32));
                 fixed += text.len() as u32;
+                fixed_units += text.encode_utf16().count() as u32;
             }
             if let Some(e) = t.expressions.get(i) {
                 self.text_of(e)?;
@@ -137,7 +139,7 @@ impl<'s> Cx<'s> {
         let out = self.tmp(ValType::I32);
         let pos = self.tmp(ValType::I32);
         self.e(I::LocalGet(len));
-        self.e(I::I32Const(4));
+        self.e(I::I32Const(STR_HEAD));
         self.e(I::I32Add);
         self.e(I::I32Const(TID_RAW));
         self.e(I::Call(self.fb + F_ALLOC));
@@ -145,19 +147,29 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(len));
         self.e(I::I32Store(ma(0, 2)));
         self.e(I::LocalGet(out));
-        self.e(I::I32Const(4));
+        self.e(I::I32Const(fixed_units as i32));
+        for p in &pieces {
+            if let Piece::Value(v) = p {
+                self.e(I::LocalGet(*v));
+                self.e(I::I32Load(ma(4, 2)));
+                self.e(I::I32Add);
+            }
+        }
+        self.e(I::I32Store(ma(4, 2)));
+        self.e(I::LocalGet(out));
+        self.e(I::I32Const(STR_HEAD));
         self.e(I::I32Add);
         self.e(I::LocalSet(pos));
         for p in &pieces {
             self.e(I::LocalGet(pos));
             match p {
                 Piece::Text(addr, n) => {
-                    self.e(I::I32Const(addr + 4));
+                    self.e(I::I32Const(addr + STR_HEAD));
                     self.e(I::I32Const(*n as i32));
                 }
                 Piece::Value(v) => {
                     self.e(I::LocalGet(*v));
-                    self.e(I::I32Const(4));
+                    self.e(I::I32Const(STR_HEAD));
                     self.e(I::I32Add);
                     self.e(I::LocalGet(*v));
                     self.e(I::I32Load(ma(0, 2)));

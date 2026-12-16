@@ -55,7 +55,7 @@ impl<'s> Cx<'s> {
             (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32; 4], vec![ValType::I32]),
-            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
@@ -84,6 +84,7 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
@@ -237,6 +238,7 @@ impl<'s> Cx<'s> {
             code.function(f);
         }
         code.function(&runtime::sret_fn());
+        code.function(&strops::set_units());
         for b in &bodies {
             code.function(b);
         }
