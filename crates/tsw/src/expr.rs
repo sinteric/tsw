@@ -10,7 +10,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::is_array_method;
 use crate::cx::{Cx, Typed};
-use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
+use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
 use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err};
@@ -1391,14 +1391,21 @@ impl<'s> Cx<'s> {
         }
         let sh = el_ty.elem_shift() as i32;
         let n = self.tmp(ValType::I32);
-        self.e(I::I32Const(ones));
+        let bytes = self.tmp(ValType::I32);
+        self.e(I::I64Const(i64::from(ones)));
         for (spread, l) in &parts {
             if *spread {
                 self.e(I::LocalGet(*l));
-                self.e(I::I32Load(ma(0, 2)));
-                self.e(I::I32Add);
+                self.e(I::I64Load32U(ma(0, 2)));
+                self.e(I::I64Add);
             }
         }
+        self.e(I::I64Const(i64::from(sh)));
+        self.e(I::I64Shl);
+        self.e(I::Call(self.fb + F_SIZE));
+        self.e(I::LocalTee(bytes));
+        self.e(I::I32Const(sh));
+        self.e(I::I32ShrU);
         self.e(I::LocalSet(n));
         let atid = self.tid_of(&Ty::arr(el_ty.clone()));
         self.e(I::I32Const(12));
@@ -1412,9 +1419,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(n));
         self.e(I::I32Store(ma(4, 2)));
         self.e(I::LocalGet(h));
-        self.e(I::LocalGet(n));
-        self.e(I::I32Const(sh));
-        self.e(I::I32Shl);
+        self.e(I::LocalGet(bytes));
         self.e(I::I32Const(TID_RAW));
         self.e(I::Call(self.fb + F_ALLOC));
         let at = self.tmp(ValType::I32);

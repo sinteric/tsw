@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
-use crate::layout::{F_ALLOC, F_MP5, F_MULSHIFT, STR_HEAD, TID_RAW, ma};
+use crate::layout::{F_ALLOC, F_MP5, F_MULSHIFT, MAX_UNITS, STR_HEAD, TID_RAW, ma};
 
 pub(crate) const INV_ROWS: usize = 342;
 pub(crate) const POW_ROWS: usize = 326;
@@ -50,6 +50,16 @@ pub(crate) fn concat(fb: u32) -> WFunction {
             I::If(BlockType::Empty),
             I::LocalGet(0),
             I::Return,
+            I::End,
+            I::LocalGet(0),
+            I::I32Load(ma(4, 2)),
+            I::LocalGet(1),
+            I::I32Load(ma(4, 2)),
+            I::I32Add,
+            I::I32Const(MAX_UNITS),
+            I::I32GtU,
+            I::If(BlockType::Empty),
+            I::Unreachable,
             I::End,
             I::LocalGet(2),
             I::LocalGet(3),

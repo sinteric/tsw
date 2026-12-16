@@ -3,7 +3,9 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_ALLOC, F_CONCAT, F_FTOS, F_ITOS, F_SLEN, F_STREQ, STR_HEAD, TID_RAW, ma};
+use crate::layout::{
+    F_ALLOC, F_CONCAT, F_FTOS, F_ITOS, F_SLEN, F_STREQ, F_ULIM, STR_HEAD, TID_RAW, ma,
+};
 use crate::types::Ty;
 use crate::{R, err};
 
@@ -126,6 +128,17 @@ impl<'s> Cx<'s> {
                 pieces.push(Piece::Value(v));
             }
         }
+        let units = self.tmp(ValType::I32);
+        self.e(I::I64Const(i64::from(fixed_units)));
+        for p in &pieces {
+            if let Piece::Value(v) = p {
+                self.e(I::LocalGet(*v));
+                self.e(I::I64Load32U(ma(4, 2)));
+                self.e(I::I64Add);
+            }
+        }
+        self.e(I::Call(self.fb + F_ULIM));
+        self.e(I::LocalSet(units));
         let len = self.tmp(ValType::I32);
         self.e(I::I32Const(fixed as i32));
         for p in &pieces {
@@ -147,14 +160,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(len));
         self.e(I::I32Store(ma(0, 2)));
         self.e(I::LocalGet(out));
-        self.e(I::I32Const(fixed_units as i32));
-        for p in &pieces {
-            if let Piece::Value(v) = p {
-                self.e(I::LocalGet(*v));
-                self.e(I::I32Load(ma(4, 2)));
-                self.e(I::I32Add);
-            }
-        }
+        self.e(I::LocalGet(units));
         self.e(I::I32Store(ma(4, 2)));
         self.e(I::LocalGet(out));
         self.e(I::I32Const(STR_HEAD));

@@ -1,8 +1,8 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::casedata::{BLOCKS, CLASS, EXTRA, LOWER, UPPER};
-use crate::layout::{F_CCLASS, F_CLOOK, F_CMAP, F_CPAT, F_SIGMA, ma};
-use crate::strops::{B, MAX_UNITS, i32s};
+use crate::layout::{F_CCLASS, F_CLOOK, F_CMAP, F_CPAT, F_SIGMA, MAX_UNITS, ma};
+use crate::strops::{B, i32s};
 
 const MULTI: i32 = 0x4000_0000;
 const CAPITAL_SIGMA: i32 = 0x3a3;
@@ -392,7 +392,7 @@ fn case(fb: u32, t: &Tables) -> WFunction {
     measure(&mut f, fb, t);
     f.g(acc).i(I::I64Eqz).i(I::I32Eqz).g(ch).i(I::I32Or);
     f.i(I::I32Eqz).ret_if(s);
-    f.g(u).k(MAX_UNITS as i32).i(I::I32GtU).trap_if();
+    f.g(u).k(MAX_UNITS).i(I::I32GtU).trap_if();
     f.alloc_str(fb, tot, p, w);
     f.g(p).g(u).i(I::I32Store(ma(4, 2)));
     f.k(0).s(i);

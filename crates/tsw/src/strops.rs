@@ -4,13 +4,12 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{
-    F_ALLOC, F_CPAT, F_ISWS, F_SAT, F_SBYTE, F_SCASE, F_SCMP, F_SETU, F_SFIND, F_SJOIN, F_SLEN,
-    F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, STR_HEAD, TID_RAW, ma,
+    F_ALLOC, F_CPAT, F_ISWS, F_SAT, F_SBYTE, F_SCASE, F_SCMP, F_SETU, F_SFIND, F_SIZE, F_SJOIN,
+    F_SLEN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_ULIM, MAX_UNITS,
+    STR_HEAD, TID_RAW, ma,
 };
 use crate::types::Ty;
 use crate::{R, err};
-
-pub(crate) const MAX_UNITS: i64 = 536_870_888;
 
 #[derive(Default)]
 pub(crate) struct B {
@@ -520,8 +519,10 @@ fn split(fb: u32) -> WFunction {
     f.g(arr).g(n).i(I::I32Store(ma(4, 2)));
     f.g(arr)
         .g(n)
-        .k(2)
-        .i(I::I32Shl)
+        .i(I::I64ExtendI32U)
+        .k64(2)
+        .i(I::I64Shl)
+        .call(fb, F_SIZE)
         .k(TID_RAW)
         .call(fb, F_ALLOC)
         .t(data);
@@ -571,7 +572,14 @@ fn join(fb: u32) -> WFunction {
     f.g(n).i(I::I32Eqz).when();
     f.g(sep).k(0).k(0).call(fb, F_SSUB).i(I::Return).end();
     f.g(ls).g(n).k(1).i(I::I32Sub).i(I::I32Mul).s(tot);
-    f.units(sep).g(n).k(1).i(I::I32Sub).i(I::I32Mul).s(u);
+    f.units(sep)
+        .i(I::I64ExtendI32U)
+        .g(n)
+        .k(1)
+        .i(I::I32Sub)
+        .i(I::I64ExtendI32U)
+        .i(I::I64Mul)
+        .s(u);
     f.open();
     f.g(k).g(n).i(I::I32GeU).i(I::BrIf(1));
     f.g(data)
@@ -582,10 +590,11 @@ fn join(fb: u32) -> WFunction {
         .i(I::I32Load(ma(0, 2)))
         .s(e);
     f.len(e).g(tot).i(I::I32Add).s(tot);
-    f.units(e).g(u).i(I::I32Add).s(u);
+    f.units(e).i(I::I64ExtendI32U).g(u).i(I::I64Add).s(u);
     f.add1(k).close();
+    f.g(u).call(fb, F_ULIM).i(I::Drop);
     f.alloc_str(fb, tot, p, w);
-    f.g(p).g(u).i(I::I32Store(ma(4, 2)));
+    f.g(p).g(u).i(I::I32WrapI64).i(I::I32Store(ma(4, 2)));
     f.k(0).s(k);
     f.open();
     f.g(k).g(n).i(I::I32GeU).i(I::BrIf(1));
@@ -601,7 +610,7 @@ fn join(fb: u32) -> WFunction {
     f.copy(w, e, tot);
     f.add1(k).close();
     f.g(p);
-    f.done(&i32s(9))
+    f.done(&[(8, ValType::I32), (1, ValType::I64)])
 }
 
 fn pad(fb: u32) -> WFunction {
@@ -612,7 +621,7 @@ fn pad(fb: u32) -> WFunction {
     f.g(s).call(fb, F_SLEN).s(len16);
     f.g(target).g(len16).i(I::I64LeS).ret_if(s);
     f.len(fill).t(lf).i(I::I32Eqz).ret_if(s);
-    f.g(target).k64(MAX_UNITS).i(I::I64GtS).trap_if();
+    f.g(target).k64(i64::from(MAX_UNITS)).i(I::I64GtS).trap_if();
     f.g(target).g(len16).i(I::I64Sub).s(need);
     f.g(fill).call(fb, F_SLEN).s(fu);
     f.g(need).g(fu).i(I::I64DivU).i(I::I32WrapI64).s(whole);
@@ -643,20 +652,28 @@ fn repeat(fb: u32) -> WFunction {
     let mut f = B::default();
     f.g(n).k64(0).i(I::I64LtS).trap_if();
     f.len(s).t(ls).i(I::I32Eqz).ret_if(s);
-    f.g(n).k64(MAX_UNITS).i(I::I64GtS).trap_if();
+    f.g(n).k64(i64::from(MAX_UNITS)).i(I::I64GtS).trap_if();
     f.g(s)
         .call(fb, F_SLEN)
         .g(n)
         .i(I::I64Mul)
-        .k64(MAX_UNITS)
+        .k64(i64::from(MAX_UNITS))
         .i(I::I64GtS)
         .trap_if();
     f.g(n).i(I::I32WrapI64).t(m).g(ls).i(I::I32Mul).s(tot);
     f.alloc_str(fb, tot, p, w);
     f.g(p).units(s).g(m).i(I::I32Mul).i(I::I32Store(ma(4, 2)));
+    f.g(tot).i(I::I32Eqz).ret_if(p);
+    f.copy(w, s, ls).g(ls).s(k);
     f.open();
-    f.g(k).g(m).i(I::I32GeU).i(I::BrIf(1));
-    f.copy(w, s, ls).add1(k).close();
+    f.g(k).g(tot).i(I::I32GeU).i(I::BrIf(1));
+    f.g(tot).g(k).i(I::I32Sub).s(m);
+    f.g(k).g(m).g(k).g(m).i(I::I32LtU).i(I::Select).s(m);
+    f.g(w).g(p).k(STR_HEAD).i(I::I32Add).g(m).i(I::MemoryCopy {
+        src_mem: 0,
+        dst_mem: 0,
+    });
+    f.inc(w, m).g(k).g(m).i(I::I32Add).s(k).close();
     f.g(p);
     f.done(&i32s(6))
 }

@@ -66,36 +66,7 @@ pub struct Output {
 
 pub(crate) type R<T> = Result<T, CompileError>;
 
-const MAX_PAGES: u32 = 65536;
-
-pub struct Options {
-    pub max_memory_pages: u32,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            max_memory_pages: 4096,
-        }
-    }
-}
-
 pub fn compile(src: &str) -> Result<Output, CompileError> {
-    compile_with(src, &Options::default())
-}
-
-pub fn compile_with(src: &str, opts: &Options) -> Result<Output, CompileError> {
-    if !(1..=MAX_PAGES).contains(&opts.max_memory_pages) {
-        return Err(CompileError {
-            msg: format!(
-                "options: max_memory_pages is 1 to {MAX_PAGES} pages of 64 KiB, not {}",
-                opts.max_memory_pages
-            ),
-            line: 0,
-            col: 0,
-            fix: None,
-        });
-    }
     let t0 = std::time::Instant::now();
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
@@ -146,12 +117,10 @@ pub fn compile_with(src: &str, opts: &Options) -> Result<Output, CompileError> {
         e
     };
     let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
-    cx.max_pages = opts.max_memory_pages;
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {
         let late = std::mem::take(&mut cx.late);
         cx = Cx::new(src, handlers::free_names(&sem.semantic));
-        cx.max_pages = opts.max_memory_pages;
         wasm = cx.program(&ret.program, late).map_err(at)?;
         if !cx.late.is_empty() {
             return Err(CompileError {

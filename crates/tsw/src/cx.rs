@@ -15,7 +15,7 @@ use crate::layout::{F_LIFT_STR, F_WB, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
 };
-use crate::{Options, R, err};
+use crate::{R, err};
 
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
@@ -50,7 +50,6 @@ pub(crate) struct Cx<'s> {
     pub(crate) uses_case: bool,
     pub(crate) uses_inbox: bool,
     pub(crate) float_lits: Vec<u32>,
-    pub(crate) max_pages: u32,
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
@@ -171,7 +170,6 @@ impl<'s> Cx<'s> {
             uses_case: false,
             uses_inbox: false,
             float_lits: vec![],
-            max_pages: Options::default().max_memory_pages,
             lam_defs: vec![],
             lam_stack: vec![],
             lam_active: vec![],
