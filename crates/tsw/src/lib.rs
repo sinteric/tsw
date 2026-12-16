@@ -17,6 +17,7 @@ mod module;
 mod program;
 mod readonly;
 mod runtime;
+mod sort;
 mod stmt;
 mod strings;
 mod strops;

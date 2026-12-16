@@ -472,10 +472,12 @@ export function run(n: i64): i64 {
 - `readonly x: T` on a field of an object type: the field is set when the
   object is made, and not written after.
 - A readonly value is read as usual: fields, `a[i]`, `.length`, `map`,
-  `filter`, `forEach`, `some`, `every`, `find`, `findIndex` and `reduce`.
-  `map` and `filter` make new arrays, which are not readonly; their elements
-  are what the function returns, or the same readonly elements.
-- A field write, an index write or `push` on a readonly value is rejected.
+  `filter`, `forEach`, `some`, `every`, `find`, `findIndex`, `reduce` and
+  `toSorted`. `map`, `filter` and `toSorted` make new arrays, which are not
+  readonly; their elements are what the function returns, or the same
+  readonly elements.
+- A field write, an index write, `push` or `sort` on a readonly value is
+  rejected.
 - A readonly value goes only to a place whose type is readonly. Every way a
   value moves goes to a place: a variable that is declared or assigned, a
   field or an array element that is assigned, an argument of any call
@@ -819,6 +821,18 @@ if (late(open[0] ?? first)) { ... }
 - A function can read and change the variables around it, and `return` leaves
   the function, not the loop.
 - A top-level function's name works too: `xs.map(double)`.
+- `sort` and `toSorted` take a function that compares two elements, such as
+  `(a, b) => a - b`: a negative number puts `a` first, a positive one puts
+  `b` first, and `0` (or `NaN`, as in JavaScript) keeps their order. The sort
+  is stable, as in JavaScript: elements that compare as `0` stay in the order
+  they had. `sort` changes the array and gives back the same array;
+  `toSorted` gives a sorted copy and leaves the array as it was, so it also
+  works on a readonly array.
+- The compare function only compares. It can be called on other pairs, in
+  another order, than in Node, so a function that changes something or calls
+  the host does not give Node's result, and neither does one that does not
+  order the elements one way (`a` before `b`, `b` before `c` and `c` before
+  `a`), which JavaScript leaves to each engine. tsw does not check either.
 
 ### `local-function-stays`
 
@@ -914,6 +928,72 @@ export function sum(n: i64): i64 {
 }
 ```
 
+### `sort-compares`
+
+Unlike JavaScript, `sort` and `toSorted` need a compare function. Without one,
+JavaScript compares the elements as text, so `[10, 9, 1].sort()` gives
+`[1, 10, 9]`.
+
+```ts reject sort-compares
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort();
+  return xs[0] ?? 0;
+}
+```
+
+```ts fix sort-compares
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => a - b);
+  return xs[0] ?? 0;
+}
+```
+
+### `sort-returns-number`
+
+The compare function gives a number, not `boolean`: JavaScript reads `true`
+as `1` and `false` as `0`, which never puts `a` first.
+
+```ts reject sort-returns-number
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => a > b);
+  return xs[0] ?? 0;
+}
+```
+
+```ts fix sort-returns-number
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => (a > b ? 1 : a < b ? -1 : 0));
+  return xs[0] ?? 0;
+}
+```
+
+### `sort-readonly`
+
+`sort` changes the array, so it does not take a readonly one. `toSorted`
+makes a sorted copy.
+
+```ts reject sort-readonly
+const PRICES: i64[] = [30, 10, 20];
+
+export function cheapest(n: i64): i64 {
+  PRICES.sort((a, b) => a - b);
+  return (PRICES[0] ?? 0) + n;
+}
+```
+
+```ts fix sort-readonly
+const PRICES: i64[] = [30, 10, 20];
+
+export function cheapest(n: i64): i64 {
+  const sorted = PRICES.toSorted((a, b) => a - b);
+  return (sorted[0] ?? 0) + n;
+}
+```
+
 ### `callback-not-a-value`
 
 An array method takes a function, not other values.
@@ -956,7 +1036,10 @@ button(k).label("Add").onClick(() => add(item));
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
-  variables, `this` or local functions. It does not change what it uses.
+  variables, `this` or local functions. It does not change what it uses:
+  inside it, every value it uses is readonly all the way down, so an array
+  it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
+  passes them on only to places declared that way.
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
@@ -973,32 +1056,46 @@ For the host: a function arrives as an `i32` handle into the module's `__fns`
 list. The export `[fn]<host function>.<parameter>` runs one given to a host
 function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
 resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
-`__fns` global. To keep the functions after the call, pack `__fns` with
-`__pack` and keep the block; to run one later, restore the block with `__blob`
-and `__unpack` and pass the pointer `__unpack` returns as `fns`. A handle of
-the wrong type, or out of range, stops the program.
+`__fns` global. To keep the functions after the call, call `__hold(__fns)`: it
+moves the functions and every value they use to the held area at the bottom of
+the heap, raises `__heap_base` past them, clears the call area and returns a
+pointer that stays valid from then on. To run one later, call `__reset` and
+pass that pointer as `fns`; nothing is copied, so a run costs the same however
+much the program holds. Hold the `__fns` of a later run that hands over
+functions the same way. To let go of functions no longer needed, write the
+pointers still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
+`__compact(ptrs, n)`: it keeps only what those reach, moves it down to
+`__held_lo`, writes each pointer's new value over it and clears the call area;
+`__compact(0, 0)` lets go of everything. A handle of the wrong type, or out of
+range, stops the program.
+
+Every later run of a kept function shares the values it uses, which stay
+in the held area, so the run copies nothing; this is why they are readonly
+inside it.
 
 A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
-bytes, as in the WebAssembly component model's canonical ABI. To make one,
-call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
-it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
-shrinks a string made this way in place, or copies it to a larger one; an
-alignment over 4 or a length of 2^30 bytes or more stops the program. Call
-`cabi_realloc` after `__unpack` when running a kept function later, and do
-not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
-move the heap. The function checks the bytes when it starts: bytes that are
-not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
-value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+bytes, as in the WebAssembly component model's canonical ABI. To make one, call
+the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer it
+returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)` shrinks
+a string made this way in place, or copies it to a larger one; an alignment
+over 4 or a length of 2^30 bytes or more stops the program. Call `cabi_realloc`
+after `__reset` when running a kept function later, and do not call `__gc`,
+`__pack`, `__hold` or `__compact` between `cabi_realloc` and the call, since
+they move the heap. The function checks the bytes when it starts: bytes that
+are not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate,
+a value past U+10FFFF or a cut-off sequence) stop the program, and so does a
 pointer and length that `cabi_realloc` did not give out together.
 
 A resource handle that the program keeps, in its state or in a function the
 host keeps, stays as it is: the host keeps it valid while the instance lives,
-unless the program drops it. When `__pack` collects, it calls the `__keep`
-import for each handle the program still holds (and with `0` for a resource
-variable of a waiting `async` call that is not set yet), and leaves the handle
-unchanged in the block. A host that frees the handles `__keep` did not report
-keeps every handle a later run uses. The host may refuse a handle that is
-stale when the program uses it.
+unless the program drops it. When `__hold`, `__compact` or `__pack` collects,
+it calls the `__keep` import for each handle the program still holds (and with
+`0` for a resource variable of a waiting `async` call that is not set yet), and
+leaves the handle unchanged in the block. `__hold` reports only the handles of
+what it moves, and `__compact` reports every handle still held, so a host that
+frees, right after `__compact`, the handles it did not report keeps every
+handle a later run uses. The host may refuse a handle that is stale when the
+program uses it.
 
 ```ts example
 declare class Item {
@@ -1128,6 +1225,44 @@ declare function later(f: () => i64): void;
 export function arm(n: i64): i64 {
   const xs: i64[] = [n];
   later(() => xs.length + 1);
+  return 0;
+}
+```
+
+### `kept-reads-only`
+
+Every later run of a function the host keeps shares the values it uses, so it
+reads them as readonly all the way down, also through a function it calls.
+Declare that function's parameter readonly, and it takes the value without a
+copy.
+
+```ts reject kept-reads-only
+type Line = { name: string; qty: i64 };
+declare function later(f: () => i64): void;
+
+function grow(lines: Line[]): i64 {
+  lines.push({ name: "more", qty: 1 });
+  return lines.length;
+}
+
+export function arm(n: i64): i64 {
+  const lines: Line[] = [{ name: "a", qty: n }];
+  later(() => grow(lines));
+  return 0;
+}
+```
+
+```ts fix kept-reads-only
+type Line = { name: string; qty: i64 };
+declare function later(f: () => i64): void;
+
+function count(lines: readonly Readonly<Line>[]): i64 {
+  return lines.length + 1;
+}
+
+export function arm(n: i64): i64 {
+  const lines: Line[] = [{ name: "a", qty: n }];
+  later(() => count(lines));
   return 0;
 }
 ```

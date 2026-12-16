@@ -29,7 +29,7 @@ pub(crate) enum Callback<'s> {
     Top(&'s str),
 }
 
-const METHODS: [&str; 8] = [
+const METHODS: [&str; 10] = [
     "map",
     "filter",
     "forEach",
@@ -38,6 +38,8 @@ const METHODS: [&str; 8] = [
     "find",
     "findIndex",
     "reduce",
+    "sort",
+    "toSorted",
 ];
 
 pub(crate) fn is_array_method(name: &str) -> bool {
@@ -488,7 +490,7 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    fn new_array(&mut self, el: &Ty, len: u32, cap: u32) -> u32 {
+    pub(crate) fn new_array(&mut self, el: &Ty, len: u32, cap: u32) -> u32 {
         let atid = self.tid_of(&Ty::arr(el.clone()));
         self.e(I::I32Const(12));
         self.e(I::I32Const(atid));
@@ -588,6 +590,9 @@ impl<'s> Cx<'s> {
         exp: Option<&Ty>,
         span: Span,
     ) -> R<Ty> {
+        if matches!(method, "sort" | "toSorted") {
+            return self.sort(object, method, args, span);
+        }
         let want_args = if method == "reduce" { 2 } else { 1 };
         if args.len() != want_args {
             if method == "reduce" {

@@ -825,7 +825,7 @@ impl Printer<'_> {
     }
 }
 
-const ARRAY_METHODS: [&str; 8] = [
+const ARRAY_METHODS: [&str; 10] = [
     "map",
     "filter",
     "forEach",
@@ -834,6 +834,8 @@ const ARRAY_METHODS: [&str; 8] = [
     "find",
     "findIndex",
     "reduce",
+    "sort",
+    "toSorted",
 ];
 
 const STRING_METHODS: [&str; 13] = [

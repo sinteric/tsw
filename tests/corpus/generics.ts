@@ -98,7 +98,7 @@ function unwrap<T>(b: Box<T>): T {
   return b.v;
 }
 
-function first<T>(xs: T[]): T | null {
+function first<T>(xs: readonly T[]): T | null {
   return xs[0];
 }
 

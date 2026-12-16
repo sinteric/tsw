@@ -51,6 +51,7 @@ function __neg(a) {
 }
 function __inc(a) { return typeof a === "bigint" ? __chk(a + 1n) : __add(a, 1); }
 function __dec(a) { return typeof a === "bigint" ? __chk(a - 1n) : __sub(a, 1); }
+function __order(r) { return typeof r === "bigint" ? (r > 0n ? 1 : r < 0n ? -1 : 0) : r; }
 function __len(a) { return BigInt(a.length); }
 function __arr(o, m, args) {
   if (!Array.isArray(o)) return o[m](...args);
@@ -65,6 +66,8 @@ function __arr(o, m, args) {
     case "find": { const r = o.find(g); return r === undefined ? null : r; }
     case "findIndex": return BigInt(o.findIndex(g));
     case "reduce": return o.reduce((a, x, i) => f(a, x, BigInt(i)), args[1]);
+    case "sort": return o.sort((a, b) => __order(f(a, b)));
+    case "toSorted": return o.toSorted((a, b) => __order(f(a, b)));
   }
   throw new Error("no array method " + m);
 }

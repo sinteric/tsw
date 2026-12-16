@@ -1,0 +1,2 @@
+11:20: expected Line[], got readonly Readonly<Line>[]: `lines` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down; declare that place as readonly Readonly<Line>[], or copy it on every run, `lines.map(r => ({ ...r }))`
+fix 11:20: `lines` -> `lines.map(r => ({ ...r }))`

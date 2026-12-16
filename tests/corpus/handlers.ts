@@ -23,7 +23,7 @@ function twice(x: i64): i64 {
   return x * 2;
 }
 
-function total(lines: Line[]): i64 {
+function total(lines: readonly Readonly<Line>[]): i64 {
   return lines.reduce((s, l) => s + l.qty, 0);
 }
 
@@ -103,6 +103,18 @@ export function keepObject(n: i64): i64 {
   later(() => total(lines) + first.qty);
   laterText(() => lines.map((l) => l.name).reduce((a, b) => a + b, ""));
   return lines.length;
+}
+
+export function keepShared(n: i64): i64 {
+  const lines: Line[] = [
+    { name: "a", qty: n },
+    { name: "b", qty: 2 },
+  ];
+  later(() => total(lines));
+  later(() => total(lines) * 10);
+  later(() => lines.length + n);
+  later(() => total(lines) + 100);
+  return 4;
 }
 
 export function keepSeesEnd(n: i64): i64 {

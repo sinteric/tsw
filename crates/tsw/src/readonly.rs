@@ -24,7 +24,12 @@ impl<'s> Cx<'s> {
         };
         let (gn, wn) = (self.ty_name(got), self.ty_name(want));
         let shared = !g.readonly() && !has_ro(g);
-        let why = if g.readonly() {
+        let kept = self.kept_root(text);
+        let why = if let Some(n) = kept {
+            format!(
+                "`{n}` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down"
+            )
+        } else if g.readonly() {
             "a readonly value cannot go where it could be changed".to_owned()
         } else if shared {
             format!(
@@ -41,15 +46,28 @@ impl<'s> Cx<'s> {
                 self.ty_name(&got.clone().value())
             )
         };
-        let how = match &fix {
-            Some(f) => format!("copy it, `{f}`{place}"),
-            None => format!("copy it into a new value{place}"),
+        let how = match (&fix, kept) {
+            (Some(f), Some(_)) => format!(
+                "declare that place as {}, or copy it on every run, `{f}`",
+                self.ty_name(&got.clone().value())
+            ),
+            (Some(f), None) => format!("copy it, `{f}`{place}"),
+            (None, _) => format!("copy it into a new value{place}"),
         };
         err_fix(
             span,
             format!("expected {wn}, got {gn}: {why}; {how}"),
             fix.map(|f| (span, f)),
         )
+    }
+
+    fn kept_root(&self, text: &'s str) -> Option<&'s str> {
+        let end = text
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(text.len());
+        let n = &text[..end];
+        let l = self.lookup(n)?;
+        self.frozen.contains(&l.idx).then_some(n)
     }
 
     pub(crate) fn copy_text(&self, x: &str, from: &Ty, to: &Ty, depth: usize) -> Option<String> {
@@ -75,6 +93,11 @@ impl<'s> Cx<'s> {
                     x.to_owned()
                 } else {
                     format!("({x})")
+                };
+                let inner = if inner.starts_with('{') {
+                    format!("({inner})")
+                } else {
+                    inner
                 };
                 Some(format!("{x}.map({v} => {inner})"))
             }
