@@ -39,6 +39,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) asy: Option<AsyncCx>,
     pub(crate) guarded: bool,
     pub(crate) var_types: HashMap<u32, Ty>,
+    pub(crate) uses_ftos: bool,
 }
 
 pub(crate) enum Job<'s> {

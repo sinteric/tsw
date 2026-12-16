@@ -22,7 +22,12 @@ function __chk(r) {
   if (r < __MIN || r > __MAX) __trap("integer overflow");
   return r;
 }
-function __add(a, b) { return __same(a, b, "+") ? __chk(a + b) : a + b; }
+function __add(a, b) {
+  if (typeof a === "string" || typeof b === "string") {
+    if (typeof a !== "string" || typeof b !== "string") throw new __Mixed("+ on " + typeof a + " and " + typeof b);
+    return a + b;
+  }
+  return __same(a, b, "+") ? __chk(a + b) : a + b; }
 function __sub(a, b) { return __same(a, b, "-") ? __chk(a - b) : a - b; }
 function __mul(a, b) { return __same(a, b, "*") ? __chk(a * b) : a * b; }
 function __div(a, b) {
@@ -114,6 +119,7 @@ function __out(v) {
     return { t: "f", v: b.getBigUint64(0).toString(16) };
   }
   if (typeof v === "boolean") return { t: "b", v };
+  if (typeof v === "string") return { t: "s", v };
   if (v === undefined) return { t: "v" };
   return { t: "error", m: "unsupported result " + typeof v };
 }
@@ -135,7 +141,7 @@ function __invoke(f, args) {
 
 function arg(a) {
   if (a.t === "i") return BigInt(a.v);
-  if (a.t === "b") return a.v;
+  if (a.t === "b" || a.t === "s") return a.v;
   const b = new DataView(new ArrayBuffer(8));
   b.setBigUint64(0, BigInt("0x" + a.v));
   return b.getFloat64(0);

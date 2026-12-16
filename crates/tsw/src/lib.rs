@@ -16,7 +16,9 @@ mod module;
 mod program;
 mod runtime;
 mod stmt;
+mod strings;
 mod syntax;
+mod text;
 mod types;
 
 #[derive(Debug)]
@@ -104,6 +106,7 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
         asy: None,
         guarded: false,
         var_types: HashMap::new(),
+        uses_ftos: false,
     };
     let wasm = cx.program(&ret.program).map_err(|mut e| {
         if e.line == 0 && e.col > 0 {

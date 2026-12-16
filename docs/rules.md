@@ -11,7 +11,7 @@ give the same results as Node.
 ## Types
 
 - Numbers are `i64` (integer; money is `i64` in 1/10000 units) and `f64`.
-  `boolean`. `string` only as literals, for `kind` tags.
+  `boolean`. `string`, see [Strings](#strings).
 - `+ - *` on `i64` stop the program on overflow. `%` is for `i64` only.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
@@ -67,6 +67,83 @@ export function scale(n: i64, x: f64): f64 {
 ```ts fix no-mixed-numbers
 export function scale(n: i64, x: f64): f64 {
   return toF64(n) * x;
+}
+```
+
+## Strings
+
+- A `string` is text that does not change. Build one with a template,
+  `` `Count: ${n}` ``, or join two strings with `+`; `s += t` adds to a
+  string variable or field.
+- A template takes `string`, `i64`, `f64` and `boolean` values. An `f64`
+  prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
+- `a === b` and `a !== b` compare the text. `s.length` counts UTF-16 units,
+  as JavaScript does, so `"😀".length` is 2.
+- Strings have no order yet: `<` and `>` are rejected.
+
+```ts example
+export function label(n: i64, x: f64, on: boolean): string {
+  let s = `Count: ${n}, rate ${x / 4.0}, ${on}`;
+  s += "!";
+  return s;
+}
+```
+
+### `string-plus-string`
+
+`+` joins two strings, and never turns a number into text by itself. Put the
+number in a template.
+
+```ts reject string-plus-string
+export function count(n: i64): string {
+  return "Count: " + n;
+}
+```
+
+```ts fix string-plus-string
+export function count(n: i64): string {
+  return `Count: ${n}`;
+}
+```
+
+### `template-scalars`
+
+A template prints `string`, `i64`, `f64` and `boolean` values. Print the
+fields of an object one by one.
+
+```ts reject template-scalars
+type Point = { x: i64; y: i64 };
+
+export function show(x: i64): string {
+  const p: Point = { x: x, y: 2 };
+  return `at ${p}`;
+}
+```
+
+```ts fix template-scalars
+type Point = { x: i64; y: i64 };
+
+export function show(x: i64): string {
+  const p: Point = { x: x, y: 2 };
+  return `at ${p.x},${p.y}`;
+}
+```
+
+### `template-not-null`
+
+A template does not print `null`. Say what to print instead with `??`.
+
+```ts reject template-not-null
+export function first(n: i64): string {
+  const a: i64[] = [n];
+  return `first ${a[1]}`;
+}
+```
+
+```ts fix template-not-null
+export function first(n: i64): string {
+  const a: i64[] = [n];
+  return `first ${a[1] ?? 0}`;
 }
 ```
 

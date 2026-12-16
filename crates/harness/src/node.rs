@@ -41,7 +41,7 @@ impl Node {
     pub fn run(&mut self, js: &str, calls: &[(&str, &[Value])]) -> Result<Vec<Answer>, String> {
         let calls: Vec<Json> = calls
             .iter()
-            .map(|(f, args)| json!({ "f": f, "args": args.iter().map(|a| arg(*a)).collect::<Vec<_>>() }))
+            .map(|(f, args)| json!({ "f": f, "args": args.iter().map(arg).collect::<Vec<_>>() }))
             .collect();
         let req = json!({ "js": js, "calls": calls });
         writeln!(self.input, "{req}").map_err(|e| format!("node stdin: {e}"))?;
@@ -76,11 +76,12 @@ impl Drop for Node {
     }
 }
 
-fn arg(v: Value) -> Json {
+fn arg(v: &Value) -> Json {
     match v {
         Value::I64(x) => json!({ "t": "i", "v": x.to_string() }),
         Value::F64(b) => json!({ "t": "f", "v": format!("{b:x}") }),
         Value::Bool(b) => json!({ "t": "b", "v": b }),
+        Value::Str(s) => json!({ "t": "s", "v": s }),
         Value::Void => json!({ "t": "v" }),
     }
 }
@@ -104,6 +105,7 @@ fn answer(r: &Json) -> Result<Answer, String> {
         "b" => Answer::Outcome(Outcome::Value(Value::Bool(
             r.get("v").and_then(Json::as_bool).unwrap_or(false),
         ))),
+        "s" => Answer::Outcome(Outcome::Value(Value::Str(text("v")))),
         "v" => Answer::Outcome(Outcome::Value(Value::Void)),
         "trap" => Answer::Outcome(Outcome::Trap(text("m"))),
         _ => Answer::Rejected(text("m")),

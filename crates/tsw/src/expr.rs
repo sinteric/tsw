@@ -92,6 +92,11 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> R<()> {
         let got = self.expr(e, Some(want))?;
+        self.fit(&got, want, e.span())
+    }
+
+    pub(crate) fn fit(&mut self, got: &Ty, want: &Ty, span: Span) -> R<()> {
+        let got = got.clone();
         if !self.assignable(&got, want) {
             let hint = if let (Ty::Null(inner), w) = (&got, want) {
                 if self.assignable(inner, w) {
@@ -103,7 +108,7 @@ impl<'s> Cx<'s> {
                 ""
             };
             return err(
-                e.span(),
+                span,
                 format!(
                     "expected {}, got {}{hint}",
                     self.ty_name(want),
@@ -180,6 +185,10 @@ impl<'s> Cx<'s> {
             (B::BitwiseXOR, Ty::I64) => I::I64Xor,
             (B::ShiftLeft, Ty::I64) => I::I64Shl,
             (B::ShiftRight, Ty::I64) => I::I64ShrS,
+            (B::Addition, Ty::Str) => {
+                self.concat();
+                return Ok(());
+            }
             (B::Addition, Ty::F64) => I::F64Add,
             (B::Subtraction, Ty::F64) => I::F64Sub,
             (B::Multiplication, Ty::F64) => I::F64Mul,
@@ -244,12 +253,8 @@ impl<'s> Cx<'s> {
                 }
                 _ => Ok(Ty::NullLit),
             },
-            Expression::StringLiteral(s) => {
-                let p = self.intern(s.value.as_str().unwrap_or(""));
-                self.e(I::I32Const(p));
-                Ok(Ty::Str)
-            }
-            Expression::TemplateLiteral(t) => err(t.span, "template strings are not supported yet"),
+            Expression::StringLiteral(s) => self.literal(s.value.as_str(), s.span),
+            Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
                 if n == "undefined" {
@@ -337,6 +342,10 @@ impl<'s> Cx<'s> {
                 let ot = self.expr(&m.object, None)?;
                 let name = m.property.name.as_str();
                 if name == "length" {
+                    if ot == Ty::Str {
+                        self.str_len();
+                        return Ok(Ty::I64);
+                    }
                     if let Ty::Array(_) = ot {
                         self.e(I::I32Load(ma(0, 2)));
                         self.e(I::I64ExtendI32U);
@@ -534,16 +543,29 @@ impl<'s> Cx<'s> {
             }
         }
         let left_hint = if is_cmp || is_eq { None } else { exp };
+        let add = b.operator == B::Addition;
         let t = if num_lit_raw(&b.left) && !num_lit_raw(&b.right) {
             let (rt, rcode) = self.buffered(|s| s.expr(&b.right, None))?;
+            if add && rt == Ty::Str {
+                self.mixed_add(&Ty::I64, &rt, b.span)?;
+            }
             self.expr_as(&b.left, &rt)?;
             self.code.extend(rcode);
             rt
         } else {
             let lt = self.expr(&b.left, left_hint)?;
-            self.expr_as(&b.right, &lt)?;
+            let (rt, rcode) = self.buffered(|s| s.expr(&b.right, Some(&lt)))?;
+            if add {
+                self.mixed_add(&lt, &rt, b.span)?;
+            }
+            self.code.extend(rcode);
+            self.fit(&rt, &lt, b.right.span())?;
             lt
         };
+        if is_eq && t == Ty::Str {
+            self.str_eq(b.operator == B::StrictEquality);
+            return Ok(Ty::Bool);
+        }
         if is_eq {
             let i = match (&t, b.operator) {
                 (Ty::I64, B::StrictEquality) => I::I64Eq,
