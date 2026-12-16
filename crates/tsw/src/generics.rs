@@ -32,11 +32,13 @@ pub(crate) enum GenKind<'s> {
     Res(&'s Class<'s>),
 }
 
+#[derive(Clone)]
 pub(crate) struct GenDecl<'s> {
     pub(crate) params: Vec<&'s str>,
     pub(crate) kind: GenKind<'s>,
 }
 
+#[derive(Clone)]
 pub(crate) struct GenFn<'s> {
     pub(crate) f: &'s Function<'s>,
     pub(crate) params: Vec<&'s str>,

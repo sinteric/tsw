@@ -17,6 +17,7 @@ use crate::types::{
 };
 use crate::{Options, R, err};
 
+#[derive(Clone)]
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
     pub(crate) structs: Vec<StructDef>,

@@ -915,32 +915,49 @@ For the host: a function arrives as an `i32` handle into the module's `__fns`
 list. The export `[fn]<host function>.<parameter>` runs one given to a host
 function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
 resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
-`__fns` global. To keep the functions after the call, pack `__fns` with
-`__pack` and keep the block; to run one later, restore the block with `__blob`
-and `__unpack` and pass the pointer `__unpack` returns as `fns`. A handle of
-the wrong type, or out of range, stops the program.
+`__fns` global. To keep the functions after the call, call `__hold(__fns)`: it
+moves the functions and every value they use to the held area at the bottom of
+the heap, raises `__heap_base` past them, clears the call area and returns a
+pointer that stays valid from then on. To run one later, call `__reset` and
+pass that pointer as `fns`; nothing is copied, so a run costs the same however
+much the program holds. Hold the `__fns` of a later run that hands over
+functions the same way. To let go of functions no longer needed, write the
+pointers still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
+`__compact(ptrs, n)`: it keeps only what those reach, moves it down to
+`__held_lo`, writes each pointer's new value over it and clears the call area;
+`__compact(0, 0)` lets go of everything. A handle of the wrong type, or out of
+range, stops the program.
+
+A kept function that passes a value it uses where that value could be changed,
+such as to a parameter typed `Line[]`, gets a fresh copy of the values it uses
+at the start of each run, so the copies stay as they were when the call ended;
+such a run costs time in proportion to what the program holds. Declare that
+parameter readonly all the way down, as in
+`function total(lines: readonly Readonly<Line>[])`, to keep the run free.
 
 A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
-bytes, as in the WebAssembly component model's canonical ABI. To make one,
-call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
-it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
-shrinks a string made this way in place, or copies it to a larger one; an
-alignment over 4 or a length of 2^30 bytes or more stops the program. Call
-`cabi_realloc` after `__unpack` when running a kept function later, and do
-not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
-move the heap. The function checks the bytes when it starts: bytes that are
-not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
-value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+bytes, as in the WebAssembly component model's canonical ABI. To make one, call
+the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer it
+returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)` shrinks
+a string made this way in place, or copies it to a larger one; an alignment
+over 4 or a length of 2^30 bytes or more stops the program. Call `cabi_realloc`
+after `__reset` when running a kept function later, and do not call `__gc`,
+`__pack`, `__hold` or `__compact` between `cabi_realloc` and the call, since
+they move the heap. The function checks the bytes when it starts: bytes that
+are not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate,
+a value past U+10FFFF or a cut-off sequence) stop the program, and so does a
 pointer and length that `cabi_realloc` did not give out together.
 
 A resource handle that the program keeps, in its state or in a function the
 host keeps, stays as it is: the host keeps it valid while the instance lives,
-unless the program drops it. When `__pack` collects, it calls the `__keep`
-import for each handle the program still holds (and with `0` for a resource
-variable of a waiting `async` call that is not set yet), and leaves the handle
-unchanged in the block. A host that frees the handles `__keep` did not report
-keeps every handle a later run uses. The host may refuse a handle that is
-stale when the program uses it.
+unless the program drops it. When `__hold`, `__compact` or `__pack` collects,
+it calls the `__keep` import for each handle the program still holds (and with
+`0` for a resource variable of a waiting `async` call that is not set yet), and
+leaves the handle unchanged in the block. `__hold` reports only the handles of
+what it moves, and `__compact` reports every handle still held, so a host that
+frees, right after `__compact`, the handles it did not report keeps every
+handle a later run uses. The host may refuse a handle that is stale when the
+program uses it.
 
 ```ts example
 declare class Item {

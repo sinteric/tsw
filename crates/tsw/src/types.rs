@@ -107,6 +107,7 @@ impl Ty {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct StructDef {
     pub(crate) name: String,
     pub(crate) fields: Vec<(String, Ty)>,
@@ -114,12 +115,14 @@ pub(crate) struct StructDef {
     pub(crate) ro: Vec<bool>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Method {
     pub(crate) name: String,
     pub(crate) sig: FnSig,
     pub(crate) private: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct ClassDef {
     pub(crate) st: usize,
     pub(crate) methods: Vec<Method>,
@@ -135,6 +138,7 @@ pub(crate) enum AsyncSig {
     Host { result: u32 },
 }
 
+#[derive(Clone)]
 pub(crate) struct AsyncCx {
     pub(crate) frame: usize,
     pub(crate) fp: u32,
@@ -143,12 +147,14 @@ pub(crate) struct AsyncCx {
     pub(crate) slots: HashMap<u32, u32>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Variant {
     pub(crate) kind: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) ro: Vec<bool>,
 }
 
+#[derive(Clone)]
 pub(crate) struct UnionDef {
     pub(crate) name: String,
     pub(crate) variants: Vec<Variant>,
@@ -179,6 +185,7 @@ pub(crate) enum Label {
     Ret,
 }
 
+#[derive(Clone)]
 pub(crate) enum Alias<'s> {
     Struct(usize),
     Union(usize),
@@ -186,12 +193,14 @@ pub(crate) enum Alias<'s> {
     Plain(&'s TSType<'s>),
 }
 
+#[derive(Clone)]
 pub(crate) struct ResDef {
     pub(crate) name: String,
     pub(crate) methods: Vec<(String, u32, Vec<Ty>, Ty)>,
     pub(crate) drop_idx: u32,
 }
 
+#[derive(Clone)]
 pub(crate) struct Import {
     pub(crate) name: String,
     pub(crate) params: Vec<ValType>,

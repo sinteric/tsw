@@ -9,9 +9,9 @@ use wasm_encoder::{
 
 use crate::cx::Cx;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
-    F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW,
-    ma,
+    ENV_TID, F_BLOB, F_COMPACT, F_ENSURE, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET,
+    F_UNPACK, F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_LIVE_HI, G_LIVE_LO, G_RMODE,
+    G_TO, G_VBUF, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
@@ -55,6 +55,9 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32; 4], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -118,7 +121,7 @@ impl<'s> Cx<'s> {
             shared: false,
         };
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        g.global(gt(false), &ConstExpr::i32_const(heap_base));
+        g.global(gt(true), &ConstExpr::i32_const(heap_base));
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(0));
@@ -129,6 +132,7 @@ impl<'s> Cx<'s> {
         for _ in 0..5 {
             g.global(gt(true), &ConstExpr::i32_const(0));
         }
+        g.global(gt(false), &ConstExpr::i32_const(heap_base));
         module.section(&g);
         let fb = self.fb;
         let mut ex = ExportSection::new();
@@ -140,10 +144,13 @@ impl<'s> Cx<'s> {
         ex.export("__pack", ExportKind::Func, fb + F_PACK);
         ex.export("__blob", ExportKind::Func, fb + F_BLOB);
         ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
+        ex.export("__hold", ExportKind::Func, fb + F_HOLD);
+        ex.export("__compact", ExportKind::Func, fb + F_COMPACT);
         ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
         ex.export("__vbuf", ExportKind::Global, G_VBUF);
         ex.export("__heap", ExportKind::Global, G_HEAP);
         ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
+        ex.export("__held_lo", ExportKind::Global, G_HELD_LO);
         ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
         ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
         ex.export("__fns", ExportKind::Global, G_FNS);
@@ -174,6 +181,9 @@ impl<'s> Cx<'s> {
         }
         code.function(&fpush);
         for f in &runtime::string_fns(fb) {
+            code.function(f);
+        }
+        for f in &runtime::hold_fns(fb) {
             code.function(f);
         }
         for b in &bodies {

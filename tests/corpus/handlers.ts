@@ -105,6 +105,18 @@ export function keepObject(n: i64): i64 {
   return lines.length;
 }
 
+export function keepShared(n: i64): i64 {
+  const lines: Line[] = [
+    { name: "a", qty: n },
+    { name: "b", qty: 2 },
+  ];
+  later(() => total(lines));
+  later(() => total(lines) * 10);
+  later(() => lines.length + n);
+  later(() => total(lines) + 100);
+  return 4;
+}
+
 export function keepSeesEnd(n: i64): i64 {
   const xs: i64[] = [];
   later(() => xs.length);
