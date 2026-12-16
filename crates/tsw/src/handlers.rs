@@ -7,6 +7,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
+use crate::generics::GenCx;
 use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_RESERVE, F_WB, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
@@ -27,6 +28,7 @@ pub(crate) enum LiftBody<'s> {
 }
 
 pub(crate) struct Lift<'s> {
+    pub(crate) gcx: GenCx<'s>,
     pub(crate) body: LiftBody<'s>,
     pub(crate) ty: usize,
     pub(crate) caps: Vec<(String, Ty)>,
@@ -183,6 +185,14 @@ impl<'s> Cx<'s> {
                             (LiftBody::Top(id.name.as_str()), vec![])
                         }
                         Some(_) => return err(id.span, self.wrong_fn(n, k)),
+                        None if self.gfns.contains_key(n) => {
+                            return err(
+                                id.span,
+                                format!(
+                                    "`{n}` is generic: hand over an arrow function that calls it, `() => {n}(...)`"
+                                ),
+                            );
+                        }
                         None => {
                             return err(
                                 id.span,
@@ -332,7 +342,12 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(env));
         self.e(I::Call(self.fb + F_FPUSH));
         self.env_ptrs.push(ptrs);
-        self.lifts.push(Lift { body, ty: k, caps });
+        self.lifts.push(Lift {
+            gcx: self.gcx.clone(),
+            body,
+            ty: k,
+            caps,
+        });
     }
 
     pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {

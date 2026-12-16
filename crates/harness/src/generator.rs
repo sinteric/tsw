@@ -133,6 +133,9 @@ impl Gen<'_> {
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
         self.w("declare function paintNow(f: (x: i64) => i64): i64;\n");
         self.w("declare function later(f: () => i64): void;\n\n");
+        self.w("type Box<T> = { v: T };\n\n");
+        self.w("function unbox<T>(b: Box<T>): T {\n  return b.v;\n}\n\n");
+        self.w("function pick<T>(c: boolean, a: T, b: T): T {\n  return c ? a : b;\n}\n\n");
         let helpers = self.pick(3);
         for _ in 0..helpers {
             self.function(false, false);
@@ -427,11 +430,35 @@ impl Gen<'_> {
         if leaf {
             return self.leaf(t);
         }
+        if self.chance(6) {
+            return self.generic(t, d);
+        }
         match t {
             Ty::I64 => self.int_expr(d),
             Ty::F64 => self.float_expr(d),
             Ty::Bool => self.bool_expr(d),
         }
+    }
+
+    fn generic(&mut self, t: Ty, d: u32) {
+        let name = t.name();
+        if self.chance(40) {
+            let _ = write!(self.out, "unbox<{name}>({{ v: ");
+            self.expr(t, d + 1);
+            self.w(" })");
+            return;
+        }
+        if t == Ty::F64 || self.chance(50) {
+            let _ = write!(self.out, "pick<{name}>(");
+        } else {
+            self.w("pick(");
+        }
+        self.expr(Ty::Bool, d + 1);
+        self.w(", ");
+        self.expr(t, d + 1);
+        self.w(", ");
+        self.expr(t, d + 1);
+        self.w(")");
     }
 
     fn leaf(&mut self, t: Ty) {

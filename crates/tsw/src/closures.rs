@@ -107,7 +107,10 @@ impl<'s> Cx<'s> {
             );
         }
         if f.type_parameters.is_some() {
-            return err(f.span, "a local function has no type parameters");
+            return err(
+                f.span,
+                "generic arrow functions are not supported: write a top-level generic function, `function f<T>(x: T): T { ... }`",
+            );
         }
         if f.params.rest.is_some() {
             return err(f.span, "rest parameters are not supported");
@@ -180,6 +183,12 @@ impl<'s> Cx<'s> {
                         id.span,
                         format!(
                             "`{n}` is async: an array callback runs to the end without waiting"
+                        ),
+                    ),
+                    None if self.gfns.contains_key(n) => err(
+                        id.span,
+                        format!(
+                            "`{n}` is generic: call it inside an arrow function, `(x) => {n}(x)`"
                         ),
                     ),
                     None => err(id.span, format!("unknown `{n}`")),

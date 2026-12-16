@@ -269,6 +269,14 @@ impl<'s> Cx<'s> {
                     return err(id.span, "`undefined` does not exist here: use `null`");
                 }
                 let Some(l) = self.lookup(n).cloned() else {
+                    if self.gcx.get(n).is_some() {
+                        return err(
+                            id.span,
+                            format!(
+                                "`{n}` is a type parameter, not a value: take a value of type `{n}` as a parameter"
+                            ),
+                        );
+                    }
                     return err(id.span, format!("unknown `{n}`"));
                 };
                 if l.lam.is_some() {
@@ -712,9 +720,6 @@ impl<'s> Cx<'s> {
         if c.optional {
             return err(c.span, "optional call is not supported");
         }
-        if c.type_arguments.is_some() {
-            return err(c.span, "type arguments are not supported");
-        }
         let mut args = vec![];
         for a in &c.arguments {
             match a.as_expression() {
@@ -725,6 +730,12 @@ impl<'s> Cx<'s> {
         let callee = unparen(&c.callee);
         if let Expression::StaticMemberExpression(m) = callee {
             let method = m.property.name.as_str();
+            if c.type_arguments.is_some() {
+                return err(
+                    c.span,
+                    format!("`{method}` takes no type arguments: methods are not generic"),
+                );
+            }
             if ident_of(&m.object) == Some("Math") {
                 let (n, i) = match method {
                     "sqrt" => (1, I::F64Sqrt),
@@ -846,6 +857,29 @@ impl<'s> Cx<'s> {
         let Some(name) = ident_of(callee) else {
             return err(c.span, "only named functions can be called");
         };
+        if self.lookup(name).is_none() && self.gfns.contains_key(name) {
+            let sig = self.generic_call(name, c.type_arguments.as_deref(), &args, c.span)?;
+            if sig.asy.is_some() {
+                return err(
+                    c.span,
+                    format!("`{name}` is async: write `await {name}(...)` as its own statement"),
+                );
+            }
+            if args.len() != sig.params.len() {
+                return err(
+                    c.span,
+                    format!("`{name}` takes {} argument(s)", sig.params.len()),
+                );
+            }
+            for (a, p) in args.iter().zip(&sig.params) {
+                self.expr_as(a, p)?;
+            }
+            self.e(I::Call(sig.idx));
+            return Ok(sig.ret);
+        }
+        if c.type_arguments.is_some() {
+            return err(c.span, format!("`{name}` takes no type arguments"));
+        }
         if let Some(k) = self.lookup(name).and_then(|l| l.lam) {
             return self.call_local(k, &args, c.span);
         }

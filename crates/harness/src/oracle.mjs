@@ -126,6 +126,12 @@ function getOrder(k) { __int(k, 0n, "getOrder"); return new __Order(k); }
 async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k); }
 function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
 async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
+class __Signal {
+  constructor(v) { this.v = v; }
+  get() { return this.v; }
+  set(v) { this.v = v; }
+}
+function signal(v) { return new __Signal(v); }
 let __kept = [];
 function paintNow(f) { return f(2n) ^ f(5n); }
 function paintItem(k, f) { __int(k, 0n, "paintItem"); return f(new __Item(k)); }

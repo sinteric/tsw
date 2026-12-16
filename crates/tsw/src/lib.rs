@@ -9,6 +9,7 @@ mod asyncs;
 mod closures;
 mod cx;
 mod expr;
+mod generics;
 mod handlers;
 mod layout;
 mod module;
@@ -78,15 +79,28 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
     let t1 = std::time::Instant::now();
-    let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
-    let wasm = cx.program(&ret.program).map_err(|mut e| {
+    let at = |mut e: CompileError| {
         if e.line == 0 && e.col > 0 {
             let (l, c) = line_col(Span::new(e.col as u32 - 1, e.col as u32));
             e.line = l;
             e.col = c;
         }
         e
-    })?;
+    };
+    let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
+    let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
+    if !cx.late.is_empty() {
+        let late = std::mem::take(&mut cx.late);
+        cx = Cx::new(src, handlers::free_names(&sem.semantic));
+        wasm = cx.program(&ret.program, late).map_err(at)?;
+        if !cx.late.is_empty() {
+            return Err(CompileError {
+                msg: "internal: host imports changed between passes".into(),
+                line: 0,
+                col: 0,
+            });
+        }
+    }
     let check_emit_us = t1.elapsed().as_secs_f64() * 1e6;
     let t2 = std::time::Instant::now();
     wasmparser::Validator::new()

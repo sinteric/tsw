@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use oxc_ast::ast::TSType;
 use wasm_encoder::ValType;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
     I64,
     F64,
