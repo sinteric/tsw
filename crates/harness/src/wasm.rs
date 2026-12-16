@@ -34,6 +34,8 @@ enum Kept {
     With,
     Text,
     Void,
+    Sold(i64),
+    Hear(&'static str),
 }
 
 impl Kept {
@@ -43,13 +45,15 @@ impl Kept {
             Kept::With => "[fn]laterWith.f",
             Kept::Text => "[fn]laterText.f",
             Kept::Void => "[fn]laterVoid.f",
+            Kept::Sold(_) => "[fn][method]Item.onSold.f",
+            Kept::Hear(_) => "[fn]laterHear.f",
         }
     }
 
     fn ret(self) -> Scalar {
         match self {
-            Kept::Num | Kept::With => Scalar::I64,
-            Kept::Text => Scalar::Str,
+            Kept::Num | Kept::With | Kept::Sold(_) => Scalar::I64,
+            Kept::Text | Kept::Hear(_) => Scalar::Str,
             Kept::Void => Scalar::Void,
         }
     }
@@ -65,6 +69,8 @@ struct Host {
     free: Vec<i32>,
     owned: Vec<i32>,
     misuse: Option<String>,
+    strict: bool,
+    reported: Vec<i32>,
 }
 
 fn modulo(x: i128, m: i128) -> i64 {
@@ -104,6 +110,9 @@ impl Host {
             }
         };
         self.owned.push(h);
+        if self.strict {
+            self.reported.push(h);
+        }
         h
     }
 
@@ -112,6 +121,11 @@ impl Host {
             .ok()
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| self.slots.get(i).copied().flatten());
+        if self.strict && !self.reported.contains(&h) {
+            self.misuse.get_or_insert_with(|| {
+                format!("a later run used {kind:?} handle {h}, which `__pack` did not report")
+            });
+        }
         match got {
             Some((kd, k)) if kd == kind => k,
             _ => {
@@ -136,6 +150,22 @@ impl Host {
                 });
             }
         }
+    }
+
+    fn keep(&mut self, h: i32) {
+        if h == 0 {
+            return;
+        }
+        let live = usize::try_from(h)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.slots.get(i).copied().flatten())
+            .is_some();
+        if !live {
+            self.misuse
+                .get_or_insert_with(|| format!("`__keep` of a dropped or unknown handle {h}"));
+        }
+        self.reported.push(h);
     }
 
     fn answer(&mut self, p: Pending) -> i64 {
@@ -230,8 +260,38 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         )
         .map_err(e)?;
     }
-    l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _h: i32| {})
-        .map_err(e)?;
+    l.func_wrap("host", "__keep", |mut c: Caller<'_, Host>, h: i32| {
+        c.data_mut().keep(h);
+    })
+    .map_err(e)?;
+    handler_hosts(&mut l).map_err(e)?;
+    Ok(l)
+}
+
+fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
+    l.func_wrap(
+        "host",
+        "[method]Item.paint",
+        |mut c: Caller<'_, Host>, it: i32, h: i32| -> wasmtime::Result<i64> {
+            let k = c.data_mut().res(Kind::Item, it);
+            let fns = fns_of(&mut c)?;
+            let f =
+                kept_fn(&mut c, "[fn][method]Item.paint.f")?.typed::<(i32, i32, i64), i64>(&c)?;
+            let a = f.call(&mut c, (fns, h, method(Kind::Item, "price", k)))?;
+            let b = f.call(&mut c, (fns, h, method(Kind::Item, "stock", k)))?;
+            Ok(a ^ b)
+        },
+    )?;
+    l.func_wrap(
+        "host",
+        "[method]Item.onSold",
+        |mut c: Caller<'_, Host>, it: i32, h: i32| -> i32 {
+            let k = c.data_mut().res(Kind::Item, it);
+            let left = method(Kind::Item, "stock", k);
+            c.data_mut().kept.push((Kept::Sold(left), h));
+            it
+        },
+    )?;
     for (name, kind) in [
         ("later", Kept::Num),
         ("laterWith", Kept::With),
@@ -240,9 +300,27 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     ] {
         l.func_wrap("host", name, move |mut c: Caller<'_, Host>, h: i32| {
             c.data_mut().kept.push((kind, h));
-        })
-        .map_err(e)?;
+        })?;
     }
+    l.func_wrap("host", "laterHear", |mut c: Caller<'_, Host>, h: i32| {
+        for text in TEXTS {
+            c.data_mut().kept.push((Kept::Hear(text), h));
+        }
+    })?;
+    l.func_wrap(
+        "host",
+        "paintText",
+        |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
+            let fns = fns_of(&mut c)?;
+            let f = kept_fn(&mut c, "[fn]paintText.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
+            let mut out = 0;
+            for text in TEXTS {
+                let (p, len) = put_str(&mut c, text)?;
+                out ^= f.call(&mut c, (fns, h, p, len))?;
+            }
+            Ok(out)
+        },
+    )?;
     l.func_wrap(
         "host",
         "paintNow",
@@ -253,8 +331,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
             let b = f.call(&mut c, (fns, h, 5))?;
             Ok(a ^ b)
         },
-    )
-    .map_err(e)?;
+    )?;
     l.func_wrap(
         "host",
         "paintItem",
@@ -264,9 +341,23 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
             let f = kept_fn(&mut c, "[fn]paintItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
             f.call(&mut c, (fns, h, it))
         },
-    )
-    .map_err(e)?;
-    Ok(l)
+    )?;
+    Ok(())
+}
+
+const TEXTS: [&str; 2] = ["가나 abc", ""];
+
+fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<(i32, i32)> {
+    let len = i32::try_from(text.len())?;
+    let p = kept_fn(c, "cabi_realloc")?
+        .typed::<(i32, i32, i32, i32), i32>(&*c)?
+        .call(&mut *c, (0, 0, 1, len))?;
+    let m = c
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| wasmtime::Error::msg("no exported memory"))?;
+    m.write(&mut *c, usize::try_from(p)?, text.as_bytes())?;
+    Ok((p, len))
 }
 
 fn fns_of(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
@@ -347,6 +438,8 @@ impl Program {
         h.ready = mode == Mode::Ready;
         h.pending = None;
         h.misuse = None;
+        h.strict = false;
+        h.reported.clear();
         h.kept.clear();
         self.later.clear();
         let mut r = if ex.is_async {
@@ -424,6 +517,7 @@ impl Program {
         let fns = i32::try_from(self.global("__fns")?)
             .map_err(|_| Fail::Harness("`__fns` out of range".into()))?;
         let off = self.one_i32("__pack", &[Val::I32(fns)])?;
+        self.store.data_mut().strict = true;
         let blob = self.live()?;
         blobs.push((blob, off));
         let b = blobs.len() - 1;
@@ -443,11 +537,30 @@ impl Program {
         let scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
         let fns = self.restore(blob, off, scramble)?;
         let mut args = vec![Val::I32(fns), Val::I32(h)];
-        if kind == Kept::With {
-            args.push(Val::I64(7));
+        match kind {
+            Kept::With => args.push(Val::I64(7)),
+            Kept::Sold(left) => args.push(Val::I64(left)),
+            Kept::Hear(text) => {
+                let (p, len) = self.put_str(text)?;
+                args.extend([Val::I32(p), Val::I32(len)]);
+            }
+            _ => {}
         }
         let out = self.invoke(kind.export(), &args)?;
         self.value_of(&out, kind.ret())
+    }
+
+    fn put_str(&mut self, text: &str) -> Result<(i32, i32), Fail> {
+        let len = i32::try_from(text.len()).map_err(|_| Fail::Harness("text over 2 GiB".into()))?;
+        let p = self.one_i32(
+            "cabi_realloc",
+            &[Val::I32(0), Val::I32(0), Val::I32(1), Val::I32(len)],
+        )?;
+        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))?;
+        let m = self.memory()?;
+        m.write(&mut self.store, at, text.as_bytes())
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        Ok((p, len))
     }
 
     fn live(&mut self) -> Result<Vec<u8>, Fail> {
