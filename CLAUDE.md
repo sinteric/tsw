@@ -61,16 +61,18 @@ error, and an index write out of range traps. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
-and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
-function: `paintNow`, `paintItem`, `paintText` and the method `Item.paint` run
-it during the call; `later`, `laterWith`, `laterText`, `laterVoid`,
-`laterHear` and the method `Item.onSold` (which returns its item) keep it, and
-after a sync call both hosts run the kept functions, oldest first, and the
-results are compared. `paintText` and `laterHear` pass the function each of
-the strings `"가나 abc"` and `""`, which the wasm host writes with
-`cabi_realloc` and passes as a pointer and a length. In `wasm.rs`, a later run
-may use only the resource handles that `__pack` reported with `__keep`, or
-that the run got itself.
+and `Customer` (`getCustomer`, `fetchCustomer`), the generic resource
+`Signal<T>` (`signal<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`
+and `boolean`, imported as `signal<i64>`, `[method]Signal<i64>.get` and so
+on), and the hosts that take a function: `paintNow`, `paintItem`, `paintText`
+and the method `Item.paint` run it during the call; `later`, `laterWith`,
+`laterText`, `laterVoid`, `laterHear` and the method `Item.onSold` (which
+returns its item) keep it, and after a sync call both hosts run the kept
+functions, oldest first, and the results are compared. `paintText` and
+`laterHear` pass the function each of the strings `"가나 abc"` and `""`, which
+the wasm host writes with `cabi_realloc` and passes as a pointer and a length.
+In `wasm.rs`, a later run may use only the resource handles that `__pack`
+reported with `__keep`, or that the run got itself.
 
 ## License
 

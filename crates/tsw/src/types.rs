@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use oxc_ast::ast::TSType;
 use wasm_encoder::ValType;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Ro {
     Mut,
     Parts,
     Deep,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
     I64,
     F64,

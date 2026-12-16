@@ -9,6 +9,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
+use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
@@ -36,7 +37,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) host_fns: HashMap<&'s str, FnSig>,
     pub(crate) fb: u32,
     pub(crate) keep_idx: Option<u32>,
-    pub(crate) arr_tids: Vec<Ty>,
+    pub(crate) tids: Vec<Ty>,
     pub(crate) stage_scope: Vec<usize>,
     pub(crate) classes: Vec<ClassDef>,
     pub(crate) cur_class: Option<usize>,
@@ -58,6 +59,18 @@ pub(crate) struct Cx<'s> {
     pub(crate) free: HashMap<u32, Free>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
+    pub(crate) gcx: GenCx<'s>,
+    pub(crate) gtypes: HashMap<&'s str, GenDecl<'s>>,
+    pub(crate) gfns: HashMap<&'s str, GenFn<'s>>,
+    pub(crate) ty_insts: HashMap<(&'s str, Vec<Ty>), Ty>,
+    pub(crate) inst_args: HashMap<Ty, (&'s str, Vec<Ty>)>,
+    pub(crate) fn_insts: HashMap<(&'s str, Vec<Ty>), FnSig>,
+    pub(crate) jobs: Vec<Job<'s>>,
+    pub(crate) fb_ready: bool,
+    pub(crate) pending_classes: Vec<(usize, &'s Class<'s>, GenCx<'s>)>,
+    pub(crate) reserved: (usize, usize),
+    pub(crate) late: Vec<Import>,
+    pub(crate) tagged: bool,
     pub(crate) consts: Vec<ConstDef<'s>>,
     pub(crate) const_names: HashMap<&'s str, usize>,
     pub(crate) later_consts: Vec<&'s str>,
@@ -65,21 +78,25 @@ pub(crate) struct Cx<'s> {
     pub(crate) in_const: bool,
 }
 
+#[derive(Clone)]
 pub(crate) enum Job<'s> {
     Plain {
         f: &'s Function<'s>,
         sig: FnSig,
         this: Option<usize>,
+        gcx: GenCx<'s>,
     },
     Ctor {
         cls: usize,
         c: &'s Class<'s>,
+        gcx: GenCx<'s>,
     },
     ABody {
         f: &'s Function<'s>,
         sig: FnSig,
         this: Option<usize>,
         frame: usize,
+        gcx: GenCx<'s>,
     },
     AStart {
         sig: FnSig,
@@ -114,7 +131,7 @@ impl<'s> Cx<'s> {
             host_fns: HashMap::new(),
             fb: 0,
             keep_idx: None,
-            arr_tids: vec![],
+            tids: vec![],
             stage_scope: vec![],
             classes: vec![],
             cur_class: None,
@@ -136,6 +153,18 @@ impl<'s> Cx<'s> {
             free,
             frozen: vec![],
             fn_exports: vec![],
+            gcx: GenCx::default(),
+            gtypes: HashMap::new(),
+            gfns: HashMap::new(),
+            ty_insts: HashMap::new(),
+            inst_args: HashMap::new(),
+            fn_insts: HashMap::new(),
+            jobs: vec![],
+            fb_ready: false,
+            pending_classes: vec![],
+            reserved: (0, 0),
+            late: vec![],
+            tagged: false,
             consts: vec![],
             const_names: HashMap::new(),
             later_consts: vec![],
@@ -192,24 +221,19 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn tid_of(&mut self, t: &Ty) -> i32 {
-        let ns = self.structs.len() as i32;
-        let nu = self.unions.len() as i32;
-        let t = &t.plain();
-        match t {
-            Ty::Struct(i, _) => 1 + *i as i32,
-            Ty::Union(u, _) | Ty::Variant(u, _, _) => 1 + ns + *u as i32,
-            Ty::Array(..) => {
-                let pos = match self.arr_tids.iter().position(|x| x == t) {
-                    Some(p) => p,
-                    None => {
-                        self.arr_tids.push(t.clone());
-                        self.arr_tids.len() - 1
-                    }
-                };
-                1 + ns + nu + pos as i32
+        let key = match t.plain() {
+            Ty::Variant(u, _, _) => Ty::Union(u, Ro::Mut),
+            k @ (Ty::Struct(..) | Ty::Union(..) | Ty::Array(..)) => k,
+            _ => return TID_RAW,
+        };
+        let pos = match self.tids.iter().position(|x| *x == key) {
+            Some(p) => p,
+            None => {
+                self.tids.push(key);
+                self.tids.len() - 1
             }
-            _ => TID_RAW,
-        }
+        };
+        1 + pos as i32
     }
 
     pub(crate) fn barrier(&mut self, t: &Ty, target: u32) {
@@ -341,6 +365,9 @@ impl<'s> Cx<'s> {
                 }
                 if has_null && rest.len() == 1 {
                     let inner = self.resolve(rest[0])?;
+                    if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
+                        return Ok(inner);
+                    }
                     if matches!(inner, Ty::Null(_)) {
                         return err(u.span, "`T | null | null`");
                     }
@@ -362,10 +389,16 @@ impl<'s> Cx<'s> {
                         "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
                     );
                 }
-                if let Some(ta) = &r.type_arguments {
-                    return self.readonly_ref(id.name.as_str(), &ta.params, r.span);
+                let n = id.name.as_str();
+                if let Some(ta) = &r.type_arguments
+                    && matches!(n, "Readonly" | "ReadonlyArray")
+                {
+                    return self.readonly_ref(n, &ta.params, r.span);
                 }
-                match id.name.as_str() {
+                if let Some(t) = self.generic_ref(n, r.type_arguments.as_deref(), r.span)? {
+                    return Ok(t);
+                }
+                match n {
                     "i64" => Ty::I64,
                     "f64" => Ty::F64,
                     n => match self.aliases.get(n) {
@@ -384,8 +417,30 @@ impl<'s> Cx<'s> {
             TSType::TSTypeLiteral(l) => {
                 return err(l.span, "object types must be named with `type X = { ... }`");
             }
+            TSType::TSConditionalType(c) => {
+                return err(
+                    c.span,
+                    "conditional types (`A extends B ? X : Y`) are not supported: name each type you need",
+                );
+            }
+            TSType::TSMappedType(m) => {
+                return err(
+                    m.span,
+                    "mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out",
+                );
+            }
             other => return err(other.span(), "this type form is not supported"),
         })
+    }
+
+    fn is_param(&self, t: &TSType<'_>) -> bool {
+        match t {
+            TSType::TSTypeReference(r) if r.type_arguments.is_none() => match &r.type_name {
+                TSTypeName::IdentifierReference(id) => self.gcx.get(id.name.as_str()).is_some(),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn resolve_array(&self, el: Ty, span: Span) -> R<Ty> {
@@ -405,7 +460,7 @@ impl<'s> Cx<'s> {
                     _ => unreachable!(),
                 }
             }
-            _ => err(span, "generics are not supported yet"),
+            _ => err(span, format!("`{name}` takes one type argument")),
         }
     }
 

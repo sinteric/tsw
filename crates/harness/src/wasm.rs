@@ -1,5 +1,6 @@
 use wasmtime::{
     Caller, Config, Engine, Extern, Instance, Linker, Module, OptLevel, Store, Trap, Val, ValType,
+    WasmTy,
 };
 
 use crate::js::{Export, Scalar};
@@ -19,6 +20,9 @@ enum Kind {
     Item,
     Order,
     Customer,
+    SignalI64,
+    SignalF64,
+    SignalBool,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +141,18 @@ impl Host {
         }
     }
 
+    fn set_res(&mut self, kind: Kind, h: i32, v: i64) {
+        let at = usize::try_from(h).ok().and_then(|i| i.checked_sub(1));
+        match at.and_then(|i| self.slots.get_mut(i)) {
+            Some(Some((kd, k))) if *kd == kind => *k = v,
+            _ => {
+                self.misuse.get_or_insert_with(|| {
+                    format!("set on a dropped or unknown {kind:?} handle {h}")
+                });
+            }
+        }
+    }
+
     fn drop_res(&mut self, kind: Kind, h: i32) {
         let at = usize::try_from(h).ok().and_then(|i| i.checked_sub(1));
         match at.and_then(|i| self.slots.get_mut(i)) {
@@ -201,6 +217,50 @@ const KINDS: [(Kind, &str, &[&str]); 3] = [
     (Kind::Customer, "Customer", &["region", "tier"]),
 ];
 
+fn signal<T: WasmTy + 'static>(
+    l: &mut Linker<Host>,
+    ty: &str,
+    kind: Kind,
+    to: fn(T) -> i64,
+    from: fn(i64) -> T,
+) -> wasmtime::Result<()> {
+    l.func_wrap(
+        "host",
+        &format!("signal<{ty}>"),
+        move |mut c: Caller<'_, Host>, v: T| c.data_mut().new_res(kind, to(v)),
+    )?;
+    l.func_wrap(
+        "host",
+        &format!("[method]Signal<{ty}>.get"),
+        move |mut c: Caller<'_, Host>, h: i32| from(c.data_mut().res(kind, h)),
+    )?;
+    l.func_wrap(
+        "host",
+        &format!("[method]Signal<{ty}>.set"),
+        move |mut c: Caller<'_, Host>, h: i32, v: T| c.data_mut().set_res(kind, h, to(v)),
+    )?;
+    l.func_wrap(
+        "host",
+        &format!("[resource-drop]Signal<{ty}>"),
+        move |mut c: Caller<'_, Host>, h: i32| c.data_mut().drop_res(kind, h),
+    )?;
+    Ok(())
+}
+
+fn signals(l: &mut Linker<Host>) -> wasmtime::Result<()> {
+    signal::<i64>(l, "i64", Kind::SignalI64, |v| v, |k| k)?;
+    signal::<f64>(
+        l,
+        "f64",
+        Kind::SignalF64,
+        |v| i64::from_ne_bytes(v.to_ne_bytes()),
+        |k| f64::from_ne_bytes(k.to_ne_bytes()),
+    )?;
+    signal::<i32>(l, "boolean", Kind::SignalBool, i64::from, |k| {
+        i32::from(k != 0)
+    })
+}
+
 fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     let mut l = Linker::new(engine);
     let e = |x: wasmtime::Error| x.to_string();
@@ -264,6 +324,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         c.data_mut().keep(h);
     })
     .map_err(e)?;
+    signals(&mut l).map_err(e)?;
     handler_hosts(&mut l).map_err(e)?;
     Ok(l)
 }

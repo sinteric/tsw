@@ -1,0 +1,1 @@
+1:16: conditional types (`A extends B ? X : Y`) are not supported: name each type you need

@@ -1,0 +1,1 @@
+4:3: generic methods are not supported yet: give the class the type parameter, `class C<T>`, or write a top-level generic function

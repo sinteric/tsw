@@ -24,15 +24,29 @@ impl<'s> Cx<'s> {
             return err(x.span, "`new` needs a class name");
         };
         let name = id.name.as_str();
-        let Some(st) = self
-            .structs
-            .iter()
-            .position(|s| s.name == name && s.cls.is_some())
-        else {
+        let mut args = vec![];
+        for a in &x.arguments {
+            let Some(e) = a.as_expression() else {
+                return err(x.span, "spread arguments are not supported");
+            };
+            args.push(e);
+        }
+        let generic = self.generic_new(name, x.type_arguments.as_deref(), &args, x.span)?;
+        let found = match generic {
+            Some(Ty::Struct(st, _)) => Some(st),
+            _ => self
+                .structs
+                .iter()
+                .position(|s| s.name == name && s.cls.is_some()),
+        };
+        let Some(st) = found else {
             return err(x.span, format!("`{name}` is not a class"));
         };
-        if x.type_arguments.is_some() {
-            return err(x.span, "classes have no type parameters");
+        if generic.is_none() && x.type_arguments.is_some() {
+            return err(
+                x.span,
+                format!("`{name}` has no type parameters: write `new {name}(...)`"),
+            );
         }
         let ci = self.structs[st].cls.unwrap();
         let params = self.classes[ci].ctor_params.clone();
@@ -42,10 +56,7 @@ impl<'s> Cx<'s> {
                 format!("`new {name}` takes {} argument(s)", params.len()),
             );
         }
-        for (a, p) in x.arguments.iter().zip(&params) {
-            let Some(e) = a.as_expression() else {
-                return err(x.span, "spread arguments are not supported");
-            };
+        for (e, p) in args.iter().zip(&params) {
             self.expr_as(e, p)?;
         }
         self.e(I::Call(self.classes[ci].ctor));

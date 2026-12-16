@@ -1,0 +1,1 @@
+1:10: default type arguments (`T = ...`) are not supported: write `<T>` and give the type at each use

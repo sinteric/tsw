@@ -1493,6 +1493,8 @@ export function run(n: i64): i64 {
 - Objects are made with `new Name(...)`, and methods are called as
   `x.m(...)`.
 - Functions are exported, classes are not.
+- A class can take type parameters, `class Stack<T> { ... }`; see
+  [Generics](#generics).
 
 ### `no-extends`
 
@@ -1576,28 +1578,6 @@ class Shape {
 
 export function f(): i64 {
   return new Shape().n;
-}
-```
-
-### `no-generic-class`
-
-```ts reject no-generic-class
-class Box<T> {
-  n: i64 = 0;
-}
-
-export function f(): i64 {
-  return 0;
-}
-```
-
-```ts fix no-generic-class
-class Box {
-  n: i64 = 0;
-}
-
-export function f(): i64 {
-  return new Box().n;
 }
 ```
 
@@ -1903,6 +1883,335 @@ export function f(): i64 {
 }
 ```
 
+## Generics
+
+- Object types, interfaces, classes and top-level functions take type
+  parameters: `type Box<T> = { v: T }`, `interface Page<T> { items: T[] }`,
+  `class Stack<T> { ... }`, `function first<T>(xs: T[]): T | null`. A
+  plain alias works too, `type List<T> = T[]`, and so does a result union,
+  `type Outcome<T> = { kind: "ok"; value: T } | { kind: "err"; msg: string }`.
+- Type arguments are any type: `i64`, `f64`, `boolean`, `string`, object
+  types, classes, arrays, `T | null`, resources, and other generic types,
+  `Box<Box<i64>>`, `Pair<i64, string>[]`. A generic type can hold itself
+  through an array or `| null`, `type Tree<T> = { v: T; kids: Tree<T>[] }`.
+- A generic type is always written with its type arguments, `Box<i64>`.
+- A call writes the type arguments, `first<i64>(xs)`, or leaves them to the
+  arguments, `first(xs)`. They come from the arguments alone: not from the
+  type the result is given to, and not from an arrow function's body. `new`
+  works the same way, `new Stack<i64>()` or `new Node(x, null)`.
+- A type argument can be readonly, `Box<Readonly<Point>>`, and a parameter
+  can be read through `Readonly<Box<T>>`, `readonly T[]` or
+  `ReadonlyArray<T>`. A `T` taken from a readonly argument stays readonly:
+  `first(xs)` with `xs: readonly Point[]` returns `Readonly<Point>`.
+- Each use with its own type arguments is compiled as if it were written out
+  by hand: `Box<i64>` and `Box<string>` are two object types, and
+  `first<i64>` and `first<string>` are two functions. Nothing is boxed and
+  no type is looked up while the program runs.
+- The body of a generic function or class is checked once for each set of
+  type arguments it is used with, so an operation on a `T` value has to
+  work for every type it is used with. When one does not, the error names
+  the use and where it is, `in \`total<string>\` called at 12:3: ...`. A
+  generic function, class or type that is never used is not checked.
+- `T | null` where `T` is already `X | null` is `X | null`.
+
+### `no-type-constraints`
+
+There are no constraints on type parameters: the body is checked for each
+type it is used with instead.
+
+```ts reject no-type-constraints
+type Named = { name: string };
+
+function nameOf<T extends Named>(x: T): string {
+  return x.name;
+}
+
+export function f(): i64 {
+  return nameOf({ name: "ab" }).length;
+}
+```
+
+```ts fix no-type-constraints
+type Named = { name: string };
+
+function nameOf<T>(x: T): string {
+  return x.name;
+}
+
+export function f(): i64 {
+  const n: Named = { name: "ab" };
+  return nameOf(n).length;
+}
+```
+
+### `no-default-type-arguments`
+
+```ts reject no-default-type-arguments
+type Box<T = i64> = { v: T };
+
+export function f(): i64 {
+  const b: Box<i64> = { v: 2 };
+  return b.v;
+}
+```
+
+```ts fix no-default-type-arguments
+type Box<T> = { v: T };
+
+export function f(): i64 {
+  const b: Box<i64> = { v: 2 };
+  return b.v;
+}
+```
+
+### `generic-needs-arguments`
+
+```ts reject generic-needs-arguments
+type Box<T> = { v: T };
+
+export function f(): i64 {
+  const b: Box = { v: 2 };
+  return b.v;
+}
+```
+
+```ts fix generic-needs-arguments
+type Box<T> = { v: T };
+
+export function f(): i64 {
+  const b: Box<i64> = { v: 2 };
+  return b.v;
+}
+```
+
+### `write-type-arguments`
+
+A type parameter that no argument tells is written at the call.
+
+```ts reject write-type-arguments
+function empty<T>(): T[] {
+  return [];
+}
+
+export function f(): i64 {
+  const xs = empty();
+  return xs.length;
+}
+```
+
+```ts fix write-type-arguments
+function empty<T>(): T[] {
+  return [];
+}
+
+export function f(): i64 {
+  const xs = empty<i64>();
+  return xs.length;
+}
+```
+
+### `checked-per-use`
+
+`total<string>` makes the body add strings to an `i64`, so that use is the
+error.
+
+```ts reject checked-per-use
+function total<T>(xs: T[]): i64 {
+  let t = 0;
+  for (let i = 0; i < xs.length; i++) {
+    t += xs[i] ?? 0;
+  }
+  return t;
+}
+
+export function f(): i64 {
+  return total(["a", "b"]);
+}
+```
+
+```ts fix checked-per-use
+function total<T>(xs: T[]): i64 {
+  let t = 0;
+  for (let i = 0; i < xs.length; i++) {
+    t += xs[i] ?? 0;
+  }
+  return t;
+}
+
+export function f(): i64 {
+  return total([1, 2]);
+}
+```
+
+### `generic-depth`
+
+A generic that uses itself with a bigger type argument would make a new copy
+for ever, so a chain of uses stops at 64.
+
+```ts reject generic-depth
+function nest<T>(x: T, n: i64): i64 {
+  if (n <= 0) {
+    return 0;
+  }
+  return 1 + nest<T[]>([x], n - 1);
+}
+
+export function f(n: i64): i64 {
+  return nest(1, n);
+}
+```
+
+```ts fix generic-depth
+function nest<T>(x: T, n: i64): i64 {
+  if (n <= 0) {
+    return 0;
+  }
+  return 1 + nest<T>(x, n - 1);
+}
+
+export function f(n: i64): i64 {
+  return nest(1, n);
+}
+```
+
+### `type-parameter-not-value`
+
+A type parameter is only a type; nothing of it is left when the program
+runs.
+
+```ts reject type-parameter-not-value
+function make<T>(x: T): T {
+  const k = T;
+  return x;
+}
+
+export function f(): i64 {
+  return make(1);
+}
+```
+
+```ts fix type-parameter-not-value
+function make<T>(x: T): T {
+  return x;
+}
+
+export function f(): i64 {
+  return make(1);
+}
+```
+
+### `no-generic-export`
+
+The host calls an exported function with fixed types.
+
+```ts reject no-generic-export
+export function same<T>(x: T): T {
+  return x;
+}
+```
+
+```ts fix no-generic-export
+function same<T>(x: T): T {
+  return x;
+}
+
+export function sameI64(x: i64): i64 {
+  return same(x);
+}
+```
+
+### `no-generic-methods`
+
+A method takes the type parameters of its class, not its own.
+
+```ts reject no-generic-methods
+class Shelf {
+  n: i64 = 0;
+
+  put<T>(x: T): i64 {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+export function f(): i64 {
+  return new Shelf().put("a");
+}
+```
+
+```ts fix no-generic-methods
+class Shelf<T> {
+  n: i64 = 0;
+
+  put(x: T): i64 {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+export function f(): i64 {
+  return new Shelf<string>().put("a");
+}
+```
+
+### `no-generic-arrow`
+
+```ts reject no-generic-arrow
+export function f(): i64 {
+  const same = <T>(x: T): T => x;
+  return same(1);
+}
+```
+
+```ts fix no-generic-arrow
+function same<T>(x: T): T {
+  return x;
+}
+
+export function f(): i64 {
+  return same(1);
+}
+```
+
+### `no-conditional-types`
+
+```ts reject no-conditional-types
+type Item<T> = T extends string ? string : i64;
+
+export function f(): i64 {
+  return 0;
+}
+```
+
+```ts fix no-conditional-types
+type Item = i64;
+
+export function f(): Item {
+  return 0;
+}
+```
+
+### `no-mapped-types`
+
+```ts reject no-mapped-types
+type Point = { x: i64; y: i64 };
+type Flags<T> = { [K in keyof T]: boolean };
+
+export function f(): i64 {
+  return 0;
+}
+```
+
+```ts fix no-mapped-types
+type Point = { x: i64; y: i64 };
+type Flags = { x: boolean; y: boolean };
+
+export function f(): i64 {
+  const fl: Flags = { x: true, y: false };
+  return fl.x ? 1 : 0;
+}
+```
+
 ## Host resources and async
 
 - The host gives resources, `declare class Item { price(): i64; }` (methods
@@ -1918,6 +2227,16 @@ export function f(): i64 {
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,
   `return await f();`. A Promise is never stored, passed or `.then`-ed.
 - Awaits can be inside `if`, `for`, `while` and `switch`.
+- A resource and a host function can take type parameters,
+  `declare class Signal<T> { get(): T; set(v: T): void; }` and
+  `declare function signal<T>(v: T): Signal<T>;`. The host has no generics,
+  so each use with its own type arguments is its own set of imports, named
+  with the type arguments written as in error messages: `Signal<i64>` imports
+  `[method]Signal<i64>.get`, `[method]Signal<i64>.set` and
+  `[resource-drop]Signal<i64>`, and `signal<i64>` imports `signal<i64>`.
+  Nested types are spelled the same way, `signal<Box<string>[]>`, and
+  several type arguments are separated by `, `. The host provides each set
+  the program uses.
 
 ### `no-new-resource`
 

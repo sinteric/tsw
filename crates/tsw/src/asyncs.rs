@@ -284,8 +284,16 @@ impl<'s> Cx<'s> {
         let callee = unparen(&c.callee);
         let (sig, this_obj, name): (FnSig, Option<(&'s Expression<'s>, Ty)>, String) = match callee
         {
+            Expression::Identifier(id) if self.gfns.contains_key(id.name.as_str()) => {
+                let n = id.name.as_str();
+                let sig = self.generic_call(n, c.type_arguments.as_deref(), &args, c.span)?;
+                (sig, None, n.to_string())
+            }
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
+                if c.type_arguments.is_some() {
+                    return err(c.span, format!("`{n}` takes no type arguments"));
+                }
                 match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
                     Some(s) => (s.clone(), None, n.to_string()),
                     None => return err(id.span, format!("unknown function `{n}`")),

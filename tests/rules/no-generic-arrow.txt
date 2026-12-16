@@ -1,0 +1,1 @@
+2:16: generic arrow functions are not supported: write a top-level generic function, `function f<T>(x: T): T { ... }`

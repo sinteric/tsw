@@ -287,161 +287,169 @@ impl<'s> Cx<'s> {
         f.instruction(&I::End);
     }
 
-    pub(crate) fn scan_fn(&self, reloc: bool) -> WFunction {
-        let ns = self.structs.len();
-        let nu = self.unions.len();
-        let total = 1 + ns + nu + self.arr_tids.len();
-        let mut cases: Vec<Vec<I<'static>>> = vec![vec![]];
-        for st in &self.structs {
-            let mut c = vec![];
-            for (k, (_, t)) in st.fields.iter().enumerate() {
-                self.scan_field(&mut c, t, 8 * k as u32, reloc);
-            }
-            cases.push(c);
+    fn struct_case(&self, i: usize, reloc: bool) -> Vec<I<'static>> {
+        let mut c = vec![];
+        for (k, (_, t)) in self.structs[i].fields.iter().enumerate() {
+            self.scan_field(&mut c, t, 8 * k as u32, reloc);
         }
-        for u in &self.unions {
-            let mut c = vec![I::LocalGet(0), I::I32Load(ma(0, 2)), I::LocalSet(2)];
-            for (vi, v) in u.variants.iter().enumerate() {
-                let mut inner = vec![];
-                for (k, (_, t)) in v.fields.iter().enumerate() {
-                    self.scan_field(&mut inner, t, 8 + 8 * k as u32, reloc);
-                }
-                if inner.is_empty() {
-                    continue;
-                }
-                c.extend([
-                    I::LocalGet(2),
-                    I::I32Const(vi as i32),
-                    I::I32Eq,
-                    I::If(BlockType::Empty),
-                ]);
-                c.extend(inner);
-                c.push(I::End);
+        c
+    }
+
+    fn union_case(&self, u: usize, reloc: bool) -> Vec<I<'static>> {
+        let mut c = vec![I::LocalGet(0), I::I32Load(ma(0, 2)), I::LocalSet(2)];
+        for (vi, v) in self.unions[u].variants.iter().enumerate() {
+            let mut inner = vec![];
+            for (k, (_, t)) in v.fields.iter().enumerate() {
+                self.scan_field(&mut inner, t, 8 + 8 * k as u32, reloc);
             }
-            cases.push(c);
+            if inner.is_empty() {
+                continue;
+            }
+            c.extend([
+                I::LocalGet(2),
+                I::I32Const(vi as i32),
+                I::I32Eq,
+                I::If(BlockType::Empty),
+            ]);
+            c.extend(inner);
+            c.push(I::End);
         }
+        c
+    }
+
+    fn array_case(&self, el: &Ty, reloc: bool) -> Vec<I<'static>> {
         let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
-        for at in &self.arr_tids {
-            let Ty::Array(el, _) = at else { unreachable!() };
-            let sh = el.elem_shift() as i32;
-            let mut c = if reloc {
-                vec![
-                    I::LocalGet(0),
-                    I::I32Load(ma(8, 2)),
-                    I::LocalSet(3),
-                    I::LocalGet(0),
-                    I::LocalGet(3),
-                    I::Call(fwd),
-                    I::LocalTee(4),
-                    I::I32Store(ma(8, 2)),
-                    I::LocalGet(4),
-                    I::LocalGet(3),
-                    I::GlobalGet(G_RMODE),
-                    I::Select,
-                    I::LocalSet(3),
-                    I::LocalGet(0),
-                    I::I32Load(ma(0, 2)),
-                    I::LocalSet(2),
-                ]
-            } else {
-                vec![
-                    I::LocalGet(0),
-                    I::I32Load(ma(0, 2)),
-                    I::LocalTee(2),
-                    I::I32Eqz,
-                    I::If(BlockType::Empty),
-                    I::LocalGet(0),
-                    I::I32Const(0),
-                    I::I32Store(ma(8, 2)),
-                    I::LocalGet(0),
-                    I::I32Const(0),
-                    I::I32Store(ma(4, 2)),
-                    I::Else,
-                    I::LocalGet(2),
-                    I::I32Const(sh),
-                    I::I32Shl,
-                    I::LocalSet(4),
-                    I::GlobalGet(G_TO),
-                    I::I32Const(TID_RAW),
-                    I::I32Store(ma(0, 2)),
-                    I::GlobalGet(G_TO),
-                    I::LocalGet(4),
-                    I::I32Store(ma(4, 2)),
-                    I::GlobalGet(G_TO),
-                    I::I32Const(8),
-                    I::I32Add,
-                    I::LocalTee(3),
-                    I::LocalGet(0),
-                    I::I32Load(ma(8, 2)),
-                    I::LocalGet(4),
-                    I::MemoryCopy {
-                        src_mem: 0,
-                        dst_mem: 0,
-                    },
-                    I::LocalGet(3),
-                    I::LocalGet(4),
-                    I::I32Const(7),
-                    I::I32Add,
-                    I::I32Const(-8),
-                    I::I32And,
-                    I::I32Add,
-                    I::GlobalSet(G_TO),
-                    I::LocalGet(0),
-                    I::LocalGet(3),
-                    I::I32Store(ma(8, 2)),
-                    I::LocalGet(0),
-                    I::LocalGet(2),
-                    I::I32Store(ma(4, 2)),
-                ]
-            };
-            let per: Vec<I<'static>> = match &**el {
-                Ty::Res(_) if reloc => vec![],
-                Ty::Res(_) => vec![
-                    I::LocalGet(6),
-                    I::I32Load(ma(0, 2)),
-                    I::Call(self.keep_idx.unwrap()),
-                ],
-                t if t.is_ptr() => vec![
-                    I::LocalGet(6),
-                    I::LocalGet(6),
-                    I::I32Load(ma(0, 2)),
-                    I::Call(fwd),
-                    I::I32Store(ma(0, 2)),
-                ],
-                _ => vec![],
-            };
-            if !per.is_empty() {
-                c.extend([
-                    I::I32Const(0),
-                    I::LocalSet(5),
-                    I::Block(BlockType::Empty),
-                    I::Loop(BlockType::Empty),
-                    I::LocalGet(5),
-                    I::LocalGet(2),
-                    I::I32GeU,
-                    I::BrIf(1),
-                    I::LocalGet(3),
-                    I::LocalGet(5),
-                    I::I32Const(2),
-                    I::I32Shl,
-                    I::I32Add,
-                    I::LocalSet(6),
-                ]);
-                c.extend(per);
-                c.extend([
-                    I::LocalGet(5),
-                    I::I32Const(1),
-                    I::I32Add,
-                    I::LocalSet(5),
-                    I::Br(0),
-                    I::End,
-                    I::End,
-                ]);
-            }
-            if !reloc {
-                c.push(I::End);
-            }
-            cases.push(c);
+        let sh = el.elem_shift() as i32;
+        let mut c = if reloc {
+            vec![
+                I::LocalGet(0),
+                I::I32Load(ma(8, 2)),
+                I::LocalSet(3),
+                I::LocalGet(0),
+                I::LocalGet(3),
+                I::Call(fwd),
+                I::LocalTee(4),
+                I::I32Store(ma(8, 2)),
+                I::LocalGet(4),
+                I::LocalGet(3),
+                I::GlobalGet(G_RMODE),
+                I::Select,
+                I::LocalSet(3),
+                I::LocalGet(0),
+                I::I32Load(ma(0, 2)),
+                I::LocalSet(2),
+            ]
+        } else {
+            vec![
+                I::LocalGet(0),
+                I::I32Load(ma(0, 2)),
+                I::LocalTee(2),
+                I::I32Eqz,
+                I::If(BlockType::Empty),
+                I::LocalGet(0),
+                I::I32Const(0),
+                I::I32Store(ma(8, 2)),
+                I::LocalGet(0),
+                I::I32Const(0),
+                I::I32Store(ma(4, 2)),
+                I::Else,
+                I::LocalGet(2),
+                I::I32Const(sh),
+                I::I32Shl,
+                I::LocalSet(4),
+                I::GlobalGet(G_TO),
+                I::I32Const(TID_RAW),
+                I::I32Store(ma(0, 2)),
+                I::GlobalGet(G_TO),
+                I::LocalGet(4),
+                I::I32Store(ma(4, 2)),
+                I::GlobalGet(G_TO),
+                I::I32Const(8),
+                I::I32Add,
+                I::LocalTee(3),
+                I::LocalGet(0),
+                I::I32Load(ma(8, 2)),
+                I::LocalGet(4),
+                I::MemoryCopy {
+                    src_mem: 0,
+                    dst_mem: 0,
+                },
+                I::LocalGet(3),
+                I::LocalGet(4),
+                I::I32Const(7),
+                I::I32Add,
+                I::I32Const(-8),
+                I::I32And,
+                I::I32Add,
+                I::GlobalSet(G_TO),
+                I::LocalGet(0),
+                I::LocalGet(3),
+                I::I32Store(ma(8, 2)),
+                I::LocalGet(0),
+                I::LocalGet(2),
+                I::I32Store(ma(4, 2)),
+            ]
+        };
+        let per: Vec<I<'static>> = match el {
+            Ty::Res(_) if reloc => vec![],
+            Ty::Res(_) => vec![
+                I::LocalGet(6),
+                I::I32Load(ma(0, 2)),
+                I::Call(self.keep_idx.unwrap()),
+            ],
+            t if t.is_ptr() => vec![
+                I::LocalGet(6),
+                I::LocalGet(6),
+                I::I32Load(ma(0, 2)),
+                I::Call(fwd),
+                I::I32Store(ma(0, 2)),
+            ],
+            _ => vec![],
+        };
+        if !per.is_empty() {
+            c.extend([
+                I::I32Const(0),
+                I::LocalSet(5),
+                I::Block(BlockType::Empty),
+                I::Loop(BlockType::Empty),
+                I::LocalGet(5),
+                I::LocalGet(2),
+                I::I32GeU,
+                I::BrIf(1),
+                I::LocalGet(3),
+                I::LocalGet(5),
+                I::I32Const(2),
+                I::I32Shl,
+                I::I32Add,
+                I::LocalSet(6),
+            ]);
+            c.extend(per);
+            c.extend([
+                I::LocalGet(5),
+                I::I32Const(1),
+                I::I32Add,
+                I::LocalSet(5),
+                I::Br(0),
+                I::End,
+                I::End,
+            ]);
+        }
+        if !reloc {
+            c.push(I::End);
+        }
+        c
+    }
+
+    pub(crate) fn scan_fn(&self, reloc: bool) -> WFunction {
+        let total = 1 + self.tids.len();
+        let mut cases: Vec<Vec<I<'static>>> = vec![vec![]];
+        for t in &self.tids {
+            cases.push(match t {
+                Ty::Struct(i, _) => self.struct_case(*i, reloc),
+                Ty::Union(u, _) => self.union_case(*u, reloc),
+                Ty::Array(el, _) => self.array_case(el, reloc),
+                _ => unreachable!(),
+            });
         }
         assert_eq!(cases.len(), total);
         let mut f = WFunction::new([(5u32, ValType::I32)]);
