@@ -131,7 +131,7 @@ impl Checker {
             })
         };
         let out = tsw::compile(src).map_err(|e| fail(format!("compile error: {e}"), ""))?;
-        let js = to_js(src).map_err(|e| fail(format!("printer: {e}"), ""))?;
+        let js = to_js(src, &out.float_literals).map_err(|e| fail(format!("printer: {e}"), ""))?;
         let mut prog = self.runner.load(&out.wasm).map_err(|e| fail(e, &js.code))?;
         let mut report = Report::default();
         let calls = run_wasm(&mut prog, &js.exports, args_for, &mut report)

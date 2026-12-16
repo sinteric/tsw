@@ -11,7 +11,11 @@ give the same results as Node.
 ## Types
 
 - Numbers are `i64` (integer; money is `i64` in 1/10000 units) and `f64`.
-  `boolean`. `string`, see [Strings](#strings).
+  `number` is `f64`, as in TypeScript. `boolean`. `string`, see
+  [Strings](#strings).
+- A number literal takes the type of its place: `let x: number = 0` and
+  `x * 2` make `0` and `2` f64. With no place to say, `const k = 2` is
+  `i64`, and `1.5` is always `f64`.
 - `+ - *` on `i64` stop the program on overflow. `%` is for `i64` only.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
@@ -144,6 +148,25 @@ export function first(n: i64): string {
 export function first(n: i64): string {
   const a: i64[] = [n];
   return `first ${a[1] ?? 0}`;
+}
+```
+
+### `literal-takes-its-place`
+
+A number without a type is `i64`. Give it the type where it is declared,
+so that it can meet an `f64`.
+
+```ts reject literal-takes-its-place
+export function price(x: number): number {
+  const rate = 2;
+  return x * rate;
+}
+```
+
+```ts fix literal-takes-its-place
+export function price(x: number): number {
+  const rate: number = 2;
+  return x * rate;
 }
 ```
 

@@ -37,7 +37,7 @@ pub struct Js {
     pub exports: Vec<Export>,
 }
 
-pub fn to_js(src: &str) -> Result<Js, String> {
+pub fn to_js(src: &str, floats: &[u32]) -> Result<Js, String> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {
@@ -45,6 +45,7 @@ pub fn to_js(src: &str) -> Result<Js, String> {
     }
     let mut p = Printer {
         src,
+        floats,
         out: String::new(),
         fresh: 0,
     };
@@ -100,7 +101,7 @@ fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
     let span = t.span();
     match src.get(span.start as usize..span.end as usize)?.trim() {
         "i64" => Some(Scalar::I64),
-        "f64" => Some(Scalar::F64),
+        "f64" | "number" => Some(Scalar::F64),
         "boolean" => Some(Scalar::Bool),
         "string" => Some(Scalar::Str),
         "void" => Some(Scalar::Void),
@@ -110,6 +111,7 @@ fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
 
 struct Printer<'s> {
     src: &'s str,
+    floats: &'s [u32],
     out: String,
     fresh: u32,
 }
@@ -544,7 +546,7 @@ impl Printer<'_> {
             Expression::NumericLiteral(n) => {
                 let span = n.span;
                 let raw = self.src[span.start as usize..span.end as usize].replace('_', "");
-                if raw.contains(['.', 'e', 'E']) {
+                if raw.contains(['.', 'e', 'E']) || self.floats.binary_search(&span.start).is_ok() {
                     let _ = write!(self.out, "({raw})");
                 } else {
                     let _ = write!(self.out, "({raw}n)");
