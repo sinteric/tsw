@@ -922,7 +922,7 @@ impl<'s> Cx<'s> {
                 for (a, p) in args.iter().zip(&ps) {
                     self.expr_as(a, p)?;
                 }
-                self.e(I::Call(idx));
+                self.call_import(idx, &r);
                 return Ok(r);
             }
             return err(m.span, format!("method `{method}` is not supported"));
@@ -947,7 +947,7 @@ impl<'s> Cx<'s> {
             for (a, p) in args.iter().zip(&sig.params) {
                 self.expr_as(a, p)?;
             }
-            self.e(I::Call(sig.idx));
+            self.call_import(sig.idx, &sig.ret);
             return Ok(sig.ret);
         }
         if c.type_arguments.is_some() {
@@ -1046,7 +1046,9 @@ impl<'s> Cx<'s> {
             }
         }
         if let Some(sig) = self.host_fns.get(name).cloned() {
-            return simple(self, &sig.params, sig.ret.clone(), vec![I::Call(sig.idx)]);
+            simple(self, &sig.params, Ty::Void, vec![])?;
+            self.call_import(sig.idx, &sig.ret);
+            return Ok(sig.ret);
         }
         let Some(sig) = self.fns.get(name).cloned() else {
             return err(c.span, format!("unknown function `{name}`"));

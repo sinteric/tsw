@@ -406,6 +406,7 @@ impl<'s> Cx<'s> {
         for t in &ft.params {
             let at = pv.len() as u32;
             if *t == Ty::Str {
+                self.uses_inbox = true;
                 pv.extend([ValType::I32, ValType::I32]);
                 pass.extend([
                     I::LocalGet(at),

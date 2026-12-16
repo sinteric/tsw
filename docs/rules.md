@@ -1109,6 +1109,19 @@ are not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate,
 a value past U+10FFFF or a cut-off sequence) stop the program, and so does a
 pointer and length that `cabi_realloc` did not give out together.
 
+A host can also write a string without a call into the program, in the inbox:
+a fixed 16 KiB area that a program with string arguments or string results of
+host functions exports as the `i32` globals `__inbox` (its start) and
+`__inbox_len` (16384). Write the bytes anywhere in the inbox and pass the
+pointer and length; several arguments of one call can share it. A host function
+that returns a `string` can write the length as a 4-byte little-endian `u32`
+and the bytes right after it, anywhere in the inbox, and return the address of
+the length. The program copies a string from the inbox into its own memory and
+checks the UTF-8 as it copies, when the function starts or the host function
+returns, so the host can write over the inbox after that; a string that runs
+past the end of the inbox stops the program. A string that does not start in
+the inbox is taken as before.
+
 A resource handle that the program keeps, in its state or in a function the
 host keeps, stays as it is: the host keeps it valid while the instance lives,
 unless the program drops it. When `__hold`, `__compact` or `__pack` collects,

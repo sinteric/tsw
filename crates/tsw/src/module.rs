@@ -12,8 +12,8 @@ use oxc_span::Span;
 use crate::cx::Cx;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_ENSURE, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET,
-    F_UNPACK, F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_LIVE_HI, G_LIVE_LO, G_RMODE,
-    G_TO, G_VBUF, TID_RAW, ma,
+    F_UNPACK, F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    G_LIVE_LO, G_RMODE, G_TO, G_VBUF, INBOX_LEN, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
@@ -84,6 +84,7 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -131,15 +132,16 @@ impl<'s> Cx<'s> {
         }
         let words = self.text_data();
         let cases = self.uses_case.then(|| casemap::place(&mut self.data));
-        let heap_base = ((self.data.len() + 15) & !15) as i32;
-        let pages = (self.data.len() as u64 + 16).div_ceil(1 << 16);
+        let inbox = ((self.data.len() + 15) & !15) as i32;
+        let inbox_len = if self.uses_inbox { INBOX_LEN } else { 0 };
+        let heap_base = inbox + inbox_len;
+        let pages = (heap_base as u64 + 16).div_ceil(1 << 16);
         if pages > u64::from(self.max_pages) {
             return err(
                 Span::default(),
                 format!(
-                    "the program's text and tables take {} bytes, more than the memory limit of {} pages",
-                    self.data.len(),
-                    self.max_pages
+                    "the program's text, tables and host inbox take {} bytes, more than the memory limit of {} pages",
+                    heap_base, self.max_pages
                 ),
             );
         }
@@ -171,6 +173,8 @@ impl<'s> Cx<'s> {
             g.global(gt(true), &ConstExpr::i32_const(0));
         }
         g.global(gt(false), &ConstExpr::i32_const(heap_base));
+        g.global(gt(false), &ConstExpr::i32_const(inbox));
+        g.global(gt(false), &ConstExpr::i32_const(inbox_len));
         module.section(&g);
         let fb = self.fb;
         let mut ex = ExportSection::new();
@@ -192,6 +196,8 @@ impl<'s> Cx<'s> {
         ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
         ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
         ex.export("__fns", ExportKind::Global, G_FNS);
+        ex.export("__inbox", ExportKind::Global, G_INBOX);
+        ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
         for (n, i) in &exports {
             ex.export(n, ExportKind::Func, *i);
         }
@@ -230,6 +236,7 @@ impl<'s> Cx<'s> {
         for f in &casemap::bodies(fb, cases.as_ref()) {
             code.function(f);
         }
+        code.function(&runtime::lift_ret_fn(fb));
         for b in &bodies {
             code.function(b);
         }
