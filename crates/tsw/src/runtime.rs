@@ -3,8 +3,8 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::layout::{
     F_ALLOC, F_FWD, F_GC, F_PACK, F_RESERVE, F_RESET, F_RSCAN, F_SCAN, F_UNPACK, F_UTF8, G_FNS,
     G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, TID_FWD, TID_RAW,
-    ma,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, RET_AREA, TID_FWD,
+    TID_RAW, ma,
 };
 
 pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
@@ -878,36 +878,23 @@ fn lift_str_fn(fb: u32) -> WFunction {
     build(1, b)
 }
 
-pub(crate) fn lift_ret_fn(fb: u32) -> WFunction {
-    let (p, len, room, q, from) = (0, 1, 2, 3, 4);
-    let mut b = in_inbox(p);
-    b.push(I::If(BlockType::Result(ValType::I32)));
-    b.extend(room_after(p));
-    b.extend([
-        I::LocalTee(room),
-        I::I32Const(4),
-        I::I32LtU,
-        I::If(BlockType::Empty),
-        I::Unreachable,
-        I::End,
-        I::LocalGet(p),
-        I::I32Load(ma(0, 0)),
-        I::LocalTee(len),
-        I::LocalGet(room),
-        I::I32Const(4),
-        I::I32Sub,
-        I::I32GtU,
-        I::If(BlockType::Empty),
-        I::Unreachable,
-        I::End,
-        I::LocalGet(p),
-        I::I32Const(4),
-        I::I32Add,
-        I::LocalSet(from),
-    ]);
-    b.extend(copy_in(fb, from, len, q));
-    b.extend([I::Else, I::LocalGet(p), I::End, I::End]);
-    build(4, b)
+pub(crate) fn sret_fn() -> WFunction {
+    build(
+        0,
+        vec![
+            I::I32Const(RET_AREA),
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32Add,
+            I::I32Store(ma(0, 2)),
+            I::I32Const(RET_AREA),
+            I::LocalGet(0),
+            I::I32Load(ma(0, 2)),
+            I::I32Store(ma(4, 2)),
+            I::I32Const(RET_AREA),
+            I::End,
+        ],
+    )
 }
 
 fn cheney(start: u32, p: u32, tid: u32, fb: u32) -> Vec<I<'static>> {

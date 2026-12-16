@@ -150,3 +150,55 @@ fn realloc_shrinks_in_place_and_grows_by_copy() {
     };
     assert_eq!(run_with("same", grow), Ok(1));
 }
+
+const EXPORTS: &str = "export function shout(s: string): string {
+  return s.toUpperCase() + \"!\";
+}
+";
+
+fn shout(bytes: &[u8]) -> Result<String, String> {
+    let out = tsw::compile(EXPORTS).map_err(|e| e.to_string())?;
+    let engine = Engine::default();
+    let module = Module::new(&engine, &out.wasm).map_err(|e| e.to_string())?;
+    let linker = Linker::new(&engine);
+    let mut store = Store::new(&engine, ());
+    let inst: Instance = linker
+        .instantiate(&mut store, &module)
+        .map_err(|e| e.to_string())?;
+    let e = |e: wasmtime::Error| format!("{e:?}");
+    let realloc = inst
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&mut store, "cabi_realloc")
+        .map_err(e)?;
+    let f = inst
+        .get_typed_func::<(i32, i32), i32>(&mut store, "shout")
+        .map_err(e)?;
+    let m = inst.get_memory(&mut store, "memory").ok_or("no memory")?;
+    let len = i32::try_from(bytes.len()).map_err(|e| e.to_string())?;
+    let p = realloc.call(&mut store, (0, 0, 1, len)).map_err(e)?;
+    m.write(
+        &mut store,
+        usize::try_from(p).map_err(|e| e.to_string())?,
+        bytes,
+    )
+    .map_err(|e| e.to_string())?;
+    let area = f.call(&mut store, (p, len)).map_err(e)?;
+    let mut pair = [0u8; 8];
+    m.read(
+        &store,
+        usize::try_from(area).map_err(|e| e.to_string())?,
+        &mut pair,
+    )
+    .map_err(|e| e.to_string())?;
+    let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    let mut text = vec![0u8; word(&pair[4..])];
+    m.read(&store, word(&pair[..4]), &mut text)
+        .map_err(|e| e.to_string())?;
+    String::from_utf8(text).map_err(|e| e.to_string())
+}
+
+#[test]
+fn an_export_takes_and_returns_a_pointer_and_length() {
+    assert_eq!(shout("가나 abc".as_bytes()), Ok("가나 ABC!".to_owned()));
+    assert_eq!(shout(b""), Ok("!".to_owned()));
+    assert!(shout(b"a\x80").is_err(), "bad bytes were let through");
+}

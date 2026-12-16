@@ -658,6 +658,23 @@ impl Program {
         Ok((p, len))
     }
 
+    fn vals_of(&mut self, args: &[Value]) -> Result<Vec<Val>, Fail> {
+        let mut out = Vec::new();
+        for a in args {
+            match a {
+                Value::I64(x) => out.push(Val::I64(*x)),
+                Value::F64(b) => out.push(Val::F64(*b)),
+                Value::Bool(b) => out.push(Val::I32(i32::from(*b))),
+                Value::Str(text) => {
+                    let (p, len) = self.put_str(text)?;
+                    out.extend([Val::I32(p), Val::I32(len)]);
+                }
+                Value::Void => out.push(Val::I32(0)),
+            }
+        }
+        Ok(out)
+    }
+
     fn live(&mut self) -> Result<Vec<u8>, Fail> {
         let lo = self.global("__live_lo")?;
         let hi = self.global("__live_hi")?;
@@ -711,7 +728,7 @@ impl Program {
 
     fn call_sync(&mut self, ex: &Export, args: &[Value]) -> Result<Value, Fail> {
         self.reset()?;
-        let a = to_vals(args);
+        let a = self.vals_of(args)?;
         let out = self.invoke(&ex.name, &a)?;
         self.value_of(&out, ex.ret)
     }
@@ -730,18 +747,22 @@ impl Program {
         }
     }
 
-    fn string(&mut self, p: i32) -> Result<Value, Fail> {
+    fn string(&mut self, area: i32) -> Result<Value, Fail> {
         let m = self.memory()?;
         let d = m.data(&self.store);
-        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))?;
-        let len = d
-            .get(at..at + 4)
-            .and_then(|b| <[u8; 4]>::try_from(b).ok())
-            .map(u32::from_le_bytes)
-            .ok_or_else(|| Fail::Harness("string out of memory".into()))?;
-        let len = usize::try_from(len).map_err(|_| Fail::Harness("string too long".into()))?;
+        let word = |at: i32| -> Result<usize, Fail> {
+            let at = usize::try_from(at).map_err(|_| Fail::Harness("negative string".into()))?;
+            let w = d
+                .get(at..at + 4)
+                .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                .map(u32::from_le_bytes)
+                .ok_or_else(|| Fail::Harness("string out of memory".into()))?;
+            usize::try_from(w).map_err(|_| Fail::Harness("string too long".into()))
+        };
+        let p = word(area)?;
+        let len = word(area + 4)?;
         let bytes = d
-            .get(at + 4..at + 4 + len)
+            .get(p..p + len)
             .ok_or_else(|| Fail::Harness("string out of memory".into()))?;
         String::from_utf8(bytes.to_vec())
             .map(Value::Str)
@@ -788,7 +809,7 @@ impl Program {
 
     fn call_async(&mut self, ex: &Export, args: &[Value]) -> Result<Value, Fail> {
         self.reset()?;
-        let a = to_vals(args);
+        let a = self.vals_of(args)?;
         let mut fp = self.one_i32(&ex.name, &a)?;
         let mut scramble = 0u8;
         loop {
@@ -819,15 +840,4 @@ fn zero(t: &ValType) -> Val {
         ValType::F64 => Val::F64(0),
         _ => Val::I32(0),
     }
-}
-
-fn to_vals(args: &[Value]) -> Vec<Val> {
-    args.iter()
-        .map(|a| match a {
-            Value::I64(x) => Val::I64(*x),
-            Value::F64(b) => Val::F64(*b),
-            Value::Bool(b) => Val::I32(i32::from(*b)),
-            Value::Str(_) | Value::Void => Val::I32(0),
-        })
-        .collect()
 }

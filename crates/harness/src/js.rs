@@ -74,10 +74,7 @@ fn export_sig(src: &str, f: &Function) -> Option<Export> {
     let name = f.id.as_ref()?.name.to_string();
     let mut params = Vec::new();
     for prm in &f.params.items {
-        match scalar(src, &prm.type_annotation.as_ref()?.type_annotation)? {
-            Scalar::Str => return None,
-            s => params.push(s),
-        }
+        params.push(scalar(src, &prm.type_annotation.as_ref()?.type_annotation)?);
     }
     let ret_ty = &f.return_type.as_ref()?.type_annotation;
     let ret = if f.r#async {

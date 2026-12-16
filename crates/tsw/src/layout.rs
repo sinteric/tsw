@@ -1,6 +1,7 @@
 use wasm_encoder::MemArg;
 
 pub(crate) const ZERO_ADDR: i32 = 8;
+pub(crate) const RET_AREA: i32 = 16;
 pub(crate) const G_HEAP: u32 = 0;
 pub(crate) const G_HEAP_BASE: u32 = 1;
 pub(crate) const G_VBUF: u32 = 2;
@@ -57,7 +58,7 @@ pub(crate) const F_CMAP: u32 = 43;
 pub(crate) const F_CLOOK: u32 = 44;
 pub(crate) const F_CCLASS: u32 = 45;
 pub(crate) const F_SIGMA: u32 = 46;
-pub(crate) const F_LIFT_RET: u32 = 47;
+pub(crate) const F_SRET: u32 = 47;
 pub(crate) const N_HELPERS: u32 = 48;
 pub(crate) const G_RMODE: u32 = 9;
 pub(crate) const G_RLO: u32 = 10;

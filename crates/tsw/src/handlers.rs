@@ -10,7 +10,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::generics::GenCx;
-use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_WB, G_FNS, ma};
+use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_SRET, F_WB, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err};
@@ -451,12 +451,61 @@ impl<'s> Cx<'s> {
                 type_index: ti,
                 table_index: 0,
             },
-            I::End,
         ]);
+        if ft.ret == Ty::Str {
+            code.push(I::Call(self.fb + F_SRET));
+        }
+        code.push(I::End);
         for i in &code {
             f.instruction(i);
         }
         ((pv, ft.ret.vals()), f)
+    }
+
+    pub(crate) fn export_wrapper(
+        &mut self,
+        inner: u32,
+        params: &[Ty],
+        (inner_params, inner_ret): Sig,
+        ret_str: bool,
+    ) -> (Sig, WFunction) {
+        let mut pv = vec![];
+        let mut code = vec![];
+        let taken: usize = params.iter().map(|t| t.vals().len()).sum();
+        for t in params {
+            let at = pv.len() as u32;
+            if *t == Ty::Str {
+                self.uses_inbox = true;
+                pv.extend([ValType::I32, ValType::I32]);
+                code.extend([
+                    I::LocalGet(at),
+                    I::LocalGet(at + 1),
+                    I::Call(self.fb + F_LIFT_STR),
+                ]);
+            } else {
+                for j in 0..t.vals().len() as u32 {
+                    code.push(I::LocalGet(at + j));
+                }
+                pv.extend(t.vals());
+            }
+        }
+        for v in inner_params.into_iter().skip(taken) {
+            code.push(I::LocalGet(pv.len() as u32));
+            pv.push(v);
+        }
+        code.push(I::Call(inner));
+        let rv = if ret_str {
+            code.push(I::Call(self.fb + F_SRET));
+            vec![ValType::I32]
+        } else {
+            inner_ret
+        };
+        code.push(I::End);
+        let mut f = WFunction::new([]);
+        for i in &code {
+            f.instruction(i);
+        }
+        ((pv, rv), f)
     }
 
     pub(crate) fn fpush_fn(&mut self) -> WFunction {

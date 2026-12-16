@@ -975,7 +975,9 @@ impl<'s> Cx<'s> {
                 for (a, p) in args.iter().zip(&ps) {
                     self.expr_as(a, p)?;
                 }
-                self.call_import(idx, &r);
+                let mut all = vec![Ty::Res(ri)];
+                all.extend(ps.iter().cloned());
+                self.call_import(idx, &all, &r);
                 return Ok(r);
             }
             return err(m.span, format!("method `{method}` is not supported"));
@@ -1000,7 +1002,7 @@ impl<'s> Cx<'s> {
             for (a, p) in args.iter().zip(&sig.params) {
                 self.expr_as(a, p)?;
             }
-            self.call_import(sig.idx, &sig.ret);
+            self.call_import(sig.idx, &sig.params, &sig.ret);
             return Ok(sig.ret);
         }
         if c.type_arguments.is_some() {
@@ -1100,7 +1102,7 @@ impl<'s> Cx<'s> {
         }
         if let Some(sig) = self.host_fns.get(name).cloned() {
             simple(self, &sig.params, Ty::Void, vec![])?;
-            self.call_import(sig.idx, &sig.ret);
+            self.call_import(sig.idx, &sig.params, &sig.ret);
             return Ok(sig.ret);
         }
         let Some(sig) = self.fns.get(name).cloned() else {

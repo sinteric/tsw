@@ -46,47 +46,34 @@ macro_rules! engine {
                 f
             }
 
-            fn lower(mut c: Caller<'_, Host>, p: i32) -> i32 {
-                let m = memory(&mut c);
-                let at = p as usize;
-                let d = m.data(&c);
-                let len = u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
-                let low = std::str::from_utf8(&d[at + 4..at + 4 + len])
-                    .unwrap()
-                    .to_lowercase();
-                let n = low.len();
-                if c.data().inbox {
-                    let q = c.data().at as usize;
-                    let d = m.data_mut(&mut c);
-                    d[q..q + 4].copy_from_slice(&(n as u32).to_le_bytes());
-                    d[q + 4..q + 4 + n].copy_from_slice(low.as_bytes());
-                    return q as i32;
-                }
-                let q = realloc(&mut c).call(&mut c, (0, 0, 1, n as i32)).unwrap();
-                let at = q as usize;
-                m.data_mut(&mut c)[at..at + n].copy_from_slice(low.as_bytes());
-                q - 4
+            fn give(c: &mut Caller<'_, Host>, bytes: &[u8], area: i32) {
+                let m = memory(c);
+                let n = bytes.len();
+                let q = if c.data().inbox {
+                    c.data().at
+                } else {
+                    realloc(c).call(&mut *c, (0, 0, 1, n as i32)).unwrap()
+                };
+                let d = m.data_mut(&mut *c);
+                d[q as usize..q as usize + n].copy_from_slice(bytes);
+                let a = area as usize;
+                d[a..a + 4].copy_from_slice(&q.to_le_bytes());
+                d[a + 4..a + 8].copy_from_slice(&(n as u32).to_le_bytes());
             }
 
-            fn row(mut c: Caller<'_, Host>, i: i64) -> i32 {
+            fn lower(mut c: Caller<'_, Host>, p: i32, len: i32, area: i32) {
                 let m = memory(&mut c);
+                let at = p as usize;
+                let low = std::str::from_utf8(&m.data(&c)[at..at + len as usize])
+                    .unwrap()
+                    .to_lowercase();
+                give(&mut c, low.as_bytes(), area);
+            }
+
+            fn row(mut c: Caller<'_, Host>, i: i64, area: i32) {
                 let t = std::mem::take(&mut c.data_mut().titles);
-                let b = t[i as usize].as_bytes();
-                let n = b.len();
-                let q = if c.data().inbox {
-                    let q = c.data().at as usize;
-                    let d = m.data_mut(&mut c);
-                    d[q..q + 4].copy_from_slice(&(n as u32).to_le_bytes());
-                    d[q + 4..q + 4 + n].copy_from_slice(b);
-                    q as i32
-                } else {
-                    let q = realloc(&mut c).call(&mut c, (0, 0, 1, n as i32)).unwrap();
-                    let at = q as usize;
-                    m.data_mut(&mut c)[at..at + n].copy_from_slice(b);
-                    q - 4
-                };
+                give(&mut c, t[i as usize].as_bytes(), area);
                 c.data_mut().titles = t;
-                q
             }
 
             fn rows(mut c: Caller<'_, Host>, h: i32) -> i64 {
