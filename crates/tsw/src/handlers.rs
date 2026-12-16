@@ -84,7 +84,7 @@ impl<'s> Cx<'s> {
         if !self.fn_ok {
             return err(
                 f.span,
-                "a function type is only written on a parameter of a declared host function: inside the program, call a local function or pass it to an array method",
+                "a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method",
             );
         }
         self.fn_ok = false;

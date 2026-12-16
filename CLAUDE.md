@@ -54,8 +54,9 @@ in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
-function: `paintNow` and `paintItem` run it during the call; `later`,
-`laterWith`, `laterText` and `laterVoid` keep it, and after a sync call both
+function: `paintNow`, `paintItem` and the method `Item.paint` run it during
+the call; `later`, `laterWith`, `laterText`, `laterVoid` and the method
+`Item.onSold` (which returns its item) keep it, and after a sync call both
 hosts run the kept functions, oldest first, and the results are compared.
 
 ## License
