@@ -1,11 +1,12 @@
 use oxc_ast::ast::{
     Class, ClassElement, Expression, Function, MethodDefinitionKind, TSInterfaceDeclaration,
-    TSType, TSTypeName, TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
+    TSType, TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration,
+    TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::cx::Cx;
-use crate::types::{Alias, ClassDef, FnSig, Import, ResDef, StructDef, Ty, UnionDef};
+use crate::types::{Alias, ClassDef, FnSig, Import, ResDef, Ro, StructDef, Ty, UnionDef};
 use crate::{R, err};
 
 pub(crate) const MAX_DEPTH: usize = 64;
@@ -58,6 +59,7 @@ fn mentions(t: &TSType<'_>, params: &[&str]) -> bool {
     match t {
         TSType::TSParenthesizedType(p) => mentions(&p.type_annotation, params),
         TSType::TSArrayType(a) => mentions(&a.element_type, params),
+        TSType::TSTypeOperatorType(o) => mentions(&o.type_annotation, params),
         TSType::TSUnionType(u) => u.types.iter().any(|m| mentions(m, params)),
         TSType::TSFunctionType(f) => {
             f.params.items.iter().any(|p| {
@@ -222,8 +224,9 @@ impl<'s> Cx<'s> {
                     name: iname,
                     fields: vec![],
                     cls: None,
+                    ro: vec![],
                 });
-                Ty::Struct(self.structs.len() - 1)
+                Ty::Struct(self.structs.len() - 1, Ro::Mut)
             }
             GenKind::Alias(TSType::TSUnionType(u))
                 if u.types
@@ -234,7 +237,7 @@ impl<'s> Cx<'s> {
                     name: iname,
                     variants: vec![],
                 });
-                Ty::Union(self.unions.len() - 1)
+                Ty::Union(self.unions.len() - 1, Ro::Mut)
             }
             GenKind::Alias(t) => {
                 let r = self.in_gen(g, |s| s.resolve(t))?;
@@ -259,13 +262,17 @@ impl<'s> Cx<'s> {
 
     fn fill_type(&mut self, made: &Ty, kind: GenKind<'s>) -> R<()> {
         match (made, kind) {
-            (Ty::Struct(i), GenKind::Alias(TSType::TSTypeLiteral(l))) => {
-                self.structs[*i].fields = self.fields(&l.members, None)?;
+            (Ty::Struct(i, _), GenKind::Alias(TSType::TSTypeLiteral(l))) => {
+                let (f, ro) = self.fields(&l.members, None)?;
+                self.structs[*i].fields = f;
+                self.structs[*i].ro = ro;
             }
-            (Ty::Struct(i), GenKind::Iface(d)) => {
-                self.structs[*i].fields = self.fields(&d.body.body, None)?;
+            (Ty::Struct(i, _), GenKind::Iface(d)) => {
+                let (f, ro) = self.fields(&d.body.body, None)?;
+                self.structs[*i].fields = f;
+                self.structs[*i].ro = ro;
             }
-            (Ty::Union(i), GenKind::Alias(TSType::TSUnionType(u))) => {
+            (Ty::Union(i, _), GenKind::Alias(TSType::TSUnionType(u))) => {
                 self.unions[*i].variants = self.variants(u)?;
             }
             (Ty::Res(i), GenKind::Res(c)) => self.res_methods(*i, c)?,
@@ -286,6 +293,7 @@ impl<'s> Cx<'s> {
             name: iname,
             fields: vec![],
             cls: Some(ci),
+            ro: vec![],
         });
         let st = self.structs.len() - 1;
         self.classes.push(ClassDef {
@@ -296,7 +304,7 @@ impl<'s> Cx<'s> {
             readonly: vec![],
             private: vec![],
         });
-        let made = Ty::Struct(st);
+        let made = Ty::Struct(st, Ro::Mut);
         self.ty_insts.insert(key.clone(), made.clone());
         self.inst_args.insert(made.clone(), key);
         self.in_gen(g.clone(), |s| s.class_fields(ci, c))?;
@@ -400,9 +408,12 @@ impl<'s> Cx<'s> {
                 self.unify(&p.type_annotation, got, params, binds, span)
             }
             TSType::TSArrayType(a) => match got {
-                Ty::Array(el) => self.unify(&a.element_type, el, params, binds, span),
+                Ty::Array(el, _) => self.unify(&a.element_type, el, params, binds, span),
                 _ => Ok(()),
             },
+            TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
+                self.unify(&o.type_annotation, got, params, binds, span)
+            }
             TSType::TSUnionType(u) => {
                 let rest: Vec<&'s TSType<'s>> = u
                     .types
@@ -434,6 +445,13 @@ impl<'s> Cx<'s> {
         };
         let n = id.name.as_str();
         match &r.type_arguments {
+            Some(ta) if n == "Readonly" && ta.params.len() == 1 => {
+                self.unify(&ta.params[0], got, params, binds, span)
+            }
+            Some(ta) if n == "ReadonlyArray" && ta.params.len() == 1 => match got {
+                Ty::Array(el, _) => self.unify(&ta.params[0], el, params, binds, span),
+                _ => Ok(()),
+            },
             None => match params.iter().position(|p| *p == n) {
                 Some(k) => self.bind_param(params[k], &mut binds[k], got, span),
                 None => Ok(()),
@@ -453,10 +471,7 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Some(ta) => {
-                let got = match got {
-                    Ty::Variant(u, _) => Ty::Union(*u),
-                    t => t.clone(),
-                };
+                let got = got.plain().value();
                 let Some((gn, gargs)) = self.inst_args.get(&got) else {
                     return Ok(());
                 };
@@ -500,7 +515,7 @@ impl<'s> Cx<'s> {
                     format!("the argument for `{p}` is void: pass a value"),
                 );
             }
-            Ty::Variant(u, _) => Ty::Union(*u),
+            Ty::Variant(u, _, r) => Ty::Union(*u, *r),
             t => t.clone(),
         };
         match slot {
@@ -628,6 +643,7 @@ impl<'s> Cx<'s> {
                     name: name.to_owned(),
                     fields: vec![],
                     cls: None,
+                    ro: vec![],
                 });
                 Alias::Struct(self.structs.len() - 1)
             }

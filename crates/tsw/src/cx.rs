@@ -1,17 +1,21 @@
 use std::collections::HashMap;
 
-use oxc_ast::ast::{Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName};
+use oxc_ast::ast::{
+    Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName,
+    TSTypeOperatorOperator,
+};
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::{LamCx, LamDef};
+use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, StructDef, Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, Ro, StructDef, Ty, UnionDef,
 };
-use crate::{R, err};
+use crate::{Options, R, err};
 
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
@@ -44,6 +48,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) var_types: HashMap<u32, Ty>,
     pub(crate) uses_ftos: bool,
     pub(crate) float_lits: Vec<u32>,
+    pub(crate) max_pages: u32,
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
@@ -66,6 +71,11 @@ pub(crate) struct Cx<'s> {
     pub(crate) reserved: (usize, usize),
     pub(crate) late: Vec<Import>,
     pub(crate) tagged: bool,
+    pub(crate) consts: Vec<ConstDef<'s>>,
+    pub(crate) const_names: HashMap<&'s str, usize>,
+    pub(crate) later_consts: Vec<&'s str>,
+    pub(crate) ro_init: HashMap<u32, Span>,
+    pub(crate) in_const: bool,
 }
 
 #[derive(Clone)]
@@ -132,6 +142,7 @@ impl<'s> Cx<'s> {
             var_types: HashMap::new(),
             uses_ftos: false,
             float_lits: vec![],
+            max_pages: Options::default().max_memory_pages,
             lam_defs: vec![],
             lam_stack: vec![],
             lam_active: vec![],
@@ -154,6 +165,11 @@ impl<'s> Cx<'s> {
             reserved: (0, 0),
             late: vec![],
             tagged: false,
+            consts: vec![],
+            const_names: HashMap::new(),
+            later_consts: vec![],
+            ro_init: HashMap::new(),
+            in_const: false,
         }
     }
 
@@ -165,15 +181,28 @@ impl<'s> Cx<'s> {
             Ty::Str => "string".into(),
             Ty::Void => "void".into(),
             Ty::NullLit => "null".into(),
-            Ty::Struct(i) => self.structs[*i].name.clone(),
-            Ty::Union(i) => self.unions[*i].name.clone(),
-            Ty::Variant(u, v) => {
+            Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
+            Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
+            Ty::Variant(u, v, r) => {
                 format!(
                     "{} (kind \"{}\")",
-                    self.unions[*u].name, self.unions[*u].variants[*v].kind
+                    ro_name(&self.unions[*u].name, *r),
+                    self.unions[*u].variants[*v].kind
                 )
             }
-            Ty::Array(t) => format!("{}[]", self.ty_name(t)),
+            Ty::Array(t, ro) => {
+                let el = self.ty_name(t);
+                let el = if el.contains(' ') {
+                    format!("({el})")
+                } else {
+                    el
+                };
+                if *ro {
+                    format!("readonly {el}[]")
+                } else {
+                    format!("{el}[]")
+                }
+            }
             Ty::Null(t) => format!("{} | null", self.ty_name(t)),
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Fn(k) => {
@@ -192,9 +221,9 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn tid_of(&mut self, t: &Ty) -> i32 {
-        let key = match t {
-            Ty::Variant(u, _) => Ty::Union(*u),
-            Ty::Struct(_) | Ty::Union(_) | Ty::Array(_) => t.clone(),
+        let key = match t.plain() {
+            Ty::Variant(u, _, _) => Ty::Union(u, Ro::Mut),
+            k @ (Ty::Struct(..) | Ty::Union(..) | Ty::Array(..)) => k,
             _ => return TID_RAW,
         };
         let pos = match self.tids.iter().position(|x| *x == key) {
@@ -309,10 +338,18 @@ impl<'s> Cx<'s> {
             TSType::TSParenthesizedType(p) => self.resolve(&p.type_annotation)?,
             TSType::TSArrayType(a) => {
                 let el = self.resolve(&a.element_type)?;
-                if matches!(el, Ty::Null(_) | Ty::Void) {
-                    return err(a.span, "arrays of nullable values are not supported yet");
+                self.resolve_array(el, a.span)?
+            }
+            TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
+                match self.resolve(&o.type_annotation)? {
+                    Ty::Array(el, _) => Ty::Array(el, true),
+                    _ => {
+                        return err(
+                            o.span,
+                            "`readonly` here is for arrays, `readonly T[]`; for an object type write `Readonly<T>`",
+                        );
+                    }
                 }
-                Ty::Array(Box::new(el))
             }
             TSType::TSUnionType(u) => {
                 let mut has_null = false;
@@ -353,6 +390,11 @@ impl<'s> Cx<'s> {
                     );
                 }
                 let n = id.name.as_str();
+                if let Some(ta) = &r.type_arguments
+                    && matches!(n, "Readonly" | "ReadonlyArray")
+                {
+                    return self.readonly_ref(n, &ta.params, r.span);
+                }
                 if let Some(t) = self.generic_ref(n, r.type_arguments.as_deref(), r.span)? {
                     return Ok(t);
                 }
@@ -360,8 +402,8 @@ impl<'s> Cx<'s> {
                     "i64" => Ty::I64,
                     "f64" => Ty::F64,
                     n => match self.aliases.get(n) {
-                        Some(Alias::Struct(i)) => Ty::Struct(*i),
-                        Some(Alias::Union(i)) => Ty::Union(*i),
+                        Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
+                        Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),
                         Some(Alias::Res(i)) => Ty::Res(*i),
                         Some(Alias::Plain(t)) => {
                             let t: &'s TSType<'s> = t;
@@ -401,12 +443,61 @@ impl<'s> Cx<'s> {
         }
     }
 
+    fn resolve_array(&self, el: Ty, span: Span) -> R<Ty> {
+        if matches!(el, Ty::Null(_) | Ty::Void) {
+            return err(span, "arrays of nullable values are not supported yet");
+        }
+        Ok(Ty::arr(el))
+    }
+
+    fn readonly_ref(&mut self, name: &str, args: &'s [TSType<'s>], span: Span) -> R<Ty> {
+        match (name, args) {
+            ("Readonly", [t]) => self.readonly_of(t, span),
+            ("ReadonlyArray", [t]) => {
+                let el = self.resolve(t)?;
+                match self.resolve_array(el, span)? {
+                    Ty::Array(el, _) => Ok(Ty::Array(el, true)),
+                    _ => unreachable!(),
+                }
+            }
+            _ => err(span, format!("`{name}` takes one type argument")),
+        }
+    }
+
+    fn readonly_of(&mut self, t: &'s TSType<'s>, span: Span) -> R<Ty> {
+        let inner = self.resolve(t)?;
+        let base = match &inner {
+            Ty::Null(x) => &**x,
+            x => x,
+        };
+        match base {
+            Ty::Struct(i, _) if self.structs[*i].cls.is_some() => {
+                let n = &self.structs[*i].name;
+                err(
+                    span,
+                    format!(
+                        "{n} is a class, which changes through its methods, so `Readonly<{n}>` is not supported: use an object type, `type T = {{ ... }}`"
+                    ),
+                )
+            }
+            Ty::Struct(..) | Ty::Union(..) | Ty::Array(..) => Ok(inner.deep()),
+            _ => err(
+                span,
+                format!(
+                    "`Readonly<T>` is for object and array types; {} never changes, so write it without `Readonly`",
+                    self.ty_name(&inner)
+                ),
+            ),
+        }
+    }
+
     pub(crate) fn fields(
         &mut self,
         members: &'s [TSSignature<'s>],
         kind_out: Option<&mut Option<String>>,
-    ) -> R<Vec<(String, Ty)>> {
+    ) -> R<Fields> {
         let mut out = vec![];
+        let mut ro = vec![];
         let mut kind = None;
         for m in members {
             let TSSignature::TSPropertySignature(p) = m else {
@@ -446,6 +537,7 @@ impl<'s> Cx<'s> {
                 return err(p.span, format!("duplicate field `{name}`"));
             }
             out.push((name.to_string(), t));
+            ro.push(p.readonly);
         }
         match kind_out {
             Some(k) => *k = kind,
@@ -458,6 +550,16 @@ impl<'s> Cx<'s> {
                 }
             }
         }
-        Ok(out)
+        Ok((out, ro))
+    }
+}
+
+type Fields = (Vec<(String, Ty)>, Vec<bool>);
+
+fn ro_name(name: &str, r: Ro) -> String {
+    match r {
+        Ro::Mut => name.to_owned(),
+        Ro::Parts => format!("{name} (a copy whose parts are readonly)"),
+        Ro::Deep => format!("Readonly<{name}>"),
     }
 }

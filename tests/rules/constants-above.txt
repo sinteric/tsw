@@ -1,0 +1,1 @@
+1:15: `BASE` is declared further down: a constant uses only the constants above it

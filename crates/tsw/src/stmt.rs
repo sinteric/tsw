@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
-    Expression, ForStatementInit, NewExpression, SimpleAssignmentTarget, Statement,
-    SwitchStatement, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    Expression, ForOfStatement, ForStatementInit, ForStatementLeft, NewExpression,
+    SimpleAssignmentTarget, Statement, SwitchStatement, UpdateOperator, VariableDeclaration,
+    VariableDeclarationKind,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -14,7 +15,7 @@ use crate::syntax::{
     and_nonnull, count_awaits, count_awaits_switch, ident_of, is_await_stmt, jumps_out, kind_test,
     or_isnull, unparen,
 };
-use crate::types::{Label, Local, Ty};
+use crate::types::{Label, Local, Ro, Ty};
 use crate::{R, err};
 
 impl<'s> Cx<'s> {
@@ -32,7 +33,7 @@ impl<'s> Cx<'s> {
         }
         let generic = self.generic_new(name, x.type_arguments.as_deref(), &args, x.span)?;
         let found = match generic {
-            Some(Ty::Struct(st)) => Some(st),
+            Some(Ty::Struct(st, _)) => Some(st),
             _ => self
                 .structs
                 .iter()
@@ -59,19 +60,19 @@ impl<'s> Cx<'s> {
             self.expr_as(e, p)?;
         }
         self.e(I::Call(self.classes[ci].ctor));
-        Ok(Ty::Struct(st))
+        Ok(Ty::Struct(st, Ro::Mut))
     }
 
     pub(crate) fn class_of(&self, t: &Ty) -> Option<usize> {
         match t {
-            Ty::Struct(i) => self.structs[*i].cls,
+            Ty::Struct(i, _) => self.structs[*i].cls,
             _ => None,
         }
     }
 
     pub(crate) fn must_use(&self, t: &Ty) -> Option<String> {
         let u = match t {
-            Ty::Union(u) | Ty::Variant(u, _) => *u,
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => *u,
             _ => return None,
         };
         if self.unions[u].variants.iter().any(|v| v.kind == "err") {
@@ -123,8 +124,8 @@ impl<'s> Cx<'s> {
         if l.mutable {
             return;
         }
-        let u = match l.ty {
-            Ty::Union(u) => u,
+        let (u, r) = match l.ty {
+            Ty::Union(u, r) => (u, r),
             _ => return,
         };
         let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
@@ -139,7 +140,7 @@ impl<'s> Cx<'s> {
         };
         if let Some(t) = target {
             let nl = Local {
-                ty: Ty::Variant(u, t),
+                ty: Ty::Variant(u, t, r),
                 ..l
             };
             self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
@@ -284,17 +285,13 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::WhileStatement(w) => {
+                let lo = self.next_state();
                 self.e(I::Block(BlockType::Empty));
                 self.labels.push(Label::Break);
                 self.e(I::Loop(BlockType::Empty));
                 self.labels.push(Label::Continue);
                 if nawait > 0 {
-                    self.rs_zero();
-                    self.e(I::If(BlockType::Result(ValType::I32)));
-                    self.cond(&w.test)?;
-                    self.e(I::Else);
-                    self.e(I::I32Const(1));
-                    self.e(I::End);
+                    self.rewind_cond(lo, nawait, |me| me.cond(&w.test))?;
                 } else {
                     self.cond(&w.test)?;
                 }
@@ -309,6 +306,7 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::ForStatement(f) => {
+                let lo = self.next_state();
                 self.scopes.push(HashMap::new());
                 if nawait > 0 && f.init.is_some() {
                     self.guard_open();
@@ -330,12 +328,7 @@ impl<'s> Cx<'s> {
                 self.labels.push(Label::Other);
                 if let Some(t) = &f.test {
                     if nawait > 0 {
-                        self.rs_zero();
-                        self.e(I::If(BlockType::Result(ValType::I32)));
-                        self.cond(t)?;
-                        self.e(I::Else);
-                        self.e(I::I32Const(1));
-                        self.e(I::End);
+                        self.rewind_cond(lo, nawait, |me| me.cond(t))?;
                     } else {
                         self.cond(t)?;
                     }
@@ -419,11 +412,128 @@ impl<'s> Cx<'s> {
             }
             Statement::ThrowStatement(t) => err(t.span, "throw is not supported"),
             Statement::TryStatement(t) => err(t.span, "try is not supported"),
-            Statement::ForOfStatement(f) => err(f.span, "for-of is not supported yet"),
+            Statement::ForOfStatement(f) => self.for_of(f, nawait),
             Statement::ForInStatement(f) => err(f.span, "for-in is not allowed"),
             Statement::DoWhileStatement(d) => err(d.span, "do-while is not supported yet"),
             other => err(other.span(), "statement not supported"),
         }
+    }
+
+    fn for_of_var(&self, f: &'s ForOfStatement<'s>) -> R<(&'s str, bool)> {
+        if f.r#await {
+            return err(f.span, "`for await` is not supported");
+        }
+        let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+            return err(
+                f.left.span(),
+                "for-of declares its variable: `for (const x of xs)`",
+            );
+        };
+        let mutable = match v.kind {
+            VariableDeclarationKind::Let => true,
+            VariableDeclarationKind::Const => false,
+            _ => return err(v.span, "use let or const"),
+        };
+        let [d] = v.declarations.as_slice() else {
+            return err(v.span, "for-of declares one variable");
+        };
+        let BindingPattern::BindingIdentifier(b) = &d.id else {
+            return err(d.span, "destructuring is not supported");
+        };
+        Ok((b.name.as_str(), mutable))
+    }
+
+    fn for_of_items(&mut self, e: &'s Expression<'s>) -> R<(Ty, bool)> {
+        match self.expr(e, None)? {
+            Ty::Array(el, ro) => Ok((*el, ro)),
+            Ty::Str => err(
+                e.span(),
+                "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
+            ),
+            t => err(
+                e.span(),
+                format!(
+                    "for-of loops over arrays, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
+                    self.ty_name(&t)
+                ),
+            ),
+        }
+    }
+
+    fn for_of(&mut self, f: &'s ForOfStatement<'s>, nawait: i64) -> R<()> {
+        let (name, mutable) = self.for_of_var(f)?;
+        let lo = self.next_state();
+        self.scopes.push(HashMap::new());
+        if nawait > 0 {
+            self.guard_open();
+        }
+        let (el, ro) = self.for_of_items(&f.right)?;
+        let arr_ty = Ty::Array(Box::new(el.clone()), ro);
+        let arr = self.new_local(&arr_ty);
+        self.e(I::LocalSet(arr));
+        let i = self.new_local(&Ty::I64);
+        self.e(I::I64Const(0));
+        self.e(I::LocalSet(i));
+        self.bind(&format!(" of{arr}"), arr_ty, arr, false);
+        self.bind(&format!(" at{i}"), Ty::I64, i, false);
+        if nawait > 0 {
+            self.guard_close();
+        }
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Break);
+        self.e(I::Loop(BlockType::Empty));
+        self.labels.push(Label::Other);
+        let more = |me: &mut Self| {
+            me.e(I::LocalGet(i));
+            me.e(I::LocalGet(arr));
+            me.e(I::I32Load(ma(0, 2)));
+            me.e(I::I64ExtendI32U);
+            me.e(I::I64LtU);
+            Ok(())
+        };
+        if nawait > 0 {
+            self.rewind_cond(lo, nawait, more)?;
+        } else {
+            more(self)?;
+        }
+        self.e(I::I32Eqz);
+        self.e(I::BrIf(1));
+        self.scopes.push(HashMap::new());
+        let x = self.new_local(&el);
+        if nawait > 0 {
+            self.guard_open();
+        }
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::LocalGet(i));
+        self.e(I::I32WrapI64);
+        self.e(I::I32Const(el.elem_shift() as i32));
+        self.e(I::I32Shl);
+        self.e(I::I32Add);
+        self.load(&el, 0);
+        self.e(I::LocalSet(x));
+        if nawait > 0 {
+            self.guard_close();
+        }
+        self.freeze_alias(&f.right, x, &el);
+        self.bind(name, el, x, mutable);
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Continue);
+        self.stmt(&f.body)?;
+        self.labels.pop();
+        self.e(I::End);
+        self.scopes.pop();
+        self.e(I::LocalGet(i));
+        self.e(I::I64Const(1));
+        self.e(I::I64Add);
+        self.e(I::LocalSet(i));
+        self.e(I::Br(0));
+        self.labels.pop();
+        self.e(I::End);
+        self.labels.pop();
+        self.e(I::End);
+        self.scopes.pop();
+        Ok(())
     }
 
     pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>) -> R<()> {
@@ -443,7 +553,7 @@ impl<'s> Cx<'s> {
         let Some(l) = self.lookup(name).cloned() else {
             return err(m.span, format!("unknown `{name}`"));
         };
-        let Ty::Union(u) = l.ty else {
+        let Ty::Union(u, ro) = l.ty else {
             return err(
                 m.span,
                 format!("`{name}` is {}, not a union", self.ty_name(&l.ty)),
@@ -532,7 +642,7 @@ impl<'s> Cx<'s> {
             self.scopes.push(HashMap::new());
             if group.len() == 1 {
                 let nl = Local {
-                    ty: Ty::Variant(u, group[0]),
+                    ty: Ty::Variant(u, group[0], ro),
                     ..l.clone()
                 };
                 self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
@@ -603,21 +713,21 @@ impl<'s> Cx<'s> {
                             return err(d.span, "`null` needs a type: `let x: T | null = null`");
                         }
                         Ty::Void => return err(d.span, "void value"),
-                        Ty::Variant(u, _) if mutable => Ty::Union(u),
+                        t if mutable => t.value(),
                         t => t,
                     }
                 }
             };
             let idx = self.new_local(&ty);
             self.freeze_alias(init, idx, &ty);
+            if d.type_annotation.is_none() && ty.readonly() {
+                self.ro_init.insert(idx, init.span());
+            }
             let n = ty.vals().len() as u32;
             for k in (0..n).rev() {
                 self.e(I::LocalSet(idx + k));
             }
-            let decl = match (&ty, mutable) {
-                (Ty::Variant(u, _), _) => Ty::Union(*u),
-                (t, _) => t.clone(),
-            };
+            let decl = ty.clone().value();
             self.var_types.insert(idx, decl);
             self.scopes.last_mut().unwrap().insert(
                 b.name.to_string(),
@@ -751,8 +861,15 @@ impl<'s> Cx<'s> {
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
                 self.check_frozen(&m.object)?;
-                let ot = self.expr(&m.object, None)?;
+                let ot = self.expr_type_of_code(&m.object)?;
+                self.writable(&m.object, &ot)?;
+                let ot = match self.expr(&m.object, None)? {
+                    Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
+                    Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
+                    t => t,
+                };
                 let fname = m.property.name.as_str();
+                self.field_writable(m.object.span(), &ot, fname, m.span)?;
                 if let Some(ci) = self.class_of(&ot) {
                     let st = self.classes[ci].st;
                     if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) {
@@ -791,8 +908,10 @@ impl<'s> Cx<'s> {
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
                 self.check_frozen(&c.object)?;
+                let at = self.expr_type_of_code(&c.object)?;
+                self.writable(&c.object, &at)?;
                 let at = self.expr(&c.object, None)?;
-                let Ty::Array(el) = at else {
+                let Ty::Array(el, _) = at else {
                     return err(c.span, format!("cannot index {}", self.ty_name(&at)));
                 };
                 let el = *el;

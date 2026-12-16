@@ -5,10 +5,10 @@ use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
     AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern,
     CallExpression, Class, ClassElement, ComputedMemberExpression, Declaration, Expression,
-    ForStatement, ForStatementInit, FormalParameters, Function, LabelIdentifier, LogicalOperator,
-    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
-    SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, TSType,
-    TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
+    ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
+    LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind,
+    PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
+    TSType, TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
     VariableDeclarationKind,
 };
 use oxc_parser::Parser;
@@ -301,6 +301,17 @@ impl Printer<'_> {
                 self.block(&wh.body)?;
             }
             Statement::ForStatement(f) => self.for_stmt(f)?,
+            Statement::ForOfStatement(f) => {
+                let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+                    return Err("for-of without a declaration is not printed".into());
+                };
+                self.w("for (");
+                self.var_decl(v)?;
+                self.w(" of ");
+                self.expr(&f.right)?;
+                self.w(") ");
+                self.block(&f.body)?;
+            }
             Statement::BreakStatement(b) => self.jump("break", b.label.as_ref()),
             Statement::ContinueStatement(c) => self.jump("continue", c.label.as_ref()),
             Statement::SwitchStatement(sw) => self.switch_stmt(sw)?,
@@ -762,8 +773,16 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            let ObjectPropertyKind::ObjectProperty(p) = p else {
-                return Err("spread in an object is not printed".into());
+            let p = match p {
+                ObjectPropertyKind::ObjectProperty(p) => p,
+                ObjectPropertyKind::SpreadProperty(s) => {
+                    self.w("...");
+                    self.paren(&s.argument)?;
+                    continue;
+                }
+                ObjectPropertyKind::MethodProperty(_) => {
+                    return Err("a method in an object is not printed".into());
+                }
             };
             match &p.key {
                 PropertyKey::StaticIdentifier(id) => self.w(&id.name),
@@ -786,8 +805,10 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            if let ArrayExpressionElement::SpreadElement(_) = el {
-                return Err("spread in an array is not printed".into());
+            if let ArrayExpressionElement::SpreadElement(s) = el {
+                self.w("...");
+                self.paren(&s.argument)?;
+                continue;
             }
             let Some(x) = el.as_expression() else {
                 return Err("hole in an array is not printed".into());

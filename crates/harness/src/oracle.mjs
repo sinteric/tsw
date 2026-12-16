@@ -105,6 +105,8 @@ class __Item {
   constructor(k) { this.k = k; }
   price() { return __mod(this.k * 31n, 997n) - 100n; }
   stock() { return __mod(this.k, 7n); }
+  paint(f) { return f(this.price()) ^ f(this.stock()); }
+  onSold(f) { __kept.push([f, [this.stock()]]); return this; }
 }
 class __Order {
   constructor(k) { this.k = k; }
@@ -133,12 +135,15 @@ class __Signal {
 }
 function signal(v) { return new __Signal(v); }
 let __kept = [];
+const __TEXTS = ["가나 abc", ""];
 function paintNow(f) { return f(2n) ^ f(5n); }
 function paintItem(k, f) { __int(k, 0n, "paintItem"); return f(new __Item(k)); }
 function later(f) { __kept.push([f, []]); }
 function laterWith(f) { __kept.push([f, [7n]]); }
 function laterText(f) { __kept.push([f, []]); }
 function laterVoid(f) { __kept.push([f, []]); }
+function laterHear(f) { for (const t of __TEXTS) __kept.push([f, [t]]); }
+function paintText(f) { let r = 0n; for (const t of __TEXTS) r ^= f(t); return r; }
 const __LATER_MAX = 32;
 function __later() {
   const out = [];

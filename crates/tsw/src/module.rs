@@ -9,10 +9,11 @@ use wasm_encoder::{
 
 use crate::cx::Cx;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_FNS,
-    G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
+    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
+    F_VIEW_BEGIN, G_FNS, G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW,
+    ma,
 };
-use crate::runtime::helpers;
+use crate::runtime::{self, helpers};
 use crate::types::Ty;
 use crate::{R, text};
 
@@ -51,6 +52,9 @@ impl<'s> Cx<'s> {
             ),
             (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32; 4], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -99,7 +103,7 @@ impl<'s> Cx<'s> {
         let mut mem = MemorySection::new();
         mem.memory(MemoryType {
             minimum: 1,
-            maximum: None,
+            maximum: Some(u64::from(self.max_pages)),
             memory64: false,
             shared: false,
             page_size_log2: None,
@@ -136,6 +140,7 @@ impl<'s> Cx<'s> {
         ex.export("__pack", ExportKind::Func, fb + F_PACK);
         ex.export("__blob", ExportKind::Func, fb + F_BLOB);
         ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
+        ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
         ex.export("__vbuf", ExportKind::Global, G_VBUF);
         ex.export("__heap", ExportKind::Global, G_HEAP);
         ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
@@ -168,6 +173,9 @@ impl<'s> Cx<'s> {
             code.function(f);
         }
         code.function(&fpush);
+        for f in &runtime::string_fns(fb) {
+            code.function(f);
+        }
         for b in &bodies {
             code.function(b);
         }
@@ -215,6 +223,17 @@ impl<'s> Cx<'s> {
                     I::LocalGet(0),
                     I::I32Load(ma(off, 2)),
                     I::Call(self.keep_idx.unwrap()),
+                ]);
+            }
+            Ty::Null(x) if matches!(**x, Ty::Res(_)) => {
+                out.extend([
+                    I::LocalGet(0),
+                    I::I32Load(ma(off + 8, 2)),
+                    I::If(BlockType::Empty),
+                    I::LocalGet(0),
+                    I::I32Load(ma(off, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                    I::End,
                 ]);
             }
             t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
@@ -426,9 +445,9 @@ impl<'s> Cx<'s> {
         let mut cases: Vec<Vec<I<'static>>> = vec![vec![]];
         for t in &self.tids {
             cases.push(match t {
-                Ty::Struct(i) => self.struct_case(*i, reloc),
-                Ty::Union(u) => self.union_case(*u, reloc),
-                Ty::Array(el) => self.array_case(el, reloc),
+                Ty::Struct(i, _) => self.struct_case(*i, reloc),
+                Ty::Union(u, _) => self.union_case(*u, reloc),
+                Ty::Array(el, _) => self.array_case(el, reloc),
                 _ => unreachable!(),
             });
         }

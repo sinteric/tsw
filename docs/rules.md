@@ -20,10 +20,17 @@ give the same results as Node.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
+- `for (const x of xs)` visits the elements of an array in order, as
+  JavaScript does: it reads the length before each step, so an element pushed
+  inside the loop is visited too. `let x` gives a copy the body may change.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
+- Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
+  and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
 - Every variable starts with a value: `let n: i64 = 0`.
+- Memory has a maximum, 256 MiB unless the host compiles with another. A
+  program that needs more stops.
 
 ### `int-division`
 
@@ -210,10 +217,72 @@ export function second(n: i64): i64 {
 }
 ```
 
+### `for-of-arrays`
+
+`for-of` loops over an array. A string has no loop over its characters; for
+anything else, loop with an index.
+
+```ts reject for-of-arrays
+export function letters(word: string): i64 {
+  let n = 0;
+  for (const c of word) {
+    n += 1;
+  }
+  return n;
+}
+```
+
+```ts fix for-of-arrays
+export function letters(word: string): i64 {
+  return word.length;
+}
+```
+
+## Module constants
+
+A `const` outside functions names a value that every function can use,
+including async functions, local functions and functions the host keeps:
+
+```ts example
+type Range = { lo: i64; hi: i64 };
+
+const LIMIT: i64 = 10;
+const RATE: number = 2;
+const LABEL = `max ${LIMIT}`;
+const RANGE: Range = { lo: -LIMIT, hi: LIMIT * 2 };
+const STEPS: i64[] = [1, 2, LIMIT];
+
+export function clamp(n: i64): i64 {
+  if (n < RANGE.lo) {
+    return RANGE.lo;
+  }
+  return n > RANGE.hi ? RANGE.hi : n + (STEPS[2] ?? 0);
+}
+
+export function label(x: f64): string {
+  return `${LABEL}: ${x * RATE}`;
+}
+```
+
+- Its value is built from literals, `null`, the constants above it, the
+  operators, templates, `cond ? a : b`, field reads, object and array
+  literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. A function call,
+  `new` or a function is not a constant value.
+- It takes the type written on it. With no type, a number is `i64` and a
+  decimal number is `f64`, as for a local `const`; an object needs its type.
+- A constant uses only the constants above it, as in JavaScript, where a
+  constant read before its line stops the module.
+- An object or array constant is readonly all the way down: `STEPS` above is
+  a `readonly i64[]` and `RANGE` a `Readonly<Range>`. See
+  [Readonly values](#readonly-values) for what that allows.
+- Each use of an object or array constant builds it again. Nothing can change
+  it, so the program cannot tell, but a loop that reads a large constant many
+  times is faster when it reads it into a local once: `const steps = STEPS;`.
+
 ### `no-module-variables`
 
 Only a call's return value and its host writes survive the call, so there are
-no variables outside functions.
+no variables outside functions, only constants.
 
 ```ts reject no-module-variables
 let total: i64 = 0;
@@ -226,6 +295,448 @@ export function add(n: i64): i64 {
 ```ts fix no-module-variables
 export function add(total: i64, n: i64): i64 {
   return total + n;
+}
+```
+
+### `constants-from-literals`
+
+A module constant is built from literals and the constants above it. Compute
+anything else inside a function.
+
+```ts reject constants-from-literals
+function base(): i64 {
+  return 10;
+}
+
+const LIMIT = base() * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-from-literals
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-above`
+
+A constant uses only the constants declared above it.
+
+```ts reject constants-above
+const LIMIT = BASE * 2;
+const BASE = 10;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-above
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-do-not-change`
+
+An object or array constant does not change. Copy it into a local and change
+the copy.
+
+```ts reject constants-do-not-change
+type Range = { lo: i64; hi: i64 };
+
+const RANGE: Range = { lo: 0, hi: 10 };
+
+export function widen(n: i64): i64 {
+  RANGE.hi = RANGE.hi + n;
+  return RANGE.hi;
+}
+```
+
+```ts fix constants-do-not-change
+type Range = { lo: i64; hi: i64 };
+
+const RANGE: Range = { lo: 0, hi: 10 };
+
+export function widen(n: i64): i64 {
+  const range = { ...RANGE };
+  range.hi = range.hi + n;
+  return range.hi;
+}
+```
+
+## Readonly values
+
+A readonly value does not change. The objects and arrays of a module constant
+are readonly, and a type can say that a place only reads what it holds:
+
+```ts example
+type Point = { x: i64; y: i64 };
+type Shape = { name: string; points: Point[] };
+
+const SQUARE: Shape = {
+  name: "square",
+  points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }],
+};
+const STEPS: i64[] = [1, 2, 3];
+
+function width(s: Readonly<Shape>): i64 {
+  return s.points.map(p => p.x).reduce((a, b) => (a > b ? a : b), 0);
+}
+
+function total(xs: readonly i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  const moved = [...SQUARE.points];
+  moved.push({ x: n, y: n });
+  const mine: Shape = { name: "mine", points: [{ x: n, y: 0 }] };
+  return width(SQUARE) + width(mine) + total(STEPS) + moved.length;
+}
+```
+
+- `readonly T[]`, or `ReadonlyArray<T>`, is an array that is only read. Its
+  elements are `T`.
+- `Readonly<T>` is `T` with everything in it readonly: its fields, and the
+  objects and arrays they hold, all the way down. TypeScript's `Readonly<T>`
+  stops at the fields; tsw's only rejects more, so the program is still valid
+  TypeScript.
+- `readonly x: T` on a field of an object type: the field is set when the
+  object is made, and not written after.
+- A readonly value is read as usual: fields, `a[i]`, `.length`, `map`,
+  `filter`, `forEach`, `some`, `every`, `find`, `findIndex` and `reduce`.
+  `map` and `filter` make new arrays, which are not readonly; their elements
+  are what the function returns, or the same readonly elements.
+- A field write, an index write or `push` on a readonly value is rejected.
+- A readonly value goes only to a place whose type is readonly. Every way a
+  value moves goes to a place: a variable that is declared or assigned, a
+  field or an array element that is assigned, an argument of any call
+  (functions, methods, `new`, host functions and resource methods), `return`,
+  an element or a field of an array or object literal, and a use inside a
+  local function, an array method's function or a function the host keeps,
+  which has the type of the variable it uses. A `const` or `let` with no type
+  takes the type of its value, so `const xs = STEPS` is `readonly i64[]`.
+- A value that can change goes to a readonly place as it is, with no copy:
+  the readonly name only reads it.
+- Unlike TypeScript, a readonly value does not go to a place that is not
+  readonly: `Readonly<Point>` does not go to `Point`, and `readonly i64[]`
+  does not go to `i64[]`. An array whose elements can change does not go to
+  an array of readonly elements that can itself change, `Point[]` to
+  `Readonly<Point>[]`, because a readonly point put in through the second
+  name could be changed through the first; it goes to
+  `readonly Readonly<Point>[]`.
+- To change it, copy it: `[...xs]` for an array and `{ ...o }` for an object,
+  with more elements or fields if you like, `[...xs, 4]` and
+  `{ ...o, x: 1 }`. A copy is shallow: the copy can change, and the values in
+  it are the same readonly values. `[...GRID]` of a constant
+  `GRID: i64[][]` is `(readonly i64[])[]`; to change the rows too, copy each
+  one, `GRID.map(r => [...r])`.
+- A value is copied only where the program copies it, so the program does
+  what it does in JavaScript.
+
+When the fix is a copy, the error says which, and `CompileError.fix` holds it
+for a tool to apply: the text that replaces a span of the program, such as
+`[...STEPS]` in place of `STEPS`.
+
+### `readonly-no-change`
+
+`push`, a field write and an index write do not work on a readonly value. A
+local that holds a constant is readonly too: copy the constant where the
+local is made.
+
+```ts reject readonly-no-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = SIZES;
+  xs.push(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-no-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = [...SIZES];
+  xs.push(n);
+  return xs.length;
+}
+```
+
+### `readonly-parameter`
+
+A function that only reads an argument says so with a readonly parameter, and
+then takes constants as they are. Otherwise pass a copy.
+
+```ts reject readonly-parameter
+const STEPS: i64[] = [1, 2, 3];
+
+function total(xs: i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  return total(STEPS) + n;
+}
+```
+
+```ts fix readonly-parameter
+const STEPS: i64[] = [1, 2, 3];
+
+function total(xs: readonly i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  return total(STEPS) + n;
+}
+```
+
+### `readonly-variable`
+
+A variable whose type can change does not hold a readonly value.
+
+```ts reject readonly-variable
+const START: i64[] = [1, 2];
+
+export function grow(n: i64): i64 {
+  const xs: i64[] = START;
+  xs.push(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-variable
+const START: i64[] = [1, 2];
+
+export function grow(n: i64): i64 {
+  const xs: i64[] = [...START];
+  xs.push(n);
+  return xs.length;
+}
+```
+
+### `readonly-field`
+
+A field whose type can change does not hold a readonly value.
+
+```ts reject readonly-field
+type Cart = { items: i64[] };
+
+const DEFAULTS: i64[] = [1, 2];
+
+export function reset(n: i64): i64 {
+  const c: Cart = { items: [n] };
+  c.items = DEFAULTS;
+  c.items.push(n);
+  return c.items.length;
+}
+```
+
+```ts fix readonly-field
+type Cart = { items: i64[] };
+
+const DEFAULTS: i64[] = [1, 2];
+
+export function reset(n: i64): i64 {
+  const c: Cart = { items: [n] };
+  c.items = [...DEFAULTS];
+  c.items.push(n);
+  return c.items.length;
+}
+```
+
+### `readonly-return`
+
+A function whose return type can change does not return a readonly value.
+
+```ts reject readonly-return
+const ZEROS: i64[] = [0, 0, 0];
+
+function zeros(): i64[] {
+  return ZEROS;
+}
+
+export function count(n: i64): i64 {
+  const z = zeros();
+  z.push(n);
+  return z.length;
+}
+```
+
+```ts fix readonly-return
+const ZEROS: i64[] = [0, 0, 0];
+
+function zeros(): i64[] {
+  return [...ZEROS];
+}
+
+export function count(n: i64): i64 {
+  const z = zeros();
+  z.push(n);
+  return z.length;
+}
+```
+
+### `readonly-in-literal`
+
+An object or array literal is a new value that can change, so a field or an
+element whose type can change does not take a readonly value.
+
+```ts reject readonly-in-literal
+type Menu = { title: string; items: string[] };
+
+const ITEMS: string[] = ["open", "save"];
+
+export function size(n: i64): i64 {
+  const m: Menu = { title: "File", items: ITEMS };
+  m.items.push(`recent ${n}`);
+  return m.items.length;
+}
+```
+
+```ts fix readonly-in-literal
+type Menu = { title: string; items: string[] };
+
+const ITEMS: string[] = ["open", "save"];
+
+export function size(n: i64): i64 {
+  const m: Menu = { title: "File", items: [...ITEMS] };
+  m.items.push(`recent ${n}`);
+  return m.items.length;
+}
+```
+
+### `readonly-capture`
+
+A local function uses a variable with its type, so a readonly value it uses
+does not change there either.
+
+```ts reject readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = BASE;
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = [...BASE];
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+### `readonly-object`
+
+`Readonly<Point>` does not go to `Point`, though TypeScript allows it: the
+function that takes a `Point` may change it.
+
+```ts reject readonly-object
+type Point = { x: i64; y: i64 };
+
+function nudge(p: Point, n: i64): i64 {
+  p.x = p.x + n;
+  return p.x;
+}
+
+function shifted(p: Readonly<Point>, n: i64): i64 {
+  return nudge(p, n);
+}
+
+export function run(n: i64): i64 {
+  return shifted({ x: 1, y: 2 }, n);
+}
+```
+
+```ts fix readonly-object
+type Point = { x: i64; y: i64 };
+
+function nudge(p: Point, n: i64): i64 {
+  p.x = p.x + n;
+  return p.x;
+}
+
+function shifted(p: Readonly<Point>, n: i64): i64 {
+  return nudge({ ...p }, n);
+}
+
+export function run(n: i64): i64 {
+  return shifted({ x: 1, y: 2 }, n);
+}
+```
+
+### `copy-is-shallow`
+
+A copy changes only its own level: the arrays and objects in it stay
+readonly. Copy each level that changes.
+
+```ts reject copy-is-shallow
+const GRID: i64[][] = [[1, 2], [3]];
+
+export function cells(n: i64): i64 {
+  const rows: i64[][] = [...GRID];
+  const first = rows[0] ?? [];
+  first.push(n);
+  return first.length + rows.length;
+}
+```
+
+```ts fix copy-is-shallow
+const GRID: i64[][] = [[1, 2], [3]];
+
+export function cells(n: i64): i64 {
+  const rows: i64[][] = GRID.map(r => [...r]);
+  const first = rows[0] ?? [];
+  first.push(n);
+  return first.length + rows.length;
+}
+```
+
+### `readonly-field-set-once`
+
+A `readonly` field of an object type is set when the object is made. Make a
+new object with the new value.
+
+```ts reject readonly-field-set-once
+type Tag = { readonly id: i64; label: string };
+
+export function relabel(n: i64): i64 {
+  const t: Tag = { id: 1, label: "a" };
+  t.id = n;
+  return t.id;
+}
+```
+
+```ts fix readonly-field-set-once
+type Tag = { readonly id: i64; label: string };
+
+export function relabel(n: i64): i64 {
+  const t: Tag = { id: 1, label: "a" };
+  const u: Tag = { ...t, id: n };
+  return u.id;
 }
 ```
 
@@ -367,13 +878,17 @@ export function count(n: i64): i64 {
 
 ## Functions the host keeps
 
-A declared host function can take a function, such as a click handler or a
-painter:
+A declared host function or a method of a host resource can take a function,
+such as a click handler or a painter:
 
 ```ts
-declare function button(label: string, onClick: () => void): void;
+declare class Button {
+  label(text: string): Button;
+  onClick(f: () => void): Button;
+}
+declare function button(key: i64): Button;
 
-button("Add", () => add(item));
+button(k).label("Add").onClick(() => add(item));
 ```
 
 - Pass an arrow, a local function or a top-level function's name. The
@@ -383,27 +898,60 @@ button("Add", () => add(item));
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
-  variables, `this`, resources or local functions. It does not change what it
-  uses.
-- A function type is written only on a parameter of a declared host function.
-  Its parameters are `i64`, `f64`, `boolean` or resources, and it returns one
-  of those, `string` or `void`.
+  variables, `this` or local functions. It does not change what it uses.
+- It can use a resource from around it and call its methods in every run. It
+  keeps the resource's handle, so it does not `drop` the resource; the code
+  that gave it the resource drops it once no run needs it.
+- A function type is written only on a parameter of a declared host function
+  or of a method of a declared resource class, and not on an `async` one. Its
+  parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
+  returns one of those or `void`.
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
   them over after the last `await`, or from a call without `await`.
 
 For the host: a function arrives as an `i32` handle into the module's `__fns`
-list. The export `[fn]<host function>.<parameter>` runs one:
-`(fns, handle, ...arguments)`. During the call, `fns` is the `__fns` global.
-To keep the functions after the call, pack `__fns` with `__pack` and keep the
-block; to run one later, restore the block with `__blob` and `__unpack` and
-pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
-out of range, stops the program.
+list. The export `[fn]<host function>.<parameter>` runs one given to a host
+function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
+resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
+`__fns` global. To keep the functions after the call, pack `__fns` with
+`__pack` and keep the block; to run one later, restore the block with `__blob`
+and `__unpack` and pass the pointer `__unpack` returns as `fns`. A handle of
+the wrong type, or out of range, stops the program.
+
+A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
+bytes, as in the WebAssembly component model's canonical ABI. To make one,
+call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
+it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
+shrinks a string made this way in place, or copies it to a larger one; an
+alignment over 4 or a length of 2^30 bytes or more stops the program. Call
+`cabi_realloc` after `__unpack` when running a kept function later, and do
+not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
+move the heap. The function checks the bytes when it starts: bytes that are
+not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
+value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+pointer and length that `cabi_realloc` did not give out together.
+
+A resource handle that the program keeps, in its state or in a function the
+host keeps, stays as it is: the host keeps it valid while the instance lives,
+unless the program drops it. When `__pack` collects, it calls the `__keep`
+import for each handle the program still holds (and with `0` for a resource
+variable of a waiting `async` call that is not set yet), and leaves the handle
+unchanged in the block. A host that frees the handles `__keep` did not report
+keeps every handle a later run uses. The host may refuse a handle that is
+stale when the program uses it.
 
 ```ts example
+declare class Item {
+  price(): i64;
+  paint(f: (x: i64) => i64): i64;
+  onSold(f: (left: i64) => i64): Item;
+}
+declare function getItem(k: i64): Item;
 declare function later(f: () => i64): void;
 declare function paintNow(f: (x: i64) => i64): i64;
+declare function laterHear(f: (s: string) => string): void;
 
 function bonus(x: i64): i64 {
   return x + 1;
@@ -411,15 +959,21 @@ function bonus(x: i64): i64 {
 
 export function view(n: i64): i64 {
   const base = n * 10;
+  const it = getItem(n);
   later(() => bonus(base));
-  return paintNow((x) => x + base);
+  later(() => it.price() + base);
+  laterHear((s) => `${s} ${base}`);
+  getItem(n)
+    .onSold((left) => bonus(left + base))
+    .onSold(bonus);
+  return paintNow((x) => x + base) + getItem(n).paint((x) => x * base);
 }
 ```
 
 ### `function-type-for-host`
 
-A function type is only written on a parameter of a declared host function.
-Inside the program, call a local function or pass it to an array method.
+A function type is only written on a parameter of a declared host function or
+resource method. Inside the program, call a local function or pass it to an array method.
 
 ```ts reject function-type-for-host
 function apply(f: (x: i64) => i64, x: i64): i64 {
@@ -435,6 +989,31 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
+}
+```
+
+### `kept-function-parameters`
+
+The host builds each argument of a function it keeps, so the arguments are
+values it can make: `i64`, `f64`, `boolean`, a resource or a `string`. Pass a
+key instead of a list or an object, and look the rest up inside the function.
+
+```ts reject kept-function-parameters
+declare function onRows(f: (rows: i64[]) => i64): void;
+
+export function arm(n: i64): i64 {
+  onRows((rows) => rows.length + n);
+  return n;
+}
+```
+
+```ts fix kept-function-parameters
+declare function laterWith(f: (k: i64) => i64): void;
+declare function getNum(k: i64): i64;
+
+export function arm(n: i64): i64 {
+  laterWith((k) => getNum(k) + n);
+  return n;
 }
 ```
 
@@ -539,12 +1118,31 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `no-capture-resource`
+### `no-drop-captured`
 
-A resource belongs to the call it is used in, so a function the host keeps
-does not use one. Keep the key and ask the host again.
+A function the host keeps uses its resources again in every run, so it does not
+`drop` one it got from around it. Drop it from the code that gave it the
+resource, once no run needs it.
 
-```ts reject no-capture-resource
+```ts reject no-drop-captured
+declare class Item {
+  price(): i64;
+}
+declare function getItem(k: i64): Item;
+declare function later(f: () => i64): void;
+
+export function arm(k: i64): i64 {
+  const it = getItem(k);
+  later(() => {
+    const p = it.price();
+    drop(it);
+    return p;
+  });
+  return 0;
+}
+```
+
+```ts fix no-drop-captured
 declare class Item {
   price(): i64;
 }
@@ -554,19 +1152,6 @@ declare function later(f: () => i64): void;
 export function arm(k: i64): i64 {
   const it = getItem(k);
   later(() => it.price());
-  return 0;
-}
-```
-
-```ts fix no-capture-resource
-declare class Item {
-  price(): i64;
-}
-declare function getItem(k: i64): Item;
-declare function later(f: () => i64): void;
-
-export function arm(k: i64): i64 {
-  later(() => getItem(k).price());
   return 0;
 }
 ```
@@ -998,7 +1583,8 @@ export function f(): i64 {
 
 ### `no-static`
 
-A static member would be a module variable. Use a function.
+A static field would be a module variable. A fixed value is a module
+constant; a static method is a top-level function.
 
 ```ts reject no-static
 class Counter {
@@ -1011,12 +1597,10 @@ export function f(): i64 {
 ```
 
 ```ts fix no-static
-function start(): i64 {
-  return 0;
-}
+const START: i64 = 0;
 
 export function f(): i64 {
-  return start();
+  return START;
 }
 ```
 
@@ -1315,6 +1899,10 @@ export function f(): i64 {
   arguments, `first(xs)`. They come from the arguments alone: not from the
   type the result is given to, and not from an arrow function's body. `new`
   works the same way, `new Stack<i64>()` or `new Node(x, null)`.
+- A type argument can be readonly, `Box<Readonly<Point>>`, and a parameter
+  can be read through `Readonly<Box<T>>`, `readonly T[]` or
+  `ReadonlyArray<T>`. A `T` taken from a readonly argument stays readonly:
+  `first(xs)` with `xs: readonly Point[]` returns `Readonly<Point>`.
 - Each use with its own type arguments is compiled as if it were written out
   by hand: `Box<i64>` and `Box<string>` are two object types, and
   `first<i64>` and `first<string>` are two functions. Nothing is boxed and
@@ -1630,7 +2218,10 @@ export function f(): i64 {
   only), plain functions, `declare function getNum(k: i64): i64;`, and async
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
   of a host Promise is `i64`, `f64`, `boolean` or a resource.
-- A resource is given back with `drop(x)` once it is no longer needed.
+- A resource is given back with `drop(x)` once it is no longer needed. A
+  resource kept in state or used by a function the host keeps stays valid
+  until it is dropped (see
+  [Functions the host keeps](#functions-the-host-keeps)).
 - Your own functions and methods can be `async` and return `Promise<T>`.
 - `await` is the whole value of a statement, on a direct call:
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,
