@@ -3,6 +3,12 @@
 tsw compiles a strict subset of TypeScript to WebAssembly, for embedding. `tsw::compile(src)` returns the module or the first error with its
 line and column.
 
+The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
+`tsw::compile`, or `Options::max_memory_pages` (1 to 65536) from
+`tsw::compile_with(src, &Options)`. A program that needs more stops with a
+trap. The host can set a lower limit of its own, such as wasmtime's
+`StoreLimits`.
+
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
