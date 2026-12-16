@@ -19,7 +19,9 @@ trap. The host can set a lower limit of its own, such as wasmtime's
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
   - `crates/bench`: timings of the samples against the same logic in native
-    Rust (`cargo run --release -p bench`), and of sorting rows from
+    Rust (`cargo run --release -p bench`), of kept list-row functions from
+    `crates/bench/apps/todos.ts`, packed against held
+    (`cargo run --release -p bench --bin lists`), and of sorting rows from
     `crates/bench/apps/sorting.ts` with `sort` and by hand
     (`cargo run --release -p bench --bin sorting`).
   - `samples/`, `tests/corpus/`: programs the differential test runs.
@@ -73,8 +75,12 @@ returns its item) keep it, and after a sync call both hosts run the kept
 functions, oldest first, and the results are compared. `paintText` and
 `laterHear` pass the function each of the strings `"가나 abc"` and `""`, which
 the wasm host writes with `cabi_realloc` and passes as a pointer and a length.
-In `wasm.rs`, a later run may use only the resource handles that `__pack`
-reported with `__keep`, or that the run got itself.
+In `wasm.rs`, kept functions are held with `__hold`, the free memory is
+filled with a different byte before each later run, every third later run is
+followed by `__compact` with the pointers still queued, and the test ends with
+`__compact(0, 0)`, which must empty the held area. A later run may use only the
+resource handles that `__hold` or `__compact` reported with `__keep`, or that
+the run got itself.
 
 ## License
 

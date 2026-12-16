@@ -365,7 +365,7 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalSet(idx + j as u32));
                 off += 8;
             }
-            self.bind(n, t.clone(), idx, false);
+            self.bind(n, t.deep(), idx, false);
             self.frozen.push(idx);
         }
         let mut given = vec![];
