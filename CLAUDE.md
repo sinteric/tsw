@@ -56,7 +56,9 @@ resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
 function: `paintNow` and `paintItem` run it during the call; `later`,
 `laterWith`, `laterText` and `laterVoid` keep it, and after a sync call both
-hosts run the kept functions, oldest first, and the results are compared.
+hosts run the kept functions, oldest first, and the results are compared. In
+`wasm.rs`, a later run may use only the resource handles that `__pack`
+reported with `__keep`, or that the run got itself.
 
 ## License
 
