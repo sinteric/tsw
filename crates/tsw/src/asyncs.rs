@@ -4,7 +4,7 @@ use oxc_ast::ast::{AwaitExpression, BindingPattern, Expression, Function};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_ALLOC, ma};
+use crate::layout::{F_ALLOC, G_FNS, ma};
 use crate::syntax::{always_returns, unparen};
 use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ty};
 use crate::{R, err};
@@ -381,6 +381,10 @@ impl<'s> Cx<'s> {
             }
         }
         self.e(I::If(BlockType::Empty));
+        self.e(I::GlobalGet(G_FNS));
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
         self.spill(false);
         self.set_state(k);
         self.e(I::Return);

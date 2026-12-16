@@ -1,13 +1,16 @@
+use std::borrow::Cow;
+
 use wasm_encoder::{
-    BlockType, CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection,
-    Function as WFunction, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction as I, MemorySection, MemoryType, Module, TypeSection, ValType,
+    BlockType, CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType,
+    ExportKind, ExportSection, Function as WFunction, FunctionSection, GlobalSection, GlobalType,
+    ImportSection, Instruction as I, MemorySection, MemoryType, Module, RefType, TableSection,
+    TableType, TypeSection, ValType,
 };
 
 use crate::cx::Cx;
 use crate::layout::{
-    F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_HEAP,
-    G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
+    ENV_TID, F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_FNS,
+    G_HEAP, G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
 };
 use crate::runtime::helpers;
 use crate::types::Ty;
@@ -19,6 +22,7 @@ impl<'s> Cx<'s> {
         types: Vec<(Vec<ValType>, Vec<ValType>)>,
         bodies: Vec<WFunction>,
         exports: Vec<(String, u32)>,
+        lift_base: u32,
     ) -> R<Vec<u8>> {
         let ht = [
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
@@ -46,6 +50,7 @@ impl<'s> Cx<'s> {
                 vec![ValType::I64],
             ),
             (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -78,6 +83,19 @@ impl<'s> Cx<'s> {
             module.section(&isec);
         }
         module.section(&fsec);
+        let n_lifts = self.lifts.len() as u64;
+        let has_table = n_lifts > 0 || !self.fn_exports.is_empty();
+        if has_table {
+            let mut tab = TableSection::new();
+            tab.table(TableType {
+                element_type: RefType::FUNCREF,
+                table64: false,
+                minimum: n_lifts,
+                maximum: Some(n_lifts),
+                shared: false,
+            });
+            module.section(&tab);
+        }
         let mut mem = MemorySection::new();
         mem.memory(MemoryType {
             minimum: 1,
@@ -104,7 +122,7 @@ impl<'s> Cx<'s> {
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
         g.global(gt(true), &ConstExpr::i32_const(heap_base));
-        for _ in 0..4 {
+        for _ in 0..5 {
             g.global(gt(true), &ConstExpr::i32_const(0));
         }
         module.section(&g);
@@ -123,10 +141,22 @@ impl<'s> Cx<'s> {
         ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
         ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
         ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
+        ex.export("__fns", ExportKind::Global, G_FNS);
         for (n, i) in &exports {
             ex.export(n, ExportKind::Func, *i);
         }
         module.section(&ex);
+        if n_lifts > 0 {
+            let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
+            let mut el = ElementSection::new();
+            el.active(
+                Some(0),
+                &ConstExpr::i32_const(0),
+                Elements::Functions(Cow::Owned(idx)),
+            );
+            module.section(&el);
+        }
+        let fpush = self.fpush_fn();
         let scan = self.scan_fn(false);
         let rscan = self.scan_fn(true);
         let mut code = CodeSection::new();
@@ -137,6 +167,7 @@ impl<'s> Cx<'s> {
         for f in &text::bodies(fb, words.as_ref()) {
             code.function(f);
         }
+        code.function(&fpush);
         for b in &bodies {
             code.function(b);
         }
@@ -197,6 +228,44 @@ impl<'s> Cx<'s> {
             }
             _ => {}
         }
+    }
+
+    fn env_scan(&self, f: &mut WFunction, reloc: bool) {
+        if self.env_ptrs.is_empty() {
+            return;
+        }
+        let n = self.env_ptrs.len() as u32;
+        for i in [
+            I::LocalGet(1),
+            I::I32Const(ENV_TID),
+            I::I32GeS,
+            I::If(BlockType::Empty),
+            I::Block(BlockType::Empty),
+        ] {
+            f.instruction(&i);
+        }
+        for _ in 0..n {
+            f.instruction(&I::Block(BlockType::Empty));
+        }
+        f.instruction(&I::LocalGet(1));
+        f.instruction(&I::I32Const(ENV_TID));
+        f.instruction(&I::I32Sub);
+        let targets: Vec<u32> = (0..n).collect();
+        f.instruction(&I::BrTable(targets.into(), n));
+        for (k, ptrs) in self.env_ptrs.iter().enumerate() {
+            f.instruction(&I::End);
+            let mut c = vec![];
+            for (off, t) in ptrs {
+                self.scan_field(&mut c, t, *off, reloc);
+            }
+            for i in &c {
+                f.instruction(i);
+            }
+            f.instruction(&I::Br(n - 1 - k as u32));
+        }
+        f.instruction(&I::End);
+        f.instruction(&I::Return);
+        f.instruction(&I::End);
     }
 
     pub(crate) fn scan_fn(&self, reloc: bool) -> WFunction {
@@ -357,6 +426,7 @@ impl<'s> Cx<'s> {
         }
         assert_eq!(cases.len(), total);
         let mut f = WFunction::new([(5u32, ValType::I32)]);
+        self.env_scan(&mut f, reloc);
         let t = total as u32;
         f.instruction(&I::Block(BlockType::Empty));
         for _ in 0..t {

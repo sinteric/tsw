@@ -1,17 +1,15 @@
-use std::collections::HashMap;
-
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{SourceType, Span};
 
 use crate::cx::Cx;
-use crate::types::Ty;
 
 mod asyncs;
 mod closures;
 mod cx;
 mod expr;
+mod handlers;
 mod layout;
 mod module;
 mod program;
@@ -69,6 +67,7 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
     }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
+        .with_build_nodes(true)
         .build(&ret.program);
     if let Some(d) = sem.diagnostics.first() {
         return Err(CompileError {
@@ -79,41 +78,7 @@ pub fn compile(src: &str) -> Result<Output, CompileError> {
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
     let t1 = std::time::Instant::now();
-    let mut cx = Cx {
-        src,
-        structs: vec![],
-        unions: vec![],
-        aliases: HashMap::new(),
-        fns: HashMap::new(),
-        types: vec![],
-        strings: HashMap::new(),
-        data: vec![0u8; 16],
-        code: vec![],
-        locals: vec![],
-        n_params: 0,
-        scopes: vec![],
-        labels: vec![],
-        ret: Ty::Void,
-        resources: vec![],
-        imports: vec![],
-        host_fns: HashMap::new(),
-        fb: 0,
-        keep_idx: None,
-        arr_tids: vec![],
-        stage_scope: vec![],
-        classes: vec![],
-        cur_class: None,
-        in_ctor: false,
-        await_span: None,
-        asy: None,
-        guarded: false,
-        var_types: HashMap::new(),
-        uses_ftos: false,
-        float_lits: vec![],
-        lam_defs: vec![],
-        lam_stack: vec![],
-        lam_active: vec![],
-    };
+    let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
     let wasm = cx.program(&ret.program).map_err(|mut e| {
         if e.line == 0 && e.col > 0 {
             let (l, c) = line_col(Span::new(e.col as u32 - 1, e.col as u32));

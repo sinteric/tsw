@@ -19,6 +19,12 @@ pub enum Answer {
     Rejected(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub answer: Answer,
+    pub later: Vec<Answer>,
+}
+
 impl Node {
     pub fn start() -> Result<Node, String> {
         let bin = std::env::var("TSW_NODE").unwrap_or_else(|_| "node".to_owned());
@@ -38,7 +44,7 @@ impl Node {
         })
     }
 
-    pub fn run(&mut self, js: &str, calls: &[(&str, &[Value])]) -> Result<Vec<Answer>, String> {
+    pub fn run(&mut self, js: &str, calls: &[(&str, &[Value])]) -> Result<Vec<Reply>, String> {
         let calls: Vec<Json> = calls
             .iter()
             .map(|(f, args)| json!({ "f": f, "args": args.iter().map(arg).collect::<Vec<_>>() }))
@@ -65,7 +71,7 @@ impl Node {
             .get("results")
             .and_then(Json::as_array)
             .ok_or("node reply has no results")?;
-        results.iter().map(answer).collect()
+        results.iter().map(to_reply).collect()
     }
 }
 
@@ -84,6 +90,17 @@ fn arg(v: &Value) -> Json {
         Value::Str(s) => json!({ "t": "s", "v": s }),
         Value::Void => json!({ "t": "v" }),
     }
+}
+
+fn to_reply(r: &Json) -> Result<Reply, String> {
+    let later = match r.get("later").and_then(Json::as_array) {
+        Some(xs) => xs.iter().map(answer).collect::<Result<_, _>>()?,
+        None => vec![],
+    };
+    Ok(Reply {
+        answer: answer(r)?,
+        later,
+    })
 }
 
 fn answer(r: &Json) -> Result<Answer, String> {

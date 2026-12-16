@@ -40,6 +40,8 @@ line and column.
   programs; `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
+- `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
+  function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run differential` turns the input
@@ -49,9 +51,12 @@ The Node side follows the language, not JavaScript: integer literals are
 BigInt, `+ - *` on i64 trap outside the i64 range, mixing i64 and f64 is an
 error, and an index write out of range traps. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
-must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, and the
+must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
-and `Customer` (`getCustomer`, `fetchCustomer`).
+and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
+function: `paintNow` and `paintItem` run it during the call; `later`,
+`laterWith`, `laterText` and `laterVoid` keep it, and after a sync call both
+hosts run the kept functions, oldest first, and the results are compared.
 
 ## License
 

@@ -1,9 +1,9 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_RESERVE, F_RSCAN, F_SCAN, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE,
-    G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF, PACK_BIT, TID_FWD,
-    TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_RESERVE, F_RSCAN, F_SCAN, G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP,
+    G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF,
+    PACK_BIT, TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn grow_to(local: u32) -> Vec<I<'static>> {
@@ -169,6 +169,8 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
         I::GlobalSet(G_VBUF),
         I::I32Const(0),
         I::GlobalSet(G_STAGE),
+        I::I32Const(0),
+        I::GlobalSet(G_FNS),
         I::LocalGet(1),
         I::End,
     ]);
@@ -290,6 +292,8 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
             I::GlobalSet(G_VBUF),
             I::I32Const(0),
             I::GlobalSet(G_STAGE),
+            I::I32Const(0),
+            I::GlobalSet(G_FNS),
             I::End,
         ],
     ));

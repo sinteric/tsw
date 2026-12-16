@@ -1,0 +1,1 @@
+9:15: `it` is a resource, which belongs to this call: keep its key and ask the host again inside the function

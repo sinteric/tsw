@@ -598,6 +598,7 @@ impl<'s> Cx<'s> {
                 }
             };
             let idx = self.new_local(&ty);
+            self.freeze_alias(init, idx, &ty);
             let n = ty.vals().len() as u32;
             for k in (0..n).rev() {
                 self.e(I::LocalSet(idx + k));
@@ -738,6 +739,7 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                self.check_frozen(&m.object)?;
                 let ot = self.expr(&m.object, None)?;
                 let fname = m.property.name.as_str();
                 if let Some(ci) = self.class_of(&ot) {
@@ -777,6 +779,7 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
+                self.check_frozen(&c.object)?;
                 let at = self.expr(&c.object, None)?;
                 let Ty::Array(el) = at else {
                     return err(c.span, format!("cannot index {}", self.ty_name(&at)));
