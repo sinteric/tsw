@@ -292,7 +292,7 @@ impl Gen<'_> {
                 self.w("\n");
             }
             7 => self.array_decl(),
-            8 if !self.arrays.is_empty() => self.array_op(),
+            8 if !self.arrays.is_empty() => self.array_stmt(),
             10 if nested && self.chance(30) => self.early_return(ret),
             9 if self.in_async => {
                 let name = self.name("w");
@@ -338,6 +338,27 @@ impl Gen<'_> {
         }
         self.w("];\n");
         self.arrays.push(name);
+    }
+
+    fn array_stmt(&mut self) {
+        match self.mutable_var() {
+            Some((v, Ty::I64)) if self.chance(30) => {
+                let a = self.some_array();
+                let _ = write!(self.out, "{a}.forEach(");
+                let mark = self.vars.len();
+                let x = self.name("x");
+                self.vars.push(Var {
+                    name: x.clone(),
+                    ty: Ty::I64,
+                    mutable: false,
+                });
+                let _ = write!(self.out, "{x} => {{ {v} += ");
+                self.expr(Ty::I64, 1);
+                self.w("; });\n");
+                self.vars.truncate(mark);
+            }
+            _ => self.array_op(),
+        }
     }
 
     fn array_op(&mut self) {
@@ -513,6 +534,7 @@ impl Gen<'_> {
                 self.template(d);
                 self.w(".length");
             }
+            13 if !self.arrays.is_empty() => self.array_method(d),
             _ => self.leaf(Ty::I64),
         }
     }
@@ -571,7 +593,75 @@ impl Gen<'_> {
                 self.template(d);
                 self.w(")");
             }
+            8 if !self.arrays.is_empty() => {
+                let a = self.some_array();
+                let m = ["some", "every"][self.pick(2)];
+                let _ = write!(self.out, "{a}.{m}(");
+                self.lambda(&[Ty::I64], Ty::Bool, d);
+                self.w(")");
+            }
             _ => self.leaf(Ty::Bool),
+        }
+    }
+
+    fn some_array(&mut self) -> String {
+        let k = self.pick(self.arrays.len());
+        self.arrays[k].clone()
+    }
+
+    fn lambda(&mut self, params: &[Ty], ret: Ty, d: u32) {
+        let mark = self.vars.len();
+        self.w("(");
+        for (k, t) in params.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let name = self.name("x");
+            self.w(&name);
+            self.vars.push(Var {
+                name,
+                ty: *t,
+                mutable: false,
+            });
+        }
+        self.w(") => ");
+        self.expr(ret, d + 1);
+        self.vars.truncate(mark);
+    }
+
+    fn array_method(&mut self, d: u32) {
+        let a = self.some_array();
+        match self.pick(5) {
+            0 => {
+                let _ = write!(self.out, "{a}.filter(");
+                self.lambda(&[Ty::I64], Ty::Bool, d);
+                self.w(").length");
+            }
+            1 => {
+                let _ = write!(self.out, "{a}.findIndex(");
+                self.lambda(&[Ty::I64, Ty::I64], Ty::Bool, d);
+                self.w(")");
+            }
+            2 => {
+                let _ = write!(self.out, "({a}.find(");
+                self.lambda(&[Ty::I64], Ty::Bool, d);
+                self.w(") ?? ");
+                self.leaf(Ty::I64);
+                self.w(")");
+            }
+            _ => {
+                let _ = write!(self.out, "{a}");
+                if self.chance(50) {
+                    self.w(".map(");
+                    self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
+                    self.w(")");
+                }
+                self.w(".reduce(");
+                self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
+                self.w(", ");
+                self.leaf(Ty::I64);
+                self.w(")");
+            }
         }
     }
 

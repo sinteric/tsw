@@ -2,11 +2,11 @@ use std::fmt::Write as _;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpression, ArrayExpressionElement, AssignmentOperator, AssignmentTarget,
-    BinaryExpression, BinaryOperator, BindingPattern, CallExpression, Class, ClassElement,
-    ComputedMemberExpression, Declaration, Expression, ForStatement, ForStatementInit,
-    FormalParameters, Function, LabelIdentifier, LogicalOperator, MethodDefinition,
-    MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
+    Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
+    AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern,
+    CallExpression, Class, ClassElement, ComputedMemberExpression, Declaration, Expression,
+    ForStatement, ForStatementInit, FormalParameters, Function, LabelIdentifier, LogicalOperator,
+    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
     SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, TSType,
     TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
     VariableDeclarationKind,
@@ -599,6 +599,7 @@ impl Printer<'_> {
                 self.w(")");
             }
             Expression::ObjectExpression(o) => self.object(o)?,
+            Expression::ArrowFunctionExpression(f) => self.arrow(f)?,
             Expression::ArrayExpression(a) => self.array(a)?,
             Expression::AssignmentExpression(_) | Expression::UpdateExpression(_) => {
                 self.w("(");
@@ -688,6 +689,24 @@ impl Printer<'_> {
     }
 
     fn call(&mut self, c: &CallExpression) -> R {
+        if let Expression::StaticMemberExpression(m) = &c.callee
+            && ARRAY_METHODS.contains(&m.property.name.as_str())
+        {
+            self.w("__arr(");
+            self.expr(&m.object)?;
+            let _ = write!(self.out, ", \"{}\", [", m.property.name);
+            for (k, a) in c.arguments.iter().enumerate() {
+                if k > 0 {
+                    self.w(", ");
+                }
+                let Some(e) = a.as_expression() else {
+                    return Err("spread argument is not printed".into());
+                };
+                self.expr(e)?;
+            }
+            self.w("])");
+            return Ok(());
+        }
         match &c.callee {
             Expression::Identifier(id) => self.w(&id.name),
             Expression::StaticMemberExpression(m) => {
@@ -698,6 +717,29 @@ impl Printer<'_> {
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)
+    }
+
+    fn arrow(&mut self, f: &ArrowFunctionExpression) -> R {
+        self.w("(");
+        self.params(&f.params)?;
+        self.w(" => ");
+        match &f.body {
+            ArrowFunctionBody::FunctionBody(b) => {
+                self.w("{\n");
+                for s in &b.statements {
+                    self.stmt(s)?;
+                }
+                self.w("}");
+            }
+            e => {
+                let Some(e) = e.as_expression() else {
+                    return Err("arrow body is not printed".into());
+                };
+                self.paren(e)?;
+            }
+        }
+        self.w(")");
+        Ok(())
     }
 
     fn template(&mut self, t: &TemplateLiteral) -> R {
@@ -756,6 +798,17 @@ impl Printer<'_> {
         Ok(())
     }
 }
+
+const ARRAY_METHODS: [&str; 8] = [
+    "map",
+    "filter",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "findIndex",
+    "reduce",
+];
 
 fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
     match op {

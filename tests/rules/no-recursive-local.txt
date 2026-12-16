@@ -1,0 +1,1 @@
+2:48: a local function cannot call itself: make it a top-level function

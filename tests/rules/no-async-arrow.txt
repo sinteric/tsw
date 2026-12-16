@@ -1,1 +1,1 @@
-2:13: closures are not supported yet
+2:13: an arrow function cannot be async: write a top-level `async function`

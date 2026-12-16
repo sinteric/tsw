@@ -52,6 +52,22 @@ function __neg(a) {
 function __inc(a) { return typeof a === "bigint" ? __chk(a + 1n) : __add(a, 1); }
 function __dec(a) { return typeof a === "bigint" ? __chk(a - 1n) : __sub(a, 1); }
 function __len(a) { return BigInt(a.length); }
+function __arr(o, m, args) {
+  if (!Array.isArray(o)) return o[m](...args);
+  const f = args[0];
+  const g = (x, i) => f(x, BigInt(i));
+  switch (m) {
+    case "map": return o.map(g);
+    case "filter": return o.filter(g);
+    case "forEach": o.forEach((x, i) => { f(x, BigInt(i)); }); return undefined;
+    case "some": return o.some(g);
+    case "every": return o.every(g);
+    case "find": { const r = o.find(g); return r === undefined ? null : r; }
+    case "findIndex": return BigInt(o.findIndex(g));
+    case "reduce": return o.reduce((a, x, i) => f(a, x, BigInt(i)), args[1]);
+  }
+  throw new Error("no array method " + m);
+}
 function __inRange(a, i) {
   if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
   return i >= 0n && i < BigInt(a.length);

@@ -8,6 +8,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use crate::closures::is_array_method;
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
@@ -267,6 +268,9 @@ impl<'s> Cx<'s> {
                 let Some(l) = self.lookup(n).cloned() else {
                     return err(id.span, format!("unknown `{n}`"));
                 };
+                if l.lam.is_some() {
+                    return self.local_fn_value(n, id.span);
+                }
                 for k in 0..l.ty.vals().len() as u32 {
                     self.e(I::LocalGet(l.idx + k));
                 }
@@ -433,7 +437,7 @@ impl<'s> Cx<'s> {
                 }
                 Ok(Ty::Null(Box::new(el)))
             }
-            Expression::CallExpression(c) => self.call(c),
+            Expression::CallExpression(c) => self.call(c, exp),
             Expression::ObjectExpression(o) => self.object(o, exp),
             Expression::ArrayExpression(a) => self.array(a, exp),
             Expression::TSAsExpression(x) => err(x.span, "`as` is not allowed"),
@@ -441,8 +445,14 @@ impl<'s> Cx<'s> {
                 err(x.span, "`!` is not allowed: check `!== null` or use `??`")
             }
             Expression::TSTypeAssertion(x) => err(x.span, "type assertions are not allowed"),
-            Expression::ArrowFunctionExpression(x) => err(x.span, "closures are not supported yet"),
-            Expression::FunctionExpression(x) => err(x.span, "closures are not supported yet"),
+            Expression::ArrowFunctionExpression(x) => err(
+                x.span,
+                "a function is not a value here: pass it straight to an array method, `xs.map(x => ...)`, or name it, `const f = (x: T) => ...`, and call it",
+            ),
+            Expression::FunctionExpression(x) => err(
+                x.span,
+                "function expressions are not supported: write an arrow function, `(x: T) => ...`",
+            ),
             Expression::AssignmentExpression(x) => err(x.span, "assignment is a statement here"),
             Expression::UpdateExpression(x) => err(x.span, "++/-- is a statement here"),
             Expression::NewExpression(x) => self.new_expr(x),
@@ -695,7 +705,7 @@ impl<'s> Cx<'s> {
         }
     }
 
-    pub(crate) fn call(&mut self, c: &'s CallExpression<'s>) -> R<Ty> {
+    pub(crate) fn call(&mut self, c: &'s CallExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
         if c.optional {
             return err(c.span, "optional call is not supported");
         }
@@ -767,6 +777,9 @@ impl<'s> Cx<'s> {
                 return Ok(Ty::Void);
             }
             let ot = self.expr_type_of_code(&m.object)?;
+            if is_array_method(method) && matches!(ot, Ty::Array(_)) {
+                return self.array_method(&m.object, method, &args, exp, c.span);
+            }
             if let Some(ci) = self.class_of(&ot) {
                 let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == method) else {
                     return err(
@@ -829,6 +842,9 @@ impl<'s> Cx<'s> {
         let Some(name) = ident_of(callee) else {
             return err(c.span, "only named functions can be called");
         };
+        if let Some(k) = self.lookup(name).and_then(|l| l.lam) {
+            return self.call_local(k, &args, c.span);
+        }
         let simple = |s: &mut Self, ps: &[Ty], r: Ty, ins: Vec<I<'static>>| -> R<Ty> {
             if args.len() != ps.len() {
                 return err(c.span, format!("`{name}` takes {} argument(s)", ps.len()));

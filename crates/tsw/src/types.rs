@@ -109,6 +109,7 @@ pub(crate) struct Local {
     pub(crate) ty: Ty,
     pub(crate) idx: u32,
     pub(crate) mutable: bool,
+    pub(crate) lam: Option<usize>,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -117,6 +118,7 @@ pub(crate) enum Label {
     Break,
     Continue,
     Stage,
+    Ret,
 }
 
 pub(crate) enum Alias<'s> {
