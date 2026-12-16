@@ -1,0 +1,1 @@
+2:10: toLocaleUpperCase changes case by the language settings of the machine it runs on, so two machines can disagree: use `toUpperCase`

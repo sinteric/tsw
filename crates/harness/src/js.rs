@@ -838,7 +838,7 @@ const ARRAY_METHODS: [&str; 10] = [
     "toSorted",
 ];
 
-const STRING_METHODS: [&str; 13] = [
+const STRING_METHODS: [&str; 15] = [
     "includes",
     "startsWith",
     "endsWith",
@@ -851,6 +851,8 @@ const STRING_METHODS: [&str; 13] = [
     "padStart",
     "padEnd",
     "repeat",
+    "toLowerCase",
+    "toUpperCase",
     "join",
 ];
 
