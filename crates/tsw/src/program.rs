@@ -12,13 +12,14 @@ use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::abi::is_compound;
 use crate::cx::{Cx, Job};
+use crate::files::EXPORT_FORM;
 use crate::generics::{GenDecl, GenFn, GenKind};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
 use crate::types::{
     Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, ResDef, Ro, StructDef, Ty, Variant,
 };
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
 
@@ -33,6 +34,30 @@ struct Decls<'s> {
     consts: Vec<&'s VariableDeclaration<'s>>,
 }
 
+fn not_a_declaration<T>(st: &Statement<'_>) -> R<T> {
+    match st {
+        Statement::ExportNamedDeclaration(_)
+        | Statement::ExportDefaultDeclaration(_)
+        | Statement::ExportAllDeclaration(_)
+        | Statement::ExportFromDeclaration(_)
+        | Statement::TSExportAssignment(_)
+        | Statement::TSNamespaceExportDeclaration(_) => {
+            err_rule(st.span(), "export-on-declarations", EXPORT_FORM)
+        }
+        Statement::ImportDeclaration(x) => {
+            let spec = x.source.value.as_str().unwrap_or("");
+            err_rule(
+                x.source.span,
+                "import-from-files",
+                format!(
+                    "`{spec}` is not a file of this program: compile the program with its files"
+                ),
+            )
+        }
+        _ => err(st.span(), "only functions, classes and types at top level"),
+    }
+}
+
 impl<'s> Cx<'s> {
     fn collect(&mut self, p: &'s Program<'s>) -> R<Decls<'s>> {
         let mut d = Decls::default();
@@ -41,16 +66,19 @@ impl<'s> Cx<'s> {
                 d.consts.push(v);
                 continue;
             }
+            let main = st.span().start >= self.entry_from;
             let (decl, exported) = match st {
-                Statement::ExportDeclaration(x) => (&x.declaration, true),
-                Statement::ExportNamedDeclaration(x) => {
-                    return err(x.span, "only `export function` is supported");
+                Statement::ExportDeclaration(x) if !main => {
+                    if let Declaration::VariableDeclaration(v) = &x.declaration {
+                        d.consts.push(v);
+                        continue;
+                    }
+                    (&x.declaration, false)
                 }
+                Statement::ExportDeclaration(x) => (&x.declaration, true),
                 _ => match st.as_declaration() {
                     Some(d) => (d, false),
-                    None => {
-                        return err(st.span(), "only functions, classes and types at top level");
-                    }
+                    None => return not_a_declaration(st),
                 },
             };
             match decl {

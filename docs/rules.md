@@ -6,7 +6,8 @@ reason, a program the compiler rejects and the fixed program it accepts. The
 rule tests in `crates/harness/tests/rules.rs` compile every example in this
 file: each `reject` block must fail with the message kept in
 `tests/rules/<id>.txt`, and each `fix` and `example` block must compile and
-give the same results as Node.
+give the same results as Node. A block whose lines start with `// file: name`
+is a program in several files, and its first file is the main file.
 
 ## Types
 
@@ -468,6 +469,315 @@ export function widen(n: i64): i64 {
   const range = { ...RANGE };
   range.hi = range.hi + n;
   return range.hi;
+}
+```
+
+## Files
+
+A program can be split into files. The host compiles the main file, and the
+compiler reads every file it imports, and every file those import, into one
+program:
+
+```ts example
+// file: main.ts
+import { type Row, LIMIT, label } from "./rows.ts";
+import { clamp } from "./util/num.ts";
+
+export function show(n: i64): string {
+  const r: Row = { id: clamp(n, LIMIT), name: "a" };
+  return label(r);
+}
+// file: rows.ts
+import { clamp } from "./util/num.ts";
+
+export type Row = { id: i64; name: string };
+
+export const LIMIT: i64 = 10;
+
+export function label(r: Row): string {
+  return `${r.name}${clamp(r.id, LIMIT)}`;
+}
+// file: util/num.ts
+export function clamp(n: i64, hi: i64): i64 {
+  return n > hi ? hi : n;
+}
+```
+
+- `import { a, b } from "./file.ts"` at the top of a file is the one form of
+  import. The path starts with `./` or `../`, ends with `.ts` and stays inside
+  the program's folder. `import { type Row }` and `import type { Row }` are
+  the same import.
+- `export` goes on a function, class, type, interface or constant. A file
+  sees only its own names and the names it imports.
+- Only the main file's exported functions are called by the host. An exported
+  function of another file is for the files that import it, so it may be
+  generic, and another file may export a class or a constant.
+- Every top-level name in a program is different, in every file, and an
+  imported name keeps its name. So a name means one thing everywhere.
+- Files have no variables outside functions either, see
+  [`no-module-variables`](#no-module-variables), and nothing runs when a file
+  is imported: its constants are values and its functions wait to be called.
+  Constants are built in import order, as in JavaScript.
+
+### `named-imports`
+
+A file is imported for its names, each by its own name.
+
+```ts reject named-imports
+// file: main.ts
+import { double as twice } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return twice(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix named-imports
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+Default imports, `import * as m`, `import "./file.ts"` and `import()` are
+rejected the same way.
+
+### `import-from-files`
+
+An import names a file of the program by its whole name.
+
+```ts reject import-from-files
+// file: main.ts
+import { double } from "./math";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix import-from-files
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+### `export-on-declarations`
+
+`export` is written on the declaration. Export lists, `export default` and
+re-exports (`export { a } from "./a.ts"`) are rejected.
+
+```ts reject export-on-declarations
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+function double(n: i64): i64 {
+  return n * 2;
+}
+
+export { double };
+```
+
+```ts fix export-on-declarations
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+### `known-export`
+
+A file imports only what the other file exports.
+
+```ts reject known-export
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix known-export
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+### `import-what-you-use`
+
+A file imports every name it uses from another file.
+
+```ts reject import-what-you-use
+// file: main.ts
+import { double } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n) + half(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+
+export function half(n: i64): i64 {
+  return n - n % 2;
+}
+```
+
+```ts fix import-what-you-use
+// file: main.ts
+import { double, half } from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n) + half(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+
+export function half(n: i64): i64 {
+  return n - n % 2;
+}
+```
+
+### `no-import-cycles`
+
+Imports do not go in a circle. Move what two files share into a third file
+that both import.
+
+```ts reject no-import-cycles
+// file: main.ts
+import { a } from "./a.ts";
+
+export function f(n: i64): i64 {
+  return a(n);
+}
+// file: a.ts
+import { b } from "./b.ts";
+
+export const BASE: i64 = 1;
+
+export function a(n: i64): i64 {
+  return b(n) + 1;
+}
+// file: b.ts
+import { BASE } from "./a.ts";
+
+export function b(n: i64): i64 {
+  return n + BASE;
+}
+```
+
+```ts fix no-import-cycles
+// file: main.ts
+import { a } from "./a.ts";
+
+export function f(n: i64): i64 {
+  return a(n);
+}
+// file: a.ts
+import { b } from "./b.ts";
+
+export function a(n: i64): i64 {
+  return b(n) + 1;
+}
+// file: b.ts
+import { BASE } from "./base.ts";
+
+export function b(n: i64): i64 {
+  return n + BASE;
+}
+// file: base.ts
+export const BASE: i64 = 1;
+```
+
+### `one-name-per-program`
+
+Two files do not declare the same top-level name, even when neither exports
+it.
+
+```ts reject one-name-per-program
+// file: main.ts
+import { area } from "./shape.ts";
+
+function scale(n: i64): i64 {
+  return n * 10;
+}
+
+export function f(n: i64): i64 {
+  return scale(area(n));
+}
+// file: shape.ts
+function scale(n: i64): i64 {
+  return n * 2;
+}
+
+export function area(n: i64): i64 {
+  return scale(n) * n;
+}
+```
+
+```ts fix one-name-per-program
+// file: main.ts
+import { area } from "./shape.ts";
+
+function toTenths(n: i64): i64 {
+  return n * 10;
+}
+
+export function f(n: i64): i64 {
+  return toTenths(area(n));
+}
+// file: shape.ts
+function scale(n: i64): i64 {
+  return n * 2;
+}
+
+export function area(n: i64): i64 {
+  return scale(n) * n;
 }
 ```
 
@@ -2083,7 +2393,9 @@ export function f(): i64 {
 
 ### `no-export-class`
 
-Export a function that uses the class.
+The main file exports functions for the host to call, not classes. Export a
+function that uses the class. Another file of the program may export a class,
+see [Files](#files).
 
 ```ts reject no-export-class
 export class Box {

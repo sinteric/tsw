@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::js::{Export, Scalar, to_js};
+use crate::js::{Export, Js, Scalar, to_js};
 use crate::node::{Answer, Node, Reply};
 use crate::wasm::{CallError, Mode, Program, Runner};
 use crate::{Outcome, Value};
@@ -145,6 +145,46 @@ impl Checker {
         };
         let out = tsw::compile(src).map_err(|e| fail(format!("compile error: {e}"), ""))?;
         let js = to_js(src, &out.float_literals).map_err(|e| fail(format!("printer: {e}"), ""))?;
+        self.compare(out, js, args_for, &fail)
+    }
+
+    pub fn check_files(&mut self, files: &[(&str, &str)]) -> Result<Report, Box<Mismatch>> {
+        let shown = shown_files(files);
+        let fail = |what: String, js: &str| {
+            Box::new(Mismatch {
+                what,
+                src: shown.clone(),
+                js: js.to_owned(),
+            })
+        };
+        let read = |p: &str| {
+            files
+                .iter()
+                .find(|(n, _)| *n == p)
+                .map(|(_, s)| (*s).to_owned())
+        };
+        let entry = files.first().map_or("main.ts", |(n, _)| n);
+        let out = tsw::compile_files(entry, &read)
+            .map_err(|e| fail(format!("compile error: {e}"), ""))?;
+        let mut code = String::new();
+        let mut exports = vec![];
+        for m in &out.modules {
+            let src = read(&m.path).unwrap_or_default();
+            let js = to_js(&src, &m.float_literals)
+                .map_err(|e| fail(format!("printer: {}: {e}", m.path), ""))?;
+            code.push_str(&js.code);
+            exports = js.exports;
+        }
+        self.compare(out, Js { code, exports }, &arg_sets, &fail)
+    }
+
+    fn compare(
+        &mut self,
+        out: tsw::Output,
+        js: Js,
+        args_for: &dyn Fn(&Export) -> Vec<Vec<Value>>,
+        fail: &dyn Fn(String, &str) -> Box<Mismatch>,
+    ) -> Result<Report, Box<Mismatch>> {
         let mut prog = self
             .runner
             .load_with(&out.wasm, &out.interface)
@@ -213,4 +253,12 @@ fn differ(c: &Call<'_>, r: &Reply) -> Option<String> {
         }
     }
     None
+}
+
+fn shown_files(files: &[(&str, &str)]) -> String {
+    files
+        .iter()
+        .map(|(n, s)| format!("// file: {n}\n{s}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

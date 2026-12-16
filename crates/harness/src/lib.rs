@@ -3,12 +3,14 @@ mod diff;
 mod generator;
 mod js;
 mod node;
+mod split;
 mod wasm;
 
 pub use diff::{Checker, Mismatch, Report};
 pub use generator::generate;
 pub use js::{Export, Js, Scalar, to_js};
 pub use node::Node;
+pub use split::split;
 pub use wasm::{Mode, Program, Runner};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

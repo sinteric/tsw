@@ -54,4 +54,5 @@ jobs:
       - working-directory: fuzz
         run: |
           cargo +nightly fuzz run -s none check -- -max_total_time=60
+          cargo +nightly fuzz run -s none files -- -max_total_time=60
           cargo +nightly fuzz run -s none differential -- -max_total_time=60 -max_len=4096

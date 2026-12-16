@@ -14,6 +14,7 @@ mod closures;
 mod consts;
 mod cx;
 mod expr;
+mod files;
 mod generics;
 mod handlers;
 mod layout;
@@ -35,12 +36,13 @@ pub use abi::{Interface, Item, Wit};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct CompileError {
     pub msg: String,
+    pub file: Option<String>,
     pub line: usize,
     pub col: usize,
-    pub fix: Option<Fix>,
+    pub fix: Option<Box<Fix>>,
     pub rule: Option<&'static str>,
 }
 
@@ -61,6 +63,9 @@ impl Fix {
 
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(p) = &self.file {
+            write!(f, "{p}:")?;
+        }
         write!(f, "{}:{}: {}", self.line, self.col, self.msg)?;
         match self.rule {
             Some(r) => write!(f, " [{r}]"),
@@ -78,30 +83,69 @@ pub struct Output {
     pub validate_us: f64,
     pub float_literals: Vec<u32>,
     pub interface: Interface,
+    pub modules: Vec<Module>,
+}
+
+pub struct Module {
+    pub path: String,
+    pub float_literals: Vec<u32>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
 
 pub fn compile(src: &str) -> Result<Output, CompileError> {
+    compile_text(src, 0)
+}
+
+pub fn compile_files(
+    entry: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Result<Output, CompileError> {
+    let b = files::bundle(entry, read)?;
+    let from = b.units.last().map_or(0, |u| u.start);
+    let mut out = compile_text(&b.text, from).map_err(|e| b.relocate(e))?;
+    let mut modules: Vec<Module> = b
+        .units
+        .iter()
+        .map(|u| Module {
+            path: u.path.clone(),
+            float_literals: vec![],
+        })
+        .collect();
+    for &f in &out.float_literals {
+        let i = b
+            .units
+            .partition_point(|u| u.start <= f as usize)
+            .saturating_sub(1);
+        modules[i].float_literals.push(f - b.units[i].start as u32);
+    }
+    out.float_literals = modules
+        .last()
+        .map_or_else(Vec::new, |m| m.float_literals.clone());
+    out.modules = modules;
+    Ok(out)
+}
+
+fn compile_text(src: &str, from: usize) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
     if peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES {
-        return compile_here(src);
+        return compile_here(src, from);
     }
     std::thread::scope(|s| {
         for bytes in limits::STACK_BYTES {
             let spawned = std::thread::Builder::new()
                 .name("tsw-compile".into())
                 .stack_size(bytes)
-                .spawn_scoped(s, || compile_here(src));
+                .spawn_scoped(s, || compile_here(src, from));
             if let Ok(h) = spawned {
                 return h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             }
         }
-        compile_here(src)
+        compile_here(src, from)
     })
 }
 
-fn line_col(src: &str, span: Span) -> (usize, usize) {
+pub(crate) fn line_col(src: &str, span: Span) -> (usize, usize) {
     let pre = &src[..span.start as usize];
     let line = pre.matches('\n').count() + 1;
     let col = pre.len() - pre.rfind('\n').map_or(0, |p| p + 1) + 1;
@@ -122,7 +166,7 @@ fn locate(src: &str, mut e: CompileError) -> CompileError {
     e
 }
 
-fn compile_here(src: &str) -> Result<Output, CompileError> {
+fn compile_here(src: &str, from: usize) -> Result<Output, CompileError> {
     let t0 = std::time::Instant::now();
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
@@ -139,6 +183,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             col,
             fix: None,
             rule: None,
+            file: None,
         });
     }
     let sem = SemanticBuilder::new()
@@ -152,15 +197,18 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             col: 0,
             fix: None,
             rule: None,
+            file: None,
         });
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
     let t1 = std::time::Instant::now();
     let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
+    cx.entry_from = from as u32;
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {
         let late = std::mem::take(&mut cx.late);
         cx = Cx::new(src, handlers::free_names(&sem.semantic));
+        cx.entry_from = from as u32;
         wasm = cx.program(&ret.program, late).map_err(at)?;
         if !cx.late.is_empty() {
             return Err(CompileError {
@@ -169,6 +217,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
                 col: 0,
                 fix: None,
                 rule: None,
+                file: None,
             });
         }
     }
@@ -182,14 +231,20 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             col: 0,
             fix: None,
             rule: None,
+            file: None,
         })?;
     let validate_us = t2.elapsed().as_secs_f64() * 1e6;
     let mut float_literals = std::mem::take(&mut cx.float_lits);
     float_literals.sort_unstable();
     float_literals.dedup();
     let interface = cx.interface();
+    let modules = vec![Module {
+        path: String::new(),
+        float_literals: float_literals.clone(),
+    }];
     Ok(Output {
         interface,
+        modules,
         float_literals,
         wasm,
         parse_us,
@@ -205,6 +260,7 @@ pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {
         col: span.start as usize + 1,
         fix: None,
         rule: None,
+        file: None,
     })
 }
 
@@ -213,14 +269,17 @@ pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, 
         msg: msg.into(),
         line: 0,
         col: span.start as usize + 1,
-        fix: fix.map(|(at, text)| Fix {
-            start: at.start as usize,
-            end: at.end as usize,
-            line: 0,
-            col: 0,
-            text,
+        fix: fix.map(|(at, text)| {
+            Box::new(Fix {
+                start: at.start as usize,
+                end: at.end as usize,
+                line: 0,
+                col: 0,
+                text,
+            })
         }),
         rule: None,
+        file: None,
     })
 }
 
@@ -231,5 +290,6 @@ pub(crate) fn err_rule<T>(span: Span, rule: &'static str, msg: impl Into<String>
         col: span.start as usize + 1,
         fix: None,
         rule: Some(rule),
+        file: None,
     })
 }

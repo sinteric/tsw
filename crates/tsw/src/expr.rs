@@ -301,6 +301,7 @@ impl<'s> Cx<'s> {
                 col: n.span.start as usize + 1,
                 fix: None,
                 rule: None,
+                file: None,
             })?;
             self.e(I::I64Const(v));
             Ok(Ty::I64)
