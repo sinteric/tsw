@@ -77,7 +77,22 @@ fn rules_doc_examples() {
                         failures.push(format!("{at}: compiled, but the rule says it is rejected"));
                         continue;
                     }
-                    Err(e) => format!("{e}\n"),
+                    Err(e) => match &e.fix {
+                        None => format!("{e}\n"),
+                        Some(f) => {
+                            let fixed = f.apply(&b.src);
+                            if let Err(m) = checker.check(&fixed) {
+                                failures.push(format!("{at}: the fix does not work: {}", m.what));
+                            }
+                            format!(
+                                "{e}\nfix {}:{}: `{}` -> `{}`\n",
+                                f.line,
+                                f.col,
+                                &b.src[f.start..f.end],
+                                f.text
+                            )
+                        }
+                    },
                 };
                 let path = goldens.join(format!("{}.txt", b.id));
                 if bless {

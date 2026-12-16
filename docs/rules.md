@@ -24,6 +24,8 @@ give the same results as Node.
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
+- Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
+  and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
 - Every variable starts with a value: `let n: i64 = 0`.
@@ -236,10 +238,51 @@ export function letters(word: string): i64 {
 }
 ```
 
+## Module constants
+
+A `const` outside functions names a value that every function can use,
+including async functions, local functions and functions the host keeps:
+
+```ts example
+type Range = { lo: i64; hi: i64 };
+
+const LIMIT: i64 = 10;
+const RATE: number = 2;
+const LABEL = `max ${LIMIT}`;
+const RANGE: Range = { lo: -LIMIT, hi: LIMIT * 2 };
+const STEPS: i64[] = [1, 2, LIMIT];
+
+export function clamp(n: i64): i64 {
+  if (n < RANGE.lo) {
+    return RANGE.lo;
+  }
+  return n > RANGE.hi ? RANGE.hi : n + (STEPS[2] ?? 0);
+}
+
+export function label(x: f64): string {
+  return `${LABEL}: ${x * RATE}`;
+}
+```
+
+- Its value is built from literals, `null`, the constants above it, the
+  operators, templates, `cond ? a : b`, field reads, object and array
+  literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. A function call,
+  `new` or a function is not a constant value.
+- It takes the type written on it. With no type, a number is `i64` and a
+  decimal number is `f64`, as for a local `const`; an object needs its type.
+- A constant uses only the constants above it, as in JavaScript, where a
+  constant read before its line stops the module.
+- An object or array constant is readonly all the way down: `STEPS` above is
+  a `readonly i64[]` and `RANGE` a `Readonly<Range>`. See
+  [Readonly values](#readonly-values) for what that allows.
+- Each use of an object or array constant builds it again. Nothing can change
+  it, so the program cannot tell, but a loop that reads a large constant many
+  times is faster when it reads it into a local once: `const steps = STEPS;`.
+
 ### `no-module-variables`
 
 Only a call's return value and its host writes survive the call, so there are
-no variables outside functions.
+no variables outside functions, only constants.
 
 ```ts reject no-module-variables
 let total: i64 = 0;
@@ -252,6 +295,448 @@ export function add(n: i64): i64 {
 ```ts fix no-module-variables
 export function add(total: i64, n: i64): i64 {
   return total + n;
+}
+```
+
+### `constants-from-literals`
+
+A module constant is built from literals and the constants above it. Compute
+anything else inside a function.
+
+```ts reject constants-from-literals
+function base(): i64 {
+  return 10;
+}
+
+const LIMIT = base() * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-from-literals
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-above`
+
+A constant uses only the constants declared above it.
+
+```ts reject constants-above
+const LIMIT = BASE * 2;
+const BASE = 10;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-above
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-do-not-change`
+
+An object or array constant does not change. Copy it into a local and change
+the copy.
+
+```ts reject constants-do-not-change
+type Range = { lo: i64; hi: i64 };
+
+const RANGE: Range = { lo: 0, hi: 10 };
+
+export function widen(n: i64): i64 {
+  RANGE.hi = RANGE.hi + n;
+  return RANGE.hi;
+}
+```
+
+```ts fix constants-do-not-change
+type Range = { lo: i64; hi: i64 };
+
+const RANGE: Range = { lo: 0, hi: 10 };
+
+export function widen(n: i64): i64 {
+  const range = { ...RANGE };
+  range.hi = range.hi + n;
+  return range.hi;
+}
+```
+
+## Readonly values
+
+A readonly value does not change. The objects and arrays of a module constant
+are readonly, and a type can say that a place only reads what it holds:
+
+```ts example
+type Point = { x: i64; y: i64 };
+type Shape = { name: string; points: Point[] };
+
+const SQUARE: Shape = {
+  name: "square",
+  points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }],
+};
+const STEPS: i64[] = [1, 2, 3];
+
+function width(s: Readonly<Shape>): i64 {
+  return s.points.map(p => p.x).reduce((a, b) => (a > b ? a : b), 0);
+}
+
+function total(xs: readonly i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  const moved = [...SQUARE.points];
+  moved.push({ x: n, y: n });
+  const mine: Shape = { name: "mine", points: [{ x: n, y: 0 }] };
+  return width(SQUARE) + width(mine) + total(STEPS) + moved.length;
+}
+```
+
+- `readonly T[]`, or `ReadonlyArray<T>`, is an array that is only read. Its
+  elements are `T`.
+- `Readonly<T>` is `T` with everything in it readonly: its fields, and the
+  objects and arrays they hold, all the way down. TypeScript's `Readonly<T>`
+  stops at the fields; tsw's only rejects more, so the program is still valid
+  TypeScript.
+- `readonly x: T` on a field of an object type: the field is set when the
+  object is made, and not written after.
+- A readonly value is read as usual: fields, `a[i]`, `.length`, `map`,
+  `filter`, `forEach`, `some`, `every`, `find`, `findIndex` and `reduce`.
+  `map` and `filter` make new arrays, which are not readonly; their elements
+  are what the function returns, or the same readonly elements.
+- A field write, an index write or `push` on a readonly value is rejected.
+- A readonly value goes only to a place whose type is readonly. Every way a
+  value moves goes to a place: a variable that is declared or assigned, a
+  field or an array element that is assigned, an argument of any call
+  (functions, methods, `new`, host functions and resource methods), `return`,
+  an element or a field of an array or object literal, and a use inside a
+  local function, an array method's function or a function the host keeps,
+  which has the type of the variable it uses. A `const` or `let` with no type
+  takes the type of its value, so `const xs = STEPS` is `readonly i64[]`.
+- A value that can change goes to a readonly place as it is, with no copy:
+  the readonly name only reads it.
+- Unlike TypeScript, a readonly value does not go to a place that is not
+  readonly: `Readonly<Point>` does not go to `Point`, and `readonly i64[]`
+  does not go to `i64[]`. An array whose elements can change does not go to
+  an array of readonly elements that can itself change, `Point[]` to
+  `Readonly<Point>[]`, because a readonly point put in through the second
+  name could be changed through the first; it goes to
+  `readonly Readonly<Point>[]`.
+- To change it, copy it: `[...xs]` for an array and `{ ...o }` for an object,
+  with more elements or fields if you like, `[...xs, 4]` and
+  `{ ...o, x: 1 }`. A copy is shallow: the copy can change, and the values in
+  it are the same readonly values. `[...GRID]` of a constant
+  `GRID: i64[][]` is `(readonly i64[])[]`; to change the rows too, copy each
+  one, `GRID.map(r => [...r])`.
+- A value is copied only where the program copies it, so the program does
+  what it does in JavaScript.
+
+When the fix is a copy, the error says which, and `CompileError.fix` holds it
+for a tool to apply: the text that replaces a span of the program, such as
+`[...STEPS]` in place of `STEPS`.
+
+### `readonly-no-change`
+
+`push`, a field write and an index write do not work on a readonly value. A
+local that holds a constant is readonly too: copy the constant where the
+local is made.
+
+```ts reject readonly-no-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = SIZES;
+  xs.push(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-no-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = [...SIZES];
+  xs.push(n);
+  return xs.length;
+}
+```
+
+### `readonly-parameter`
+
+A function that only reads an argument says so with a readonly parameter, and
+then takes constants as they are. Otherwise pass a copy.
+
+```ts reject readonly-parameter
+const STEPS: i64[] = [1, 2, 3];
+
+function total(xs: i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  return total(STEPS) + n;
+}
+```
+
+```ts fix readonly-parameter
+const STEPS: i64[] = [1, 2, 3];
+
+function total(xs: readonly i64[]): i64 {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  return total(STEPS) + n;
+}
+```
+
+### `readonly-variable`
+
+A variable whose type can change does not hold a readonly value.
+
+```ts reject readonly-variable
+const START: i64[] = [1, 2];
+
+export function grow(n: i64): i64 {
+  const xs: i64[] = START;
+  xs.push(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-variable
+const START: i64[] = [1, 2];
+
+export function grow(n: i64): i64 {
+  const xs: i64[] = [...START];
+  xs.push(n);
+  return xs.length;
+}
+```
+
+### `readonly-field`
+
+A field whose type can change does not hold a readonly value.
+
+```ts reject readonly-field
+type Cart = { items: i64[] };
+
+const DEFAULTS: i64[] = [1, 2];
+
+export function reset(n: i64): i64 {
+  const c: Cart = { items: [n] };
+  c.items = DEFAULTS;
+  c.items.push(n);
+  return c.items.length;
+}
+```
+
+```ts fix readonly-field
+type Cart = { items: i64[] };
+
+const DEFAULTS: i64[] = [1, 2];
+
+export function reset(n: i64): i64 {
+  const c: Cart = { items: [n] };
+  c.items = [...DEFAULTS];
+  c.items.push(n);
+  return c.items.length;
+}
+```
+
+### `readonly-return`
+
+A function whose return type can change does not return a readonly value.
+
+```ts reject readonly-return
+const ZEROS: i64[] = [0, 0, 0];
+
+function zeros(): i64[] {
+  return ZEROS;
+}
+
+export function count(n: i64): i64 {
+  const z = zeros();
+  z.push(n);
+  return z.length;
+}
+```
+
+```ts fix readonly-return
+const ZEROS: i64[] = [0, 0, 0];
+
+function zeros(): i64[] {
+  return [...ZEROS];
+}
+
+export function count(n: i64): i64 {
+  const z = zeros();
+  z.push(n);
+  return z.length;
+}
+```
+
+### `readonly-in-literal`
+
+An object or array literal is a new value that can change, so a field or an
+element whose type can change does not take a readonly value.
+
+```ts reject readonly-in-literal
+type Menu = { title: string; items: string[] };
+
+const ITEMS: string[] = ["open", "save"];
+
+export function size(n: i64): i64 {
+  const m: Menu = { title: "File", items: ITEMS };
+  m.items.push(`recent ${n}`);
+  return m.items.length;
+}
+```
+
+```ts fix readonly-in-literal
+type Menu = { title: string; items: string[] };
+
+const ITEMS: string[] = ["open", "save"];
+
+export function size(n: i64): i64 {
+  const m: Menu = { title: "File", items: [...ITEMS] };
+  m.items.push(`recent ${n}`);
+  return m.items.length;
+}
+```
+
+### `readonly-capture`
+
+A local function uses a variable with its type, so a readonly value it uses
+does not change there either.
+
+```ts reject readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = BASE;
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = [...BASE];
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+### `readonly-object`
+
+`Readonly<Point>` does not go to `Point`, though TypeScript allows it: the
+function that takes a `Point` may change it.
+
+```ts reject readonly-object
+type Point = { x: i64; y: i64 };
+
+function nudge(p: Point, n: i64): i64 {
+  p.x = p.x + n;
+  return p.x;
+}
+
+function shifted(p: Readonly<Point>, n: i64): i64 {
+  return nudge(p, n);
+}
+
+export function run(n: i64): i64 {
+  return shifted({ x: 1, y: 2 }, n);
+}
+```
+
+```ts fix readonly-object
+type Point = { x: i64; y: i64 };
+
+function nudge(p: Point, n: i64): i64 {
+  p.x = p.x + n;
+  return p.x;
+}
+
+function shifted(p: Readonly<Point>, n: i64): i64 {
+  return nudge({ ...p }, n);
+}
+
+export function run(n: i64): i64 {
+  return shifted({ x: 1, y: 2 }, n);
+}
+```
+
+### `copy-is-shallow`
+
+A copy changes only its own level: the arrays and objects in it stay
+readonly. Copy each level that changes.
+
+```ts reject copy-is-shallow
+const GRID: i64[][] = [[1, 2], [3]];
+
+export function cells(n: i64): i64 {
+  const rows: i64[][] = [...GRID];
+  const first = rows[0] ?? [];
+  first.push(n);
+  return first.length + rows.length;
+}
+```
+
+```ts fix copy-is-shallow
+const GRID: i64[][] = [[1, 2], [3]];
+
+export function cells(n: i64): i64 {
+  const rows: i64[][] = GRID.map(r => [...r]);
+  const first = rows[0] ?? [];
+  first.push(n);
+  return first.length + rows.length;
+}
+```
+
+### `readonly-field-set-once`
+
+A `readonly` field of an object type is set when the object is made. Make a
+new object with the new value.
+
+```ts reject readonly-field-set-once
+type Tag = { readonly id: i64; label: string };
+
+export function relabel(n: i64): i64 {
+  const t: Tag = { id: 1, label: "a" };
+  t.id = n;
+  return t.id;
+}
+```
+
+```ts fix readonly-field-set-once
+type Tag = { readonly id: i64; label: string };
+
+export function relabel(n: i64): i64 {
+  const t: Tag = { id: 1, label: "a" };
+  const u: Tag = { ...t, id: n };
+  return u.id;
 }
 ```
 
@@ -1118,7 +1603,8 @@ export function f(): i64 {
 
 ### `no-static`
 
-A static member would be a module variable. Use a function.
+A static field would be a module variable. A fixed value is a module
+constant; a static method is a top-level function.
 
 ```ts reject no-static
 class Counter {
@@ -1131,12 +1617,10 @@ export function f(): i64 {
 ```
 
 ```ts fix no-static
-function start(): i64 {
-  return 0;
-}
+const START: i64 = 0;
 
 export function f(): i64 {
-  return start();
+  return START;
 }
 ```
 

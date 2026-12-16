@@ -45,10 +45,7 @@ pub(crate) fn is_array_method(name: &str) -> bool {
 }
 
 fn value_ty(t: Ty) -> Ty {
-    match t {
-        Ty::Variant(u, _) => Ty::Union(u),
-        t => t,
-    }
+    t.value()
 }
 
 impl<'s> Cx<'s> {
@@ -207,8 +204,7 @@ impl<'s> Cx<'s> {
         match cb {
             Callback::Top(name) => self.invoke_top(name, given, discard, span),
             Callback::Arrow(f) => {
-                self.check_params(f, given)?;
-                let ps: Vec<(u32, Ty)> = given.iter().take(f.params.items.len()).cloned().collect();
+                let ps = self.check_params(f, given)?;
                 let rt = match &f.return_type {
                     Some(rt) => Some(self.resolve(&rt.type_annotation)?),
                     None => want.cloned(),
@@ -232,13 +228,14 @@ impl<'s> Cx<'s> {
             );
         }
         for ((idx, t), p) in given.iter().zip(&sig.params) {
-            if t != p {
+            if !self.same_value(t, p) {
                 return err(
                     span,
                     format!(
-                        "`{name}` takes {}, but this method passes {}",
+                        "`{name}` takes {}, but this method passes {}{}",
                         self.ty_name(p),
-                        self.ty_name(t)
+                        self.ty_name(t),
+                        self.ro_hint(t, p)
                     ),
                 );
             }
@@ -256,30 +253,53 @@ impl<'s> Cx<'s> {
         Ok(sig.ret)
     }
 
-    fn check_params(&mut self, f: &'s ArrowFunctionExpression<'s>, given: &[(u32, Ty)]) -> R<()> {
+    fn check_params(
+        &mut self,
+        f: &'s ArrowFunctionExpression<'s>,
+        given: &[(u32, Ty)],
+    ) -> R<Vec<(u32, Ty)>> {
         if f.params.items.len() > given.len() {
             return err(
                 f.params.span,
                 format!("this callback gets {} argument(s)", given.len()),
             );
         }
-        for (p, (_, t)) in f.params.items.iter().zip(given) {
+        let mut out = vec![];
+        for (p, (idx, t)) in f.params.items.iter().zip(given) {
             let Some(ta) = &p.type_annotation else {
+                out.push((*idx, t.clone()));
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
-            if &pt != t {
+            if !self.same_value(t, &pt) {
                 return err(
                     p.span,
                     format!(
-                        "this parameter is {}, written as {}",
+                        "this parameter is {}, written as {}{}",
                         self.ty_name(t),
-                        self.ty_name(&pt)
+                        self.ty_name(&pt),
+                        self.ro_hint(t, &pt)
                     ),
                 );
             }
+            out.push((*idx, pt));
         }
-        Ok(())
+        Ok(out)
+    }
+
+    pub(crate) fn same_value(&self, from: &Ty, to: &Ty) -> bool {
+        from.plain() == to.plain() && self.assignable(from, to)
+    }
+
+    fn ro_hint(&self, from: &Ty, to: &Ty) -> String {
+        if from.plain() == to.plain() {
+            format!(
+                ": a readonly value cannot go where it could be changed; write {}",
+                self.ty_name(from)
+            )
+        } else {
+            String::new()
+        }
     }
 
     fn invoke_local(&mut self, k: usize, given: &[(u32, Ty)], discard: bool, span: Span) -> R<Ty> {
@@ -302,18 +322,23 @@ impl<'s> Cx<'s> {
             );
         }
         for ((_, t), p) in given.iter().zip(&params) {
-            if t != p {
+            if !self.same_value(t, p) {
                 return err(
                     span,
                     format!(
-                        "this function takes {}, but gets {}",
+                        "this function takes {}, but gets {}{}",
                         self.ty_name(p),
-                        self.ty_name(t)
+                        self.ty_name(t),
+                        self.ro_hint(t, p)
                     ),
                 );
             }
         }
-        let ps: Vec<(u32, Ty)> = given.iter().take(params.len()).cloned().collect();
+        let ps: Vec<(u32, Ty)> = given
+            .iter()
+            .zip(&params)
+            .map(|((idx, _), p)| (*idx, p.clone()))
+            .collect();
         self.lam_active.push(k);
         let r = self.inline(f, Some(scope), &ps, ret, discard);
         self.lam_active.pop();
@@ -455,7 +480,7 @@ impl<'s> Cx<'s> {
     }
 
     fn new_array(&mut self, el: &Ty, len: u32, cap: u32) -> u32 {
-        let atid = self.tid_of(&Ty::Array(Box::new(el.clone())));
+        let atid = self.tid_of(&Ty::arr(el.clone()));
         self.e(I::I32Const(12));
         self.e(I::I32Const(atid));
         self.e(I::Call(self.fb + F_ALLOC));
@@ -568,7 +593,7 @@ impl<'s> Cx<'s> {
         if method == "reduce" {
             return self.reduce(object, cb, args[1], exp, span);
         }
-        let Ty::Array(el) = self.expr(object, None)? else {
+        let Ty::Array(el, _) = self.expr(object, None)? else {
             unreachable!()
         };
         let el = *el;
@@ -578,7 +603,7 @@ impl<'s> Cx<'s> {
         let (n, i, x, ii) = lp;
         let given = [(x, el.clone()), (ii, Ty::I64)];
         let (want, discard) = match (method, exp) {
-            ("map", Some(Ty::Array(t))) => (Some((**t).clone()), false),
+            ("map", Some(Ty::Array(t, _))) => (Some((**t).clone()), false),
             ("map", _) => (None, false),
             ("forEach", _) => (None, true),
             _ => (Some(Ty::Bool), false),
@@ -595,9 +620,9 @@ impl<'s> Cx<'s> {
                         ),
                     );
                 }
-                Ty::Array(Box::new(rt.clone()))
+                Ty::arr(rt.clone())
             }
-            "filter" => Ty::Array(Box::new(el.clone())),
+            "filter" => Ty::arr(el.clone()),
             "forEach" => Ty::Void,
             "some" | "every" => Ty::Bool,
             "find" => Ty::Null(Box::new(el.clone())),
@@ -726,7 +751,7 @@ impl<'s> Cx<'s> {
         if matches!(acc_ty, Ty::Void | Ty::NullLit) {
             return err(start.span(), "the start value needs a type");
         }
-        let Ty::Array(el) = self.expr(object, None)? else {
+        let Ty::Array(el, _) = self.expr(object, None)? else {
             unreachable!()
         };
         let el = *el;

@@ -15,7 +15,7 @@ use crate::syntax::{
     and_nonnull, count_awaits, count_awaits_switch, ident_of, is_await_stmt, jumps_out, kind_test,
     or_isnull, unparen,
 };
-use crate::types::{Label, Local, Ty};
+use crate::types::{Label, Local, Ro, Ty};
 use crate::{R, err};
 
 impl<'s> Cx<'s> {
@@ -49,19 +49,19 @@ impl<'s> Cx<'s> {
             self.expr_as(e, p)?;
         }
         self.e(I::Call(self.classes[ci].ctor));
-        Ok(Ty::Struct(st))
+        Ok(Ty::Struct(st, Ro::Mut))
     }
 
     pub(crate) fn class_of(&self, t: &Ty) -> Option<usize> {
         match t {
-            Ty::Struct(i) => self.structs[*i].cls,
+            Ty::Struct(i, _) => self.structs[*i].cls,
             _ => None,
         }
     }
 
     pub(crate) fn must_use(&self, t: &Ty) -> Option<String> {
         let u = match t {
-            Ty::Union(u) | Ty::Variant(u, _) => *u,
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => *u,
             _ => return None,
         };
         if self.unions[u].variants.iter().any(|v| v.kind == "err") {
@@ -113,8 +113,8 @@ impl<'s> Cx<'s> {
         if l.mutable {
             return;
         }
-        let u = match l.ty {
-            Ty::Union(u) => u,
+        let (u, r) = match l.ty {
+            Ty::Union(u, r) => (u, r),
             _ => return,
         };
         let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
@@ -129,7 +129,7 @@ impl<'s> Cx<'s> {
         };
         if let Some(t) = target {
             let nl = Local {
-                ty: Ty::Variant(u, t),
+                ty: Ty::Variant(u, t, r),
                 ..l
             };
             self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
@@ -432,9 +432,9 @@ impl<'s> Cx<'s> {
         Ok((b.name.as_str(), mutable))
     }
 
-    fn for_of_items(&mut self, e: &'s Expression<'s>) -> R<Ty> {
+    fn for_of_items(&mut self, e: &'s Expression<'s>) -> R<(Ty, bool)> {
         match self.expr(e, None)? {
-            Ty::Array(el) => Ok(*el),
+            Ty::Array(el, ro) => Ok((*el, ro)),
             Ty::Str => err(
                 e.span(),
                 "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
@@ -456,8 +456,8 @@ impl<'s> Cx<'s> {
         if nawait > 0 {
             self.guard_open();
         }
-        let el = self.for_of_items(&f.right)?;
-        let arr_ty = Ty::Array(Box::new(el.clone()));
+        let (el, ro) = self.for_of_items(&f.right)?;
+        let arr_ty = Ty::Array(Box::new(el.clone()), ro);
         let arr = self.new_local(&arr_ty);
         self.e(I::LocalSet(arr));
         let i = self.new_local(&Ty::I64);
@@ -542,7 +542,7 @@ impl<'s> Cx<'s> {
         let Some(l) = self.lookup(name).cloned() else {
             return err(m.span, format!("unknown `{name}`"));
         };
-        let Ty::Union(u) = l.ty else {
+        let Ty::Union(u, ro) = l.ty else {
             return err(
                 m.span,
                 format!("`{name}` is {}, not a union", self.ty_name(&l.ty)),
@@ -631,7 +631,7 @@ impl<'s> Cx<'s> {
             self.scopes.push(HashMap::new());
             if group.len() == 1 {
                 let nl = Local {
-                    ty: Ty::Variant(u, group[0]),
+                    ty: Ty::Variant(u, group[0], ro),
                     ..l.clone()
                 };
                 self.scopes.last_mut().unwrap().insert(name.to_string(), nl);
@@ -702,21 +702,21 @@ impl<'s> Cx<'s> {
                             return err(d.span, "`null` needs a type: `let x: T | null = null`");
                         }
                         Ty::Void => return err(d.span, "void value"),
-                        Ty::Variant(u, _) if mutable => Ty::Union(u),
+                        t if mutable => t.value(),
                         t => t,
                     }
                 }
             };
             let idx = self.new_local(&ty);
             self.freeze_alias(init, idx, &ty);
+            if d.type_annotation.is_none() && ty.readonly() {
+                self.ro_init.insert(idx, init.span());
+            }
             let n = ty.vals().len() as u32;
             for k in (0..n).rev() {
                 self.e(I::LocalSet(idx + k));
             }
-            let decl = match (&ty, mutable) {
-                (Ty::Variant(u, _), _) => Ty::Union(*u),
-                (t, _) => t.clone(),
-            };
+            let decl = ty.clone().value();
             self.var_types.insert(idx, decl);
             self.scopes.last_mut().unwrap().insert(
                 b.name.to_string(),
@@ -850,8 +850,15 @@ impl<'s> Cx<'s> {
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
                 self.check_frozen(&m.object)?;
-                let ot = self.expr(&m.object, None)?;
+                let ot = self.expr_type_of_code(&m.object)?;
+                self.writable(&m.object, &ot)?;
+                let ot = match self.expr(&m.object, None)? {
+                    Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
+                    Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
+                    t => t,
+                };
                 let fname = m.property.name.as_str();
+                self.field_writable(m.object.span(), &ot, fname, m.span)?;
                 if let Some(ci) = self.class_of(&ot) {
                     let st = self.classes[ci].st;
                     if let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) {
@@ -890,8 +897,10 @@ impl<'s> Cx<'s> {
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
                 self.check_frozen(&c.object)?;
+                let at = self.expr_type_of_code(&c.object)?;
+                self.writable(&c.object, &at)?;
                 let at = self.expr(&c.object, None)?;
-                let Ty::Array(el) = at else {
+                let Ty::Array(el, _) = at else {
                     return err(c.span, format!("cannot index {}", self.ty_name(&at)));
                 };
                 let el = *el;

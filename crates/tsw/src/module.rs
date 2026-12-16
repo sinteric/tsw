@@ -322,7 +322,7 @@ impl<'s> Cx<'s> {
         }
         let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
         for at in &self.arr_tids {
-            let Ty::Array(el) = at else { unreachable!() };
+            let Ty::Array(el, _) = at else { unreachable!() };
             let sh = el.elem_shift() as i32;
             let mut c = if reloc {
                 vec![

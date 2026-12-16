@@ -290,7 +290,7 @@ impl<'s> Cx<'s> {
 
     fn hand_over(&mut self, body: LiftBody<'s>, k: usize, caps: Vec<(String, Ty)>) {
         let li = self.lifts.len();
-        let fns_ty = Ty::Array(Box::new(Ty::Fn(0)));
+        let fns_ty = Ty::arr(Ty::Fn(0));
         self.tid_of(&fns_ty);
         let mut slots = vec![];
         let mut ptrs = vec![];
@@ -450,7 +450,7 @@ impl<'s> Cx<'s> {
             f.instruction(&I::End);
             return f;
         }
-        let tid = self.tid_of(&Ty::Array(Box::new(Ty::Fn(0))));
+        let tid = self.tid_of(&Ty::arr(Ty::Fn(0)));
         let code = [
             I::GlobalGet(G_FNS),
             I::I32Eqz,
@@ -499,14 +499,25 @@ impl<'s> Cx<'s> {
         f
     }
 
+    pub(crate) fn root_name(e: &'s Expression<'s>) -> Option<(&'s str, Span)> {
+        let mut cur = unparen(e);
+        loop {
+            cur = match cur {
+                Expression::StaticMemberExpression(m) => unparen(&m.object),
+                Expression::ComputedMemberExpression(m) => unparen(&m.object),
+                Expression::Identifier(id) => return Some((id.name.as_str(), id.span)),
+                _ => return None,
+            };
+        }
+    }
+
     pub(crate) fn check_frozen(&self, e: &'s Expression<'s>) -> R<()> {
-        let Some(id) = frozen_root(e) else {
+        let Some((n, span)) = Self::root_name(e) else {
             return Ok(());
         };
-        let n = id.name.as_str();
         match self.lookup(n) {
             Some(l) if self.frozen.contains(&l.idx) => err(
-                id.span,
+                span,
                 format!(
                     "`{n}` is a copy the host keeps for this function, and a change to it is lost when the run ends: return the result, or pass it to the host"
                 ),
