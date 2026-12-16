@@ -561,6 +561,7 @@ impl<'s> Cx<'s> {
                 .iter()
                 .chain([&ret])
                 .any(|t| *t == Ty::Str || is_compound(t))
+                && !params.iter().any(|t| matches!(t, Ty::Lits(_)))
             {
                 continue;
             }
@@ -896,7 +897,7 @@ impl<'s> Cx<'s> {
                     {
                         return err(
                             p.span,
-                            "nullable number/boolean fields are not supported yet",
+                            "nullable number, boolean and string-union fields are not supported yet",
                         );
                     }
                     let n = k.name.to_string();

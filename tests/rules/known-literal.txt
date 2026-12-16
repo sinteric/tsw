@@ -1,0 +1,2 @@
+4:37: "smal" is not one of Size: "small", "large" [known-literal]
+fix 4:37: `"smal"` -> `"small"`

@@ -1,0 +1,1 @@
+1:11: a union of string literals takes only string literals; other unions are `T | null` or tagged by `kind` [literals-only-union]

@@ -1,1 +1,1 @@
-12:3: switch is not exhaustive: missing "err"
+12:3: switch is not exhaustive: missing "err" [every-case]

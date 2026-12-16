@@ -25,6 +25,7 @@ pub(crate) enum Ty {
     Null(Box<Ty>),
     Res(usize),
     Fn(usize),
+    Lits(usize),
 }
 
 pub(crate) const MAX_TYPE_DEPTH: usize = 64;
@@ -99,7 +100,7 @@ impl Ty {
         match self {
             Ty::I64 => Some(ValType::I64),
             Ty::F64 => Some(ValType::F64),
-            Ty::Bool | Ty::Res(_) => Some(ValType::I32),
+            Ty::Bool | Ty::Res(_) | Ty::Lits(_) => Some(ValType::I32),
             _ => None,
         }
     }
@@ -112,6 +113,14 @@ impl Ty {
             t => vec![t.scalar_vt().unwrap()],
         }
     }
+    pub(crate) fn plain_lits(&self) -> Option<usize> {
+        match self {
+            Ty::Lits(i) => Some(*i),
+            Ty::Null(t) => t.plain_lits(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn elem_shift(&self) -> u32 {
         match self {
             Ty::I64 | Ty::F64 => 3,
@@ -165,6 +174,12 @@ pub(crate) struct Variant {
     pub(crate) kind: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) ro: Vec<bool>,
+}
+
+#[derive(Clone)]
+pub(crate) struct LitSet {
+    pub(crate) name: Option<String>,
+    pub(crate) members: Vec<String>,
 }
 
 #[derive(Clone)]
