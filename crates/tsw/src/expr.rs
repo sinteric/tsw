@@ -954,10 +954,16 @@ impl<'s> Cx<'s> {
         }
         let mut seen = vec![false; fields.len()];
         for prop in &o.properties {
-            let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-                return err(o.span, "spread in object literals is not supported");
+            let prop = match prop {
+                ObjectPropertyKind::ObjectProperty(prop) => prop,
+                ObjectPropertyKind::MethodProperty(m) => {
+                    return err(m.span, "only `name: value` properties");
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {
+                    return err(o.span, "spread in object literals is not supported");
+                }
             };
-            if prop.method || prop.computed {
+            if prop.key.is_computed() {
                 return err(prop.span, "only `name: value` properties");
             }
             let PropertyKey::StaticIdentifier(k) = &prop.key else {
