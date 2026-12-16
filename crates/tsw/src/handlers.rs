@@ -493,22 +493,47 @@ impl<'s> Cx<'s> {
         f
     }
 
-    pub(crate) fn check_frozen(&self, e: &'s Expression<'s>) -> R<()> {
+    fn root_name(e: &'s Expression<'s>) -> Option<(&'s str, Span)> {
         let mut cur = unparen(e);
         loop {
             cur = match cur {
                 Expression::StaticMemberExpression(m) => unparen(&m.object),
                 Expression::ComputedMemberExpression(m) => unparen(&m.object),
-                _ => break,
+                Expression::Identifier(id) => return Some((id.name.as_str(), id.span)),
+                _ => return None,
             };
         }
-        let Expression::Identifier(id) = cur else {
+    }
+
+    fn const_root(&self, e: &'s Expression<'s>) -> Option<String> {
+        let (n, _) = Self::root_name(e)?;
+        match self.lookup(n) {
+            Some(l) => self.const_alias.get(&l.idx).cloned(),
+            None if self.const_names.contains_key(n) => Some(n.to_owned()),
+            None => None,
+        }
+    }
+
+    pub(crate) fn check_frozen(&self, e: &'s Expression<'s>) -> R<()> {
+        let Some((n, span)) = Self::root_name(e) else {
             return Ok(());
         };
-        let n = id.name.as_str();
+        if let Some(c) = self.const_root(e) {
+            let what = if c == n {
+                format!("`{n}` is a module constant")
+            } else {
+                format!("`{n}` comes from the module constant `{c}`")
+            };
+            return err(
+                span,
+                format!(
+                    "{what}, which does not change: build a new value inside the function and change that"
+                ),
+            );
+        }
         match self.lookup(n) {
             Some(l) if self.frozen.contains(&l.idx) => err(
-                id.span,
+                span,
                 format!(
                     "`{n}` is a copy the host keeps for this function, and a change to it is lost when the run ends: return the result, or pass it to the host"
                 ),
@@ -521,7 +546,9 @@ impl<'s> Cx<'s> {
         if !(t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr())) {
             return;
         }
-        if self.check_frozen(init).is_err() {
+        if let Some(c) = self.const_root(init) {
+            self.const_alias.insert(idx, c);
+        } else if self.check_frozen(init).is_err() {
             self.frozen.push(idx);
         }
     }

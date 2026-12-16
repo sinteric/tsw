@@ -36,6 +36,7 @@ struct Gen<'b> {
     out: String,
     vars: Vec<Var>,
     arrays: Vec<String>,
+    consts: Vec<Var>,
     funcs: Vec<Func>,
     fresh: u32,
     depth: u32,
@@ -71,6 +72,7 @@ pub fn generate(bytes: &[u8]) -> String {
         out: String::new(),
         vars: Vec::new(),
         arrays: Vec::new(),
+        consts: Vec::new(),
         funcs: Vec::new(),
         fresh: 0,
         depth: 0,
@@ -133,6 +135,9 @@ impl Gen<'_> {
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
         self.w("declare function paintNow(f: (x: i64) => i64): i64;\n");
         self.w("declare function later(f: () => i64): void;\n\n");
+        for _ in 0..self.pick(4) {
+            self.module_const();
+        }
         let helpers = self.pick(3);
         for _ in 0..helpers {
             self.function(false, false);
@@ -142,6 +147,50 @@ impl Gen<'_> {
             let asy = self.chance(30);
             self.function(true, asy);
         }
+    }
+
+    fn module_const(&mut self) {
+        let t = self.ty();
+        let name = self.name("K");
+        let tn = self.tname(t);
+        let _ = write!(self.out, "const {name}: {tn} = ");
+        let earlier: Vec<String> = self
+            .consts
+            .iter()
+            .filter(|c| c.ty == t)
+            .map(|c| c.name.clone())
+            .collect();
+        match t {
+            Ty::Bool => {
+                let v = if self.chance(50) { "true" } else { "false" };
+                match earlier.last() {
+                    Some(k) if self.chance(50) => {
+                        let _ = write!(self.out, "!{k} || {v}");
+                    }
+                    _ => self.w(v),
+                }
+            }
+            Ty::I64 | Ty::F64 => {
+                let lit = if t == Ty::I64 {
+                    INTS[self.pick(10)]
+                } else {
+                    FLOATS[self.pick(FLOATS.len())]
+                };
+                match earlier.last() {
+                    Some(k) if self.chance(60) => {
+                        let op = if self.chance(50) { "+" } else { "-" };
+                        let _ = write!(self.out, "{k} {op} {lit}");
+                    }
+                    _ => self.w(lit),
+                }
+            }
+        }
+        self.w(";\n");
+        self.consts.push(Var {
+            name,
+            ty: t,
+            mutable: false,
+        });
     }
 
     fn function(&mut self, export: bool, asy: bool) {
@@ -161,7 +210,7 @@ impl Gen<'_> {
                 }
             })
             .collect();
-        self.vars.clear();
+        self.vars.clone_from(&self.consts);
         self.arrays.clear();
         self.in_async = asy;
         self.hands = export && !asy;

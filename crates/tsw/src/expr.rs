@@ -269,6 +269,9 @@ impl<'s> Cx<'s> {
                     return err(id.span, "`undefined` does not exist here: use `null`");
                 }
                 let Some(l) = self.lookup(n).cloned() else {
+                    if let Some(r) = self.const_use(n) {
+                        return r;
+                    }
                     return err(id.span, format!("unknown `{n}`"));
                 };
                 if l.lam.is_some() {

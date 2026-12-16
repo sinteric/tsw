@@ -210,10 +210,51 @@ export function second(n: i64): i64 {
 }
 ```
 
+## Module constants
+
+A `const` outside functions names a value that every function can use,
+including async functions, local functions and functions the host keeps:
+
+```ts example
+type Range = { lo: i64; hi: i64 };
+
+const LIMIT: i64 = 10;
+const RATE: number = 2;
+const LABEL = `max ${LIMIT}`;
+const RANGE: Range = { lo: -LIMIT, hi: LIMIT * 2 };
+const STEPS: i64[] = [1, 2, LIMIT];
+
+export function clamp(n: i64): i64 {
+  if (n < RANGE.lo) {
+    return RANGE.lo;
+  }
+  return n > RANGE.hi ? RANGE.hi : n + (STEPS[2] ?? 0);
+}
+
+export function label(x: f64): string {
+  return `${LABEL}: ${x * RATE}`;
+}
+```
+
+- Its value is built from literals, `null`, the constants above it, the
+  operators, templates, `cond ? a : b`, field reads and object and array
+  literals. A function call, `new` or a function is not a constant value.
+- It takes the type written on it. With no type, a number is `i64` and a
+  decimal number is `f64`, as for a local `const`; an object needs its type.
+- A constant uses only the constants above it, as in JavaScript, where a
+  constant read before its line stops the module.
+- An object or array constant does not change: `push`, a field write or an
+  index write through its name, or through a local that holds it, is
+  rejected. Build a new value from it, `const xs = STEPS.map(s => s)`, and
+  change that.
+- Each use builds the value again. A value passed to a function, kept in a
+  field or returned is that new copy, and a change made to it there does not
+  reach the constant, where JavaScript would change the constant itself.
+
 ### `no-module-variables`
 
 Only a call's return value and its host writes survive the call, so there are
-no variables outside functions.
+no variables outside functions, only constants.
 
 ```ts reject no-module-variables
 let total: i64 = 0;
@@ -226,6 +267,79 @@ export function add(n: i64): i64 {
 ```ts fix no-module-variables
 export function add(total: i64, n: i64): i64 {
   return total + n;
+}
+```
+
+### `constants-from-literals`
+
+A module constant is built from literals and the constants above it. Compute
+anything else inside a function.
+
+```ts reject constants-from-literals
+function base(): i64 {
+  return 10;
+}
+
+const LIMIT = base() * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-from-literals
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-above`
+
+A constant uses only the constants declared above it.
+
+```ts reject constants-above
+const LIMIT = BASE * 2;
+const BASE = 10;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+```ts fix constants-above
+const BASE = 10;
+const LIMIT = BASE * 2;
+
+export function cap(n: i64): i64 {
+  return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-do-not-change`
+
+An object or array constant does not change, through its name or through a
+local that holds it. Build a new value from it and change that.
+
+```ts reject constants-do-not-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = SIZES;
+  xs.push(n);
+  return xs.length;
+}
+```
+
+```ts fix constants-do-not-change
+const SIZES: i64[] = [1, 2, 4];
+
+export function sizes(n: i64): i64 {
+  const xs = SIZES.map(s => s);
+  xs.push(n);
+  return xs.length;
 }
 ```
 
@@ -1018,7 +1132,8 @@ export function f(): i64 {
 
 ### `no-static`
 
-A static member would be a module variable. Use a function.
+A static field would be a module variable. A fixed value is a module
+constant; a static method is a top-level function.
 
 ```ts reject no-static
 class Counter {
@@ -1031,12 +1146,10 @@ export function f(): i64 {
 ```
 
 ```ts fix no-static
-function start(): i64 {
-  return 0;
-}
+const START: i64 = 0;
 
 export function f(): i64 {
-  return start();
+  return START;
 }
 ```
 

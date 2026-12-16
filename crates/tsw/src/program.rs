@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use oxc_ast::ast::{
     AssignmentTarget, BindingPattern, Class, ClassElement, Declaration, Expression, Function,
     MethodDefinitionKind, MethodDefinitionType, Program, PropertyDefinitionType, PropertyKey,
-    Statement, TSAccessibility, TSInterfaceDeclaration, TSType, TSTypeName,
+    Statement, TSAccessibility, TSInterfaceDeclaration, TSType, TSTypeName, VariableDeclaration,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
@@ -25,7 +25,12 @@ impl<'s> Cx<'s> {
         let mut host_decls: Vec<&'s Function<'s>> = vec![];
         let mut classes: Vec<&'s Class<'s>> = vec![];
         let mut uclasses: Vec<&'s Class<'s>> = vec![];
+        let mut consts: Vec<&'s VariableDeclaration<'s>> = vec![];
         for st in &p.body {
+            if let Statement::VariableDeclaration(v) = st {
+                consts.push(v);
+                continue;
+            }
             let (decl, exported) = match st {
                 Statement::ExportDeclaration(x) => (&x.declaration, true),
                 Statement::ExportNamedDeclaration(x) => {
@@ -60,6 +65,12 @@ impl<'s> Cx<'s> {
                     aliases.push((t.id.name.as_str(), &t.type_annotation, t.span))
                 }
                 Declaration::TSInterfaceDeclaration(i) => ifaces.push(i),
+                Declaration::VariableDeclaration(v) => {
+                    return err(
+                        v.span,
+                        "a constant is not exported: export a function that returns it",
+                    );
+                }
                 other => {
                     return err(
                         other.span(),
@@ -303,6 +314,7 @@ impl<'s> Cx<'s> {
                 results: vec![],
             });
         }
+        self.module_consts(&consts)?;
         self.fb = self.imports.len() as u32;
         let base = self.fb + N_HELPERS;
         let mut jobs: Vec<Job<'s>> = vec![];
@@ -317,6 +329,7 @@ impl<'s> Cx<'s> {
                 || self.host_fns.contains_key(name)
                 || builtin(name)
                 || self.aliases.contains_key(name)
+                || self.const_names.contains_key(name)
             {
                 return err(id.span, format!("`{name}` is already defined"));
             }
@@ -603,7 +616,7 @@ impl<'s> Cx<'s> {
                     if p.r#static {
                         return err(
                             p.span,
-                            "static fields are not supported: module state is not allowed; keep it in `state`",
+                            "static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls",
                         );
                     }
                     if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition
@@ -808,6 +821,7 @@ impl<'s> Cx<'s> {
         self.asy = None;
         self.guarded = false;
         self.frozen.clear();
+        self.const_alias.clear();
     }
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {

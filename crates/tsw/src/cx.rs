@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::{LamCx, LamDef};
+use crate::consts::ConstDef;
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{F_WB, TID_RAW};
 use crate::types::{
@@ -53,6 +54,10 @@ pub(crate) struct Cx<'s> {
     pub(crate) free: HashMap<u32, Free>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
+    pub(crate) consts: Vec<ConstDef<'s>>,
+    pub(crate) const_names: HashMap<&'s str, usize>,
+    pub(crate) later_consts: Vec<&'s str>,
+    pub(crate) const_alias: HashMap<u32, String>,
 }
 
 pub(crate) enum Job<'s> {
@@ -125,6 +130,10 @@ impl<'s> Cx<'s> {
             free,
             frozen: vec![],
             fn_exports: vec![],
+            consts: vec![],
+            const_names: HashMap::new(),
+            later_consts: vec![],
+            const_alias: HashMap::new(),
         }
     }
 
