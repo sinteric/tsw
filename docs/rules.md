@@ -90,13 +90,71 @@ export function scale(n: i64, x: f64): f64 {
   prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
 - `a === b` and `a !== b` compare the text. `s.length` counts UTF-16 units,
   as JavaScript does, so `"😀".length` is 2.
-- Strings have no order yet: `<` and `>` are rejected.
+- `<`, `<=`, `>` and `>=` order strings by their UTF-16 units, as
+  JavaScript does: `"B" < "a"`, `"가" < "나"`, and `"\uFFFF"` comes after
+  `"😀"`, whose first unit is a surrogate.
+- `includes(t)`, `startsWith(t)`, `endsWith(t)` and `indexOf(t)` look for
+  `t`; `indexOf` gives the position in UTF-16 units, or `-1`.
+- `slice(start, end)` counts in UTF-16 units; both are optional, and a
+  negative one counts from the end, as in JavaScript.
+- `trim()`, `trimStart()` and `trimEnd()` remove what JavaScript calls white
+  space, including line breaks, `\u00A0`, `\u3000` and `\uFEFF`.
+- `split(sep)` gives a `string[]`; `split("")` gives one string per
+  character. `xs.join(sep)` joins a `string[]`, with `","` when `sep` is
+  left out.
+- `padStart(n, fill)` and `padEnd(n, fill)` fill to `n` UTF-16 units, with
+  `" "` when `fill` is left out. `repeat(n)` repeats; a negative `n` traps,
+  as JavaScript throws.
+- A string never holds half of a character outside the Basic Multilingual
+  Plane, such as an emoji, which JavaScript stores as two units. `slice`,
+  `split("")`, `padStart` and `padEnd` trap where JavaScript would cut such a
+  character in two.
+- `localeCompare`, `toLowerCase` and `toUpperCase` are rejected for now.
 
 ```ts example
 export function label(n: i64, x: f64, on: boolean): string {
   let s = `Count: ${n}, rate ${x / 4.0}, ${on}`;
   s += "!";
   return s;
+}
+```
+
+### `compare-strings-with-operators`
+
+`localeCompare` orders text by the language settings of the machine it runs
+on, so two machines can sort the same list differently. Compare with `<` and
+`>`.
+
+```ts reject compare-strings-with-operators
+export function after(n: i64): boolean {
+  const name = `b${n}`;
+  return name.localeCompare("b") > 0;
+}
+```
+
+```ts fix compare-strings-with-operators
+export function after(n: i64): boolean {
+  const name = `b${n}`;
+  return name > "b";
+}
+```
+
+### `join-strings`
+
+`join` puts strings together. JavaScript turns other elements into text by
+itself; here, make them text first.
+
+```ts reject join-strings
+export function list(n: i64): string {
+  const xs: i64[] = [n, n + 1];
+  return xs.join(", ");
+}
+```
+
+```ts fix join-strings
+export function list(n: i64): string {
+  const xs: i64[] = [n, n + 1];
+  return xs.map((x) => `${x}`).join(", ");
 }
 ```
 

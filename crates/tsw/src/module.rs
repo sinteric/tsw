@@ -15,7 +15,7 @@ use crate::layout::{
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
-use crate::{R, text};
+use crate::{R, strops, text};
 
 impl<'s> Cx<'s> {
     pub(crate) fn finish(
@@ -57,6 +57,26 @@ impl<'s> Cx<'s> {
             (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32], vec![ValType::I32]),
             (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32; 3], vec![ValType::I32]),
+            (vec![ValType::I32; 3], vec![ValType::I32]),
+            (vec![ValType::I32; 3], vec![ValType::I32]),
+            (
+                vec![ValType::I32, ValType::I64, ValType::I64],
+                vec![ValType::I32],
+            ),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32; 3], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (
+                vec![ValType::I32, ValType::I64, ValType::I32, ValType::I32],
+                vec![ValType::I32],
+            ),
+            (vec![ValType::I32, ValType::I64], vec![ValType::I32]),
         ];
         let mut imps = vec![];
         for i in 0..self.imports.len() {
@@ -183,6 +203,9 @@ impl<'s> Cx<'s> {
             code.function(f);
         }
         for f in &runtime::hold_fns(fb) {
+            code.function(f);
+        }
+        for f in &strops::bodies(fb) {
             code.function(f);
         }
         for b in &bodies {
