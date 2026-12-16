@@ -414,10 +414,12 @@ export function run(n: i64): i64 {
 - `readonly x: T` on a field of an object type: the field is set when the
   object is made, and not written after.
 - A readonly value is read as usual: fields, `a[i]`, `.length`, `map`,
-  `filter`, `forEach`, `some`, `every`, `find`, `findIndex` and `reduce`.
-  `map` and `filter` make new arrays, which are not readonly; their elements
-  are what the function returns, or the same readonly elements.
-- A field write, an index write or `push` on a readonly value is rejected.
+  `filter`, `forEach`, `some`, `every`, `find`, `findIndex`, `reduce` and
+  `toSorted`. `map`, `filter` and `toSorted` make new arrays, which are not
+  readonly; their elements are what the function returns, or the same
+  readonly elements.
+- A field write, an index write, `push` or `sort` on a readonly value is
+  rejected.
 - A readonly value goes only to a place whose type is readonly. Every way a
   value moves goes to a place: a variable that is declared or assigned, a
   field or an array element that is assigned, an argument of any call
@@ -761,6 +763,18 @@ if (late(open[0] ?? first)) { ... }
 - A function can read and change the variables around it, and `return` leaves
   the function, not the loop.
 - A top-level function's name works too: `xs.map(double)`.
+- `sort` and `toSorted` take a function that compares two elements, such as
+  `(a, b) => a - b`: a negative number puts `a` first, a positive one puts
+  `b` first, and `0` (or `NaN`, as in JavaScript) keeps their order. The sort
+  is stable, as in JavaScript: elements that compare as `0` stay in the order
+  they had. `sort` changes the array and gives back the same array;
+  `toSorted` gives a sorted copy and leaves the array as it was, so it also
+  works on a readonly array.
+- The compare function only compares. It can be called on other pairs, in
+  another order, than in Node, so a function that changes something or calls
+  the host does not give Node's result, and neither does one that does not
+  order the elements one way (`a` before `b`, `b` before `c` and `c` before
+  `a`), which JavaScript leaves to each engine. tsw does not check either.
 
 ### `local-function-stays`
 
@@ -853,6 +867,72 @@ export function sum(n: i64): i64 {
 export function sum(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
   return xs.reduce((a, b) => a + b, 0);
+}
+```
+
+### `sort-compares`
+
+Unlike JavaScript, `sort` and `toSorted` need a compare function. Without one,
+JavaScript compares the elements as text, so `[10, 9, 1].sort()` gives
+`[1, 10, 9]`.
+
+```ts reject sort-compares
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort();
+  return xs[0] ?? 0;
+}
+```
+
+```ts fix sort-compares
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => a - b);
+  return xs[0] ?? 0;
+}
+```
+
+### `sort-returns-number`
+
+The compare function gives a number, not `boolean`: JavaScript reads `true`
+as `1` and `false` as `0`, which never puts `a` first.
+
+```ts reject sort-returns-number
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => a > b);
+  return xs[0] ?? 0;
+}
+```
+
+```ts fix sort-returns-number
+export function smallest(n: i64): i64 {
+  const xs: i64[] = [n, 10, 9];
+  xs.sort((a, b) => (a > b ? 1 : a < b ? -1 : 0));
+  return xs[0] ?? 0;
+}
+```
+
+### `sort-readonly`
+
+`sort` changes the array, so it does not take a readonly one. `toSorted`
+makes a sorted copy.
+
+```ts reject sort-readonly
+const PRICES: i64[] = [30, 10, 20];
+
+export function cheapest(n: i64): i64 {
+  PRICES.sort((a, b) => a - b);
+  return (PRICES[0] ?? 0) + n;
+}
+```
+
+```ts fix sort-readonly
+const PRICES: i64[] = [30, 10, 20];
+
+export function cheapest(n: i64): i64 {
+  const sorted = PRICES.toSorted((a, b) => a - b);
+  return (sorted[0] ?? 0) + n;
 }
 ```
 
