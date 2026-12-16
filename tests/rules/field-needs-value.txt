@@ -1,0 +1,1 @@
+1:1: field `n` of Box is never set: give it a value or assign `this.n = ...` in the constructor

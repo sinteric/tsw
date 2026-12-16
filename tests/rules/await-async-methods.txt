@@ -1,0 +1,1 @@
+12:13: `load` is async: write `await x.load(...)` as its own statement

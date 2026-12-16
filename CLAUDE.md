@@ -1,0 +1,59 @@
+# tsw — start here
+
+tsw compiles a strict subset of TypeScript to WebAssembly, for embedding. `tsw::compile(src)` returns the module or the first error with its
+line and column.
+
+- **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
+  program the compiler rejects and the fixed program it accepts, and the rule
+  tests compile both.
+- **The code**:
+  - `crates/tsw`: the compiler (parse with oxc, check and emit in one pass,
+    wasm-encoder).
+  - `crates/harness`: the test harness. It prints a program as JavaScript,
+    runs it in Node next to the wasm in wasmtime, and compares results. It
+    also generates random well-typed programs.
+  - `crates/bench`: timings of the samples against the same logic in native
+    Rust.
+  - `samples/`, `tests/corpus/`: programs the differential test runs.
+    `tests/rules/`: the expected message for each rejected rule example.
+  - `fuzz/`: cargo-fuzz targets, a workspace of its own.
+- **Rust style** — the Google Rust Style Guide is the base. The workspace
+  lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
+  tool can check. `crates/tsw` and `crates/harness` are library code;
+  `crates/bench` and `fuzz/` are application code.
+- **Comments in code** — none, in every language, except `// SAFETY:` above an
+  `unsafe` block.
+- **Formatting** — `python3 scripts/fmt.py` (`--check` reports only) runs the
+  pinned nightly rustfmt; the compiler stays on `rust-toolchain.toml`.
+
+## Tests
+
+`cargo test` needs Node 22 or newer on `PATH`, or its path in `TSW_NODE`.
+
+- `crates/harness/tests/differential.rs`: every export in `samples/` and
+  `tests/corpus/` with scalar parameters runs in wasm and in Node with the
+  same arguments, and the results must be equal. A trap in wasm must be an
+  error in Node. Async exports run twice in wasm: once with every host call
+  answered at once, once with every await suspended, its frame copied out,
+  the heap overwritten and the frame copied back.
+- `crates/harness/tests/generated.rs`: the same comparison over random
+  programs; `TSW_GEN_CASES` sets how many (300 by default).
+- `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`.
+  `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
+- Fuzzing, from `fuzz/` with a nightly toolchain:
+  `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
+  fails on a panic; `cargo +nightly fuzz run differential` turns the input
+  bytes into a random program and fails on a difference from Node.
+
+The Node side follows the language, not JavaScript: integer literals are
+BigInt, `+ - *` on i64 trap outside the i64 range, mixing i64 and f64 is an
+error, and an index write out of range traps. The test host is defined twice,
+in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
+must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, and the
+resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
+and `Customer` (`getCustomer`, `fetchCustomer`).
+
+## License
+
+MIT or Apache-2.0, at your option: [`LICENSE-MIT`](LICENSE-MIT),
+[`LICENSE-APACHE`](LICENSE-APACHE).

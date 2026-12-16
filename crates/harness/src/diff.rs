@@ -1,0 +1,164 @@
+use std::fmt;
+
+use crate::js::{Export, Scalar, to_js};
+use crate::node::{Answer, Node};
+use crate::wasm::{CallError, Mode, Program, Runner};
+use crate::{Outcome, Value};
+
+const INTS: [i64; 12] = [0, 1, 2, 3, 5, 7, 10, -1, -4, 13, 100, 41];
+const FLOATS: [f64; 8] = [0.0, 1.5, -2.25, 10.0, 0.1, -0.0, 1e300, 3.0];
+const SETS: usize = 4;
+
+pub struct Checker {
+    runner: Runner,
+    node: Node,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    pub calls: usize,
+    pub traps: usize,
+    pub out_of_fuel: usize,
+}
+
+#[derive(Debug)]
+pub struct Mismatch {
+    pub what: String,
+    pub src: String,
+    pub js: String,
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}", self.what)?;
+        writeln!(f, "--- source ---\n{}", self.src)?;
+        write!(f, "--- printed JS ---\n{}", self.js)
+    }
+}
+
+impl std::error::Error for Mismatch {}
+
+struct Call<'a> {
+    export: &'a Export,
+    args: Vec<Value>,
+    mode: Mode,
+    wasm: Outcome,
+}
+
+fn arg_sets(ex: &Export) -> Vec<Vec<Value>> {
+    let n = if ex.params.is_empty() { 1 } else { SETS };
+    (0..n)
+        .map(|j| {
+            ex.params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let at = j * (i + 3) + i * 5;
+                    match p {
+                        Scalar::I64 => Value::I64(INTS[at % INTS.len()]),
+                        Scalar::F64 => Value::F64(FLOATS[at % FLOATS.len()].to_bits()),
+                        Scalar::Bool => Value::Bool((i + j) % 2 == 0),
+                        Scalar::Void => Value::Void,
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn describe(args: &[Value]) -> String {
+    args.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn run_wasm<'e>(
+    prog: &mut Program,
+    exports: &'e [Export],
+    report: &mut Report,
+) -> Result<Vec<Call<'e>>, String> {
+    let mut calls = Vec::new();
+    for ex in exports {
+        let modes: &[Mode] = if ex.is_async {
+            &[Mode::Ready, Mode::Suspend]
+        } else {
+            &[Mode::Ready]
+        };
+        for args in arg_sets(ex) {
+            for &mode in modes {
+                match prog.call(ex, &args, mode) {
+                    Ok(wasm) => calls.push(Call {
+                        export: ex,
+                        args: args.clone(),
+                        mode,
+                        wasm,
+                    }),
+                    Err(CallError::OutOfFuel) => report.out_of_fuel += 1,
+                    Err(CallError::Harness(m)) => {
+                        return Err(format!("{}({}) {mode:?}: {m}", ex.name, describe(&args)));
+                    }
+                }
+            }
+        }
+    }
+    Ok(calls)
+}
+
+impl Checker {
+    pub fn new() -> Result<Checker, String> {
+        Ok(Checker {
+            runner: Runner::new()?,
+            node: Node::start()?,
+        })
+    }
+
+    pub fn check(&mut self, src: &str) -> Result<Report, Box<Mismatch>> {
+        let fail = |what: String, js: &str| {
+            Box::new(Mismatch {
+                what,
+                src: src.to_owned(),
+                js: js.to_owned(),
+            })
+        };
+        let out = tsw::compile(src).map_err(|e| fail(format!("compile error: {e}"), ""))?;
+        let js = to_js(src).map_err(|e| fail(format!("printer: {e}"), ""))?;
+        let mut prog = self.runner.load(&out.wasm).map_err(|e| fail(e, &js.code))?;
+        let mut report = Report::default();
+        let calls = run_wasm(&mut prog, &js.exports, &mut report).map_err(|e| fail(e, &js.code))?;
+        let req: Vec<(&str, &[Value])> = calls
+            .iter()
+            .map(|c| (c.export.name.as_str(), c.args.as_slice()))
+            .collect();
+        let answers = self
+            .node
+            .run(&js.code, &req)
+            .map_err(|e| fail(format!("node: {e}"), &js.code))?;
+        for (c, a) in calls.iter().zip(&answers) {
+            let same = match (a, &c.wasm) {
+                (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(*w),
+                (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
+                _ => false,
+            };
+            if !same {
+                let node = match a {
+                    Answer::Outcome(o) => o.to_string(),
+                    Answer::Rejected(m) => format!("rejected by the oracle: {m}"),
+                };
+                let what = format!(
+                    "{}({}) {:?}: wasm gave {}, node gave {node}",
+                    c.export.name,
+                    describe(&c.args),
+                    c.mode,
+                    c.wasm
+                );
+                return Err(fail(what, &js.code));
+            }
+            report.calls += 1;
+            if matches!(c.wasm, Outcome::Trap(_)) {
+                report.traps += 1;
+            }
+        }
+        Ok(report)
+    }
+}

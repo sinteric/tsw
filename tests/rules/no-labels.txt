@@ -1,0 +1,1 @@
+2:3: only the `stage:` label is supported

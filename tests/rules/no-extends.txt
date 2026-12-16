@@ -1,0 +1,1 @@
+5:1: class inheritance (`extends`) is not supported: keep the other object in a field, or use a union with `kind`

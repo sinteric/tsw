@@ -1,0 +1,1 @@
+11:3: this R may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === "err")`)

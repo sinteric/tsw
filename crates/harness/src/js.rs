@@ -1,0 +1,771 @@
+use std::fmt::Write as _;
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+    Argument, ArrayExpression, ArrayExpressionElement, AssignmentOperator, AssignmentTarget,
+    BinaryExpression, BinaryOperator, BindingPattern, CallExpression, Class, ClassElement,
+    ComputedMemberExpression, Declaration, Expression, ForStatement, ForStatementInit,
+    FormalParameters, Function, LabelIdentifier, LogicalOperator, MethodDefinition,
+    MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
+    SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, TSType,
+    UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+};
+use oxc_parser::Parser;
+use oxc_span::{GetSpan, SourceType};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    I64,
+    F64,
+    Bool,
+    Void,
+}
+
+#[derive(Clone, Debug)]
+pub struct Export {
+    pub name: String,
+    pub params: Vec<Scalar>,
+    pub ret: Scalar,
+    pub is_async: bool,
+}
+
+#[derive(Debug)]
+pub struct Js {
+    pub code: String,
+    pub exports: Vec<Export>,
+}
+
+pub fn to_js(src: &str) -> Result<Js, String> {
+    let alloc = Allocator::default();
+    let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
+    if let Some(d) = ret.diagnostics.first() {
+        return Err(format!("syntax: {}", d.message));
+    }
+    let mut p = Printer {
+        src,
+        out: String::new(),
+        fresh: 0,
+    };
+    let mut exports = Vec::new();
+    for s in &ret.program.body {
+        match s {
+            Statement::ExportDeclaration(x) => {
+                let d = &x.declaration;
+                if let Declaration::FunctionDeclaration(f) = d
+                    && let Some(e) = export_sig(src, f)
+                {
+                    exports.push(e);
+                }
+                p.decl(d)?;
+            }
+            other => p.stmt(other)?,
+        }
+    }
+    Ok(Js {
+        code: p.out,
+        exports,
+    })
+}
+
+fn export_sig(src: &str, f: &Function) -> Option<Export> {
+    let name = f.id.as_ref()?.name.to_string();
+    let mut params = Vec::new();
+    for prm in &f.params.items {
+        params.push(scalar(src, &prm.type_annotation.as_ref()?.type_annotation)?);
+    }
+    let ret_ty = &f.return_type.as_ref()?.type_annotation;
+    let ret = if f.r#async {
+        let TSType::TSTypeReference(r) = ret_ty else {
+            return None;
+        };
+        let arg = r.type_arguments.as_ref()?.params.first()?;
+        scalar(src, arg)?
+    } else {
+        scalar(src, ret_ty)?
+    };
+    Some(Export {
+        name,
+        params,
+        ret,
+        is_async: f.r#async,
+    })
+}
+
+fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
+    let span = t.span();
+    match src.get(span.start as usize..span.end as usize)?.trim() {
+        "i64" => Some(Scalar::I64),
+        "f64" => Some(Scalar::F64),
+        "boolean" => Some(Scalar::Bool),
+        "void" => Some(Scalar::Void),
+        _ => None,
+    }
+}
+
+struct Printer<'s> {
+    src: &'s str,
+    out: String,
+    fresh: u32,
+}
+
+type R = Result<(), String>;
+
+impl Printer<'_> {
+    fn w(&mut self, s: &str) {
+        self.out.push_str(s);
+    }
+
+    fn name(&mut self) -> String {
+        self.fresh += 1;
+        format!("__t{}", self.fresh)
+    }
+
+    fn decl(&mut self, d: &Declaration) -> R {
+        match d {
+            Declaration::FunctionDeclaration(f) => {
+                if f.declare || f.body.is_none() {
+                    return Ok(());
+                }
+                self.function(f, true)
+            }
+            Declaration::ClassDeclaration(c) => {
+                if c.declare {
+                    return Ok(());
+                }
+                self.class(c)
+            }
+            Declaration::VariableDeclaration(v) => {
+                self.var_decl(v)?;
+                self.w(";\n");
+                Ok(())
+            }
+            Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
+                Ok(())
+            }
+            other => Err(format!("cannot print declaration at {:?}", other.span())),
+        }
+    }
+
+    fn function(&mut self, f: &Function, top: bool) -> R {
+        if f.r#async {
+            self.w("async ");
+        }
+        if top {
+            self.w("function ");
+        }
+        if let Some(id) = &f.id {
+            self.w(&id.name);
+        }
+        self.params(&f.params)?;
+        let Some(body) = &f.body else {
+            return Err("function without a body".into());
+        };
+        self.w(" {\n");
+        for s in &body.statements {
+            self.stmt(s)?;
+        }
+        self.w("}\n");
+        Ok(())
+    }
+
+    fn params(&mut self, ps: &FormalParameters) -> R {
+        self.w("(");
+        for (k, prm) in ps.items.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
+                return Err("parameter is not a plain name".into());
+            };
+            self.w(&b.name);
+        }
+        self.w(")");
+        Ok(())
+    }
+
+    fn class(&mut self, c: &Class) -> R {
+        let Some(id) = &c.id else {
+            return Err("class without a name".into());
+        };
+        let _ = writeln!(self.out, "class {} {{", id.name);
+        for el in &c.body.body {
+            match el {
+                ClassElement::PropertyDefinition(p) => {
+                    let PropertyKey::StaticIdentifier(k) = &p.key else {
+                        return Err("field name is not a plain name".into());
+                    };
+                    self.w(&k.name);
+                    if let Some(v) = &p.value {
+                        self.w(" = ");
+                        self.expr(v)?;
+                    }
+                    self.w(";\n");
+                }
+                ClassElement::MethodDefinition(m) => self.method(m)?,
+                other => return Err(format!("cannot print class member at {:?}", other.span())),
+            }
+        }
+        self.w("}\n");
+        Ok(())
+    }
+
+    fn method(&mut self, m: &MethodDefinition) -> R {
+        let PropertyKey::StaticIdentifier(k) = &m.key else {
+            return Err("method name is not a plain name".into());
+        };
+        if m.kind == MethodDefinitionKind::Constructor {
+            self.w("constructor");
+        } else {
+            if m.value.r#async {
+                self.w("async ");
+            }
+            self.w(&k.name);
+        }
+        self.params(&m.value.params)?;
+        let Some(body) = &m.value.body else {
+            return Err("method without a body".into());
+        };
+        self.w(" {\n");
+        for s in &body.statements {
+            self.stmt(s)?;
+        }
+        self.w("}\n");
+        Ok(())
+    }
+
+    fn var_decl(&mut self, v: &VariableDeclaration) -> R {
+        self.w(match v.kind {
+            VariableDeclarationKind::Const => "const ",
+            _ => "let ",
+        });
+        for (k, d) in v.declarations.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let BindingPattern::BindingIdentifier(b) = &d.id else {
+                return Err("destructuring is not printed".into());
+            };
+            self.w(&b.name);
+            if let Some(init) = &d.init {
+                self.w(" = ");
+                self.expr(init)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stmt(&mut self, s: &Statement) -> R {
+        match s {
+            Statement::BlockStatement(b) => {
+                self.w("{\n");
+                for x in &b.body {
+                    self.stmt(x)?;
+                }
+                self.w("}\n");
+            }
+            Statement::EmptyStatement(_) => self.w(";\n"),
+            Statement::ExpressionStatement(e) => {
+                self.expr_stmt(&e.expression)?;
+                self.w(";\n");
+            }
+            Statement::ReturnStatement(r) => {
+                self.w("return");
+                if let Some(a) = &r.argument {
+                    self.w(" ");
+                    self.expr(a)?;
+                }
+                self.w(";\n");
+            }
+            Statement::IfStatement(i) => {
+                self.w("if (");
+                self.expr(&i.test)?;
+                self.w(") ");
+                self.block(&i.consequent)?;
+                if let Some(a) = &i.alternate {
+                    self.w(" else ");
+                    self.block(a)?;
+                }
+            }
+            Statement::WhileStatement(wh) => {
+                self.w("while (");
+                self.expr(&wh.test)?;
+                self.w(") ");
+                self.block(&wh.body)?;
+            }
+            Statement::ForStatement(f) => self.for_stmt(f)?,
+            Statement::BreakStatement(b) => self.jump("break", b.label.as_ref()),
+            Statement::ContinueStatement(c) => self.jump("continue", c.label.as_ref()),
+            Statement::SwitchStatement(sw) => self.switch_stmt(sw)?,
+            Statement::LabeledStatement(l) => {
+                self.w(&l.label.name);
+                self.w(": ");
+                self.stmt(&l.body)?;
+            }
+            Statement::VariableDeclaration(v) => {
+                self.var_decl(v)?;
+                self.w(";\n");
+            }
+            Statement::FunctionDeclaration(_)
+            | Statement::ClassDeclaration(_)
+            | Statement::TSTypeAliasDeclaration(_)
+            | Statement::TSInterfaceDeclaration(_) => {
+                let Some(d) = s.as_declaration() else {
+                    return Err("not a declaration".into());
+                };
+                self.decl(d)?;
+            }
+            other => return Err(format!("cannot print statement at {:?}", other.span())),
+        }
+        Ok(())
+    }
+
+    fn for_stmt(&mut self, f: &ForStatement) -> R {
+        self.w("for (");
+        match &f.init {
+            None => {}
+            Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v)?,
+            Some(other) => {
+                let Some(e) = other.as_expression() else {
+                    return Err("for init is not an expression".into());
+                };
+                self.expr_stmt(e)?;
+            }
+        }
+        self.w("; ");
+        if let Some(t) = &f.test {
+            self.expr(t)?;
+        }
+        self.w("; ");
+        if let Some(u) = &f.update {
+            self.expr_stmt(u)?;
+        }
+        self.w(") ");
+        self.block(&f.body)
+    }
+
+    fn jump(&mut self, word: &str, label: Option<&LabelIdentifier>) {
+        self.w(word);
+        if let Some(l) = label {
+            self.w(" ");
+            self.w(&l.name);
+        }
+        self.w(";\n");
+    }
+
+    fn switch_stmt(&mut self, sw: &SwitchStatement) -> R {
+        self.w("switch (");
+        self.expr(&sw.discriminant)?;
+        self.w(") {\n");
+        for c in &sw.cases {
+            match &c.test {
+                Some(t) => {
+                    self.w("case ");
+                    self.expr(t)?;
+                    self.w(":\n");
+                }
+                None => self.w("default:\n"),
+            }
+            for x in &c.consequent {
+                self.stmt(x)?;
+            }
+        }
+        self.w("}\n");
+        Ok(())
+    }
+
+    fn block(&mut self, s: &Statement) -> R {
+        if matches!(s, Statement::BlockStatement(_)) {
+            return self.stmt(s);
+        }
+        self.w("{\n");
+        self.stmt(s)?;
+        self.w("}\n");
+        Ok(())
+    }
+
+    fn expr_stmt(&mut self, e: &Expression) -> R {
+        match e {
+            Expression::AssignmentExpression(a) => self.assign(a.operator, &a.left, &a.right),
+            Expression::UpdateExpression(u) => {
+                let f = if u.operator == UpdateOperator::Increment {
+                    "__inc"
+                } else {
+                    "__dec"
+                };
+                self.update_target(&u.argument, f, None)
+            }
+            Expression::SequenceExpression(s) => {
+                for (k, x) in s.expressions.iter().enumerate() {
+                    if k > 0 {
+                        self.w(", ");
+                    }
+                    self.expr_stmt(x)?;
+                }
+                Ok(())
+            }
+            Expression::ParenthesizedExpression(p) => self.expr_stmt(&p.expression),
+            other => self.expr(other),
+        }
+    }
+
+    fn assign(&mut self, op: AssignmentOperator, left: &AssignmentTarget, right: &Expression) -> R {
+        let Some(target) = left.as_simple_assignment_target() else {
+            return Err("destructuring assignment is not printed".into());
+        };
+        if op == AssignmentOperator::Assign {
+            return match target {
+                SimpleAssignmentTarget::ComputedMemberExpression(c) => {
+                    self.w("__set(");
+                    self.expr(&c.object)?;
+                    self.w(", ");
+                    self.expr(&c.expression)?;
+                    self.w(", ");
+                    self.expr(right)?;
+                    self.w(")");
+                    Ok(())
+                }
+                _ => {
+                    self.simple_target(target)?;
+                    self.w(" = ");
+                    self.expr(right)
+                }
+            };
+        }
+        let Some(bin) = op.to_binary_operator() else {
+            return Err(format!("cannot print assignment operator {}", op.as_str()));
+        };
+        let Some(helper) = binary_helper(bin) else {
+            return Err(format!("cannot print assignment operator {}", op.as_str()));
+        };
+        self.update_target(target, helper, Some(right))
+    }
+
+    fn update_target(
+        &mut self,
+        target: &SimpleAssignmentTarget,
+        helper: &str,
+        rhs: Option<&Expression>,
+    ) -> R {
+        match target {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                let _ = write!(self.out, "{} = {helper}({}", id.name, id.name);
+                self.rhs(rhs)
+            }
+            SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                let o = self.name();
+                let _ = write!(
+                    self.out,
+                    "(({o}) => {o}.{} = {helper}({o}.{}",
+                    m.property.name, m.property.name
+                );
+                self.rhs(rhs)?;
+                self.w(")(");
+                self.expr(&m.object)?;
+                self.w(")");
+                Ok(())
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(c) => {
+                let x = self.name();
+                self.w("__upd(");
+                self.expr(&c.object)?;
+                self.w(", ");
+                self.expr(&c.expression)?;
+                let _ = write!(self.out, ", ({x}) => {helper}({x}");
+                self.rhs(rhs)?;
+                self.w(")");
+                Ok(())
+            }
+            other => Err(format!(
+                "cannot print assignment target at {:?}",
+                other.span()
+            )),
+        }
+    }
+
+    fn rhs(&mut self, rhs: Option<&Expression>) -> R {
+        if let Some(r) = rhs {
+            self.w(", ");
+            self.expr(r)?;
+        }
+        self.w(")");
+        Ok(())
+    }
+
+    fn simple_target(&mut self, t: &SimpleAssignmentTarget) -> R {
+        match t {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                self.w(&id.name);
+                Ok(())
+            }
+            SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                self.paren(&m.object)?;
+                self.w(".");
+                self.w(&m.property.name);
+                Ok(())
+            }
+            other => Err(format!(
+                "cannot print assignment target at {:?}",
+                other.span()
+            )),
+        }
+    }
+
+    fn paren(&mut self, e: &Expression) -> R {
+        self.w("(");
+        self.expr(e)?;
+        self.w(")");
+        Ok(())
+    }
+
+    fn args(&mut self, args: &[Argument]) -> R {
+        self.w("(");
+        for (k, a) in args.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let Some(e) = a.as_expression() else {
+                return Err("spread argument is not printed".into());
+            };
+            self.expr(e)?;
+        }
+        self.w(")");
+        Ok(())
+    }
+
+    fn expr(&mut self, e: &Expression) -> R {
+        match e {
+            Expression::ParenthesizedExpression(p) => self.paren(&p.expression)?,
+            Expression::NumericLiteral(n) => {
+                let span = n.span;
+                let raw = self.src[span.start as usize..span.end as usize].replace('_', "");
+                if raw.contains(['.', 'e', 'E']) {
+                    let _ = write!(self.out, "({raw})");
+                } else {
+                    let _ = write!(self.out, "({raw}n)");
+                }
+            }
+            Expression::BooleanLiteral(b) => self.w(if b.value { "true" } else { "false" }),
+            Expression::NullLiteral(_) => self.w("null"),
+            Expression::StringLiteral(s) => {
+                let lit = json_string(s.value.as_str().unwrap_or(""));
+                self.w(&lit);
+            }
+            Expression::Identifier(id) => self.w(&id.name),
+            Expression::ThisExpression(_) => self.w("this"),
+            Expression::UnaryExpression(u) => self.unary(u)?,
+            Expression::BinaryExpression(b) => self.binary(b)?,
+            Expression::LogicalExpression(l) => {
+                let op = match l.operator {
+                    LogicalOperator::And => "&&",
+                    LogicalOperator::Or => "||",
+                    LogicalOperator::Coalesce => "??",
+                };
+                self.w("(");
+                self.paren(&l.left)?;
+                let _ = write!(self.out, " {op} ");
+                self.paren(&l.right)?;
+                self.w(")");
+            }
+            Expression::ConditionalExpression(c) => {
+                self.w("(");
+                self.paren(&c.test)?;
+                self.w(" ? ");
+                self.paren(&c.consequent)?;
+                self.w(" : ");
+                self.paren(&c.alternate)?;
+                self.w(")");
+            }
+            Expression::StaticMemberExpression(m) => self.member(m)?,
+            Expression::ComputedMemberExpression(c) => self.index(c)?,
+            Expression::CallExpression(c) => self.call(c)?,
+            Expression::NewExpression(n) => {
+                self.w("(new ");
+                self.expr(&n.callee)?;
+                self.args(&n.arguments)?;
+                self.w(")");
+            }
+            Expression::AwaitExpression(a) => {
+                self.w("(await ");
+                self.expr(&a.argument)?;
+                self.w(")");
+            }
+            Expression::ObjectExpression(o) => self.object(o)?,
+            Expression::ArrayExpression(a) => self.array(a)?,
+            Expression::AssignmentExpression(_) | Expression::UpdateExpression(_) => {
+                self.w("(");
+                self.expr_stmt(e)?;
+                self.w(")");
+            }
+            other => return Err(format!("cannot print expression at {:?}", other.span())),
+        }
+        Ok(())
+    }
+}
+
+impl Printer<'_> {
+    fn unary(&mut self, u: &UnaryExpression) -> R {
+        match u.operator {
+            UnaryOperator::UnaryNegation => {
+                if let Expression::NumericLiteral(_) = &u.argument {
+                    self.w("(-");
+                    self.expr(&u.argument)?;
+                } else {
+                    self.w("__neg(");
+                    self.expr(&u.argument)?;
+                }
+                self.w(")");
+            }
+            UnaryOperator::LogicalNot => {
+                self.w("(!");
+                self.paren(&u.argument)?;
+                self.w(")");
+            }
+            UnaryOperator::BitwiseNot => {
+                self.w("(~");
+                self.paren(&u.argument)?;
+                self.w(")");
+            }
+            other => return Err(format!("cannot print unary {}", other.as_str())),
+        }
+        Ok(())
+    }
+
+    fn binary(&mut self, b: &BinaryExpression) -> R {
+        if let Some(h) = binary_helper(b.operator) {
+            let _ = write!(self.out, "{h}(");
+            self.expr(&b.left)?;
+            self.w(", ");
+            self.expr(&b.right)?;
+            self.w(")");
+            return Ok(());
+        }
+        let op = match b.operator {
+            BinaryOperator::StrictEquality => "===",
+            BinaryOperator::StrictInequality => "!==",
+            BinaryOperator::LessThan => "<",
+            BinaryOperator::LessEqualThan => "<=",
+            BinaryOperator::GreaterThan => ">",
+            BinaryOperator::GreaterEqualThan => ">=",
+            other => return Err(format!("cannot print binary {}", other.as_str())),
+        };
+        self.w("(");
+        self.paren(&b.left)?;
+        let _ = write!(self.out, " {op} ");
+        self.paren(&b.right)?;
+        self.w(")");
+        Ok(())
+    }
+
+    fn member(&mut self, m: &StaticMemberExpression) -> R {
+        if m.property.name == "length" {
+            self.w("__len(");
+            self.expr(&m.object)?;
+            self.w(")");
+        } else {
+            self.paren(&m.object)?;
+            self.w(".");
+            self.w(&m.property.name);
+        }
+        Ok(())
+    }
+
+    fn index(&mut self, c: &ComputedMemberExpression) -> R {
+        self.w("__get(");
+        self.expr(&c.object)?;
+        self.w(", ");
+        self.expr(&c.expression)?;
+        self.w(")");
+        Ok(())
+    }
+
+    fn call(&mut self, c: &CallExpression) -> R {
+        match &c.callee {
+            Expression::Identifier(id) => self.w(&id.name),
+            Expression::StaticMemberExpression(m) => {
+                self.paren(&m.object)?;
+                self.w(".");
+                self.w(&m.property.name);
+            }
+            other => return Err(format!("cannot print callee at {:?}", other.span())),
+        }
+        self.args(&c.arguments)
+    }
+
+    fn object(&mut self, o: &ObjectExpression) -> R {
+        self.w("({");
+        for (k, p) in o.properties.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                return Err("spread in an object is not printed".into());
+            };
+            match &p.key {
+                PropertyKey::StaticIdentifier(id) => self.w(&id.name),
+                PropertyKey::StringLiteral(s) => {
+                    let lit = json_string(s.value.as_str().unwrap_or(""));
+                    self.w(&lit);
+                }
+                other => return Err(format!("cannot print key at {:?}", other.span())),
+            }
+            self.w(": ");
+            self.expr(&p.value)?;
+        }
+        self.w("})");
+        Ok(())
+    }
+
+    fn array(&mut self, a: &ArrayExpression) -> R {
+        self.w("[");
+        for (k, el) in a.elements.iter().enumerate() {
+            if k > 0 {
+                self.w(", ");
+            }
+            if let ArrayExpressionElement::SpreadElement(_) = el {
+                return Err("spread in an array is not printed".into());
+            }
+            let Some(x) = el.as_expression() else {
+                return Err("hole in an array is not printed".into());
+            };
+            self.expr(x)?;
+        }
+        self.w("]");
+        Ok(())
+    }
+}
+
+fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
+    match op {
+        BinaryOperator::Addition => Some("__add"),
+        BinaryOperator::Subtraction => Some("__sub"),
+        BinaryOperator::Multiplication => Some("__mul"),
+        BinaryOperator::Division => Some("__div"),
+        BinaryOperator::Remainder => Some("__rem"),
+        BinaryOperator::ShiftLeft => Some("__shl"),
+        BinaryOperator::ShiftRight => Some("__shr"),
+        BinaryOperator::BitwiseAnd => Some("__and"),
+        BinaryOperator::BitwiseOR => Some("__or"),
+        BinaryOperator::BitwiseXOR => Some("__xor"),
+        _ => None,
+    }
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
