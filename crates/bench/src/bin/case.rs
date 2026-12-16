@@ -2,16 +2,15 @@ use std::time::Instant;
 
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/case.ts");
 const ROWS: i64 = 10_000;
-const RUNS: usize = 31;
+const RUNS: usize = 41;
 const VARIANTS: [(&str, &str); 3] = [
     ("plain", "includes only, no case change"),
     ("hostLower", "host lower() per row"),
     ("ownLower", "toLowerCase() in wasm"),
 ];
 
-fn median(mut xs: Vec<f64>) -> f64 {
-    xs.sort_by(f64::total_cmp);
-    xs[xs.len() / 2]
+fn fastest(xs: Vec<f64>) -> f64 {
+    xs.into_iter().fold(f64::INFINITY, f64::min)
 }
 
 fn title(i: i64, k: i64) -> String {
@@ -24,7 +23,7 @@ fn title(i: i64, k: i64) -> String {
 
 fn native(k: i64, f: impl Fn(&str) -> bool) -> (f64, i64) {
     let mut out = 0;
-    let ms = median(
+    let ms = fastest(
         (0..RUNS)
             .map(|_| {
                 let t = Instant::now();
@@ -87,7 +86,7 @@ macro_rules! engine {
                 let reset: TypedFunc<(), ()> = inst.get_typed_func(&mut store, "__reset").unwrap();
                 let f: TypedFunc<(i64, i64), i64> = inst.get_typed_func(&mut store, export).unwrap();
                 let mut out = 0;
-                let ms = super::median(
+                let ms = super::fastest(
                     (0..runs)
                         .map(|_| {
                             reset.call(&mut store, ()).unwrap();
@@ -111,7 +110,7 @@ const SETS: [(i64, &str); 3] = [(0, "ASCII only"), (10, "1 in 10 Korean"), (1, "
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
     let wasm = tsw::compile(&src).unwrap().wasm;
-    println!("== filter \"mil\" over {ROWS} titles made in wasm, ms per call, median of {RUNS}");
+    println!("== filter \"mil\" over {ROWS} titles made in wasm, ms per call, fastest of {RUNS}");
     for (k, set) in SETS {
         println!("-- {set}");
         println!("{:<32}{:>10}{:>10}{:>8}", "", "wasmi", "wasmtime", "rows");
