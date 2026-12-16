@@ -57,7 +57,7 @@ impl<'s> Cx<'s> {
                 break;
             };
             let lh = left_hint(n.operator, hint.as_ref());
-            if is_eq(l.operator) || self.has_typed(&n.left, lh.as_ref()) {
+            if is_eq(l.operator) {
                 break;
             }
             spine.push((l, lh));
@@ -76,7 +76,6 @@ impl<'s> Cx<'s> {
         for (n, _) in &spine[1..=last] {
             reject_op(n)?;
         }
-        let mark = self.typed.len();
         let (n, nexp) = &spine[last];
         let lh = left_hint(n.operator, nexp.as_ref());
         let mut lt = if decides.is_some() {
@@ -93,7 +92,6 @@ impl<'s> Cx<'s> {
         };
         let mut i = last;
         while i > 0 {
-            self.typed.truncate(mark);
             let next = i - 1;
             if lt == Ty::Str {
                 let run = (0..=next)
@@ -102,7 +100,7 @@ impl<'s> Cx<'s> {
                     .count();
                 if run + 1 >= JOIN_FROM {
                     let nodes: Vec<_> = (next + 1 - run..=next).rev().map(|j| spine[j].0).collect();
-                    lt = self.join_run(&nodes, mark)?;
+                    lt = self.join_run(&nodes)?;
                     i = next + 1 - run;
                     continue;
                 }
@@ -132,7 +130,7 @@ impl<'s> Cx<'s> {
         self.apply_op(n, lt)
     }
 
-    fn join_run(&mut self, nodes: &[&'s BinaryExpression<'s>], mark: usize) -> R<Ty> {
+    fn join_run(&mut self, nodes: &[&'s BinaryExpression<'s>]) -> R<Ty> {
         let pieces = nodes.len() as u32 + 1;
         let first = self.tmp(ValType::I32);
         let blk = self.tmp(ValType::I32);
@@ -155,7 +153,6 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(first));
         self.e(I::I32Store(ma(12, 2)));
         for (t, n) in nodes.iter().enumerate() {
-            self.typed.truncate(mark);
             self.e(I::LocalGet(blk));
             let rt = self.expr(&n.right, Some(&Ty::Str))?;
             self.mixed_add(&Ty::Str, &rt, n.span)?;
@@ -291,12 +288,11 @@ impl<'s> Cx<'s> {
             let Expression::LogicalExpression(c) = &n.left else {
                 break;
             };
-            if c.operator != op || self.has_typed(&n.left, Some(&Ty::Bool)) {
+            if c.operator != op {
                 break;
             }
             spine.push(c);
         }
-        let mark = self.typed.len();
         let bottom = *spine.last().unwrap();
         self.cond(&bottom.left)?;
         let mut names = vec![];
@@ -306,10 +302,7 @@ impl<'s> Cx<'s> {
         } else {
             all_null = or_isnull(&bottom.left, &mut names);
         }
-        for (idx, n) in spine.iter().rev().enumerate() {
-            if idx > 0 {
-                self.typed.truncate(mark);
-            }
+        for n in spine.iter().rev() {
             self.e(I::If(BlockType::Result(ValType::I32)));
             self.labels.push(Label::Other);
             self.scopes.push(HashMap::new());

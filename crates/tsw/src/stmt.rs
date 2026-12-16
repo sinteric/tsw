@@ -171,13 +171,6 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn stmt(&mut self, s: &'s Statement<'s>) -> R<()> {
-        let mark = self.typed.len();
-        let r = self.stmt_typed(s);
-        self.typed.truncate(mark);
-        r
-    }
-
-    fn stmt_typed(&mut self, s: &'s Statement<'s>) -> R<()> {
         if self.asy.is_some() && !self.guarded && count_awaits(s) == 0 {
             self.guard_open();
             let r = self.stmt_inner(s);

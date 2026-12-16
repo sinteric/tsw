@@ -11,6 +11,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::Ty;
 use crate::{R, err};
 
+#[derive(Clone)]
 pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,
@@ -88,18 +89,16 @@ impl<'s> Cx<'s> {
         let n_params = std::mem::replace(&mut self.n_params, 0);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let outer = std::mem::replace(&mut self.in_const, true);
-        let typed = std::mem::take(&mut self.typed);
-        let r = match want {
-            Some(t) => self.expr_as(init, t).map(|()| t.clone()),
-            None => self.expr(init, None),
-        };
+        let r = self.unit(|s| match want {
+            Some(t) => s.expr_as(init, t).map(|()| t.clone()),
+            None => s.expr(init, None),
+        });
         self.code = code;
         self.locals = locals;
         self.ck = ck;
         self.n_params = n_params;
         self.scopes = scopes;
         self.in_const = outer;
-        self.typed = typed;
         r
     }
 

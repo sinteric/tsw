@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -29,6 +30,7 @@ pub(crate) enum LiftBody<'s> {
     Top(&'s str),
 }
 
+#[derive(Clone)]
 pub(crate) struct Lift<'s> {
     pub(crate) gcx: GenCx<'s>,
     pub(crate) body: LiftBody<'s>,
@@ -36,6 +38,7 @@ pub(crate) struct Lift<'s> {
     pub(crate) caps: Vec<(String, Ty)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Free {
     pub(crate) names: Vec<String>,
     pub(crate) this: Option<Span>,
@@ -128,15 +131,7 @@ impl<'s> Cx<'s> {
                 ),
             );
         }
-        let ft = FnTy { params, ret };
-        let k = match self.fn_types.iter().position(|x| *x == ft) {
-            Some(k) => k,
-            None => {
-                self.fn_types.push(ft);
-                self.fn_types.len() - 1
-            }
-        };
-        Ok(Ty::Fn(k))
+        Ok(Ty::Fn(self.fn_index(FnTy { params, ret })))
     }
 
     pub(crate) fn escape(&mut self, e: &'s Expression<'s>, k: usize) -> R<Ty> {
@@ -334,12 +329,12 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(env));
         self.e(I::Call(self.fb + F_FPUSH));
         self.env_ptrs.push(ptrs);
-        self.lifts.push(Lift {
+        self.lifts.push(Rc::new(Lift {
             gcx: self.gcx.clone(),
             body,
             ty: k,
             caps,
-        });
+        }));
     }
 
     pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {

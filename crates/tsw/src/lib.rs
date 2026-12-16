@@ -27,6 +27,7 @@ mod strings;
 mod strops;
 mod syntax;
 mod text;
+mod typepass;
 mod types;
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;

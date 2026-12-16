@@ -8,7 +8,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::closures::is_array_method;
-use crate::cx::{Cx, Typed, too_deep_msg};
+use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{flexible, ident_of, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
@@ -269,16 +269,15 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
-        if let Some(t) = self.take_typed(e, exp) {
+        if let Some(t) = self.walked(e, exp) {
             return Ok(t);
         }
-        let mark = self.typed.len();
-        let r = self.expr_fresh(e, exp);
-        self.typed.truncate(mark);
-        match r {
-            Ok(t) if t.too_deep() => err(e.span(), too_deep_msg()),
-            r => r,
+        let t = self.expr_fresh(e, exp)?;
+        if t.too_deep() {
+            return err(e.span(), too_deep_msg());
         }
+        self.walk_done(e, exp, &t);
+        Ok(t)
     }
 
     fn num_lit(&mut self, n: &'s NumericLiteral<'s>, exp: Option<&Ty>) -> R<Ty> {
@@ -570,77 +569,6 @@ impl<'s> Cx<'s> {
             Expression::AwaitExpression(a) => self.await_value(a),
             other => err(other.span(), "expression not supported"),
         }
-    }
-
-    pub(crate) fn expr_type_of_code(&mut self, e: &'s Expression<'s>) -> R<Ty> {
-        let node = std::ptr::from_ref(e) as usize;
-        if let Some(t) = self
-            .typed
-            .iter()
-            .rev()
-            .find(|t| t.node == node && t.code.is_some())
-        {
-            return Ok(t.ty.clone());
-        }
-        let saved = std::mem::take(&mut self.code);
-        let saved_locals = self.locals.len();
-        let r = self.expr(e, None);
-        let code = std::mem::replace(&mut self.code, saved);
-        let t = match r {
-            Ok(t) => t,
-            Err(e) => {
-                self.drop_locals(saved_locals);
-                return Err(e);
-            }
-        };
-        self.typed.push(Typed {
-            node,
-            scopes: self.scopes.len(),
-            ty: t.clone(),
-            code: Some(code),
-        });
-        Ok(t)
-    }
-
-    pub(crate) fn has_typed(&self, e: &'s Expression<'s>, exp: Option<&Ty>) -> bool {
-        let node = std::ptr::from_ref(e) as usize;
-        let scopes = self.scopes.len();
-        let Some(t) = self
-            .typed
-            .iter()
-            .rev()
-            .find(|t| t.node == node && t.code.is_some())
-        else {
-            return false;
-        };
-        let fits = match exp {
-            None => true,
-            Some(Ty::Fn(_)) => false,
-            Some(w) => *w == t.ty,
-        };
-        fits && t.scopes == scopes
-    }
-
-    fn take_typed(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> Option<Ty> {
-        let node = std::ptr::from_ref(e) as usize;
-        let scopes = self.scopes.len();
-        let t = self
-            .typed
-            .iter_mut()
-            .rev()
-            .find(|t| t.node == node && t.code.is_some())?;
-        let fits = match exp {
-            None => true,
-            Some(Ty::Fn(_)) => false,
-            Some(w) => *w == t.ty,
-        };
-        if !fits || t.scopes != scopes {
-            return None;
-        }
-        let ty = t.ty.clone();
-        let code = t.code.take()?;
-        self.code.extend(code);
-        Some(ty)
     }
 
     pub(crate) fn logical(&mut self, l: &'s LogicalExpression<'s>, exp: Option<&Ty>) -> R<Ty> {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use oxc_ast::ast::{
     AwaitExpression, BindingPattern, CallExpression, Expression, Function, StaticMemberExpression,
@@ -23,14 +24,11 @@ impl<'s> Cx<'s> {
         let fi = self.structs[frame].fields.len() as u32;
         match ty {
             Ty::Null(t) if !t.is_ptr() => {
-                self.structs[frame]
-                    .fields
-                    .push((format!("$v{idx}"), (**t).clone()));
-                self.structs[frame]
-                    .fields
-                    .push((format!("$v{idx}t"), Ty::Bool));
+                let fields = &mut Rc::make_mut(&mut self.structs[frame]).fields;
+                fields.push((format!("$v{idx}"), (**t).clone()));
+                fields.push((format!("$v{idx}t"), Ty::Bool));
             }
-            t => self.structs[frame]
+            t => Rc::make_mut(&mut self.structs[frame])
                 .fields
                 .push((format!("$v{idx}"), t.clone())),
         }
@@ -321,7 +319,7 @@ impl<'s> Cx<'s> {
             AsyncSig::App { frame, .. } => {
                 let fr = self.asy.as_ref().unwrap().frame;
                 let fi = self.structs[fr].fields.len() as u32;
-                self.structs[fr].fields.push((
+                Rc::make_mut(&mut self.structs[fr]).fields.push((
                     format!("$sub{k}"),
                     Ty::Null(Box::new(Ty::Struct(*frame, Ro::Mut))),
                 ));
