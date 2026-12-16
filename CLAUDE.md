@@ -19,9 +19,11 @@ trap. The host can set a lower limit of its own, such as wasmtime's
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
   - `crates/bench`: timings of the samples against the same logic in native
-    Rust (`cargo run --release -p bench`), and of kept list-row functions
-    from `crates/bench/apps/todos.ts`, packed against held
-    (`cargo run --release -p bench --bin lists`).
+    Rust (`cargo run --release -p bench`), of kept list-row functions from
+    `crates/bench/apps/todos.ts`, packed against held
+    (`cargo run --release -p bench --bin lists`), and of sorting rows from
+    `crates/bench/apps/sorting.ts` with `sort` and by hand
+    (`cargo run --release -p bench --bin sorting`).
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.

@@ -820,7 +820,7 @@ impl Printer<'_> {
     }
 }
 
-const ARRAY_METHODS: [&str; 8] = [
+const ARRAY_METHODS: [&str; 10] = [
     "map",
     "filter",
     "forEach",
@@ -829,6 +829,8 @@ const ARRAY_METHODS: [&str; 8] = [
     "find",
     "findIndex",
     "reduce",
+    "sort",
+    "toSorted",
 ];
 
 fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
