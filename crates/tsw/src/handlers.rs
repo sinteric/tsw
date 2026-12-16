@@ -10,7 +10,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::generics::GenCx;
-use crate::layout::{ENV_TID, F_ALLOC, F_CLONE, F_FPUSH, F_LIFT_STR, F_RESERVE, F_WB, G_FNS, ma};
+use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_WB, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err};
@@ -29,7 +29,6 @@ pub(crate) enum LiftBody<'s> {
     Top(&'s str),
 }
 
-#[derive(Clone)]
 pub(crate) struct Lift<'s> {
     pub(crate) gcx: GenCx<'s>,
     pub(crate) body: LiftBody<'s>,
@@ -37,7 +36,6 @@ pub(crate) struct Lift<'s> {
     pub(crate) caps: Vec<(String, Ty)>,
 }
 
-#[derive(Clone)]
 pub(crate) struct Free {
     pub(crate) names: Vec<String>,
     pub(crate) this: Option<Span>,
@@ -344,21 +342,7 @@ impl<'s> Cx<'s> {
         });
     }
 
-    pub(crate) fn lift_any(&mut self, li: usize) -> R<(Sig, WFunction)> {
-        if self.lifts[li].caps.iter().all(|(_, t)| t.deep() == *t) {
-            return self.lift_fn(li, false);
-        }
-        let before = self.clone();
-        match self.lift_fn(li, false) {
-            Ok(r) => Ok(r),
-            Err(_) => {
-                *self = before;
-                self.lift_fn(li, true)
-            }
-        }
-    }
-
-    fn lift_fn(&mut self, li: usize, copy: bool) -> R<(Sig, WFunction)> {
+    pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {
         let (body, k, caps) = {
             let l = &self.lifts[li];
             (l.body, l.ty, l.caps.clone())
@@ -368,12 +352,6 @@ impl<'s> Cx<'s> {
         let mut pv = vec![ValType::I32];
         pv.extend(ft.params.iter().flat_map(Ty::vals));
         self.n_params = pv.len() as u32;
-        if copy && !caps.is_empty() {
-            let fb = self.fb;
-            self.e(I::LocalGet(0));
-            self.e(I::Call(fb + F_CLONE));
-            self.e(I::LocalSet(0));
-        }
         let mut off = 8u32;
         for (n, t) in &caps {
             let idx = self.new_local(t);
@@ -387,7 +365,7 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalSet(idx + j as u32));
                 off += 8;
             }
-            self.bind(n, if copy { t.clone() } else { t.deep() }, idx, false);
+            self.bind(n, t.deep(), idx, false);
             self.frozen.push(idx);
         }
         let mut given = vec![];
