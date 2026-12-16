@@ -3,6 +3,12 @@
 tsw compiles a strict subset of TypeScript to WebAssembly, for embedding. `tsw::compile(src)` returns the module or the first error with its
 line and column.
 
+The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
+`tsw::compile`, or `Options::max_memory_pages` (1 to 65536) from
+`tsw::compile_with(src, &Options)`. A program that needs more stops with a
+trap. The host can set a lower limit of its own, such as wasmtime's
+`StoreLimits`.
+
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
@@ -40,6 +46,8 @@ line and column.
   programs; `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
+- `crates/harness/tests/string_abi.rs`: strings passed to a kept function
+  through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
@@ -54,9 +62,15 @@ in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), and the hosts that take a
-function: `paintNow` and `paintItem` run it during the call; `later`,
-`laterWith`, `laterText` and `laterVoid` keep it, and after a sync call both
-hosts run the kept functions, oldest first, and the results are compared.
+function: `paintNow`, `paintItem`, `paintText` and the method `Item.paint` run
+it during the call; `later`, `laterWith`, `laterText`, `laterVoid`,
+`laterHear` and the method `Item.onSold` (which returns its item) keep it, and
+after a sync call both hosts run the kept functions, oldest first, and the
+results are compared. `paintText` and `laterHear` pass the function each of
+the strings `"가나 abc"` and `""`, which the wasm host writes with
+`cabi_realloc` and passes as a pointer and a length. In `wasm.rs`, a later run
+may use only the resource handles that `__pack` reported with `__keep`, or
+that the run got itself.
 
 ## License
 

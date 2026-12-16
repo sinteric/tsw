@@ -20,12 +20,17 @@ give the same results as Node.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
+- `for (const x of xs)` visits the elements of an array in order, as
+  JavaScript does: it reads the length before each step, so an element pushed
+  inside the loop is visited too. `let x` gives a copy the body may change.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
   read with `x ?? fallback`.
 - Every variable starts with a value: `let n: i64 = 0`.
+- Memory has a maximum, 256 MiB unless the host compiles with another. A
+  program that needs more stops.
 
 ### `int-division`
 
@@ -209,6 +214,27 @@ export function second(n: i64): i64 {
 export function second(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
   return (xs[1] ?? 0) + 1;
+}
+```
+
+### `for-of-arrays`
+
+`for-of` loops over an array. A string has no loop over its characters; for
+anything else, loop with an index.
+
+```ts reject for-of-arrays
+export function letters(word: string): i64 {
+  let n = 0;
+  for (const c of word) {
+    n += 1;
+  }
+  return n;
+}
+```
+
+```ts fix for-of-arrays
+export function letters(word: string): i64 {
+  return word.length;
 }
 ```
 
@@ -852,13 +878,17 @@ export function count(n: i64): i64 {
 
 ## Functions the host keeps
 
-A declared host function can take a function, such as a click handler or a
-painter:
+A declared host function or a method of a host resource can take a function,
+such as a click handler or a painter:
 
 ```ts
-declare function button(label: string, onClick: () => void): void;
+declare class Button {
+  label(text: string): Button;
+  onClick(f: () => void): Button;
+}
+declare function button(key: i64): Button;
 
-button("Add", () => add(item));
+button(k).label("Add").onClick(() => add(item));
 ```
 
 - Pass an arrow, a local function or a top-level function's name. The
@@ -868,27 +898,60 @@ button("Add", () => add(item));
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
-  variables, `this`, resources or local functions. It does not change what it
-  uses.
-- A function type is written only on a parameter of a declared host function.
-  Its parameters are `i64`, `f64`, `boolean` or resources, and it returns one
-  of those, `string` or `void`.
+  variables, `this` or local functions. It does not change what it uses.
+- It can use a resource from around it and call its methods in every run. It
+  keeps the resource's handle, so it does not `drop` the resource; the code
+  that gave it the resource drops it once no run needs it.
+- A function type is written only on a parameter of a declared host function
+  or of a method of a declared resource class, and not on an `async` one. Its
+  parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
+  returns one of those or `void`.
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
   them over after the last `await`, or from a call without `await`.
 
 For the host: a function arrives as an `i32` handle into the module's `__fns`
-list. The export `[fn]<host function>.<parameter>` runs one:
-`(fns, handle, ...arguments)`. During the call, `fns` is the `__fns` global.
-To keep the functions after the call, pack `__fns` with `__pack` and keep the
-block; to run one later, restore the block with `__blob` and `__unpack` and
-pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
-out of range, stops the program.
+list. The export `[fn]<host function>.<parameter>` runs one given to a host
+function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
+resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
+`__fns` global. To keep the functions after the call, pack `__fns` with
+`__pack` and keep the block; to run one later, restore the block with `__blob`
+and `__unpack` and pass the pointer `__unpack` returns as `fns`. A handle of
+the wrong type, or out of range, stops the program.
+
+A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
+bytes, as in the WebAssembly component model's canonical ABI. To make one,
+call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
+it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
+shrinks a string made this way in place, or copies it to a larger one; an
+alignment over 4 or a length of 2^30 bytes or more stops the program. Call
+`cabi_realloc` after `__unpack` when running a kept function later, and do
+not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
+move the heap. The function checks the bytes when it starts: bytes that are
+not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
+value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+pointer and length that `cabi_realloc` did not give out together.
+
+A resource handle that the program keeps, in its state or in a function the
+host keeps, stays as it is: the host keeps it valid while the instance lives,
+unless the program drops it. When `__pack` collects, it calls the `__keep`
+import for each handle the program still holds (and with `0` for a resource
+variable of a waiting `async` call that is not set yet), and leaves the handle
+unchanged in the block. A host that frees the handles `__keep` did not report
+keeps every handle a later run uses. The host may refuse a handle that is
+stale when the program uses it.
 
 ```ts example
+declare class Item {
+  price(): i64;
+  paint(f: (x: i64) => i64): i64;
+  onSold(f: (left: i64) => i64): Item;
+}
+declare function getItem(k: i64): Item;
 declare function later(f: () => i64): void;
 declare function paintNow(f: (x: i64) => i64): i64;
+declare function laterHear(f: (s: string) => string): void;
 
 function bonus(x: i64): i64 {
   return x + 1;
@@ -896,15 +959,21 @@ function bonus(x: i64): i64 {
 
 export function view(n: i64): i64 {
   const base = n * 10;
+  const it = getItem(n);
   later(() => bonus(base));
-  return paintNow((x) => x + base);
+  later(() => it.price() + base);
+  laterHear((s) => `${s} ${base}`);
+  getItem(n)
+    .onSold((left) => bonus(left + base))
+    .onSold(bonus);
+  return paintNow((x) => x + base) + getItem(n).paint((x) => x * base);
 }
 ```
 
 ### `function-type-for-host`
 
-A function type is only written on a parameter of a declared host function.
-Inside the program, call a local function or pass it to an array method.
+A function type is only written on a parameter of a declared host function or
+resource method. Inside the program, call a local function or pass it to an array method.
 
 ```ts reject function-type-for-host
 function apply(f: (x: i64) => i64, x: i64): i64 {
@@ -920,6 +989,31 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
+}
+```
+
+### `kept-function-parameters`
+
+The host builds each argument of a function it keeps, so the arguments are
+values it can make: `i64`, `f64`, `boolean`, a resource or a `string`. Pass a
+key instead of a list or an object, and look the rest up inside the function.
+
+```ts reject kept-function-parameters
+declare function onRows(f: (rows: i64[]) => i64): void;
+
+export function arm(n: i64): i64 {
+  onRows((rows) => rows.length + n);
+  return n;
+}
+```
+
+```ts fix kept-function-parameters
+declare function laterWith(f: (k: i64) => i64): void;
+declare function getNum(k: i64): i64;
+
+export function arm(n: i64): i64 {
+  laterWith((k) => getNum(k) + n);
+  return n;
 }
 ```
 
@@ -1024,12 +1118,31 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `no-capture-resource`
+### `no-drop-captured`
 
-A resource belongs to the call it is used in, so a function the host keeps
-does not use one. Keep the key and ask the host again.
+A function the host keeps uses its resources again in every run, so it does not
+`drop` one it got from around it. Drop it from the code that gave it the
+resource, once no run needs it.
 
-```ts reject no-capture-resource
+```ts reject no-drop-captured
+declare class Item {
+  price(): i64;
+}
+declare function getItem(k: i64): Item;
+declare function later(f: () => i64): void;
+
+export function arm(k: i64): i64 {
+  const it = getItem(k);
+  later(() => {
+    const p = it.price();
+    drop(it);
+    return p;
+  });
+  return 0;
+}
+```
+
+```ts fix no-drop-captured
 declare class Item {
   price(): i64;
 }
@@ -1039,19 +1152,6 @@ declare function later(f: () => i64): void;
 export function arm(k: i64): i64 {
   const it = getItem(k);
   later(() => it.price());
-  return 0;
-}
-```
-
-```ts fix no-capture-resource
-declare class Item {
-  price(): i64;
-}
-declare function getItem(k: i64): Item;
-declare function later(f: () => i64): void;
-
-export function arm(k: i64): i64 {
-  later(() => getItem(k).price());
   return 0;
 }
 ```
@@ -1809,7 +1909,10 @@ export function f(): i64 {
   only), plain functions, `declare function getNum(k: i64): i64;`, and async
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
   of a host Promise is `i64`, `f64`, `boolean` or a resource.
-- A resource is given back with `drop(x)` once it is no longer needed.
+- A resource is given back with `drop(x)` once it is no longer needed. A
+  resource kept in state or used by a function the host keeps stays valid
+  until it is dropped (see
+  [Functions the host keeps](#functions-the-host-keeps)).
 - Your own functions and methods can be `async` and return `Promise<T>`.
 - `await` is the whole value of a statement, on a direct call:
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,

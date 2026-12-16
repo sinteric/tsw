@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
 use oxc_ast::AstKind;
-use oxc_ast::ast::{ArrowFunctionExpression, BindingPattern, Expression, TSFunctionType};
+use oxc_ast::ast::{
+    ArrowFunctionExpression, BindingPattern, Expression, IdentifierReference, TSFunctionType,
+};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_RESERVE, F_WB, G_FNS, ma};
+use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_LIFT_STR, F_RESERVE, F_WB, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err};
@@ -84,7 +86,7 @@ impl<'s> Cx<'s> {
         if !self.fn_ok {
             return err(
                 f.span,
-                "a function type is only written on a parameter of a declared host function: inside the program, call a local function or pass it to an array method",
+                "a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method",
             );
         }
         self.fn_ok = false;
@@ -103,11 +105,11 @@ impl<'s> Cx<'s> {
                 return err(p.span, "parameter needs a type");
             };
             let t = self.resolve(&ta.type_annotation)?;
-            if !host_value(&t) {
+            if !host_value(&t) && t != Ty::Str {
                 return err(
                     p.span,
                     format!(
-                        "a function the host keeps takes i64, f64, boolean or a resource, not {}",
+                        "a function the host keeps takes i64, f64, boolean, a resource or string, not {}: take a key and look the rest up inside the function",
                         self.ty_name(&t)
                     ),
                 );
@@ -281,16 +283,6 @@ impl<'s> Cx<'s> {
                     ),
                 );
             }
-            if matches!(&l.ty, Ty::Res(_))
-                || matches!(&l.ty, Ty::Null(x) if matches!(**x, Ty::Res(_)))
-            {
-                return err(
-                    at,
-                    format!(
-                        "`{n}` is a resource, which belongs to this call: keep its key and ask the host again inside the function"
-                    ),
-                );
-            }
             caps.push((n.clone(), l.ty.clone()));
         }
         Ok(caps)
@@ -305,7 +297,7 @@ impl<'s> Cx<'s> {
         let mut s = 1u32;
         for (n, t) in &caps {
             let l = self.lookup(n).unwrap().clone();
-            if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) {
+            if kept_in_env(t) {
                 ptrs.push((8 * s, t.clone()));
             }
             for (j, v) in t.vals().into_iter().enumerate() {
@@ -395,8 +387,24 @@ impl<'s> Cx<'s> {
     pub(crate) fn call_export(&mut self, k: usize) -> (Sig, WFunction) {
         let ft = self.fn_types[k].clone();
         let mut pv = vec![ValType::I32, ValType::I32];
+        let mut pass = vec![];
+        for t in &ft.params {
+            let at = pv.len() as u32;
+            if *t == Ty::Str {
+                pv.extend([ValType::I32, ValType::I32]);
+                pass.extend([
+                    I::LocalGet(at),
+                    I::LocalGet(at + 1),
+                    I::Call(self.fb + F_LIFT_STR),
+                ]);
+            } else {
+                for j in 0..t.vals().len() as u32 {
+                    pass.push(I::LocalGet(at + j));
+                }
+                pv.extend(t.vals());
+            }
+        }
         let args: Vec<ValType> = ft.params.iter().flat_map(Ty::vals).collect();
-        pv.extend(args.iter().copied());
         let mut inner = vec![ValType::I32];
         inner.extend(args.iter().copied());
         let ti = self.type_idx(inner, ft.ret.vals());
@@ -419,9 +427,7 @@ impl<'s> Cx<'s> {
             I::I32Load(ma(0, 2)),
             I::LocalTee(env),
         ];
-        for j in 0..args.len() as u32 {
-            code.push(I::LocalGet(2 + j));
-        }
+        code.extend(pass);
         code.extend([
             I::LocalGet(env),
             I::I32Load(ma(0, 2)),
@@ -520,13 +526,52 @@ impl<'s> Cx<'s> {
         }
     }
 
+    pub(crate) fn check_drop(&self, e: &'s Expression<'s>) -> R<()> {
+        let Some(id) = frozen_root(e) else {
+            return Ok(());
+        };
+        let n = id.name.as_str();
+        match self.lookup(n) {
+            Some(l) if self.frozen.contains(&l.idx) => err(
+                id.span,
+                format!(
+                    "`{n}` is a resource the host keeps for this function, and every later run uses it again: do not drop it here; drop it in the code that handed the function over, once no run needs it"
+                ),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn freeze_alias(&mut self, init: &'s Expression<'s>, idx: u32, t: &Ty) {
-        if !(t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr())) {
+        if !kept_in_env(t) {
             return;
         }
         if self.check_frozen(init).is_err() {
             self.frozen.push(idx);
         }
+    }
+}
+
+fn kept_in_env(t: &Ty) -> bool {
+    let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
+    match t {
+        Ty::Null(x) => res(x),
+        t => res(t),
+    }
+}
+
+fn frozen_root<'a, 's>(e: &'a Expression<'s>) -> Option<&'a IdentifierReference<'s>> {
+    let mut cur = unparen(e);
+    loop {
+        cur = match cur {
+            Expression::StaticMemberExpression(m) => unparen(&m.object),
+            Expression::ComputedMemberExpression(m) => unparen(&m.object),
+            _ => break,
+        };
+    }
+    match cur {
+        Expression::Identifier(id) => Some(id),
+        _ => None,
     }
 }
 

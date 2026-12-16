@@ -5,10 +5,10 @@ use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
     AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern,
     CallExpression, Class, ClassElement, ComputedMemberExpression, Declaration, Expression,
-    ForStatement, ForStatementInit, FormalParameters, Function, LabelIdentifier, LogicalOperator,
-    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind, PropertyKey,
-    SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement, TSType,
-    TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
+    ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
+    LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind,
+    PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
+    TSType, TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
     VariableDeclarationKind,
 };
 use oxc_parser::Parser;
@@ -301,6 +301,17 @@ impl Printer<'_> {
                 self.block(&wh.body)?;
             }
             Statement::ForStatement(f) => self.for_stmt(f)?,
+            Statement::ForOfStatement(f) => {
+                let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+                    return Err("for-of without a declaration is not printed".into());
+                };
+                self.w("for (");
+                self.var_decl(v)?;
+                self.w(" of ");
+                self.expr(&f.right)?;
+                self.w(") ");
+                self.block(&f.body)?;
+            }
             Statement::BreakStatement(b) => self.jump("break", b.label.as_ref()),
             Statement::ContinueStatement(c) => self.jump("continue", c.label.as_ref()),
             Statement::SwitchStatement(sw) => self.switch_stmt(sw)?,

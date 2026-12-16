@@ -368,6 +368,7 @@ impl Gen<'_> {
                 }
                 self.w("\n");
             }
+            6 if nested && self.loops < 2 && self.chance(40) => self.for_of(ret),
             6 if nested && self.loops < 2 => {
                 let i = self.name("i");
                 let bound = 1 + self.pick(6);
@@ -421,6 +422,42 @@ impl Gen<'_> {
                 });
             }
         }
+    }
+
+    fn for_of(&mut self, ret: Ty) {
+        let x = self.name("x");
+        let kw = if self.chance(30) { "let" } else { "const" };
+        let _ = write!(self.out, "for ({kw} {x} of ");
+        let hidden = if !self.arrays.is_empty() && self.chance(60) {
+            let k = self.pick(self.arrays.len());
+            let a = self.arrays.remove(k);
+            self.w(&a);
+            Some((k, a))
+        } else {
+            self.w("[");
+            for k in 0..=self.pick(3) {
+                if k > 0 {
+                    self.w(", ");
+                }
+                self.expr(Ty::I64, 1);
+            }
+            self.w("]");
+            None
+        };
+        self.w(") ");
+        self.vars.push(Var {
+            name: x,
+            ty: Ty::I64,
+            mutable: kw == "let",
+        });
+        self.loops += 1;
+        self.block(ret);
+        self.loops -= 1;
+        self.vars.pop();
+        if let Some((k, a)) = hidden {
+            self.arrays.insert(k, a);
+        }
+        self.w("\n");
     }
 
     fn array_decl(&mut self) {

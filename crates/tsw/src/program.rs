@@ -236,13 +236,19 @@ impl<'s> Cx<'s> {
                 let PropertyKey::StaticIdentifier(k) = &m.key else {
                     return err(m.span, "method names must be identifiers");
                 };
-                let (params, ret, promise) = self.decl_sig(&m.value, false)?;
+                let (params, ret, promise) = self.decl_sig(&m.value, true)?;
                 if promise {
                     return err(
                         m.span,
                         "async resource methods are not supported yet: declare an async host function",
                     );
                 }
+                self.host_fn_params(
+                    &m.value,
+                    &format!("[method]{rname}.{}", k.name),
+                    &params,
+                    false,
+                )?;
                 let mut pv = vec![ValType::I32];
                 pv.extend(params.iter().flat_map(|t| t.vals()));
                 let idx = self.imports.len() as u32;

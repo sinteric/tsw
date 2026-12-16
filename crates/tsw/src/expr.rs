@@ -940,6 +940,7 @@ impl<'s> Cx<'s> {
                 if args.len() != 1 {
                     return err(c.span, "drop takes one resource");
                 }
+                self.check_drop(args[0])?;
                 let t = self.expr(args[0], None)?;
                 let Ty::Res(ri) = t else {
                     return err(

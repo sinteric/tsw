@@ -167,6 +167,7 @@ pub(crate) fn count_awaits(s: &Statement) -> i64 {
         }
         Statement::WhileStatement(w) => count_awaits(&w.body),
         Statement::ForStatement(f) => count_awaits(&f.body),
+        Statement::ForOfStatement(f) => count_awaits(&f.body),
         Statement::SwitchStatement(sw) => count_awaits_switch(sw),
         Statement::LabeledStatement(l) => count_awaits(&l.body),
         _ => 0,
