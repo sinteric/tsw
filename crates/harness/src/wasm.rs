@@ -3,8 +3,11 @@ use wasmtime::{
     WasmTy,
 };
 
+use crate::canon::Val as Shaped;
 use crate::js::{Export, Scalar};
 use crate::{Outcome, Value};
+
+mod shaped;
 
 const FUEL: u64 = 200_000_000;
 const LATER_MAX: usize = 32;
@@ -23,6 +26,7 @@ enum Kind {
     SignalI64,
     SignalF64,
     SignalBool,
+    SignalAny,
 }
 
 #[derive(Clone, Copy)]
@@ -30,6 +34,7 @@ enum Pending {
     Num(i64),
     Rate(i64),
     Res(Kind, i64),
+    Rows(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +80,8 @@ struct Host {
     misuse: Option<String>,
     strict: bool,
     reported: Vec<i32>,
+    anys: Vec<Shaped>,
+    reply: Option<Shaped>,
 }
 
 fn modulo(x: i128, m: i128) -> i64 {
@@ -189,6 +196,10 @@ impl Host {
             Pending::Num(k) => num(k),
             Pending::Rate(r) => rate(r),
             Pending::Res(kind, k) => i64::from(self.new_res(kind, k)),
+            Pending::Rows(n) => {
+                self.reply = Some(shaped::rows(n));
+                0
+            }
         }
     }
 
@@ -456,10 +467,16 @@ impl Runner {
     }
 
     pub fn load(&self, wasm: &[u8]) -> Result<Program, String> {
+        self.load_with(wasm, &tsw::Interface::default())
+    }
+
+    pub fn load_with(&self, wasm: &[u8], iface: &tsw::Interface) -> Result<Program, String> {
         let module = Module::new(&self.engine, wasm).map_err(|e| format!("module: {e}"))?;
         let mut store = Store::new(&self.engine, Host::default());
-        let inst = self
-            .linker
+        let mut linker = self.linker.clone();
+        shaped::link(&mut linker, &module, &std::sync::Arc::new(iface.clone()))
+            .map_err(|e| format!("link: {e}"))?;
+        let inst = linker
             .instantiate(&mut store, &module)
             .map_err(|e| format!("instantiate: {e}"))?;
         Ok(Program {

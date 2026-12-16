@@ -331,7 +331,7 @@ impl<'s> Cx<'s> {
 
     fn await_result(&mut self, asig: &AsyncSig, ret: &Ty, fp: u32, sub_off: u32) {
         match asig {
-            AsyncSig::Host { result } => self.e(I::Call(*result)),
+            AsyncSig::Host { result } => self.call_import(*result, &[], ret),
             AsyncSig::App { .. } => {
                 if *ret != Ty::Void {
                     self.e(I::LocalGet(fp));

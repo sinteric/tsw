@@ -77,6 +77,10 @@ fn rules_doc_examples() {
                         failures.push(format!("{at}: compiled, but the rule says it is rejected"));
                         continue;
                     }
+                    Err(e) if e.rule.is_some_and(|r| r != b.id) => {
+                        failures.push(format!("{at}: the error names rule {:?}", e.rule));
+                        continue;
+                    }
                     Err(e) => match &e.fix {
                         None => format!("{e}\n"),
                         Some(f) => {

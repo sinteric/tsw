@@ -136,7 +136,14 @@ impl Gen<'_> {
         self.w("declare function getNum(k: i64): i64;\n");
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
         self.w("declare function paintNow(f: (x: i64) => i64): i64;\n");
-        self.w("declare function later(f: () => i64): void;\n\n");
+        self.w("declare function later(f: () => i64): void;\n");
+        self.w("type Row = { id: i64; name: string; done: boolean };\n");
+        self.w("type Point = { x: i64; y: i64 };\n");
+        self.w("declare function rows(n: i64): Row[];\n");
+        self.w("declare function total(rs: Row[]): i64;\n");
+        self.w("declare function echoRows(rs: Row[]): Row[];\n");
+        self.w("declare function point(k: i64): Point;\n");
+        self.w("declare function half(k: i64): i64 | null;\n\n");
         self.w("type Box<T> = { v: T };\n\n");
         self.w("function unbox<T>(b: Box<T>): T {\n  return b.v;\n}\n\n");
         self.w("function pick<T>(c: boolean, a: T, b: T): T {\n  return c ? a : b;\n}\n\n");
@@ -646,7 +653,7 @@ impl Gen<'_> {
     }
 
     fn int_expr(&mut self, d: u32) {
-        match self.pick(16) {
+        match self.pick(20) {
             0 => self.binary(Ty::I64, "+", d),
             1 => self.binary(Ty::I64, "-", d),
             2 => self.binary(Ty::I64, "*", d),
@@ -704,6 +711,31 @@ impl Gen<'_> {
                 self.w("paintNow(");
                 self.kept(&[Ty::I64], d);
                 self.w(")");
+            }
+            16 => {
+                self.w("total(rows(");
+                self.expr(Ty::I64, d + 1);
+                self.w("))");
+            }
+            17 => {
+                self.w("point(");
+                self.expr(Ty::I64, d + 1);
+                let field = if self.chance(50) { ").x" } else { ").y" };
+                self.w(field);
+            }
+            18 => {
+                self.w("(half(");
+                self.expr(Ty::I64, d + 1);
+                self.w(") ?? ");
+                self.leaf(Ty::I64);
+                self.w(")");
+            }
+            19 => {
+                self.w("total(echoRows([{ id: ");
+                self.expr(Ty::I64, d + 1);
+                self.w(", name: \"가b\", done: ");
+                self.expr(Ty::Bool, d + 1);
+                self.w(" }]))");
             }
             _ => self.leaf(Ty::I64),
         }

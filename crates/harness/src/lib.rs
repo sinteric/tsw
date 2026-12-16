@@ -1,3 +1,4 @@
+pub mod canon;
 mod diff;
 mod generator;
 mod js;

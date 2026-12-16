@@ -5,6 +5,7 @@ use oxc_span::{SourceType, Span};
 
 use crate::cx::Cx;
 
+mod abi;
 mod asyncs;
 mod casedata;
 mod casemap;
@@ -30,6 +31,8 @@ mod text;
 mod typepass;
 mod types;
 
+pub use abi::{Interface, Item, Wit};
+
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
 #[derive(Debug)]
@@ -38,6 +41,7 @@ pub struct CompileError {
     pub line: usize,
     pub col: usize,
     pub fix: Option<Fix>,
+    pub rule: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +61,11 @@ impl Fix {
 
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}: {}", self.line, self.col, self.msg)
+        write!(f, "{}:{}: {}", self.line, self.col, self.msg)?;
+        match self.rule {
+            Some(r) => write!(f, " [{r}]"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -69,6 +77,7 @@ pub struct Output {
     pub check_emit_us: f64,
     pub validate_us: f64,
     pub float_literals: Vec<u32>,
+    pub interface: Interface,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -129,6 +138,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             line,
             col,
             fix: None,
+            rule: None,
         });
     }
     let sem = SemanticBuilder::new()
@@ -141,6 +151,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             line: 0,
             col: 0,
             fix: None,
+            rule: None,
         });
     }
     let parse_us = t0.elapsed().as_secs_f64() * 1e6;
@@ -157,6 +168,7 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
                 line: 0,
                 col: 0,
                 fix: None,
+                rule: None,
             });
         }
     }
@@ -169,12 +181,15 @@ fn compile_here(src: &str) -> Result<Output, CompileError> {
             line: 0,
             col: 0,
             fix: None,
+            rule: None,
         })?;
     let validate_us = t2.elapsed().as_secs_f64() * 1e6;
     let mut float_literals = std::mem::take(&mut cx.float_lits);
     float_literals.sort_unstable();
     float_literals.dedup();
+    let interface = cx.interface();
     Ok(Output {
+        interface,
         float_literals,
         wasm,
         parse_us,
@@ -189,6 +204,7 @@ pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {
         line: 0,
         col: span.start as usize + 1,
         fix: None,
+        rule: None,
     })
 }
 
@@ -204,5 +220,16 @@ pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, 
             col: 0,
             text,
         }),
+        rule: None,
+    })
+}
+
+pub(crate) fn err_rule<T>(span: Span, rule: &'static str, msg: impl Into<String>) -> R<T> {
+    Err(CompileError {
+        msg: msg.into(),
+        line: 0,
+        col: span.start as usize + 1,
+        fix: None,
+        rule: Some(rule),
     })
 }

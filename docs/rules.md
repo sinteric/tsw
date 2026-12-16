@@ -1084,8 +1084,9 @@ button(k).label("Add").onClick(() => add(item));
   that gave it the resource drops it once no run needs it.
 - A function type is written only on a parameter of a declared host function
   or of a method of a declared resource class, and not on an `async` one. Its
-  parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
-  returns one of those or `void`.
+  parameters and its result are values that can cross to the host (see
+  [Values that cross to the host](#values-that-cross-to-the-host)); it can
+  also return `void`.
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
@@ -1220,31 +1221,6 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
-}
-```
-
-### `kept-function-parameters`
-
-The host builds each argument of a function it keeps, so the arguments are
-values it can make: `i64`, `f64`, `boolean`, a resource or a `string`. Pass a
-key instead of a list or an object, and look the rest up inside the function.
-
-```ts reject kept-function-parameters
-declare function onRows(f: (rows: i64[]) => i64): void;
-
-export function arm(n: i64): i64 {
-  onRows((rows) => rows.length + n);
-  return n;
-}
-```
-
-```ts fix kept-function-parameters
-declare function laterWith(f: (k: i64) => i64): void;
-declare function getNum(k: i64): i64;
-
-export function arm(n: i64): i64 {
-  laterWith((k) => getNum(k) + n);
-  return n;
 }
 ```
 
@@ -1492,6 +1468,150 @@ export function find(n: i64): i64 {
     }
   }
   return 0;
+}
+```
+
+## Values that cross to the host
+
+Records, lists and `T | null` cross between the program and the host the way
+strings do, as the WebAssembly component model's canonical ABI lays them out.
+That holds for the arguments and the result of an export, of a host function
+or resource method and of a function handed to the host, and for the value of
+a host Promise.
+
+- Each type is one WIT type: `i64` is `s64`, `f64` is `f64`, `boolean` is
+  `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
+  object type is a `record` with the same fields in the same order, `T | null`
+  is `option<T>`, and a resource is its handle. `Output::interface` lists
+  every import and export of the module with these types.
+- A value crosses as a copy, both ways. A record or list the program passes
+  to the host is the host's own copy: what the host changes stays with the
+  host, and the program's value does not change. One the host passes in is a
+  new value in the program. So a `Signal<Row[]>` holds its own copy:
+  `s.get()` gives a new copy each time, and changing that copy changes nothing
+  in the signal until `s.set(...)`.
+- Flat values: a record is its fields' flat values in order, a list is a
+  pointer and a count, and `T | null` is an `i32`, 0 for `null` and 1 for a
+  value, followed by the flat values of `T` (zeros for `null`). When a
+  function's parameters come to more than 16 flat values, the caller writes
+  them to memory as a record of the parameters and passes one `i32` pointer
+  instead. A result of more than one flat value goes through memory: a host
+  function takes one more `i32` as its last parameter and writes the result
+  there; an export returns a pointer to it.
+- In memory, `s64` and `f64` take 8 bytes aligned to 8; `bool` one byte; a
+  `string` or `list` two little-endian `u32`, the pointer and the count
+  (bytes for a string, elements for a list), aligned to 4; a handle 4 bytes; a
+  record its fields in order, each at its own alignment, the record aligned to
+  its widest field and its size rounded up to that; `option<T>` one byte, then
+  `T` at its alignment.
+- The host makes the elements of a list, and the block for parameters that
+  go through memory, with `cabi_realloc(0, 0, align, size)`, as it makes the
+  bytes of a string. The program checks every list that comes in: a pointer
+  and a count that `cabi_realloc` did not give out together stop the program,
+  and so does an option byte other than 0 or 1. Strings inside records and
+  lists are checked as every string is.
+- What the program writes for the host, an argument or a result, stays valid
+  until the host function returns, and an export's result until the next call
+  into the program.
+
+```ts example
+type Point = { x: i64; y: i64 };
+type Row = { id: i64; name: string; done: boolean };
+declare function point(k: i64): Point;
+declare function rows(n: i64): Row[];
+declare function total(rs: Row[]): i64;
+declare function half(k: i64): i64 | null;
+declare function paintAt(f: (p: Point) => i64): i64;
+
+export function f(n: i64): i64 {
+  const p = point(n);
+  const rs = rows(n);
+  rs.push({ id: p.x, name: "새", done: false });
+  return total(rs) + (half(n) ?? -1) + paintAt((q) => q.x * q.y);
+}
+```
+
+### `no-classes-across`
+
+The host gets a copy, and a copy has no methods, so a class instance does
+not cross. Pass a plain object type.
+
+```ts reject no-classes-across
+class Row {
+  id: i64 = 0;
+  name: string = "";
+  done: boolean = false;
+}
+
+declare function total(rs: Row[]): i64;
+
+export function f(n: i64): i64 {
+  const r = new Row();
+  r.id = n;
+  return total([r]);
+}
+```
+
+```ts fix no-classes-across
+type Row = { id: i64; name: string; done: boolean };
+
+declare function total(rs: Row[]): i64;
+
+export function f(n: i64): i64 {
+  return total([{ id: n, name: "", done: false }]);
+}
+```
+
+### `no-trees-across`
+
+WIT has no type that holds itself, so a tree does not cross. Send a flat list
+whose rows name their parent.
+
+```ts reject no-trees-across
+type Node = { id: i64; name: string; done: boolean; kids: Node[] };
+
+declare function total(rs: Node[]): i64;
+
+export function f(n: i64): i64 {
+  return total([{ id: n, name: "root", done: false, kids: [] }]);
+}
+```
+
+```ts fix no-trees-across
+type Row = { id: i64; parent: i64; name: string; done: boolean };
+
+declare function total(rs: Row[]): i64;
+
+export function f(n: i64): i64 {
+  return total([
+    { id: n, parent: 0, name: "root", done: false },
+    { id: n + 1, parent: n, name: "kid", done: true },
+  ]);
+}
+```
+
+### `no-unions-across`
+
+A tagged union does not cross to the host yet. Pass a record that has the
+kind as a field.
+
+```ts reject no-unions-across
+type Pick = { kind: "row"; id: i64 } | { kind: "none" };
+
+declare function total(rs: Pick[]): i64;
+
+export function f(n: i64): i64 {
+  return total([{ kind: "row", id: n }]);
+}
+```
+
+```ts fix no-unions-across
+type Row = { id: i64; name: string; done: boolean };
+
+declare function total(rs: Row[]): i64;
+
+export function f(n: i64): i64 {
+  return total([{ id: n, name: "row", done: false }]);
 }
 ```
 
@@ -2488,7 +2608,8 @@ export function f(): i64 {
 - The host gives resources, `declare class Item { price(): i64; }` (methods
   only), plain functions, `declare function getNum(k: i64): i64;`, and async
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
-  of a host Promise is `i64`, `f64`, `boolean` or a resource.
+  of a host Promise is any value that can cross to the host (see
+  [Values that cross to the host](#values-that-cross-to-the-host)).
 - A resource is given back with `drop(x)` once it is no longer needed. A
   resource kept in state or used by a function the host keeps stays valid
   until it is dropped (see
@@ -2582,29 +2703,6 @@ export function f(n: i64): i64 {
 ```ts fix drop-resources-only
 export function f(n: i64): i64 {
   return 0;
-}
-```
-
-### `host-results-are-scalars`
-
-A host Promise gives a number, a boolean or a resource.
-
-```ts reject host-results-are-scalars
-type S = { a: i64 };
-
-declare function load(): Promise<S>;
-
-export function f(): i64 {
-  return 0;
-}
-```
-
-```ts fix host-results-are-scalars
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function f(k: i64): Promise<i64> {
-  const a = await loadNum(k);
-  return a;
 }
 ```
 
