@@ -1,0 +1,342 @@
+use std::collections::HashMap;
+
+use oxc_ast::ast::{Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName};
+use oxc_span::{GetSpan, Span};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
+
+use crate::layout::{F_WB, TID_RAW};
+use crate::types::{
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, Local, ResDef, StructDef, Ty, UnionDef,
+};
+use crate::{R, err};
+
+pub(crate) struct Cx<'s> {
+    pub(crate) src: &'s str,
+    pub(crate) structs: Vec<StructDef>,
+    pub(crate) unions: Vec<UnionDef>,
+    pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
+    pub(crate) fns: HashMap<&'s str, FnSig>,
+    pub(crate) types: Vec<(Vec<ValType>, Vec<ValType>)>,
+    pub(crate) strings: HashMap<String, i32>,
+    pub(crate) data: Vec<u8>,
+    pub(crate) code: Vec<I<'static>>,
+    pub(crate) locals: Vec<ValType>,
+    pub(crate) n_params: u32,
+    pub(crate) scopes: Vec<HashMap<String, Local>>,
+    pub(crate) labels: Vec<Label>,
+    pub(crate) ret: Ty,
+    pub(crate) resources: Vec<ResDef>,
+    pub(crate) imports: Vec<Import>,
+    pub(crate) host_fns: HashMap<&'s str, FnSig>,
+    pub(crate) fb: u32,
+    pub(crate) keep_idx: Option<u32>,
+    pub(crate) arr_tids: Vec<Ty>,
+    pub(crate) stage_scope: Vec<usize>,
+    pub(crate) classes: Vec<ClassDef>,
+    pub(crate) cur_class: Option<usize>,
+    pub(crate) in_ctor: bool,
+    pub(crate) await_span: Option<Span>,
+    pub(crate) asy: Option<AsyncCx>,
+    pub(crate) guarded: bool,
+    pub(crate) var_types: HashMap<u32, Ty>,
+}
+
+pub(crate) enum Job<'s> {
+    Plain {
+        f: &'s Function<'s>,
+        sig: FnSig,
+        this: Option<usize>,
+    },
+    Ctor {
+        cls: usize,
+        c: &'s Class<'s>,
+    },
+    ABody {
+        f: &'s Function<'s>,
+        sig: FnSig,
+        this: Option<usize>,
+        frame: usize,
+    },
+    AStart {
+        sig: FnSig,
+        frame: usize,
+        this: Option<usize>,
+    },
+    AResult {
+        ret: Ty,
+        frame: usize,
+    },
+}
+
+impl<'s> Cx<'s> {
+    pub(crate) fn ty_name(&self, t: &Ty) -> String {
+        match t {
+            Ty::I64 => "i64".into(),
+            Ty::F64 => "f64".into(),
+            Ty::Bool => "boolean".into(),
+            Ty::Str => "string".into(),
+            Ty::Void => "void".into(),
+            Ty::NullLit => "null".into(),
+            Ty::Struct(i) => self.structs[*i].name.clone(),
+            Ty::Union(i) => self.unions[*i].name.clone(),
+            Ty::Variant(u, v) => {
+                format!(
+                    "{} (kind \"{}\")",
+                    self.unions[*u].name, self.unions[*u].variants[*v].kind
+                )
+            }
+            Ty::Array(t) => format!("{}[]", self.ty_name(t)),
+            Ty::Null(t) => format!("{} | null", self.ty_name(t)),
+            Ty::Res(i) => self.resources[*i].name.clone(),
+        }
+    }
+
+    pub(crate) fn tid_of(&mut self, t: &Ty) -> i32 {
+        let ns = self.structs.len() as i32;
+        let nu = self.unions.len() as i32;
+        match t {
+            Ty::Struct(i) => 1 + *i as i32,
+            Ty::Union(u) | Ty::Variant(u, _) => 1 + ns + *u as i32,
+            Ty::Array(_) => {
+                let pos = match self.arr_tids.iter().position(|x| x == t) {
+                    Some(p) => p,
+                    None => {
+                        self.arr_tids.push(t.clone());
+                        self.arr_tids.len() - 1
+                    }
+                };
+                1 + ns + nu + pos as i32
+            }
+            _ => TID_RAW,
+        }
+    }
+
+    pub(crate) fn barrier(&mut self, t: &Ty, target: u32) {
+        if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) {
+            let v = self.tmp(ValType::I32);
+            self.e(I::LocalTee(v));
+            self.e(I::LocalGet(target));
+            self.e(I::LocalGet(v));
+            self.e(I::Call(self.fb + F_WB));
+        }
+    }
+
+    pub(crate) fn type_idx(&mut self, p: Vec<ValType>, r: Vec<ValType>) -> u32 {
+        if let Some(i) = self.types.iter().position(|(a, b)| *a == p && *b == r) {
+            return i as u32;
+        }
+        self.types.push((p, r));
+        (self.types.len() - 1) as u32
+    }
+
+    pub(crate) fn block_type(&mut self, t: &Ty) -> BlockType {
+        let v = t.vals();
+        match v.len() {
+            0 => BlockType::Empty,
+            1 => BlockType::Result(v[0]),
+            _ => BlockType::FunctionType(self.type_idx(vec![], v)),
+        }
+    }
+
+    pub(crate) fn intern(&mut self, s: &str) -> i32 {
+        if let Some(p) = self.strings.get(s) {
+            return *p;
+        }
+        while self.data.len() % 4 != 0 {
+            self.data.push(0);
+        }
+        let p = self.data.len() as i32;
+        self.data.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        self.data.extend_from_slice(s.as_bytes());
+        self.strings.insert(s.to_string(), p);
+        p
+    }
+
+    pub(crate) fn e(&mut self, i: I<'static>) {
+        self.code.push(i);
+    }
+
+    pub(crate) fn new_local(&mut self, t: &Ty) -> u32 {
+        let idx = self.n_params + self.locals.len() as u32;
+        self.locals.extend(t.vals());
+        idx
+    }
+
+    pub(crate) fn tmp(&mut self, v: ValType) -> u32 {
+        let idx = self.n_params + self.locals.len() as u32;
+        self.locals.push(v);
+        idx
+    }
+
+    pub(crate) fn lookup(&self, n: &str) -> Option<&Local> {
+        self.scopes.iter().rev().find_map(|s| s.get(n))
+    }
+
+    pub(crate) fn narrow_null(&mut self, names: &[&str]) {
+        for n in names {
+            if let Some(l) = self.lookup(n).cloned() {
+                if !l.mutable {
+                    if let Ty::Null(inner) = &l.ty {
+                        let nl = Local {
+                            ty: (**inner).clone(),
+                            ..l
+                        };
+                        self.scopes.last_mut().unwrap().insert(n.to_string(), nl);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn buffered<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<(T, Vec<I<'static>>)> {
+        let saved = std::mem::take(&mut self.code);
+        let r = f(self);
+        let got = std::mem::replace(&mut self.code, saved);
+        Ok((r?, got))
+    }
+
+    pub(crate) fn resolve(&mut self, t: &'s TSType<'s>) -> R<Ty> {
+        Ok(match t {
+            TSType::TSBooleanKeyword(_) => Ty::Bool,
+            TSType::TSStringKeyword(_) => Ty::Str,
+            TSType::TSVoidKeyword(_) => Ty::Void,
+            TSType::TSNumberKeyword(k) => {
+                return err(k.span, "`number` is not allowed: write i64 or f64");
+            }
+            TSType::TSAnyKeyword(k) => return err(k.span, "`any` is not allowed"),
+            TSType::TSUnknownKeyword(k) => return err(k.span, "`unknown` is not allowed"),
+            TSType::TSUndefinedKeyword(k) => {
+                return err(k.span, "`undefined` does not exist here: use `T | null`");
+            }
+            TSType::TSNullKeyword(k) => return err(k.span, "write `T | null`, not bare `null`"),
+            TSType::TSParenthesizedType(p) => self.resolve(&p.type_annotation)?,
+            TSType::TSArrayType(a) => {
+                let el = self.resolve(&a.element_type)?;
+                if matches!(el, Ty::Null(_) | Ty::Void) {
+                    return err(a.span, "arrays of nullable values are not supported yet");
+                }
+                Ty::Array(Box::new(el))
+            }
+            TSType::TSUnionType(u) => {
+                let mut has_null = false;
+                let mut rest = vec![];
+                for m in &u.types {
+                    match m {
+                        TSType::TSNullKeyword(_) => has_null = true,
+                        TSType::TSUndefinedKeyword(k) => {
+                            return err(k.span, "`undefined` does not exist here: use `T | null`");
+                        }
+                        _ => rest.push(m),
+                    }
+                }
+                if has_null && rest.len() == 1 {
+                    let inner = self.resolve(rest[0])?;
+                    if matches!(inner, Ty::Null(_)) {
+                        return err(u.span, "`T | null | null`");
+                    }
+                    Ty::Null(Box::new(inner))
+                } else {
+                    return err(
+                        u.span,
+                        "a union of object types must be named with `type X = ...`; other unions are only `T | null`",
+                    );
+                }
+            }
+            TSType::TSTypeReference(r) => {
+                let TSTypeName::IdentifierReference(id) = &r.type_name else {
+                    return err(r.span, "qualified type names are not supported");
+                };
+                if r.type_arguments.is_some() && id.name.as_str() == "Promise" {
+                    return err(
+                        r.span,
+                        "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
+                    );
+                }
+                if r.type_arguments.is_some() {
+                    return err(r.span, "generics are not supported yet");
+                }
+                match id.name.as_str() {
+                    "i64" => Ty::I64,
+                    "f64" => Ty::F64,
+                    n => match self.aliases.get(n) {
+                        Some(Alias::Struct(i)) => Ty::Struct(*i),
+                        Some(Alias::Union(i)) => Ty::Union(*i),
+                        Some(Alias::Res(i)) => Ty::Res(*i),
+                        Some(Alias::Plain(t)) => {
+                            let t: &'s TSType<'s> = t;
+                            self.resolve(t)?
+                        }
+                        None => return err(r.span, format!("unknown type `{n}`")),
+                    },
+                }
+            }
+            TSType::TSTypeLiteral(l) => {
+                return err(l.span, "object types must be named with `type X = { ... }`");
+            }
+            other => return err(other.span(), "this type form is not supported"),
+        })
+    }
+
+    pub(crate) fn fields(
+        &mut self,
+        members: &'s [TSSignature<'s>],
+        kind_out: Option<&mut Option<String>>,
+    ) -> R<Vec<(String, Ty)>> {
+        let mut out = vec![];
+        let mut kind = None;
+        for m in members {
+            let TSSignature::TSPropertySignature(p) = m else {
+                return err(m.span(), "only `name: Type` members are allowed");
+            };
+            let PropertyKey::StaticIdentifier(key) = &p.key else {
+                return err(p.span, "field names must be plain identifiers");
+            };
+            if p.optional {
+                return err(
+                    p.span,
+                    "optional fields (`?:`) are not allowed: write `name: T | null`",
+                );
+            }
+            let Some(ta) = &p.type_annotation else {
+                return err(p.span, "field needs a type");
+            };
+            let name = key.name.as_str();
+            if name == "kind" {
+                if let TSType::TSLiteralType(lt) = &ta.type_annotation {
+                    if let TSLiteral::StringLiteral(s) = &lt.literal {
+                        kind = Some(s.value.as_str().unwrap_or("").to_string());
+                        continue;
+                    }
+                }
+            }
+            let t = self.resolve(&ta.type_annotation)?;
+            if let Ty::Null(inner) = &t {
+                if !inner.is_ptr() {
+                    return err(
+                        p.span,
+                        "nullable number/boolean fields are not supported yet",
+                    );
+                }
+            }
+            if out.iter().any(|(n, _)| n == name) {
+                return err(p.span, format!("duplicate field `{name}`"));
+            }
+            out.push((name.to_string(), t));
+        }
+        match kind_out {
+            Some(k) => *k = kind,
+            None => {
+                if kind.is_some() {
+                    return err(
+                        members[0].span(),
+                        "`kind` literal fields only belong in a union variant",
+                    );
+                }
+            }
+        }
+        Ok(out)
+    }
+}

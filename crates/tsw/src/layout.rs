@@ -1,0 +1,44 @@
+use wasm_encoder::MemArg;
+
+pub(crate) const ZERO_ADDR: i32 = 8;
+pub(crate) const G_HEAP: u32 = 0;
+pub(crate) const G_HEAP_BASE: u32 = 1;
+pub(crate) const G_VBUF: u32 = 2;
+pub(crate) const G_STAGE: u32 = 3;
+pub(crate) const G_FROM_LO: u32 = 4;
+pub(crate) const G_FROM_HI: u32 = 5;
+pub(crate) const G_TO: u32 = 6;
+pub(crate) const G_LIVE_LO: u32 = 7;
+pub(crate) const G_LIVE_HI: u32 = 8;
+pub(crate) const F_ALLOC: u32 = 0;
+pub(crate) const F_RESERVE: u32 = 1;
+pub(crate) const F_RESET: u32 = 2;
+pub(crate) const F_VIEW_BEGIN: u32 = 3;
+pub(crate) const F_VPUSH: u32 = 4;
+pub(crate) const F_WB: u32 = 5;
+pub(crate) const F_FWD: u32 = 6;
+pub(crate) const F_SCAN: u32 = 7;
+pub(crate) const F_GC: u32 = 8;
+pub(crate) const F_ENSURE: u32 = 9;
+pub(crate) const F_RELF: u32 = 10;
+pub(crate) const F_RSCAN: u32 = 11;
+pub(crate) const F_PACK: u32 = 12;
+pub(crate) const F_BLOB: u32 = 13;
+pub(crate) const F_UNPACK: u32 = 14;
+pub(crate) const N_HELPERS: u32 = 15;
+pub(crate) const G_RMODE: u32 = 9;
+pub(crate) const G_RLO: u32 = 10;
+pub(crate) const G_RHI: u32 = 11;
+pub(crate) const G_RBASE: u32 = 12;
+pub(crate) const PACK_BIT: i32 = i32::MIN;
+pub(crate) const TID_RAW: i32 = 0;
+pub(crate) const TID_FWD: i32 = -1;
+
+pub(crate) fn ma(off: u32, align: u32) -> MemArg {
+    MemArg {
+        offset: off as u64,
+        align,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    }
+}

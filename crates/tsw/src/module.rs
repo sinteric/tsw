@@ -1,0 +1,342 @@
+use wasm_encoder::{
+    BlockType, CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection,
+    Function as WFunction, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    Instruction as I, MemorySection, MemoryType, Module, TypeSection, ValType,
+};
+
+use crate::R;
+use crate::cx::Cx;
+use crate::layout::{
+    F_BLOB, F_ENSURE, F_FWD, F_GC, F_PACK, F_RELF, F_RESET, F_UNPACK, F_VIEW_BEGIN, G_HEAP,
+    G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_TO, G_VBUF, TID_RAW, ma,
+};
+use crate::runtime::helpers;
+use crate::types::Ty;
+
+impl<'s> Cx<'s> {
+    pub(crate) fn finish(
+        &mut self,
+        types: Vec<(Vec<ValType>, Vec<ValType>)>,
+        bodies: Vec<WFunction>,
+        exports: Vec<(String, u32)>,
+    ) -> R<Vec<u8>> {
+        let ht = [
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![], vec![]),
+            (vec![], vec![]),
+            (vec![ValType::I32, ValType::I32, ValType::F64], vec![]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32], vec![ValType::I32]),
+            (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
+        ];
+        let mut imps = vec![];
+        for i in 0..self.imports.len() {
+            let (p, r) = (
+                self.imports[i].params.clone(),
+                self.imports[i].results.clone(),
+            );
+            imps.push((self.imports[i].name.clone(), self.type_idx(p, r)));
+        }
+        let mut fsec = FunctionSection::new();
+        for (p, r) in ht {
+            let ti = self.type_idx(p, r);
+            fsec.function(ti);
+        }
+        for (p, r) in types {
+            let ti = self.type_idx(p, r);
+            fsec.function(ti);
+        }
+        let mut tsec = TypeSection::new();
+        for (p, r) in &self.types {
+            tsec.ty().function(p.iter().copied(), r.iter().copied());
+        }
+        let mut module = Module::new();
+        module.section(&tsec);
+        if !imps.is_empty() {
+            let mut isec = ImportSection::new();
+            for (n, ti) in &imps {
+                isec.import("host", n, EntityType::Function(*ti));
+            }
+            module.section(&isec);
+        }
+        module.section(&fsec);
+        let mut mem = MemorySection::new();
+        mem.memory(MemoryType {
+            minimum: 1,
+            maximum: None,
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        module.section(&mem);
+        let heap_base = ((self.data.len() + 15) & !15) as i32;
+        let mut g = GlobalSection::new();
+        let gt = |m| GlobalType {
+            val_type: ValType::I32,
+            mutable: m,
+            shared: false,
+        };
+        g.global(gt(true), &ConstExpr::i32_const(heap_base));
+        g.global(gt(false), &ConstExpr::i32_const(heap_base));
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(true), &ConstExpr::i32_const(heap_base));
+        g.global(gt(true), &ConstExpr::i32_const(heap_base));
+        for _ in 0..4 {
+            g.global(gt(true), &ConstExpr::i32_const(0));
+        }
+        module.section(&g);
+        let fb = self.fb;
+        let mut ex = ExportSection::new();
+        ex.export("memory", ExportKind::Memory, 0);
+        ex.export("__reset", ExportKind::Func, fb + F_RESET);
+        ex.export("__view_begin", ExportKind::Func, fb + F_VIEW_BEGIN);
+        ex.export("__gc", ExportKind::Func, fb + F_GC);
+        ex.export("__ensure", ExportKind::Func, fb + F_ENSURE);
+        ex.export("__pack", ExportKind::Func, fb + F_PACK);
+        ex.export("__blob", ExportKind::Func, fb + F_BLOB);
+        ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
+        ex.export("__vbuf", ExportKind::Global, G_VBUF);
+        ex.export("__heap", ExportKind::Global, G_HEAP);
+        ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
+        ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
+        ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
+        for (n, i) in &exports {
+            ex.export(n, ExportKind::Func, *i);
+        }
+        module.section(&ex);
+        let scan = self.scan_fn(false);
+        let rscan = self.scan_fn(true);
+        let mut code = CodeSection::new();
+        let hs = helpers(fb, scan, rscan);
+        for f in &hs {
+            code.function(f);
+        }
+        for b in &bodies {
+            code.function(b);
+        }
+        module.section(&code);
+        let mut data = DataSection::new();
+        data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
+        module.section(&data);
+        let _ = self.src;
+        Ok(module.finish())
+    }
+
+    pub(crate) fn scan_field(&self, out: &mut Vec<I<'static>>, t: &Ty, off: u32, reloc: bool) {
+        let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
+        match t {
+            Ty::Str => {}
+            Ty::Null(x) if **x == Ty::Str => {}
+            Ty::Res(_) if reloc => {}
+            Ty::Null(x) if reloc && matches!(**x, Ty::Res(_)) => {}
+            Ty::Res(_) => {
+                out.extend([
+                    I::LocalGet(0),
+                    I::I32Load(ma(off, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                ]);
+            }
+            t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
+                out.extend([
+                    I::LocalGet(0),
+                    I::LocalGet(0),
+                    I::I32Load(ma(off, 2)),
+                    I::Call(fwd),
+                    I::I32Store(ma(off, 2)),
+                ]);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn scan_fn(&self, reloc: bool) -> WFunction {
+        let ns = self.structs.len();
+        let nu = self.unions.len();
+        let total = 1 + ns + nu + self.arr_tids.len();
+        let mut cases: Vec<Vec<I<'static>>> = vec![vec![]];
+        for st in &self.structs {
+            let mut c = vec![];
+            for (k, (_, t)) in st.fields.iter().enumerate() {
+                self.scan_field(&mut c, t, 8 * k as u32, reloc);
+            }
+            cases.push(c);
+        }
+        for u in &self.unions {
+            let mut c = vec![I::LocalGet(0), I::I32Load(ma(0, 2)), I::LocalSet(2)];
+            for (vi, v) in u.variants.iter().enumerate() {
+                let mut inner = vec![];
+                for (k, (_, t)) in v.fields.iter().enumerate() {
+                    self.scan_field(&mut inner, t, 8 + 8 * k as u32, reloc);
+                }
+                if inner.is_empty() {
+                    continue;
+                }
+                c.extend([
+                    I::LocalGet(2),
+                    I::I32Const(vi as i32),
+                    I::I32Eq,
+                    I::If(BlockType::Empty),
+                ]);
+                c.extend(inner);
+                c.push(I::End);
+            }
+            cases.push(c);
+        }
+        let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
+        for at in &self.arr_tids {
+            let Ty::Array(el) = at else { unreachable!() };
+            let sh = el.elem_shift() as i32;
+            let mut c = if reloc {
+                vec![
+                    I::LocalGet(0),
+                    I::I32Load(ma(8, 2)),
+                    I::LocalSet(3),
+                    I::LocalGet(0),
+                    I::LocalGet(3),
+                    I::Call(fwd),
+                    I::LocalTee(4),
+                    I::I32Store(ma(8, 2)),
+                    I::LocalGet(4),
+                    I::LocalGet(3),
+                    I::GlobalGet(G_RMODE),
+                    I::Select,
+                    I::LocalSet(3),
+                    I::LocalGet(0),
+                    I::I32Load(ma(0, 2)),
+                    I::LocalSet(2),
+                ]
+            } else {
+                vec![
+                    I::LocalGet(0),
+                    I::I32Load(ma(0, 2)),
+                    I::LocalTee(2),
+                    I::I32Eqz,
+                    I::If(BlockType::Empty),
+                    I::LocalGet(0),
+                    I::I32Const(0),
+                    I::I32Store(ma(8, 2)),
+                    I::LocalGet(0),
+                    I::I32Const(0),
+                    I::I32Store(ma(4, 2)),
+                    I::Else,
+                    I::LocalGet(2),
+                    I::I32Const(sh),
+                    I::I32Shl,
+                    I::LocalSet(4),
+                    I::GlobalGet(G_TO),
+                    I::I32Const(TID_RAW),
+                    I::I32Store(ma(0, 2)),
+                    I::GlobalGet(G_TO),
+                    I::LocalGet(4),
+                    I::I32Store(ma(4, 2)),
+                    I::GlobalGet(G_TO),
+                    I::I32Const(8),
+                    I::I32Add,
+                    I::LocalTee(3),
+                    I::LocalGet(0),
+                    I::I32Load(ma(8, 2)),
+                    I::LocalGet(4),
+                    I::MemoryCopy {
+                        src_mem: 0,
+                        dst_mem: 0,
+                    },
+                    I::LocalGet(3),
+                    I::LocalGet(4),
+                    I::I32Const(7),
+                    I::I32Add,
+                    I::I32Const(-8),
+                    I::I32And,
+                    I::I32Add,
+                    I::GlobalSet(G_TO),
+                    I::LocalGet(0),
+                    I::LocalGet(3),
+                    I::I32Store(ma(8, 2)),
+                    I::LocalGet(0),
+                    I::LocalGet(2),
+                    I::I32Store(ma(4, 2)),
+                ]
+            };
+            let per: Vec<I<'static>> = match &**el {
+                Ty::Str => vec![],
+                Ty::Res(_) if reloc => vec![],
+                Ty::Res(_) => vec![
+                    I::LocalGet(6),
+                    I::I32Load(ma(0, 2)),
+                    I::Call(self.keep_idx.unwrap()),
+                ],
+                t if t.is_ptr() => vec![
+                    I::LocalGet(6),
+                    I::LocalGet(6),
+                    I::I32Load(ma(0, 2)),
+                    I::Call(fwd),
+                    I::I32Store(ma(0, 2)),
+                ],
+                _ => vec![],
+            };
+            if !per.is_empty() {
+                c.extend([
+                    I::I32Const(0),
+                    I::LocalSet(5),
+                    I::Block(BlockType::Empty),
+                    I::Loop(BlockType::Empty),
+                    I::LocalGet(5),
+                    I::LocalGet(2),
+                    I::I32GeU,
+                    I::BrIf(1),
+                    I::LocalGet(3),
+                    I::LocalGet(5),
+                    I::I32Const(2),
+                    I::I32Shl,
+                    I::I32Add,
+                    I::LocalSet(6),
+                ]);
+                c.extend(per);
+                c.extend([
+                    I::LocalGet(5),
+                    I::I32Const(1),
+                    I::I32Add,
+                    I::LocalSet(5),
+                    I::Br(0),
+                    I::End,
+                    I::End,
+                ]);
+            }
+            if !reloc {
+                c.push(I::End);
+            }
+            cases.push(c);
+        }
+        assert_eq!(cases.len(), total);
+        let mut f = WFunction::new([(5u32, ValType::I32)]);
+        let t = total as u32;
+        f.instruction(&I::Block(BlockType::Empty));
+        for _ in 0..t {
+            f.instruction(&I::Block(BlockType::Empty));
+        }
+        f.instruction(&I::LocalGet(1));
+        let targets: Vec<u32> = (0..t).collect();
+        f.instruction(&I::BrTable(targets.into(), t));
+        for (k, c) in cases.iter().enumerate() {
+            f.instruction(&I::End);
+            for i in c {
+                f.instruction(i);
+            }
+            f.instruction(&I::Br(t - 1 - k as u32));
+        }
+        f.instruction(&I::End);
+        f.instruction(&I::End);
+        f
+    }
+}
