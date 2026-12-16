@@ -17,6 +17,67 @@ struct Block {
     src: String,
 }
 
+fn files(src: &str) -> Option<Vec<(String, String)>> {
+    if !src.starts_with("// file: ") {
+        return None;
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in src.lines() {
+        if let Some(name) = line.strip_prefix("// file: ") {
+            out.push((name.trim().to_owned(), String::new()));
+        } else if let Some(last) = out.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    Some(out)
+}
+
+fn refs(files: &[(String, String)]) -> Vec<(&str, &str)> {
+    files
+        .iter()
+        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .collect()
+}
+
+fn compile(src: &str) -> Result<tsw::Output, tsw::CompileError> {
+    match files(src) {
+        None => tsw::compile(src),
+        Some(fs) => {
+            let read = |p: &str| fs.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone());
+            tsw::compile_files(&fs[0].0, &read)
+        }
+    }
+}
+
+fn check(checker: &mut Checker, src: &str) -> Result<(), String> {
+    let got = match files(src) {
+        None => checker.check(src),
+        Some(fs) => checker.check_files(&refs(&fs)),
+    };
+    got.map(|_| ()).map_err(|m| m.what)
+}
+
+fn apply(src: &str, file: Option<&str>, f: &tsw::Fix) -> (String, String) {
+    match (files(src), file) {
+        (Some(mut fs), Some(name)) => {
+            let mut before = String::new();
+            for (n, s) in &mut fs {
+                if n == name {
+                    s[f.start..f.end].clone_into(&mut before);
+                    *s = f.apply(s);
+                }
+            }
+            let joined = fs
+                .iter()
+                .map(|(n, s)| format!("// file: {n}\n{s}"))
+                .collect::<String>();
+            (joined, before)
+        }
+        _ => (f.apply(src), src[f.start..f.end].to_owned()),
+    }
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -72,7 +133,7 @@ fn rules_doc_examples() {
                     rejects.insert(b.id.clone()),
                     "{at}: a second reject block for this id"
                 );
-                let got = match tsw::compile(&b.src) {
+                let got = match compile(&b.src) {
                     Ok(_) => {
                         failures.push(format!("{at}: compiled, but the rule says it is rejected"));
                         continue;
@@ -84,16 +145,13 @@ fn rules_doc_examples() {
                     Err(e) => match &e.fix {
                         None => format!("{e}\n"),
                         Some(f) => {
-                            let fixed = f.apply(&b.src);
-                            if let Err(m) = checker.check(&fixed) {
-                                failures.push(format!("{at}: the fix does not work: {}", m.what));
+                            let (fixed, before) = apply(&b.src, e.file.as_deref(), f);
+                            if let Err(m) = check(&mut checker, &fixed) {
+                                failures.push(format!("{at}: the fix does not work: {m}"));
                             }
                             format!(
                                 "{e}\nfix {}:{}: `{}` -> `{}`\n",
-                                f.line,
-                                f.col,
-                                &b.src[f.start..f.end],
-                                f.text
+                                f.line, f.col, before, f.text
                             )
                         }
                     },
@@ -117,8 +175,8 @@ fn rules_doc_examples() {
                 if let Kind::Fix = b.kind {
                     fixes.insert(b.id.clone());
                 }
-                if let Err(m) = checker.check(&b.src) {
-                    failures.push(format!("{at}: {}", m.what));
+                if let Err(m) = check(&mut checker, &b.src) {
+                    failures.push(format!("{at}: {m}"));
                 }
             }
         }

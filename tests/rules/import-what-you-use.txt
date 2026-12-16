@@ -1,0 +1,3 @@
+main.ts:4:22: `half` is declared in math.ts: import it with `import { half } from "./math.ts"` [import-what-you-use]
+fix 1:1: `` -> `import { half } from "./math.ts";
+`

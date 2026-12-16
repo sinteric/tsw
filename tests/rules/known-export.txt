@@ -1,0 +1,2 @@
+math.ts:1:10: `double` is imported by main.ts but not exported: write `export` before it [known-export]
+fix 1:1: `` -> `export `

@@ -61,6 +61,7 @@ pub fn to_js(src: &str, floats: &[u32]) -> Result<Js, String> {
                 }
                 p.decl(d)?;
             }
+            Statement::ImportDeclaration(_) => {}
             other => p.stmt(other)?,
         }
     }

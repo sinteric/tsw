@@ -1,0 +1,1 @@
+b.ts:1:22: imports go in a circle: a.ts -> b.ts -> a.ts. Move what both files need into a file that neither imports [no-import-cycles]

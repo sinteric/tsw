@@ -1,7 +1,9 @@
 # tsw — start here
 
 tsw compiles a strict subset of TypeScript to WebAssembly, for embedding. `tsw::compile(src)` returns the module or the first error with its
-line and column.
+line and column. `tsw::compile_files(entry, &read)` compiles a program in
+several files: `read` gives a file's text by its path, the compiler follows
+the imports from `entry`, and the first error also names its file.
 
 The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
 `tsw::compile`, or `Options::max_memory_pages` (1 to 65536) from
@@ -60,11 +62,17 @@ trap. The host can set a lower limit of its own, such as wasmtime's
   lists through `harness::canon`, a host-side canonical ABI written apart from
   the compiler, and checks that a list or option the program did not hand out
   stops it.
+- `crates/harness/tests/imports.rs`: programs in several files compared with
+  Node, and the errors for imports. `harness::split` cuts a program into
+  files that import each other; `generated.rs` and the differential fuzz
+  target run some programs that way, and a split program must compile to the
+  same wasm as the program in one file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
-  fails on a panic; `cargo +nightly fuzz run differential` turns the input
+  fails on a panic; `cargo +nightly fuzz run files` does the same with text
+  cut into files at each NUL byte; `cargo +nightly fuzz run differential` turns the input
   bytes into a random program and fails on a difference from Node.
 
 The Node side follows the language, not JavaScript: integer literals are
