@@ -36,6 +36,7 @@ struct Gen<'b> {
     out: String,
     vars: Vec<Var>,
     arrays: Vec<String>,
+    const_arrays: Vec<String>,
     consts: Vec<Var>,
     funcs: Vec<Func>,
     fresh: u32,
@@ -72,6 +73,7 @@ pub fn generate(bytes: &[u8]) -> String {
         out: String::new(),
         vars: Vec::new(),
         arrays: Vec::new(),
+        const_arrays: Vec::new(),
         consts: Vec::new(),
         funcs: Vec::new(),
         fresh: 0,
@@ -149,7 +151,42 @@ impl Gen<'_> {
         }
     }
 
+    fn const_array(&mut self) {
+        let name = self.name("KA");
+        let _ = write!(self.out, "const {name}: i64[] = [");
+        let ints: Vec<String> = self
+            .consts
+            .iter()
+            .filter(|c| c.ty == Ty::I64)
+            .map(|c| c.name.clone())
+            .collect();
+        let n = 1 + self.pick(4);
+        for k in 0..n {
+            if k > 0 {
+                self.w(", ");
+            }
+            match ints.last() {
+                Some(c) if self.chance(30) => self.w(c),
+                _ => {
+                    let lit = INTS[self.pick(10)];
+                    self.w(lit);
+                }
+            }
+        }
+        if let Some(a) = self.const_arrays.last().cloned()
+            && self.chance(40)
+        {
+            let _ = write!(self.out, ", ...{a}");
+        }
+        self.w("];\n");
+        self.const_arrays.push(name);
+    }
+
     fn module_const(&mut self) {
+        if self.chance(25) {
+            self.const_array();
+            return;
+        }
         let t = self.ty();
         let name = self.name("K");
         let tn = self.tname(t);
@@ -390,8 +427,13 @@ impl Gen<'_> {
         let name = self.name("a");
         let n = self.pick(4);
         let _ = write!(self.out, "const {name}: i64[] = [");
+        let copy = self.readable() > 0 && self.chance(30);
+        if copy {
+            let a = self.some_array();
+            let _ = write!(self.out, "...{a}");
+        }
         for k in 0..n {
-            if k > 0 {
+            if copy || k > 0 {
                 self.w(", ");
             }
             self.expr(Ty::I64, 1);
@@ -571,9 +613,8 @@ impl Gen<'_> {
                     self.leaf(Ty::I64);
                 }
             }
-            9 if !self.arrays.is_empty() => {
-                let k = self.pick(self.arrays.len());
-                let a = self.arrays[k].clone();
+            9 if self.readable() > 0 => {
+                let a = self.some_array();
                 if self.chance(40) {
                     let _ = write!(self.out, "{a}.length");
                 } else {
@@ -594,7 +635,7 @@ impl Gen<'_> {
                 self.template(d);
                 self.w(".length");
             }
-            13 if !self.arrays.is_empty() => self.array_method(d),
+            13 if self.readable() > 0 => self.array_method(d),
             14 if self.hands => {
                 self.w("paintNow(");
                 self.kept(&[Ty::I64], d);
@@ -658,7 +699,7 @@ impl Gen<'_> {
                 self.template(d);
                 self.w(")");
             }
-            8 if !self.arrays.is_empty() => {
+            8 if self.readable() > 0 => {
                 let a = self.some_array();
                 let m = ["some", "every"][self.pick(2)];
                 let _ = write!(self.out, "{a}.{m}(");
@@ -669,9 +710,16 @@ impl Gen<'_> {
         }
     }
 
+    fn readable(&self) -> usize {
+        self.arrays.len() + self.const_arrays.len()
+    }
+
     fn some_array(&mut self) -> String {
-        let k = self.pick(self.arrays.len());
-        self.arrays[k].clone()
+        let k = self.pick(self.readable());
+        match self.arrays.get(k) {
+            Some(a) => a.clone(),
+            None => self.const_arrays[k - self.arrays.len()].clone(),
+        }
     }
 
     fn kept(&mut self, params: &[Ty], d: u32) {

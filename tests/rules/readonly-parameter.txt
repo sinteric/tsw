@@ -1,0 +1,2 @@
+8:16: expected i64[], got readonly i64[]: a readonly value cannot go where it could be changed; copy it, `[...STEPS]`, or declare that place as readonly i64[]
+fix 8:16: `STEPS` -> `[...STEPS]`

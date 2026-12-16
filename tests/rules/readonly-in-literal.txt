@@ -1,0 +1,2 @@
+6:43: expected string[], got readonly string[]: a readonly value cannot go where it could be changed; copy it, `[...ITEMS]`, or declare that place as readonly string[]
+fix 6:43: `ITEMS` -> `[...ITEMS]`

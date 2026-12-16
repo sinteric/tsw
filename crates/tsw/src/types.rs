@@ -3,6 +3,13 @@ use std::collections::HashMap;
 use oxc_ast::ast::TSType;
 use wasm_encoder::ValType;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Ro {
+    Mut,
+    Parts,
+    Deep,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Ty {
     I64,
@@ -11,21 +18,69 @@ pub(crate) enum Ty {
     Str,
     Void,
     NullLit,
-    Struct(usize),
-    Union(usize),
-    Variant(usize, usize),
-    Array(Box<Ty>),
+    Struct(usize, Ro),
+    Union(usize, Ro),
+    Variant(usize, usize, Ro),
+    Array(Box<Ty>, bool),
     Null(Box<Ty>),
     Res(usize),
     Fn(usize),
 }
 
 impl Ty {
+    pub(crate) fn arr(el: Ty) -> Ty {
+        Ty::Array(Box::new(el), false)
+    }
+
     pub(crate) fn is_ptr(&self) -> bool {
         matches!(
             self,
-            Ty::Str | Ty::Struct(_) | Ty::Union(_) | Ty::Variant(..) | Ty::Array(_) | Ty::Fn(_)
+            Ty::Str | Ty::Struct(..) | Ty::Union(..) | Ty::Variant(..) | Ty::Array(..) | Ty::Fn(_)
         )
+    }
+
+    pub(crate) fn deep(&self) -> Ty {
+        match self {
+            Ty::Struct(i, _) => Ty::Struct(*i, Ro::Deep),
+            Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
+            Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Deep),
+            Ty::Array(el, _) => Ty::Array(Box::new(el.deep()), true),
+            Ty::Null(t) => Ty::Null(Box::new(t.deep())),
+            t => t.clone(),
+        }
+    }
+
+    pub(crate) fn plain(&self) -> Ty {
+        match self {
+            Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
+            Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
+            Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Mut),
+            Ty::Array(el, _) => Ty::arr(el.plain()),
+            Ty::Null(t) => Ty::Null(Box::new(t.plain())),
+            t => t.clone(),
+        }
+    }
+
+    pub(crate) fn readonly(&self) -> bool {
+        match self {
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) => *r == Ro::Deep,
+            Ty::Array(_, ro) => *ro,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn parts_readonly(&self) -> bool {
+        match self {
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) => *r != Ro::Mut,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn value(self) -> Ty {
+        match self {
+            Ty::Variant(u, _, r) => Ty::Union(u, r),
+            t => t,
+        }
     }
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {
         match self {
@@ -56,6 +111,7 @@ pub(crate) struct StructDef {
     pub(crate) name: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
+    pub(crate) ro: Vec<bool>,
 }
 
 pub(crate) struct Method {
@@ -90,6 +146,7 @@ pub(crate) struct AsyncCx {
 pub(crate) struct Variant {
     pub(crate) kind: String,
     pub(crate) fields: Vec<(String, Ty)>,
+    pub(crate) ro: Vec<bool>,
 }
 
 pub(crate) struct UnionDef {

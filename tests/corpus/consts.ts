@@ -28,8 +28,8 @@ const CORNER_Y = BOX.corner.y * 2;
 class Counter {
   limit: i64 = LIMIT;
   seen: i64[] = [];
-  base: i64[] = PRIMES;
-  at: Point = ORIGIN;
+  base: readonly i64[] = PRIMES;
+  at: Readonly<Point> = ORIGIN;
 
   bump(n: i64): i64 {
     if (n > this.limit) {
@@ -40,11 +40,11 @@ class Counter {
   }
 }
 
-function primes(): i64[] {
+function primes(): readonly i64[] {
   return PRIMES;
 }
 
-function origin(): Point {
+function origin(): Readonly<Point> {
   return ORIGIN;
 }
 

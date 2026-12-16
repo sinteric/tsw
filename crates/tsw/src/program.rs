@@ -12,7 +12,7 @@ use crate::cx::{Cx, Job};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
 use crate::types::{
-    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, ResDef, StructDef, Ty, UnionDef,
+    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, ResDef, Ro, StructDef, Ty, UnionDef,
     Variant,
 };
 use crate::{R, err};
@@ -86,6 +86,7 @@ impl<'s> Cx<'s> {
                         name: name.to_string(),
                         fields: vec![],
                         cls: None,
+                        ro: vec![],
                     });
                     Alias::Struct(self.structs.len() - 1)
                 }
@@ -109,6 +110,7 @@ impl<'s> Cx<'s> {
                 name: i.id.name.to_string(),
                 fields: vec![],
                 cls: None,
+                ro: vec![],
             });
             self.aliases
                 .insert(i.id.name.as_str(), Alias::Struct(self.structs.len() - 1));
@@ -161,6 +163,7 @@ impl<'s> Cx<'s> {
                 name: n.to_string(),
                 fields: vec![],
                 cls: Some(self.classes.len()),
+                ro: vec![],
             });
             self.classes.push(ClassDef {
                 st: self.structs.len() - 1,
@@ -177,8 +180,9 @@ impl<'s> Cx<'s> {
             match (self.aliases.get(name), t) {
                 (Some(Alias::Struct(i)), TSType::TSTypeLiteral(l)) => {
                     let i = *i;
-                    let f = self.fields(&l.members, None)?;
+                    let (f, ro) = self.fields(&l.members, None)?;
                     self.structs[i].fields = f;
+                    self.structs[i].ro = ro;
                 }
                 (Some(Alias::Union(i)), TSType::TSUnionType(u)) => {
                     let i = *i;
@@ -188,14 +192,18 @@ impl<'s> Cx<'s> {
                             unreachable!()
                         };
                         let mut kind = None;
-                        let f = self.fields(&l.members, Some(&mut kind))?;
+                        let (f, ro) = self.fields(&l.members, Some(&mut kind))?;
                         let Some(kind) = kind else {
                             return err(l.span, "each union member needs `kind: \"...\"`");
                         };
                         if vs.iter().any(|v| v.kind == kind) {
                             return err(l.span, format!("duplicate kind \"{kind}\""));
                         }
-                        vs.push(Variant { kind, fields: f });
+                        vs.push(Variant {
+                            kind,
+                            fields: f,
+                            ro,
+                        });
                     }
                     self.unions[i].variants = vs;
                 }
@@ -212,8 +220,9 @@ impl<'s> Cx<'s> {
                 Some(Alias::Struct(x)) => *x,
                 _ => unreachable!(),
             };
-            let f = self.fields(&i.body.body, None)?;
+            let (f, ro) = self.fields(&i.body.body, None)?;
             self.structs[idx].fields = f;
+            self.structs[idx].ro = ro;
         }
         for (ci, c) in uclasses.iter().enumerate() {
             self.class_fields(ci, c)?;
@@ -550,6 +559,7 @@ impl<'s> Cx<'s> {
                     ),
                 ],
                 cls: None,
+                ro: vec![],
             });
             let frame = self.structs.len() - 1;
             let body = base + jobs.len() as u32;
@@ -821,7 +831,7 @@ impl<'s> Cx<'s> {
         self.asy = None;
         self.guarded = false;
         self.frozen.clear();
-        self.const_alias.clear();
+        self.ro_init.clear();
     }
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
@@ -857,7 +867,7 @@ impl<'s> Cx<'s> {
         self.begin_fn(&sig.ret, this);
         let mut idx = 0u32;
         if let Some(ci) = this {
-            self.bind("this", Ty::Struct(self.classes[ci].st), 0, false);
+            self.bind("this", Ty::Struct(self.classes[ci].st, Ro::Mut), 0, false);
             idx = 1;
         }
         for (prm, t) in f.params.items.iter().zip(&sig.params) {
@@ -881,7 +891,7 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn ctor(&mut self, ci: usize, c: &'s Class<'s>) -> R<WFunction> {
         let st = self.classes[ci].st;
-        let cty = Ty::Struct(st);
+        let cty = Ty::Struct(st, Ro::Mut);
         self.begin_fn(&cty, Some(ci));
         self.in_ctor = true;
         let ctor = c.body.body.iter().find_map(|el| match el {

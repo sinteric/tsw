@@ -69,8 +69,7 @@ impl<'s> Cx<'s> {
                     Ty::NullLit => {
                         return err(d.span, "`null` needs a type: `const X: T | null = null`");
                     }
-                    Ty::Variant(u, _) => Ty::Union(u),
-                    t => t,
+                    t => t.value(),
                 },
             };
             if let Ty::Fn(_) | Ty::Res(_) | Ty::Void = ty {
@@ -87,6 +86,7 @@ impl<'s> Cx<'s> {
         let locals = std::mem::take(&mut self.locals);
         let n_params = std::mem::replace(&mut self.n_params, 0);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let outer = std::mem::replace(&mut self.in_const, true);
         let r = match want {
             Some(t) => self.expr_as(init, t).map(|()| t.clone()),
             None => self.expr(init, None),
@@ -95,6 +95,7 @@ impl<'s> Cx<'s> {
         self.locals = locals;
         self.n_params = n_params;
         self.scopes = scopes;
+        self.in_const = outer;
         r
     }
 
@@ -131,7 +132,9 @@ impl<'s> Cx<'s> {
             Expression::ArrayExpression(a) => {
                 for el in &a.elements {
                     match el {
-                        ArrayExpressionElement::SpreadElement(s) => return not_constant(s.span),
+                        ArrayExpressionElement::SpreadElement(s) => {
+                            self.const_shape(&s.argument, me)?
+                        }
                         ArrayExpressionElement::Elision(x) => return not_constant(x.span),
                         x => self.const_shape(x.to_expression(), me)?,
                     }
@@ -142,7 +145,9 @@ impl<'s> Cx<'s> {
                 for p in &o.properties {
                     match p {
                         ObjectPropertyKind::ObjectProperty(p) => self.const_shape(&p.value, me)?,
-                        ObjectPropertyKind::SpreadProperty(s) => return not_constant(s.span),
+                        ObjectPropertyKind::SpreadProperty(s) => {
+                            self.const_shape(&s.argument, me)?
+                        }
                         ObjectPropertyKind::MethodProperty(m) => return not_constant(m.span),
                     }
                 }
@@ -173,9 +178,11 @@ impl<'s> Cx<'s> {
         let k = *self.const_names.get(name)?;
         let (init, ty) = (self.consts[k].init, self.consts[k].ty.clone());
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
-        let r = self.expr_as(init, &ty).map(|()| ty);
+        let outer = std::mem::replace(&mut self.in_const, true);
+        let r = self.expr_as(init, &ty);
+        self.in_const = outer;
         self.scopes = scopes;
-        Some(r)
+        Some(r.map(|()| if outer { ty } else { ty.deep() }))
     }
 }
 

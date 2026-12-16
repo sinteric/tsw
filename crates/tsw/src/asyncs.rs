@@ -6,7 +6,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, G_FNS, ma};
 use crate::syntax::{always_returns, unparen};
-use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ty};
+use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ro, Ty};
 use crate::{R, err};
 
 impl<'s> Cx<'s> {
@@ -167,7 +167,7 @@ impl<'s> Cx<'s> {
         });
         let mut plist = vec![];
         if let Some(ci) = this {
-            let t = Ty::Struct(self.classes[ci].st);
+            let t = Ty::Struct(self.classes[ci].st, Ro::Mut);
             let idx = self.new_local(&t);
             self.bind("this", t.clone(), idx, false);
             plist.push((idx, t));
@@ -219,13 +219,13 @@ impl<'s> Cx<'s> {
         self.begin_fn(&Ty::Void, None);
         let mut ps: Vec<Ty> = vec![];
         if let Some(ci) = this {
-            ps.push(Ty::Struct(self.classes[ci].st));
+            ps.push(Ty::Struct(self.classes[ci].st, Ro::Mut));
         }
         ps.extend(sig.params.iter().cloned());
         self.n_params = ps.iter().map(|t| t.vals().len() as u32).sum();
         let fp = self.tmp(ValType::I32);
         let size = 8 * self.structs[frame].fields.len() as i32;
-        let tid = self.tid_of(&Ty::Struct(frame));
+        let tid = self.tid_of(&Ty::Struct(frame, Ro::Mut));
         self.e(I::I32Const(size));
         self.e(I::I32Const(tid));
         self.e(I::Call(self.fb + F_ALLOC));
@@ -347,9 +347,10 @@ impl<'s> Cx<'s> {
             AsyncSig::App { frame, .. } => {
                 let fr = self.asy.as_ref().unwrap().frame;
                 let fi = self.structs[fr].fields.len() as u32;
-                self.structs[fr]
-                    .fields
-                    .push((format!("$sub{k}"), Ty::Null(Box::new(Ty::Struct(*frame)))));
+                self.structs[fr].fields.push((
+                    format!("$sub{k}"),
+                    Ty::Null(Box::new(Ty::Struct(*frame, Ro::Mut))),
+                ));
                 8 * fi
             }
             AsyncSig::Host { .. } => 0,

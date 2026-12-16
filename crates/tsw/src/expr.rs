@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use oxc_ast::ast::{
-    ArrayExpression, BinaryExpression, BinaryOperator, CallExpression, Expression,
-    LogicalExpression, LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKey,
-    UnaryOperator,
+    ArrayExpression, ArrayExpressionElement, BinaryExpression, BinaryOperator, CallExpression,
+    Expression, LogicalExpression, LogicalOperator, ObjectExpression, ObjectPropertyKind,
+    PropertyKey, UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -12,15 +12,15 @@ use crate::closures::is_array_method;
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_RESERVE, F_VPUSH, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{and_nonnull, flexible, ident_of, kind_test, or_isnull, unparen};
-use crate::types::{Label, Ty};
+use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err};
 
 impl<'s> Cx<'s> {
     pub(crate) fn field(&self, ot: &Ty, name: &str, span: Span) -> R<(u32, Ty)> {
         let fs = match ot {
-            Ty::Struct(i) => &self.structs[*i].fields,
-            Ty::Variant(u, v) => &self.unions[*u].variants[*v].fields,
-            Ty::Union(u) => {
+            Ty::Struct(i, _) => &self.structs[*i].fields,
+            Ty::Variant(u, v, _) => &self.unions[*u].variants[*v].fields,
+            Ty::Union(u, _) => {
                 return err(
                     span,
                     format!(
@@ -39,6 +39,7 @@ impl<'s> Cx<'s> {
         };
         let base = if matches!(ot, Ty::Variant(..)) { 8 } else { 0 };
         match fs.iter().position(|(n, _)| n == name) {
+            Some(p) if ot.parts_readonly() => Ok((base + 8 * p as u32, fs[p].1.deep())),
             Some(p) => Ok((base + 8 * p as u32, fs[p].1.clone())),
             None => err(span, format!("{} has no field `{name}`", self.ty_name(ot))),
         }
@@ -65,11 +66,42 @@ impl<'s> Cx<'s> {
             return true;
         }
         match (from, to) {
-            (Ty::Variant(u, _), Ty::Union(w)) => u == w,
+            (Ty::Struct(a, f), Ty::Struct(b, t)) => {
+                a == b && self.ro_fits(*f, *t, &self.structs[*a].fields)
+            }
+            (Ty::Union(a, f), Ty::Union(b, t)) => {
+                a == b
+                    && self.unions[*a]
+                        .variants
+                        .iter()
+                        .all(|v| self.ro_fits(*f, *t, &v.fields))
+            }
+            (Ty::Variant(u, v, f), Ty::Variant(w, x, t)) => {
+                u == w && v == x && self.ro_fits(*f, *t, &self.unions[*u].variants[*v].fields)
+            }
+            (Ty::Variant(u, v, f), Ty::Union(w, t)) => {
+                u == w && self.ro_fits(*f, *t, &self.unions[*u].variants[*v].fields)
+            }
+            (Ty::Array(a, f), Ty::Array(b, t)) => {
+                if *t {
+                    a.plain() == b.plain() && self.assignable(a, b)
+                } else {
+                    !*f && a == b
+                }
+            }
             (Ty::NullLit, Ty::Null(_)) => true,
+            (Ty::Null(a), Ty::Null(b)) => self.assignable(a, b),
             (f, Ty::Null(t)) => self.assignable(f, t),
             _ => false,
         }
+    }
+
+    fn ro_fits(&self, from: Ro, to: Ro, fields: &[(String, Ty)]) -> bool {
+        from <= to || (from == Ro::Parts && to == Ro::Mut && self.flat(fields))
+    }
+
+    pub(crate) fn flat(&self, fields: &[(String, Ty)]) -> bool {
+        fields.iter().all(|(_, t)| t.deep() == *t)
     }
 
     pub(crate) fn coerce(&mut self, from: &Ty, to: &Ty) {
@@ -93,12 +125,19 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> R<()> {
         let got = self.expr(e, Some(want))?;
-        self.fit(&got, want, e.span())
+        self.fit_at(&got, want, e.span(), true)
     }
 
     pub(crate) fn fit(&mut self, got: &Ty, want: &Ty, span: Span) -> R<()> {
+        self.fit_at(got, want, span, false)
+    }
+
+    fn fit_at(&mut self, got: &Ty, want: &Ty, span: Span, fixable: bool) -> R<()> {
         let got = got.clone();
         if !self.assignable(&got, want) {
+            if self.assignable(&got.plain(), &want.plain()) {
+                return self.ro_mismatch(&got, want, span, fixable);
+            }
             let hint = match (&got, want) {
                 (Ty::Null(inner), w) if self.assignable(inner, w) => {
                     " (check `!== null` first, or use `??`)"
@@ -244,6 +283,7 @@ impl<'s> Cx<'s> {
                         msg: format!("bad integer {raw}"),
                         line: 0,
                         col: n.span.start as usize + 1,
+                        fix: None,
                     })?;
                     self.e(I::I64Const(v));
                     Ok(Ty::I64)
@@ -336,9 +376,19 @@ impl<'s> Cx<'s> {
                     };
                 let t = match exp {
                     Some(w) => w.clone(),
-                    None => match self.expr_type_of_code(typed)? {
-                        Ty::Variant(u, _) => Ty::Union(u),
+                    None => match self.expr_type_of_code(typed)?.value() {
                         Ty::NullLit => return err(c.span, "conditional needs a type annotation"),
+                        t if t.is_ptr() => {
+                            let other = if std::ptr::eq(typed, &c.consequent) {
+                                &c.alternate
+                            } else {
+                                &c.consequent
+                            };
+                            match self.expr_type_of_code(other).map(Ty::value) {
+                                Ok(o) if self.assignable(&t, &o) && !self.assignable(&o, &t) => o,
+                                _ => t,
+                            }
+                        }
                         t => t,
                     },
                 };
@@ -366,7 +416,7 @@ impl<'s> Cx<'s> {
                         self.str_len();
                         return Ok(Ty::I64);
                     }
-                    if let Ty::Array(_) = ot {
+                    if let Ty::Array(..) = ot {
                         self.e(I::I32Load(ma(0, 2)));
                         self.e(I::I64ExtendI32U);
                         return Ok(Ty::I64);
@@ -392,7 +442,7 @@ impl<'s> Cx<'s> {
                     }
                 }
                 if name == "kind" {
-                    if let Ty::Union(u) | Ty::Variant(u, _) = ot {
+                    if let Ty::Union(u, _) | Ty::Variant(u, _, _) = ot {
                         return err(
                             m.span,
                             format!(
@@ -411,7 +461,7 @@ impl<'s> Cx<'s> {
                     return err(c.span, "optional chaining `?.` is not supported");
                 }
                 let at = self.expr(&c.object, None)?;
-                let Ty::Array(el) = at else {
+                let Ty::Array(el, _) = at else {
                     return err(c.span, format!("cannot index {}", self.ty_name(&at)));
                 };
                 let el = *el;
@@ -516,7 +566,7 @@ impl<'s> Cx<'s> {
             if let Some((m, lit)) = pair {
                 let ot = self.expr(&m.object, None)?;
                 let u = match ot {
-                    Ty::Union(u) | Ty::Variant(u, _) => u,
+                    Ty::Union(u, _) | Ty::Variant(u, _, _) => u,
                     t => return err(m.span, format!("{} has no `kind`", self.ty_name(&t))),
                 };
                 let k = lit.value.as_str().unwrap_or("");
@@ -749,16 +799,17 @@ impl<'s> Cx<'s> {
                 return Ok(Ty::F64);
             }
             if method == "push"
-                && let Ty::Array(_) = self.expr_type_of_code(&m.object)?
+                && let at @ Ty::Array(..) = self.expr_type_of_code(&m.object)?
             {
-                let Ty::Array(el) = self.expr(&m.object, None)? else {
-                    unreachable!()
-                };
-                let el = *el;
                 if args.len() != 1 {
                     return err(c.span, "push takes one value");
                 }
                 self.check_frozen(&m.object)?;
+                self.writable(&m.object, &at)?;
+                let Ty::Array(el, _) = self.expr(&m.object, None)? else {
+                    unreachable!()
+                };
+                let el = *el;
                 let arr = self.tmp(ValType::I32);
                 self.e(I::LocalTee(arr));
                 self.e(I::I32Const(1 << el.elem_shift()));
@@ -784,7 +835,7 @@ impl<'s> Cx<'s> {
                 return Ok(Ty::Void);
             }
             let ot = self.expr_type_of_code(&m.object)?;
-            if is_array_method(method) && matches!(ot, Ty::Array(_)) {
+            if is_array_method(method) && matches!(ot, Ty::Array(..)) {
                 return self.array_method(&m.object, method, &args, exp, c.span);
             }
             if let Some(ci) = self.class_of(&ot) {
@@ -801,6 +852,15 @@ impl<'s> Cx<'s> {
                     );
                 }
                 let sig = md.sig.clone();
+                if ot.readonly() {
+                    return err(
+                        m.span,
+                        format!(
+                            "{} is readonly, and a method may change it: call methods on a value that is not readonly",
+                            self.ty_name(&ot)
+                        ),
+                    );
+                }
                 if sig.asy.is_some() {
                     return err(
                         c.span,
@@ -950,12 +1010,33 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn object(&mut self, o: &'s ObjectExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
-        let cls_t = match exp {
-            Some(Ty::Struct(i)) => self.structs[*i].cls.map(|_| *i),
-            Some(Ty::Null(t)) => match **t {
-                Ty::Struct(i) => self.structs[i].cls.map(|_| i),
-                _ => None,
-            },
+        let spread = match o.properties.first() {
+            Some(ObjectPropertyKind::SpreadProperty(s)) => Some(&**s),
+            _ => None,
+        };
+        if let Some(ObjectPropertyKind::SpreadProperty(s)) = o
+            .properties
+            .iter()
+            .skip(1)
+            .find(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_)))
+        {
+            return err(
+                s.span,
+                "a spread comes once, first in the literal: `{ ...o, x: 1 }`",
+            );
+        }
+        let want = match exp {
+            Some(Ty::Null(t)) => Some(&**t),
+            e => e,
+        };
+        let from = match spread {
+            Some(s) => Some(self.expr_type_of_code(&s.argument)?),
+            None => None,
+        };
+        let cls_t = match (want, &from) {
+            (Some(Ty::Struct(i, _)), _) | (None, Some(Ty::Struct(i, _))) => {
+                self.structs[*i].cls.map(|_| *i)
+            }
             _ => None,
         };
         if let Some(i) = cls_t {
@@ -965,13 +1046,20 @@ impl<'s> Cx<'s> {
                 format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
             );
         }
-        let (fields, base, rty, tag) = match exp {
-            Some(Ty::Struct(i)) => (self.structs[*i].fields.clone(), 0u32, Ty::Struct(*i), None),
-            Some(Ty::Null(t)) if matches!(**t, Ty::Struct(_)) => {
-                let Ty::Struct(i) = **t else { unreachable!() };
-                (self.structs[i].fields.clone(), 0u32, Ty::Struct(i), None)
+        let (fields, base, rty, tag) = match (want, &from) {
+            (Some(Ty::Struct(i, _)), _) | (None, Some(Ty::Struct(i, _))) => (
+                self.structs[*i].fields.clone(),
+                0u32,
+                Ty::Struct(*i, Ro::Mut),
+                None,
+            ),
+            (Some(Ty::Union(..) | Ty::Variant(..)), Some(_)) | (None, Some(_)) => {
+                return err(
+                    o.span,
+                    "a spread copies an object of a named object type; a union value is written out with its `kind`",
+                );
             }
-            Some(Ty::Union(u)) | Some(Ty::Variant(u, _)) => {
+            (Some(Ty::Union(u, _)) | Some(Ty::Variant(u, _, _)), None) => {
                 let u = *u;
                 let kind = o.properties.iter().find_map(|p| match p {
                     ObjectPropertyKind::ObjectProperty(p) => match (&p.key, &p.value) {
@@ -999,7 +1087,7 @@ impl<'s> Cx<'s> {
                 (
                     self.unions[u].variants[v].fields.clone(),
                     8u32,
-                    Ty::Variant(u, v),
+                    Ty::Variant(u, v, Ro::Mut),
                     Some(v),
                 )
             }
@@ -1011,27 +1099,54 @@ impl<'s> Cx<'s> {
             }
         };
         let size = base + 8 * fields.len() as u32;
+        let src = match (spread, &from) {
+            (Some(s), Some(ft)) => {
+                if ft.plain() != rty {
+                    return err(
+                        s.argument.span(),
+                        format!(
+                            "expected {}, got {}: a spread copies an object of the same type",
+                            self.ty_name(&rty),
+                            self.ty_name(ft)
+                        ),
+                    );
+                }
+                self.expr(&s.argument, None)?;
+                let v = self.tmp(ValType::I32);
+                self.e(I::LocalSet(v));
+                Some(v)
+            }
+            _ => None,
+        };
         let tid = self.tid_of(&rty);
         self.e(I::I32Const(size.max(8) as i32));
         self.e(I::I32Const(tid));
         self.e(I::Call(self.fb + F_ALLOC));
         let p = self.tmp(ValType::I32);
         self.e(I::LocalSet(p));
+        if let Some(v) = src {
+            self.e(I::LocalGet(p));
+            self.e(I::LocalGet(v));
+            self.e(I::I32Const(size as i32));
+            self.e(I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            });
+        }
         if let Some(v) = tag {
             self.e(I::LocalGet(p));
             self.e(I::I32Const(v as i32));
             self.e(I::I32Store(ma(0, 2)));
         }
         let mut seen = vec![false; fields.len()];
+        let mut given = vec![src.is_some(); fields.len()];
         for prop in &o.properties {
             let prop = match prop {
                 ObjectPropertyKind::ObjectProperty(prop) => prop,
                 ObjectPropertyKind::MethodProperty(m) => {
                     return err(m.span, "only `name: value` properties");
                 }
-                ObjectPropertyKind::SpreadProperty(_) => {
-                    return err(o.span, "spread in object literals is not supported");
-                }
+                ObjectPropertyKind::SpreadProperty(_) => continue,
             };
             if prop.key.is_computed() {
                 return err(prop.span, "only `name: value` properties");
@@ -1053,42 +1168,66 @@ impl<'s> Cx<'s> {
                 return err(prop.span, format!("`{n}` given twice"));
             }
             seen[fi] = true;
+            given[fi] = true;
             self.e(I::LocalGet(p));
             let ft = fields[fi].1.clone();
             self.expr_as(&prop.value, &ft)?;
             self.store(&ft, base + 8 * fi as u32);
         }
-        if let Some(fi) = seen.iter().position(|s| !s) {
+        if let Some(fi) = given.iter().position(|s| !s) {
             return err(o.span, format!("missing field `{}`", fields[fi].0));
         }
         self.e(I::LocalGet(p));
-        Ok(rty)
+        let shared = from.as_ref().is_some_and(Ty::parts_readonly)
+            && fields
+                .iter()
+                .zip(&seen)
+                .any(|((_, t), s)| !s && t.deep() != *t);
+        match rty {
+            Ty::Struct(i, _) if shared => Ok(Ty::Struct(i, Ro::Parts)),
+            t => Ok(t),
+        }
     }
 
     pub(crate) fn array(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
         let mut elems = vec![];
+        let mut spreads = false;
         for el in &a.elements {
-            match el.as_expression() {
-                Some(e) => elems.push(e),
-                None => return err(a.span, "spread and holes are not supported"),
+            match el {
+                ArrayExpressionElement::SpreadElement(s) => {
+                    spreads = true;
+                    elems.push((&s.argument, Some(s.span)));
+                }
+                ArrayExpressionElement::Elision(x) => {
+                    return err(x.span, "holes are not supported: write every element");
+                }
+                x => elems.push((x.to_expression(), None)),
             }
         }
         let el_ty = match exp {
-            Some(Ty::Array(t)) => (**t).clone(),
-            _ => {
-                if elems.is_empty() {
+            Some(Ty::Array(t, _)) => (**t).clone(),
+            _ => match elems.first() {
+                None => {
                     return err(a.span, "empty array needs a type: `const a: f64[] = []`");
                 }
-                let t = self.expr_type_of_code(elems[0])?;
-                match t {
-                    Ty::Variant(u, _) => Ty::Union(u),
-                    t => t,
-                }
-            }
+                Some((e, None)) => self.expr_type_of_code(e)?.value(),
+                Some((e, Some(s))) => match self.expr_type_of_code(e)? {
+                    Ty::Array(t, _) => *t,
+                    t => {
+                        return err(
+                            *s,
+                            format!("`...` spreads an array, not {}", self.ty_name(&t)),
+                        );
+                    }
+                },
+            },
         };
+        if spreads {
+            return self.spread_array(a, &elems, el_ty);
+        }
         let n = elems.len() as i32;
         let sh = el_ty.elem_shift() as i32;
-        let atid = self.tid_of(&Ty::Array(Box::new(el_ty.clone())));
+        let atid = self.tid_of(&Ty::arr(el_ty.clone()));
         self.e(I::I32Const(12));
         self.e(I::I32Const(atid));
         self.e(I::Call(self.fb + F_ALLOC));
@@ -1106,12 +1245,112 @@ impl<'s> Cx<'s> {
         let d = self.tmp(ValType::I32);
         self.e(I::LocalTee(d));
         self.e(I::I32Store(ma(8, 2)));
-        for (k, e) in elems.iter().enumerate() {
+        for (k, (e, _)) in elems.iter().enumerate() {
             self.e(I::LocalGet(d));
             self.expr_as(e, &el_ty)?;
             self.store(&el_ty, (k as u32) << sh);
         }
         self.e(I::LocalGet(h));
-        Ok(Ty::Array(Box::new(el_ty)))
+        Ok(Ty::arr(el_ty))
+    }
+
+    fn spread_array(
+        &mut self,
+        a: &'s ArrayExpression<'s>,
+        elems: &[(&'s Expression<'s>, Option<Span>)],
+        el_ty: Ty,
+    ) -> R<Ty> {
+        let mut parts = vec![];
+        let mut ones = 0;
+        for (e, spread) in elems {
+            if spread.is_none() {
+                self.expr_as(e, &el_ty)?;
+                let l = self.new_local(&el_ty);
+                for k in (0..el_ty.vals().len() as u32).rev() {
+                    self.e(I::LocalSet(l + k));
+                }
+                parts.push((false, l));
+                ones += 1;
+                continue;
+            }
+            let at = self.expr(e, None)?;
+            let Ty::Array(se, _) = &at else {
+                return err(
+                    e.span(),
+                    format!("`...` spreads an array, not {}", self.ty_name(&at)),
+                );
+            };
+            if !(se.plain() == el_ty.plain() && self.assignable(se, &el_ty)) {
+                return self.shallow_copy(a, e, &at, &el_ty, elems.len() == 1);
+            }
+            let l = self.tmp(ValType::I32);
+            self.e(I::LocalSet(l));
+            parts.push((true, l));
+        }
+        let sh = el_ty.elem_shift() as i32;
+        let n = self.tmp(ValType::I32);
+        self.e(I::I32Const(ones));
+        for (spread, l) in &parts {
+            if *spread {
+                self.e(I::LocalGet(*l));
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Add);
+            }
+        }
+        self.e(I::LocalSet(n));
+        let atid = self.tid_of(&Ty::arr(el_ty.clone()));
+        self.e(I::I32Const(12));
+        self.e(I::I32Const(atid));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let h = self.tmp(ValType::I32);
+        self.e(I::LocalTee(h));
+        self.e(I::LocalGet(n));
+        self.e(I::I32Store(ma(0, 2)));
+        self.e(I::LocalGet(h));
+        self.e(I::LocalGet(n));
+        self.e(I::I32Store(ma(4, 2)));
+        self.e(I::LocalGet(h));
+        self.e(I::LocalGet(n));
+        self.e(I::I32Const(sh));
+        self.e(I::I32Shl);
+        self.e(I::I32Const(TID_RAW));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let at = self.tmp(ValType::I32);
+        self.e(I::LocalTee(at));
+        self.e(I::I32Store(ma(8, 2)));
+        for (spread, l) in parts {
+            if spread {
+                let len = self.tmp(ValType::I32);
+                self.e(I::LocalGet(l));
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Const(sh));
+                self.e(I::I32Shl);
+                self.e(I::LocalSet(len));
+                self.e(I::LocalGet(at));
+                self.e(I::LocalGet(l));
+                self.e(I::I32Load(ma(8, 2)));
+                self.e(I::LocalGet(len));
+                self.e(I::MemoryCopy {
+                    src_mem: 0,
+                    dst_mem: 0,
+                });
+                self.e(I::LocalGet(at));
+                self.e(I::LocalGet(len));
+                self.e(I::I32Add);
+                self.e(I::LocalSet(at));
+            } else {
+                self.e(I::LocalGet(at));
+                for k in 0..el_ty.vals().len() as u32 {
+                    self.e(I::LocalGet(l + k));
+                }
+                self.store(&el_ty, 0);
+                self.e(I::LocalGet(at));
+                self.e(I::I32Const(1 << sh));
+                self.e(I::I32Add);
+                self.e(I::LocalSet(at));
+            }
+        }
+        self.e(I::LocalGet(h));
+        Ok(Ty::arr(el_ty))
     }
 }

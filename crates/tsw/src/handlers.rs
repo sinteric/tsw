@@ -298,7 +298,7 @@ impl<'s> Cx<'s> {
 
     fn hand_over(&mut self, body: LiftBody<'s>, k: usize, caps: Vec<(String, Ty)>) {
         let li = self.lifts.len();
-        let fns_ty = Ty::Array(Box::new(Ty::Fn(0)));
+        let fns_ty = Ty::arr(Ty::Fn(0));
         self.tid_of(&fns_ty);
         let mut slots = vec![];
         let mut ptrs = vec![];
@@ -444,7 +444,7 @@ impl<'s> Cx<'s> {
             f.instruction(&I::End);
             return f;
         }
-        let tid = self.tid_of(&Ty::Array(Box::new(Ty::Fn(0))));
+        let tid = self.tid_of(&Ty::arr(Ty::Fn(0)));
         let code = [
             I::GlobalGet(G_FNS),
             I::I32Eqz,
@@ -493,7 +493,7 @@ impl<'s> Cx<'s> {
         f
     }
 
-    fn root_name(e: &'s Expression<'s>) -> Option<(&'s str, Span)> {
+    pub(crate) fn root_name(e: &'s Expression<'s>) -> Option<(&'s str, Span)> {
         let mut cur = unparen(e);
         loop {
             cur = match cur {
@@ -505,32 +505,10 @@ impl<'s> Cx<'s> {
         }
     }
 
-    fn const_root(&self, e: &'s Expression<'s>) -> Option<String> {
-        let (n, _) = Self::root_name(e)?;
-        match self.lookup(n) {
-            Some(l) => self.const_alias.get(&l.idx).cloned(),
-            None if self.const_names.contains_key(n) => Some(n.to_owned()),
-            None => None,
-        }
-    }
-
     pub(crate) fn check_frozen(&self, e: &'s Expression<'s>) -> R<()> {
         let Some((n, span)) = Self::root_name(e) else {
             return Ok(());
         };
-        if let Some(c) = self.const_root(e) {
-            let what = if c == n {
-                format!("`{n}` is a module constant")
-            } else {
-                format!("`{n}` comes from the module constant `{c}`")
-            };
-            return err(
-                span,
-                format!(
-                    "{what}, which does not change: build a new value inside the function and change that"
-                ),
-            );
-        }
         match self.lookup(n) {
             Some(l) if self.frozen.contains(&l.idx) => err(
                 span,
@@ -546,9 +524,7 @@ impl<'s> Cx<'s> {
         if !(t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr())) {
             return;
         }
-        if let Some(c) = self.const_root(init) {
-            self.const_alias.insert(idx, c);
-        } else if self.check_frozen(init).is_err() {
+        if self.check_frozen(init).is_err() {
             self.frozen.push(idx);
         }
     }

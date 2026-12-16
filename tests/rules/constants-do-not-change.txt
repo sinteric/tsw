@@ -1,1 +1,1 @@
-5:3: `xs` comes from the module constant `SIZES`, which does not change: build a new value inside the function and change that
+6:3: `RANGE` is a module constant, which does not change: copy it into a local, `const range = { ...RANGE };`, and change the copy

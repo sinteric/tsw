@@ -1,0 +1,2 @@
+4:29: the copy `[...GRID]` is shallow: its elements are readonly i64[], and here they must be i64[]; copy them too, `GRID.map(r => [...r])`
+fix 4:25: `[...GRID]` -> `GRID.map(r => [...r])`

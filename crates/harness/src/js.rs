@@ -762,8 +762,16 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            let ObjectPropertyKind::ObjectProperty(p) = p else {
-                return Err("spread in an object is not printed".into());
+            let p = match p {
+                ObjectPropertyKind::ObjectProperty(p) => p,
+                ObjectPropertyKind::SpreadProperty(s) => {
+                    self.w("...");
+                    self.paren(&s.argument)?;
+                    continue;
+                }
+                ObjectPropertyKind::MethodProperty(_) => {
+                    return Err("a method in an object is not printed".into());
+                }
             };
             match &p.key {
                 PropertyKey::StaticIdentifier(id) => self.w(&id.name),
@@ -786,8 +794,10 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            if let ArrayExpressionElement::SpreadElement(_) = el {
-                return Err("spread in an array is not printed".into());
+            if let ArrayExpressionElement::SpreadElement(s) = el {
+                self.w("...");
+                self.paren(&s.argument)?;
+                continue;
             }
             let Some(x) = el.as_expression() else {
                 return Err("hole in an array is not printed".into());
