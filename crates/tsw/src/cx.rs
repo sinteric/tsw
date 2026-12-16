@@ -78,6 +78,14 @@ pub(crate) struct Cx<'s> {
     pub(crate) later_consts: Vec<&'s str>,
     pub(crate) ro_init: HashMap<u32, Span>,
     pub(crate) in_const: bool,
+    pub(crate) typed: Vec<Typed>,
+}
+
+pub(crate) struct Typed {
+    pub(crate) node: usize,
+    pub(crate) scopes: usize,
+    pub(crate) ty: Ty,
+    pub(crate) code: Option<Vec<I<'static>>>,
 }
 
 #[derive(Clone)]
@@ -174,6 +182,7 @@ impl<'s> Cx<'s> {
             later_consts: vec![],
             ro_init: HashMap::new(),
             in_const: false,
+            typed: vec![],
         }
     }
 
