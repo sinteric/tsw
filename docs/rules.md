@@ -391,13 +391,17 @@ export function count(n: i64): i64 {
 
 ## Functions the host keeps
 
-A declared host function can take a function, such as a click handler or a
-painter:
+A declared host function or a method of a host resource can take a function,
+such as a click handler or a painter:
 
 ```ts
-declare function button(label: string, onClick: () => void): void;
+declare class Button {
+  label(text: string): Button;
+  onClick(f: () => void): Button;
+}
+declare function button(key: i64): Button;
 
-button("Add", () => add(item));
+button(k).label("Add").onClick(() => add(item));
 ```
 
 - Pass an arrow, a local function or a top-level function's name. The
@@ -409,25 +413,46 @@ button("Add", () => add(item));
 - It uses only `const` variables and parameters from around it: not `let`
   variables, `this`, resources or local functions. It does not change what it
   uses.
-- A function type is written only on a parameter of a declared host function.
-  Its parameters are `i64`, `f64`, `boolean` or resources, and it returns one
-  of those, `string` or `void`.
+- A function type is written only on a parameter of a declared host function
+  or of a method of a declared resource class, and not on an `async` one. Its
+  parameters are `i64`, `f64`, `boolean`, resources or `string`, and it
+  returns one of those or `void`.
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
   them over after the last `await`, or from a call without `await`.
 
 For the host: a function arrives as an `i32` handle into the module's `__fns`
-list. The export `[fn]<host function>.<parameter>` runs one:
-`(fns, handle, ...arguments)`. During the call, `fns` is the `__fns` global.
-To keep the functions after the call, pack `__fns` with `__pack` and keep the
-block; to run one later, restore the block with `__blob` and `__unpack` and
-pass the pointer `__unpack` returns as `fns`. A handle of the wrong type, or
-out of range, stops the program.
+list. The export `[fn]<host function>.<parameter>` runs one given to a host
+function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
+resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
+`__fns` global. To keep the functions after the call, pack `__fns` with
+`__pack` and keep the block; to run one later, restore the block with `__blob`
+and `__unpack` and pass the pointer `__unpack` returns as `fns`. A handle of
+the wrong type, or out of range, stops the program.
+
+A `string` argument is passed as two `i32`s, a pointer and a length in UTF-8
+bytes, as in the WebAssembly component model's canonical ABI. To make one,
+call the export `cabi_realloc(0, 0, 1, len)`, write the bytes at the pointer
+it returns, and pass the pointer and `len`. `cabi_realloc(p, old, 1, len)`
+shrinks a string made this way in place, or copies it to a larger one; an
+alignment over 4 or a length of 2^30 bytes or more stops the program. Call
+`cabi_realloc` after `__unpack` when running a kept function later, and do
+not call `__gc` or `__pack` between `cabi_realloc` and the call, since they
+move the heap. The function checks the bytes when it starts: bytes that are
+not valid UTF-8 (a stray continuation byte, an overlong form, a surrogate, a
+value past U+10FFFF or a cut-off sequence) stop the program, and so does a
+pointer and length that `cabi_realloc` did not give out together.
 
 ```ts example
+declare class Item {
+  paint(f: (x: i64) => i64): i64;
+  onSold(f: (left: i64) => i64): Item;
+}
+declare function getItem(k: i64): Item;
 declare function later(f: () => i64): void;
 declare function paintNow(f: (x: i64) => i64): i64;
+declare function laterHear(f: (s: string) => string): void;
 
 function bonus(x: i64): i64 {
   return x + 1;
@@ -436,14 +461,18 @@ function bonus(x: i64): i64 {
 export function view(n: i64): i64 {
   const base = n * 10;
   later(() => bonus(base));
-  return paintNow((x) => x + base);
+  laterHear((s) => `${s} ${base}`);
+  getItem(n)
+    .onSold((left) => bonus(left + base))
+    .onSold(bonus);
+  return paintNow((x) => x + base) + getItem(n).paint((x) => x * base);
 }
 ```
 
 ### `function-type-for-host`
 
-A function type is only written on a parameter of a declared host function.
-Inside the program, call a local function or pass it to an array method.
+A function type is only written on a parameter of a declared host function or
+resource method. Inside the program, call a local function or pass it to an array method.
 
 ```ts reject function-type-for-host
 function apply(f: (x: i64) => i64, x: i64): i64 {
@@ -459,6 +488,31 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const f = (x: i64): i64 => x * 2;
   return f(n);
+}
+```
+
+### `kept-function-parameters`
+
+The host builds each argument of a function it keeps, so the arguments are
+values it can make: `i64`, `f64`, `boolean`, a resource or a `string`. Pass a
+key instead of a list or an object, and look the rest up inside the function.
+
+```ts reject kept-function-parameters
+declare function onRows(f: (rows: i64[]) => i64): void;
+
+export function arm(n: i64): i64 {
+  onRows((rows) => rows.length + n);
+  return n;
+}
+```
+
+```ts fix kept-function-parameters
+declare function laterWith(f: (k: i64) => i64): void;
+declare function getNum(k: i64): i64;
+
+export function arm(n: i64): i64 {
+  laterWith((k) => getNum(k) + n);
+  return n;
 }
 ```
 
