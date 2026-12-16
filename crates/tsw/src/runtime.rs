@@ -1,7 +1,7 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_RESERVE, F_RSCAN, F_SCAN, G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP,
+    F_ALLOC, F_FWD, F_GC, F_RESERVE, F_RSCAN, F_SCAN, F_UTF8, G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP,
     G_HEAP_BASE, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_STAGE, G_TO, G_VBUF,
     PACK_BIT, TID_FWD, TID_RAW, ma,
 };
@@ -559,4 +559,243 @@ pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFuncti
     out.push(build(1, b));
     out.extend(reloc_helpers(fb, rscan));
     out
+}
+
+pub(crate) fn string_fns(fb: u32) -> Vec<WFunction> {
+    vec![realloc_fn(fb), utf8_fn(), lift_str_fn(fb)]
+}
+
+fn realloc_fn(fb: u32) -> WFunction {
+    build(
+        1,
+        vec![
+            I::LocalGet(2),
+            I::I32Const(4),
+            I::I32GtU,
+            I::LocalGet(3),
+            I::I32Const(1 << 30),
+            I::I32GeU,
+            I::I32Or,
+            I::If(BlockType::Empty),
+            I::Unreachable,
+            I::End,
+            I::LocalGet(0),
+            I::If(BlockType::Empty),
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32Sub,
+            I::I32Load(ma(0, 2)),
+            I::LocalGet(1),
+            I::I32Ne,
+            I::If(BlockType::Empty),
+            I::Unreachable,
+            I::End,
+            I::LocalGet(3),
+            I::LocalGet(1),
+            I::I32LeU,
+            I::If(BlockType::Empty),
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32Sub,
+            I::LocalGet(3),
+            I::I32Store(ma(0, 2)),
+            I::LocalGet(0),
+            I::Return,
+            I::End,
+            I::End,
+            I::LocalGet(3),
+            I::I32Const(4),
+            I::I32Add,
+            I::I32Const(TID_RAW),
+            I::Call(fb + F_ALLOC),
+            I::LocalTee(4),
+            I::LocalGet(3),
+            I::I32Store(ma(0, 2)),
+            I::LocalGet(4),
+            I::I32Const(4),
+            I::I32Add,
+            I::LocalSet(4),
+            I::LocalGet(0),
+            I::If(BlockType::Empty),
+            I::LocalGet(4),
+            I::LocalGet(0),
+            I::LocalGet(1),
+            I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            },
+            I::End,
+            I::LocalGet(4),
+            I::End,
+        ],
+    )
+}
+
+fn utf8_fn() -> WFunction {
+    let lead = |n: i32, mask: i32, min: i32| {
+        vec![
+            I::I32Const(n),
+            I::LocalSet(5),
+            I::LocalGet(4),
+            I::I32Const(mask),
+            I::I32And,
+            I::LocalSet(6),
+            I::I32Const(min),
+            I::LocalSet(7),
+        ]
+    };
+    let mut b = vec![
+        I::LocalGet(0),
+        I::LocalSet(2),
+        I::LocalGet(0),
+        I::LocalGet(1),
+        I::I32Add,
+        I::LocalSet(3),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(2),
+        I::LocalGet(3),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(2),
+        I::I32Load8U(ma(0, 0)),
+        I::LocalTee(4),
+        I::I32Const(0x80),
+        I::I32LtU,
+        I::If(BlockType::Empty),
+        I::LocalGet(2),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalSet(2),
+        I::Br(1),
+        I::End,
+    ];
+    b.extend(trap_if(vec![
+        I::LocalGet(4),
+        I::I32Const(0xc2),
+        I::I32LtU,
+        I::LocalGet(4),
+        I::I32Const(0xf5),
+        I::I32GeU,
+        I::I32Or,
+    ]));
+    b.extend([
+        I::LocalGet(4),
+        I::I32Const(0xe0),
+        I::I32LtU,
+        I::If(BlockType::Empty),
+    ]);
+    b.extend(lead(1, 0x1f, 0x80));
+    b.extend([
+        I::Else,
+        I::LocalGet(4),
+        I::I32Const(0xf0),
+        I::I32LtU,
+        I::If(BlockType::Empty),
+    ]);
+    b.extend(lead(2, 0x0f, 0x800));
+    b.push(I::Else);
+    b.extend(lead(3, 0x07, 0x10000));
+    b.extend([I::End, I::End]);
+    b.extend(trap_if(vec![
+        I::LocalGet(3),
+        I::LocalGet(2),
+        I::I32Sub,
+        I::LocalGet(5),
+        I::I32LeU,
+    ]));
+    b.extend(utf8_tail());
+    b.extend([I::Br(0), I::End, I::End, I::End]);
+    build(6, b)
+}
+
+fn trap_if(mut cond: Vec<I<'static>>) -> Vec<I<'static>> {
+    cond.extend([I::If(BlockType::Empty), I::Unreachable, I::End]);
+    cond
+}
+
+fn utf8_tail() -> Vec<I<'static>> {
+    let mut b = vec![
+        I::Loop(BlockType::Empty),
+        I::LocalGet(2),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalTee(2),
+        I::I32Load8U(ma(0, 0)),
+        I::LocalTee(4),
+        I::I32Const(0xc0),
+        I::I32And,
+        I::I32Const(0x80),
+        I::I32Ne,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+        I::LocalGet(6),
+        I::I32Const(6),
+        I::I32Shl,
+        I::LocalGet(4),
+        I::I32Const(0x3f),
+        I::I32And,
+        I::I32Or,
+        I::LocalSet(6),
+        I::LocalGet(5),
+        I::I32Const(1),
+        I::I32Sub,
+        I::LocalTee(5),
+        I::BrIf(0),
+        I::End,
+        I::LocalGet(2),
+        I::I32Const(1),
+        I::I32Add,
+        I::LocalSet(2),
+    ];
+    b.extend(trap_if(vec![
+        I::LocalGet(6),
+        I::LocalGet(7),
+        I::I32LtU,
+        I::LocalGet(6),
+        I::I32Const(0x10ffff),
+        I::I32GtU,
+        I::I32Or,
+        I::LocalGet(6),
+        I::I32Const(-0x800),
+        I::I32And,
+        I::I32Const(0xd800),
+        I::I32Eq,
+        I::I32Or,
+    ]));
+    b
+}
+
+fn lift_str_fn(fb: u32) -> WFunction {
+    build(
+        1,
+        vec![
+            I::LocalGet(1),
+            I::I32Const(1 << 30),
+            I::I32GeU,
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32LtU,
+            I::I32Or,
+            I::If(BlockType::Empty),
+            I::Unreachable,
+            I::End,
+            I::LocalGet(0),
+            I::I32Const(4),
+            I::I32Sub,
+            I::LocalTee(2),
+            I::I32Load(ma(0, 2)),
+            I::LocalGet(1),
+            I::I32Ne,
+            I::If(BlockType::Empty),
+            I::Unreachable,
+            I::End,
+            I::LocalGet(0),
+            I::LocalGet(1),
+            I::Call(fb + F_UTF8),
+            I::LocalGet(2),
+            I::End,
+        ],
+    )
 }

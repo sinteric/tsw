@@ -10,6 +10,8 @@ declare function later(f: () => i64): void;
 declare function laterWith(f: (x: i64) => i64): void;
 declare function laterText(f: () => string): void;
 declare function laterVoid(f: () => void): void;
+declare function paintText(f: (s: string) => i64): i64;
+declare function laterHear(f: (s: string) => string): void;
 
 type Line = { name: string; qty: i64 };
 
@@ -183,4 +185,63 @@ export function fromMethod(n: i64): i64 {
   const c = new Counter(n);
   c.arm();
   return n;
+}
+
+export function paintTextLength(n: i64): i64 {
+  return paintText((s) => s.length * n);
+}
+
+export function paintTextCompare(n: i64): i64 {
+  const want = "가나 abc";
+  return paintText((s: string): i64 => {
+    if (s === want) {
+      return n;
+    }
+    if (s === "") {
+      return n * 100;
+    }
+    return -1;
+  });
+}
+
+export function paintTextJoin(n: i64): i64 {
+  const tag = `#${n}`;
+  return paintText((s) => {
+    const joined = s + tag + s;
+    laterText(() => joined);
+    later(() => joined.length);
+    return joined.length;
+  });
+}
+
+export function hearEcho(n: i64): i64 {
+  laterHear((s) => s);
+  return n;
+}
+
+export function hearJoin(n: i64): i64 {
+  const who = `user ${n}`;
+  laterHear((s) => `${who}: [${s}] ${s.length}`);
+  laterHear((s: string): string => (s === "" ? "empty" : s + "!" + who));
+  return n;
+}
+
+function shout(s: string): string {
+  return s + s;
+}
+
+export function hearTop(n: i64): i64 {
+  laterHear(shout);
+  return n;
+}
+
+export function hearKeeps(n: i64): i64 {
+  const base = n;
+  laterHear((s) => {
+    const t = s + "?";
+    later(() => t.length + base);
+    laterText(() => t + t);
+    return t;
+  });
+  return 0;
 }
