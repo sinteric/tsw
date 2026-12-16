@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p harness --all-targets -- -D warnings
+      - run: cargo clippy -p harness --all-targets --no-deps -- -D warnings
       - run: cargo clippy --workspace --all-targets
 
   test:
