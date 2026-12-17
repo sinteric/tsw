@@ -449,7 +449,11 @@ fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<(i32, i32)>
         .get_export("memory")
         .and_then(Extern::into_memory)
         .ok_or_else(|| wasmtime::Error::msg("no exported memory"))?;
-    m.write(&mut *c, usize::try_from(p)?, text.as_bytes())?;
+    m.write(
+        &mut *c,
+        usize::try_from(p.cast_unsigned())?,
+        text.as_bytes(),
+    )?;
     Ok((p, len))
 }
 
@@ -675,7 +679,7 @@ impl Program {
             "cabi_realloc",
             &[Val::I32(0), Val::I32(0), Val::I32(4), Val::I32(n * 4)],
         )?;
-        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative root buffer".into()))?;
+        let at = addr(p);
         let bytes: Vec<u8> = roots.iter().flat_map(|b| held[*b].to_le_bytes()).collect();
         let m = self.memory()?;
         m.write(&mut self.store, at, &bytes)
@@ -780,7 +784,7 @@ impl Program {
             "cabi_realloc",
             &[Val::I32(0), Val::I32(0), Val::I32(1), Val::I32(len)],
         )?;
-        let at = usize::try_from(p).map_err(|_| Fail::Harness("negative string".into()))?;
+        let at = addr(p);
         let m = self.memory()?;
         m.write(&mut self.store, at, text.as_bytes())
             .map_err(|e| Fail::Harness(e.to_string()))?;
@@ -817,8 +821,7 @@ impl Program {
     fn restore(&mut self, blob: &[u8], off: i32, scramble: u8) -> Result<i32, Fail> {
         let len =
             i32::try_from(blob.len()).map_err(|_| Fail::Harness("block over 2 GiB".into()))?;
-        let base = usize::try_from(self.one_i32("__blob", &[Val::I32(len)])?)
-            .map_err(|_| Fail::Harness("negative blob base".into()))?;
+        let base = addr(self.one_i32("__blob", &[Val::I32(len)])?);
         let m = self.memory()?;
         let d = m.data_mut(&mut self.store);
         let Some(rest) = d.get_mut(base..) else {
@@ -880,7 +883,7 @@ impl Program {
         let m = self.memory()?;
         let d = m.data(&self.store);
         let word = |at: i32| -> Result<usize, Fail> {
-            let at = usize::try_from(at).map_err(|_| Fail::Harness("negative string".into()))?;
+            let at = addr(at);
             let w = d
                 .get(at..at + 4)
                 .and_then(|b| <[u8; 4]>::try_from(b).ok())
@@ -900,7 +903,7 @@ impl Program {
 
     fn state(&mut self, fp: i32) -> Result<i64, Fail> {
         let m = self.memory()?;
-        let at = usize::try_from(fp).map_err(|_| Fail::Harness("negative frame pointer".into()))?;
+        let at = addr(fp);
         let bytes = m
             .data(&self.store)
             .get(at..at + 8)
@@ -925,7 +928,7 @@ impl Program {
             .get(&mut self.store)
             .i32()
             .ok_or_else(|| Fail::Harness(format!("`{name}` is not i32")))?;
-        usize::try_from(v).map_err(|_| Fail::Harness(format!("`{name}` is negative")))
+        Ok(addr(v))
     }
 
     fn one_i32(&mut self, name: &str, args: &[Val]) -> Result<i32, Fail> {
@@ -969,4 +972,8 @@ fn zero(t: &ValType) -> Val {
         ValType::F64 => Val::F64(0),
         _ => Val::I32(0),
     }
+}
+
+fn addr(p: i32) -> usize {
+    usize::try_from(p.cast_unsigned()).unwrap_or(usize::MAX)
 }

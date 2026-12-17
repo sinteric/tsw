@@ -111,7 +111,7 @@ fn reset<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
 fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     let rt = &mut g.state().rt;
     rt.blocks
-        .retain(|b| Arc::strong_count(b) > 1 && b.get() >= 0);
+        .retain(|b| Arc::strong_count(b) > 1 && b.get().is_some());
     let roots: Vec<_> = rt.blocks.iter().map(Arc::clone).collect();
     if roots.is_empty() {
         call(g, "__compact", &[Raw::I32(0), Raw::I32(0)])?;
@@ -119,7 +119,10 @@ fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     }
     let n = u32::try_from(roots.len()).map_err(|_| Error::engine("too many held blocks"))?;
     let p = abi::realloc(g, 4, n * 4)?;
-    let bytes: Vec<u8> = roots.iter().flat_map(|b| b.get().to_le_bytes()).collect();
+    let bytes: Vec<u8> = roots
+        .iter()
+        .flat_map(|b| b.get().unwrap_or(0).to_le_bytes())
+        .collect();
     abi::write(g, p, &bytes)?;
     call(
         g,
@@ -128,7 +131,7 @@ fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     )?;
     let out = abi::read(g, p, n * 4)?;
     for (b, w) in roots.iter().zip(out.as_chunks::<4>().0) {
-        b.set(i32::from_le_bytes(*w));
+        b.set(u32::from_le_bytes(*w));
     }
     Ok(())
 }
@@ -155,7 +158,7 @@ fn segment<T, X>(
     let out = body(g).and_then(|x| {
         if let Some(b) = g.state().rt.current.take() {
             let fns = g.global(Global::Fns)?;
-            b.set(one_i32(g, "__hold", &[Raw::I32(fns)])?);
+            b.set(one_i32(g, "__hold", &[Raw::I32(fns)])?.cast_unsigned());
             g.state().rt.blocks.push(b);
         }
         Ok(x)
@@ -189,7 +192,7 @@ fn result_wit<T>(g: &mut dyn Guest<T>, export: &str) -> Result<Option<tsw::Wit>,
 }
 
 fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<Run<R>, Error> {
-    let at = u32::try_from(fp).map_err(|_| Error::engine("negative frame pointer"))?;
+    let at = fp.cast_unsigned();
     if abi::read_i64(g, at)? == -1 {
         let w = result_wit(g, export)?;
         let out = call(g, &format!("{export}$result"), &[Raw::I32(fp)])?;
@@ -201,10 +204,8 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         ));
     };
     let off = one_i32(g, "__pack", &[Raw::I32(fp)])?;
-    let lo =
-        u32::try_from(g.global(Global::LiveLo)?).map_err(|_| Error::engine("bad __live_lo"))?;
-    let hi =
-        u32::try_from(g.global(Global::LiveHi)?).map_err(|_| Error::engine("bad __live_hi"))?;
+    let lo = g.global(Global::LiveLo)?.cast_unsigned();
+    let hi = g.global(Global::LiveHi)?.cast_unsigned();
     let blob = abi::read(g, lo, hi.saturating_sub(lo))?;
     Ok(Run::Waiting(Task {
         prog: g.state().shape.id,
@@ -371,11 +372,7 @@ impl<T: 'static> Program<T> {
             let len =
                 u32::try_from(task.blob.len()).map_err(|_| Error::engine("frame over 4 GiB"))?;
             let base = one_i32(g, "__blob", &[Raw::I32(len.cast_signed())])?;
-            abi::write(
-                g,
-                u32::try_from(base).map_err(|_| Error::engine("negative blob base"))?,
-                &task.blob,
-            )?;
+            abi::write(g, base.cast_unsigned(), &task.blob)?;
             let fp = one_i32(
                 g,
                 "__unpack",
@@ -417,10 +414,10 @@ impl<T: 'static> Program<T> {
         let shape = Arc::clone(&self.g().state().shape);
         shape.own(k.func.prog, "this kept function")?;
         check_fn::<A, R>(&shape, &k.func.export, is_async)?;
-        let ptr = k.block.get();
-        if ptr < 0 {
-            return Err(Error::ty("the call that kept this function did not finish"));
-        }
-        Ok(ptr)
+        let ptr = k
+            .block
+            .get()
+            .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
+        Ok(ptr.cast_signed())
     }
 }

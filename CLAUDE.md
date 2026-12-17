@@ -219,6 +219,11 @@ call, so the budget covers the work between two awaits.
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again).
+- `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
+  guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
+  high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps
+  functions in held blocks past 2 GiB, runs them, keeps more from inside
+  them, waits on an async call and compacts into memory past 2 GiB.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text

@@ -158,7 +158,7 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
             I::I32And,
             I::If(BlockType::Result(ValType::I32)),
             I::LocalGet(0),
-            I::I32Const(i32::MAX),
+            I::I32Const(!PACK_BIT),
             I::I32And,
             I::GlobalGet(G_RBASE),
             I::I32Add,

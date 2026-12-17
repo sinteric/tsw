@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use tsw::{Interface, Item, TrapSite};
 
@@ -177,16 +177,22 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, message: String) -> Error {
 }
 
 pub(crate) struct Block {
-    pub(crate) ptr: AtomicI32,
+    ptr: AtomicU64,
 }
 
 impl Block {
-    pub(crate) fn get(&self) -> i32 {
-        self.ptr.load(Ordering::Relaxed)
+    pub(crate) fn pending() -> Self {
+        Self {
+            ptr: AtomicU64::new(u64::MAX),
+        }
     }
 
-    pub(crate) fn set(&self, p: i32) {
-        self.ptr.store(p, Ordering::Relaxed);
+    pub(crate) fn get(&self) -> Option<u32> {
+        u32::try_from(self.ptr.load(Ordering::Relaxed)).ok()
+    }
+
+    pub(crate) fn set(&self, p: u32) {
+        self.ptr.store(u64::from(p), Ordering::Relaxed);
     }
 }
 
