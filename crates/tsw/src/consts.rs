@@ -9,7 +9,7 @@ use oxc_span::{GetSpan, Span};
 use crate::cx::Cx;
 use crate::syntax::{builtin, unparen};
 use crate::types::Ty;
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 #[derive(Clone)]
 pub(crate) struct ConstDef<'s> {
@@ -34,8 +34,9 @@ impl<'s> Cx<'s> {
 
     fn module_const(&mut self, v: &'s VariableDeclaration<'s>) -> R<()> {
         if v.kind != VariableDeclarationKind::Const {
-            return err(
+            return err_rule(
                 v.span,
+                "no-module-variables",
                 "a variable outside functions does not survive the call: pass the value in and return the new one, or make it a `const`",
             );
         }
@@ -163,8 +164,9 @@ impl<'s> Cx<'s> {
                 } else if self.const_names.contains_key(n) {
                     Ok(())
                 } else if self.later_consts.contains(&n) {
-                    err(
+                    err_rule(
                         id.span,
+                        "constants-above",
                         format!(
                             "`{n}` is declared further down: a constant uses only the constants above it"
                         ),
@@ -190,8 +192,9 @@ impl<'s> Cx<'s> {
 }
 
 fn not_constant<T>(span: Span) -> R<T> {
-    err(
+    err_rule(
         span,
+        "constants-from-literals",
         "a module constant is built from literals and the constants above it: compute other values inside a function",
     )
 }

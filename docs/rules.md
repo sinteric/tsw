@@ -9,6 +9,11 @@ file: each `reject` block must fail with the message kept in
 give the same results as Node. A block whose lines start with `// file: name`
 is a program in several files, and its first file is the main file.
 
+Every error the compiler gives for a rule here carries the rule's id as its
+code, and the code's link is the rule's heading in this file. A few rules are
+one code shown in several places: their examples sit under a `####` heading
+below the code's `###` heading, and their errors carry the code above.
+
 ## Types
 
 - Numbers are `i64` (integer) and `f64`. `number` is `f64`, as in
@@ -96,6 +101,25 @@ export function scale(n: i64, x: f64): f64 {
 ```ts fix no-mixed-numbers
 export function scale(n: i64, x: f64): f64 {
   return toF64(n) * x;
+}
+```
+
+#### `literal-takes-its-place`
+
+A number without a type is `i64`. Give it the type where it is declared,
+so that it can meet an `f64`.
+
+```ts reject literal-takes-its-place
+export function price(x: number): number {
+  const rate = 2;
+  return x * rate;
+}
+```
+
+```ts fix literal-takes-its-place
+export function price(x: number): number {
+  const rate: number = 2;
+  return x * rate;
 }
 ```
 
@@ -334,25 +358,6 @@ export function first(n: i64): string {
 export function first(n: i64): string {
   const a: i64[] = [n];
   return `first ${a[1] ?? 0}`;
-}
-```
-
-### `literal-takes-its-place`
-
-A number without a type is `i64`. Give it the type where it is declared,
-so that it can meet an `f64`.
-
-```ts reject literal-takes-its-place
-export function price(x: number): number {
-  const rate = 2;
-  return x * rate;
-}
-```
-
-```ts fix literal-takes-its-place
-export function price(x: number): number {
-  const rate: number = 2;
-  return x * rate;
 }
 ```
 
@@ -1089,7 +1094,44 @@ export function sizes(n: i64): i64 {
 }
 ```
 
-### `readonly-parameter`
+#### `readonly-capture`
+
+A local function uses a variable with its type, so a readonly value it uses
+does not change there either.
+
+```ts reject readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = BASE;
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+```ts fix readonly-capture
+const BASE: i64[] = [1, 2];
+
+export function collect(n: i64): i64 {
+  const xs = [...BASE];
+  const add = (x: i64): void => {
+    xs.push(x);
+  };
+  add(n);
+  return xs.length;
+}
+```
+
+### `readonly-value`
+
+A readonly value cannot go where it could be changed: a parameter, a
+variable, a field, a return value, an array or object literal. Copy it, or
+declare that place readonly. The examples below show each place.
+
+#### `readonly-parameter`
 
 A function that only reads an argument says so with a readonly parameter, and
 then takes constants as they are. Otherwise pass a copy.
@@ -1118,7 +1160,7 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `readonly-variable`
+#### `readonly-variable`
 
 A variable whose type can change does not hold a readonly value.
 
@@ -1142,7 +1184,7 @@ export function grow(n: i64): i64 {
 }
 ```
 
-### `readonly-field`
+#### `readonly-field`
 
 A field whose type can change does not hold a readonly value.
 
@@ -1172,7 +1214,7 @@ export function reset(n: i64): i64 {
 }
 ```
 
-### `readonly-return`
+#### `readonly-return`
 
 A function whose return type can change does not return a readonly value.
 
@@ -1204,7 +1246,7 @@ export function count(n: i64): i64 {
 }
 ```
 
-### `readonly-in-literal`
+#### `readonly-in-literal`
 
 An object or array literal is a new value that can change, so a field or an
 element whose type can change does not take a readonly value.
@@ -1233,38 +1275,7 @@ export function size(n: i64): i64 {
 }
 ```
 
-### `readonly-capture`
-
-A local function uses a variable with its type, so a readonly value it uses
-does not change there either.
-
-```ts reject readonly-capture
-const BASE: i64[] = [1, 2];
-
-export function collect(n: i64): i64 {
-  const xs = BASE;
-  const add = (x: i64): void => {
-    xs.push(x);
-  };
-  add(n);
-  return xs.length;
-}
-```
-
-```ts fix readonly-capture
-const BASE: i64[] = [1, 2];
-
-export function collect(n: i64): i64 {
-  const xs = [...BASE];
-  const add = (x: i64): void => {
-    xs.push(x);
-  };
-  add(n);
-  return xs.length;
-}
-```
-
-### `readonly-object`
+#### `readonly-object`
 
 `Readonly<Point>` does not go to `Point`, though TypeScript allows it: the
 function that takes a `Point` may change it.

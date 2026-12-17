@@ -1,1 +1,1 @@
-1:19: a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method
+1:19: a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method [function-type-for-host]

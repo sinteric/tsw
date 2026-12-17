@@ -61,8 +61,9 @@ impl<'s> Cx<'s> {
         span: Span,
     ) -> R<()> {
         if mutable {
-            return err(
+            return err_rule(
                 span,
+                "local-function-const",
                 format!("a local function is a const: `const {name} = (...) => ...`"),
             );
         }
@@ -70,8 +71,9 @@ impl<'s> Cx<'s> {
         let mut params = vec![];
         for p in &f.params.items {
             let Some(ta) = &p.type_annotation else {
-                return err(
+                return err_rule(
                     p.span,
+                    "local-function-types",
                     "a local function needs parameter types: `(x: i64) => ...`",
                 );
             };
@@ -113,8 +115,9 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn arrow_form(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
         if f.type_parameters.is_some() {
-            return err(
+            return err_rule(
                 f.span,
+                "no-generic-arrow",
                 "generic arrow functions are not supported: write a top-level generic function, `function f<T>(x: T): T { ... }`",
             );
         }
@@ -136,8 +139,9 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn local_fn_value(&self, name: &str, span: Span) -> R<Ty> {
-        err(
+        err_rule(
             span,
+            "local-function-stays",
             format!(
                 "`{name}` is a local function: call it, `{name}(...)`, or pass it to an array method like `xs.map({name})`; a function cannot leave the call it is made in"
             ),
@@ -177,8 +181,9 @@ impl<'s> Cx<'s> {
                 match self.lookup(n) {
                     Some(l) => match l.lam {
                         Some(k) => Ok(Callback::Local(k)),
-                        None => err(
+                        None => err_rule(
                             id.span,
+                            "callback-not-a-value",
                             format!("`{n}` is a value: pass a function, like `x => ...`"),
                         ),
                     },
@@ -323,8 +328,9 @@ impl<'s> Cx<'s> {
 
     fn invoke_local(&mut self, k: usize, given: &[(u32, Ty)], discard: bool, span: Span) -> R<Ty> {
         if self.lam_active.contains(&k) {
-            return err(
+            return err_rule(
                 span,
+                "no-recursive-local",
                 "a local function cannot call itself: make it a top-level function",
             );
         }
@@ -605,8 +611,9 @@ impl<'s> Cx<'s> {
         let want_args = if method == "reduce" { 2 } else { 1 };
         if args.len() != want_args {
             if method == "reduce" {
-                return err(
+                return err_rule(
                     span,
+                    "reduce-start",
                     "reduce takes a function and a start value: `xs.reduce((sum, x) => sum + x, 0)`",
                 );
             }

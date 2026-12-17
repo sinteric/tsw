@@ -367,14 +367,16 @@ impl<'s> Cx<'s> {
         };
         let mname = m.property.name.as_str();
         let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == mname) else {
-            return err(
+            return err_rule(
                 m.span,
+                "known-method",
                 format!("{} has no method `{mname}`", self.ty_name(&ot)),
             );
         };
         if md.private && self.cur_class != Some(ci) {
-            return err(
+            return err_rule(
                 m.span,
+                "private-stays-inside",
                 format!("`{mname}` is private to {}", self.ty_name(&ot)),
             );
         }

@@ -1,1 +1,1 @@
-6:3: `RANGE` is a module constant, which does not change: copy it into a local, `const range = { ...RANGE };`, and change the copy
+6:3: `RANGE` is a module constant, which does not change: copy it into a local, `const range = { ...RANGE };`, and change the copy [constants-do-not-change]

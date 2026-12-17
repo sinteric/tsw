@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::cx::Cx;
 use crate::types::{Alias, ClassDef, FnSig, Import, ResDef, Ro, StructDef, Ty, UnionDef};
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 pub(crate) const MAX_DEPTH: usize = 64;
 
@@ -104,16 +104,18 @@ impl<'s> Cx<'s> {
         for p in &tp.params {
             let n = p.name.name.as_str();
             if p.constraint.is_some() {
-                return err(
+                return err_rule(
                     p.span,
+                    "no-type-constraints",
                     format!(
                         "type parameter constraints (`{n} extends ...`) are not supported: write `<{n}>`; each use is checked with its own type"
                     ),
                 );
             }
             if p.default.is_some() {
-                return err(
+                return err_rule(
                     p.span,
+                    "no-default-type-arguments",
                     format!(
                         "default type arguments (`{n} = ...`) are not supported: write `<{n}>` and give the type at each use"
                     ),
@@ -140,6 +142,7 @@ impl<'s> Cx<'s> {
                 && !self.tagged
             {
                 e.msg = format!("in {l}: {}", e.msg);
+                e.rule.get_or_insert("checked-per-use");
                 self.tagged = true;
             }
             e
@@ -166,8 +169,9 @@ impl<'s> Cx<'s> {
         let depth = self.gcx.depth + 1;
         if depth > MAX_DEPTH {
             self.tagged = true;
-            return err(
+            return err_rule(
                 span,
+                "generic-depth",
                 format!(
                     "`{n}` uses itself with a type argument that grows each time, more than {MAX_DEPTH} levels deep: a generic can use itself only with type arguments that do not grow"
                 ),
@@ -385,8 +389,9 @@ impl<'s> Cx<'s> {
                 Some(t) => out.push(t),
                 None => {
                     let ps: Vec<&str> = params.to_vec();
-                    return err(
+                    return err_rule(
                         span,
+                        "write-type-arguments",
                         format!(
                             "cannot tell `{p}` from the arguments of `{n}`: write the type arguments, `{n}<{}>(...)`",
                             ps.join(", ")
@@ -526,8 +531,9 @@ impl<'s> Cx<'s> {
             Some(b) if self.assignable(&t, b) => {}
             Some(b) if self.assignable(b, &t) => *slot = Some(t),
             Some(b) => {
-                return err(
+                return err_rule(
                     span,
+                    "write-type-arguments",
                     format!(
                         "`{p}` is {} from one argument and {} from another: write the type arguments",
                         self.ty_name(b),
@@ -624,8 +630,9 @@ impl<'s> Cx<'s> {
                 err(span, format!("`{n}` takes no type arguments"))
             }
             (Some(_), false) => err(span, format!("unknown type `{n}`")),
-            (None, true) => err(
+            (None, true) => err_rule(
                 span,
+                "generic-needs-arguments",
                 format!("`{n}` is generic: write its type arguments, `{n}<...>`"),
             ),
             (None, false) => Ok(None),

@@ -1,1 +1,1 @@
-1:1: a variable outside functions does not survive the call: pass the value in and return the new one, or make it a `const`
+1:1: a variable outside functions does not survive the call: pass the value in and return the new one, or make it a `const` [no-module-variables]

@@ -4,7 +4,7 @@ use oxc_span::{GetSpan, Span};
 use crate::cx::Cx;
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
-use crate::{R, err, err_fix};
+use crate::{R, err, err_rule, err_rule_fix};
 
 impl<'s> Cx<'s> {
     pub(crate) fn text(&self, span: Span) -> &'s str {
@@ -54,8 +54,14 @@ impl<'s> Cx<'s> {
             (Some(f), None) => format!("copy it, `{f}`{place}"),
             (None, _) => format!("copy it into a new value{place}"),
         };
-        err_fix(
+        let rule = if kept.is_some() {
+            "kept-reads-only"
+        } else {
+            "readonly-value"
+        };
+        err_rule_fix(
             span,
+            rule,
             format!("expected {wn}, got {gn}: {why}; {how}"),
             fix.map(|f| (span, f)),
         )
@@ -161,8 +167,9 @@ impl<'s> Cx<'s> {
             } else {
                 last_name(text)
             };
-            return err(
+            return err_rule(
                 span,
+                "constants-do-not-change",
                 format!("{what}, which does not change: {}", suggest(&name)),
             );
         }
@@ -172,8 +179,9 @@ impl<'s> Cx<'s> {
         {
             let init_text = self.text(*init);
             if let Some(c) = self.copy1(init_text, ot) {
-                return err_fix(
+                return err_rule_fix(
                     span,
+                    "readonly-no-change",
                     format!(
                         "`{text}` is {tn}, because it holds `{init_text}` itself: copy it where it is made, `{c}`, and change the copy"
                     ),
@@ -182,16 +190,18 @@ impl<'s> Cx<'s> {
             }
         }
         if direct {
-            return err(
+            return err_rule(
                 span,
+                "readonly-no-change",
                 format!(
                     "`{text}` is {tn}, so it does not change: {}",
                     suggest("copy")
                 ),
             );
         }
-        err(
+        err_rule(
             span,
+            "readonly-no-change",
             format!(
                 "`{text}` is {tn}: it is read from a readonly value, or from a shallow copy of one, so it does not change: {}",
                 suggest(&last_name(text))
@@ -230,8 +240,9 @@ impl<'s> Cx<'s> {
             Some(f) => format!("copy them too, `{f}`"),
             None => "copy each of them too".to_owned(),
         };
-        err_fix(
+        err_rule_fix(
             arg.span(),
+            "copy-is-shallow",
             format!(
                 "the copy `{}` is shallow: its elements are {sn}, and here they must be {en}; {how}",
                 self.text(a.span)
@@ -255,8 +266,9 @@ impl<'s> Cx<'s> {
             _ => return Ok(()),
         };
         match fields.iter().position(|(n, _)| n == name) {
-            Some(p) if ro.get(p).copied().unwrap_or(false) => err(
+            Some(p) if ro.get(p).copied().unwrap_or(false) => err_rule(
                 span,
+                "readonly-field-set-once",
                 format!(
                     "`{name}` is a readonly field of {def}: it is set when the object is made; make a new object, `{{ ...{}, {name}: ... }}`",
                     self.text(obj)

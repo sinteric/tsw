@@ -1,1 +1,1 @@
-2:10: `/` is for f64; for i64 use idiv(a, b)
+2:10: `/` is for f64; for i64 use idiv(a, b) [int-division]

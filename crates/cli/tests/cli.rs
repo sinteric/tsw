@@ -1,0 +1,199 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::Value;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn folder(files: &[(&str, &str)]) -> PathBuf {
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("tsw-cli-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp folder");
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).expect("file written");
+    }
+    dir
+}
+
+fn run(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_tsw"))
+        .args(args)
+        .output()
+        .expect("tsw runs");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn json(args: &[&str]) -> (i32, Value) {
+    let (code, out, err) = run(args);
+    let v = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out} {err}"));
+    (code, v)
+}
+
+fn path(dir: &Path, name: &str) -> String {
+    dir.join(name).to_string_lossy().into_owned()
+}
+
+const GOOD: &str = "export function run(n: i64): i64 {
+  return n * 2;
+}
+";
+
+#[test]
+fn check_reports_success_as_json() {
+    let d = folder(&[("main.ts", GOOD)]);
+    let (code, v) = json(&["check", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(v["wasm_bytes"].as_u64().unwrap_or(0) > 0, "{v}");
+}
+
+#[test]
+fn an_error_has_code_place_fix_and_docs() {
+    let d = folder(&[(
+        "main.ts",
+        "function rate(): decimal {\n  const r: decimal = decimal(\"1\");\n  return r.add(0.1);\n}\nexport function show(): string {\n  return rate().toString();\n}\n",
+    )]);
+    let (code, v) = json(&["check", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 1, "{v}");
+    let e = &v["errors"][0];
+    assert_eq!(e["code"], "decimal-literal", "{v}");
+    assert_eq!(e["file"], "main.ts", "{v}");
+    assert_eq!(
+        (e["line"].as_u64(), e["col"].as_u64()),
+        (Some(3), Some(16)),
+        "{v}"
+    );
+    assert_eq!(e["fix"]["text"], "decimal(\"0.1\")", "{v}");
+    assert!(
+        e["docs"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("docs/rules.md#decimal-literal")),
+        "{v}"
+    );
+    let (_, _, human) = run(&["check", &path(&d, "main.ts")]);
+    assert!(human.starts_with("main.ts:3:16: "), "{human}");
+    assert!(human.contains("[decimal-literal]"), "{human}");
+}
+
+#[test]
+fn fix_applies_every_fix_and_writes_the_file() {
+    let src = "function rate(): decimal {\n  const r: decimal = decimal(\"1\");\n  return r.add(0.1).add(2.5);\n}\nexport function show(): string {\n  return rate().toString();\n}\n";
+    let d = folder(&[("main.ts", src)]);
+    let p = path(&d, "main.ts");
+    let (code, v) = json(&["fix", &p, "--dry-run", "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["fixed"].as_array().map(Vec::len), Some(2), "{v}");
+    assert_eq!(v["written"], false, "{v}");
+    assert_eq!(std::fs::read_to_string(&p).ok().as_deref(), Some(src));
+    let (code, v) = json(&["fix", &p, "--json"]);
+    assert_eq!(code, 0, "{v}");
+    let fixed = std::fs::read_to_string(&p).expect("readable");
+    assert!(
+        fixed.contains("r.add(decimal(\"0.1\")).add(decimal(\"2.5\"))"),
+        "{fixed}"
+    );
+    let (code, v) = json(&["check", &p, "--json"]);
+    assert_eq!(code, 0, "{v}");
+}
+
+#[test]
+fn fix_stops_at_an_error_with_no_fix() {
+    let d = folder(&[(
+        "main.ts",
+        "export function half(n: i64): i64 {\n  return n / 2;\n}\n",
+    )]);
+    let (code, v) = json(&["fix", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["fixed"].as_array().map(Vec::len), Some(0), "{v}");
+    assert_eq!(v["errors"][0]["code"], "int-division", "{v}");
+}
+
+#[test]
+fn errors_name_the_file_in_a_program_of_several_files() {
+    let d = folder(&[
+        (
+            "main.ts",
+            "import { half } from \"./half.ts\";\nexport function run(n: i64): i64 {\n  return half(n);\n}\n",
+        ),
+        (
+            "half.ts",
+            "export function half(n: i64): i64 {\n  return n / 2;\n}\n",
+        ),
+    ]);
+    let (code, v) = json(&["check", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["errors"][0]["file"], "half.ts", "{v}");
+    assert_eq!(v["errors"][0]["line"], 2, "{v}");
+}
+
+#[test]
+fn build_writes_a_module_whose_sites_read_back() {
+    let d = folder(&[("main.ts", GOOD)]);
+    let out = path(&d, "main.wasm");
+    let (code, v) = json(&["build", &path(&d, "main.ts"), "-o", &out, "--json"]);
+    assert_eq!(code, 0, "{v}");
+    let n = v["sites"].as_u64().unwrap_or(0);
+    assert!(n > 0, "{v}");
+    let (code, v) = json(&["site", &out, "1", "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["sites"][0]["kind"], "overflow", "{v}");
+    assert_eq!((v["sites"][0]["line"].as_u64()), Some(2), "{v}");
+    let (_, text, _) = run(&["site", &out]);
+    assert_eq!(text.lines().count() as u64, n, "{text}");
+    let stripped = path(&d, "bare.wasm");
+    let (code, _) = json(&[
+        "build",
+        &path(&d, "main.ts"),
+        "-o",
+        &stripped,
+        "--strip-sites",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "stripped build");
+    let (_, v) = json(&["site", &stripped, "--json"]);
+    assert_eq!(v["sites"].as_array().map(Vec::len), Some(0), "{v}");
+}
+
+const WORLD: &str = "world app {
+  import loadNum: func(k: s64) -> s64;
+  export run: func(k: s64) -> s64;
+}
+";
+
+#[test]
+fn a_world_rejects_host_functions_it_does_not_give() {
+    let d = folder(&[
+        ("app.wit", WORLD),
+        (
+            "main.ts",
+            "declare function getNum(k: i64): i64;\nexport function run(k: i64): i64 {\n  return getNum(k);\n}\n",
+        ),
+    ]);
+    let (code, v) = json(&[
+        "check",
+        &path(&d, "main.ts"),
+        "--world",
+        &path(&d, "app.wit"),
+        "--json",
+    ]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["errors"][0]["code"], "host-from-world", "{v}");
+    let (code, dts, _) = run(&["dts", &path(&d, "app.wit")]);
+    assert_eq!(code, 0, "{dts}");
+    assert!(dts.contains("loadNum"), "{dts}");
+}
+
+#[test]
+fn bad_use_exits_with_two() {
+    let (code, _, err) = run(&["frobnicate"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, v) = json(&["check", "/nonexistent/folder/main.ts", "--json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["ok"], false, "{v}");
+}

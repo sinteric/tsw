@@ -1,1 +1,1 @@
-3:3: sort needs one function that compares two elements, `xs.sort((a, b) => a - b)`: without one, JavaScript compares them as text
+3:3: sort needs one function that compares two elements, `xs.sort((a, b) => a - b)`: without one, JavaScript compares them as text [sort-compares]

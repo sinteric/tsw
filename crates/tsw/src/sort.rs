@@ -5,7 +5,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, TID_RAW, ma};
 use crate::types::Ty;
-use crate::{R, err};
+use crate::{R, err_rule};
 
 struct Run {
     src: u32,
@@ -53,8 +53,9 @@ impl<'s> Cx<'s> {
             Ty::I64 => [I::I64Const(0), I::I64GtS],
             Ty::F64 => [I::F64Const(0.0.into()), I::F64Gt],
             t => {
-                return err(
+                return err_rule(
                     args[0].span(),
+                    "sort-returns-number",
                     format!(
                         "{method}'s function returns a number, negative when `a` goes first and positive when `b` does, got {}",
                         self.ty_name(&t)
@@ -94,8 +95,9 @@ impl<'s> Cx<'s> {
         copy: bool,
     ) -> R<()> {
         if args.len() != 1 {
-            return err(
+            return err_rule(
                 span,
+                "sort-compares",
                 format!(
                     "{method} needs one function that compares two elements, `xs.{method}((a, b) => a - b)`: without one, JavaScript compares them as text"
                 ),
@@ -108,8 +110,9 @@ impl<'s> Cx<'s> {
         self.check_frozen(object)?;
         if at.readonly() {
             let text = self.text(object.span());
-            return err(
+            return err_rule(
                 span,
+                "sort-readonly",
                 format!(
                     "sort changes the array, and `{text}` is {}: `{text}.toSorted(...)` gives a sorted copy",
                     self.ty_name(&at)

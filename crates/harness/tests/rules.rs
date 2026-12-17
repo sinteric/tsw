@@ -13,6 +13,7 @@ enum Kind {
 struct Block {
     kind: Kind,
     id: String,
+    code: String,
     line: usize,
     src: String,
 }
@@ -101,7 +102,18 @@ fn root() -> PathBuf {
 fn blocks(doc: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut lines = doc.lines().enumerate();
+    let mut parent: Option<String> = None;
+    let mut sub = false;
     while let Some((n, line)) = lines.next() {
+        if let Some(h) = line.strip_prefix("### ") {
+            parent = Some(h.trim_matches('`').to_owned());
+            sub = false;
+        } else if line.starts_with("#### ") {
+            sub = true;
+        } else if line.starts_with("## ") {
+            parent = None;
+            sub = false;
+        }
         let Some(info) = line.strip_prefix("```ts ") else {
             continue;
         };
@@ -121,8 +133,13 @@ fn blocks(doc: &str) -> Vec<Block> {
             src.push_str(l);
             src.push('\n');
         }
+        let code = match (&parent, sub) {
+            (Some(p), true) => p.clone(),
+            _ => id.clone(),
+        };
         out.push(Block {
             kind,
+            code,
             id,
             line: n + 1,
             src,
@@ -154,8 +171,11 @@ fn rules_doc_examples() {
                         failures.push(format!("{at}: compiled, but the rule says it is rejected"));
                         continue;
                     }
-                    Err(e) if e.rule.is_some_and(|r| r != b.id) => {
-                        failures.push(format!("{at}: the error names rule {:?}", e.rule));
+                    Err(e) if e.rule != Some(b.code.as_str()) => {
+                        failures.push(format!(
+                            "{at}: the error names rule {:?}, not {}",
+                            e.rule, b.code
+                        ));
                         continue;
                     }
                     Err(e) => match &e.fix {
@@ -220,4 +240,55 @@ fn rules_doc_examples() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn every_code_has_a_rule() {
+    let doc =
+        std::fs::read_to_string(root().join("docs/rules.md")).expect("docs/rules.md is readable");
+    let heads: BTreeSet<&str> = doc
+        .lines()
+        .filter_map(|l| l.strip_prefix("### "))
+        .map(|h| h.trim_matches('`'))
+        .collect();
+    let mut missing = Vec::new();
+    let mut found = 0;
+    let dir = root().join("crates/tsw/src");
+    for e in std::fs::read_dir(&dir).expect("crates/tsw/src exists") {
+        let p = e.expect("readable entry").path();
+        let src = std::fs::read_to_string(&p).expect("source is readable");
+        for code in codes(&src) {
+            found += 1;
+            if !heads.contains(code.as_str()) {
+                missing.push(format!("{}: {code}", p.display()));
+            }
+        }
+    }
+    assert!(found >= 100, "only {found} codes found in the compiler");
+    assert!(
+        missing.is_empty(),
+        "codes with no ### heading in docs/rules.md:\n{}",
+        missing.join("\n")
+    );
+}
+
+fn codes(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let words: Vec<&str> = src.split('"').collect();
+    for (i, w) in words.iter().enumerate().skip(1).step_by(2) {
+        let before = words[i - 1].trim_end();
+        let tagged = before.ends_with("rule: Some(")
+            || before.ends_with("get_or_insert(")
+            || (before.ends_with(',') && before.contains("err_rule"))
+            || before.ends_with("=> \"")
+            || before.ends_with("rule = Some(");
+        let plain = !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && w.contains('-');
+        if tagged && plain {
+            out.push((*w).to_owned());
+        }
+    }
+    out
 }

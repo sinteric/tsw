@@ -1,1 +1,1 @@
-3:5: throw is not supported
+3:5: throw is not supported [no-throw]

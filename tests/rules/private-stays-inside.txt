@@ -1,1 +1,1 @@
-6:10: `n` is private to Box
+6:10: `n` is private to Box [private-stays-inside]

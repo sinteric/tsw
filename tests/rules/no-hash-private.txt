@@ -1,1 +1,1 @@
-2:3: field names must be plain identifiers (no `#private`, no computed names)
+2:3: field names must be plain identifiers (no `#private`, no computed names) [no-hash-private]

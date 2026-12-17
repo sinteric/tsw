@@ -1,1 +1,1 @@
-1:28: `Promise<T>` is only allowed as the return type of an async function: await the call where you need the value
+1:28: `Promise<T>` is only allowed as the return type of an async function: await the call where you need the value [no-promise-parameter]

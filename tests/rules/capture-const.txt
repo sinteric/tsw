@@ -1,1 +1,1 @@
-5:15: `count` is a `let` variable: a function the host keeps sees a copy, so copy it into a `const` first, `const now = count;`
+5:15: `count` is a `let` variable: a function the host keeps sees a copy, so copy it into a `const` first, `const now = count;` [capture-const]

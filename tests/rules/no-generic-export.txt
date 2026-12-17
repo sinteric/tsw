@@ -1,1 +1,1 @@
-1:17: an exported function cannot be generic, because the host calls it with fixed types: export a function that calls `same<...>` with the types it needs
+1:17: an exported function cannot be generic, because the host calls it with fixed types: export a function that calls `same<...>` with the types it needs [no-generic-export]

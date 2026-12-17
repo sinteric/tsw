@@ -21,7 +21,7 @@ use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
     StructDef, Ty, UnionDef,
 };
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 #[derive(Clone)]
 pub(crate) struct Cx<'s> {
@@ -405,7 +405,11 @@ impl<'s> Cx<'s> {
             match m {
                 TSType::TSNullKeyword(_) => has_null = true,
                 TSType::TSUndefinedKeyword(k) => {
-                    return err(k.span, "`undefined` does not exist here: use `T | null`");
+                    return err_rule(
+                        k.span,
+                        "no-undefined",
+                        "`undefined` does not exist here: use `T | null`",
+                    );
                 }
                 _ => rest.push(m),
             }
@@ -432,8 +436,9 @@ impl<'s> Cx<'s> {
             return err(r.span, "qualified type names are not supported");
         };
         if r.type_arguments.is_some() && id.name.as_str() == "Promise" {
-            return err(
+            return err_rule(
                 r.span,
+                "no-promise-parameter",
                 "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
             );
         }
@@ -488,7 +493,11 @@ impl<'s> Cx<'s> {
             TSType::TSAnyKeyword(k) => return err(k.span, "`any` is not allowed"),
             TSType::TSUnknownKeyword(k) => return err(k.span, "`unknown` is not allowed"),
             TSType::TSUndefinedKeyword(k) => {
-                return err(k.span, "`undefined` does not exist here: use `T | null`");
+                return err_rule(
+                    k.span,
+                    "no-undefined",
+                    "`undefined` does not exist here: use `T | null`",
+                );
             }
             TSType::TSNullKeyword(k) => return err(k.span, "write `T | null`, not bare `null`"),
             TSType::TSParenthesizedType(p) => self.resolve(&p.type_annotation)?,
@@ -515,14 +524,16 @@ impl<'s> Cx<'s> {
                 return err(l.span, "object types must be named with `type X = { ... }`");
             }
             TSType::TSConditionalType(c) => {
-                return err(
+                return err_rule(
                     c.span,
+                    "no-conditional-types",
                     "conditional types (`A extends B ? X : Y`) are not supported: name each type you need",
                 );
             }
             TSType::TSMappedType(m) => {
-                return err(
+                return err_rule(
                     m.span,
+                    "no-mapped-types",
                     "mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out",
                 );
             }

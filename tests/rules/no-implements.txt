@@ -1,1 +1,1 @@
-5:1: `implements` is not supported: a class is checked by its own fields and methods
+5:1: `implements` is not supported: a class is checked by its own fields and methods [no-implements]

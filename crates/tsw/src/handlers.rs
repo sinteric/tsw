@@ -95,8 +95,9 @@ pub(crate) fn free_names(sem: &Semantic) -> HashMap<u32, Free> {
 impl<'s> Cx<'s> {
     pub(crate) fn fn_type(&mut self, f: &'s TSFunctionType<'s>) -> R<Ty> {
         if !self.fn_ok {
-            return err(
+            return err_rule(
                 f.span,
+                "function-type-for-host",
                 "a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method",
             );
         }
@@ -169,8 +170,9 @@ impl<'s> Cx<'s> {
                         (LiftBody::Arrow(f), caps)
                     }
                     Some(None) => {
-                        return err(
+                        return err_rule(
                             id.span,
+                            "callback-not-a-value",
                             format!("`{n}` is a value: pass a function, like `() => ...`"),
                         );
                     }
@@ -281,8 +283,9 @@ impl<'s> Cx<'s> {
     ) -> R<Vec<(String, Ty)>> {
         let free = &self.free[&f.span.start];
         if let Some(t) = free.this {
-            return err(
+            return err_rule(
                 t,
+                "no-capture-this",
                 "a function the host keeps does not use `this`: copy what it needs first, `const s = this.step;`",
             );
         }
@@ -302,8 +305,9 @@ impl<'s> Cx<'s> {
                 );
             }
             if l.mutable {
-                return err(
+                return err_rule(
                     at,
+                    "capture-const",
                     format!(
                         "`{n}` is a `let` variable: a function the host keeps sees a copy, so copy it into a `const` first, `const now = {n};`"
                     ),
@@ -557,8 +561,9 @@ impl<'s> Cx<'s> {
             return Ok(());
         };
         match self.lookup(n) {
-            Some(l) if self.frozen.contains(&l.idx) => err(
+            Some(l) if self.frozen.contains(&l.idx) => err_rule(
                 span,
+                "no-change-captured",
                 format!(
                     "`{n}` is a copy the host keeps for this function, and a change to it is lost when the run ends: return the result, or pass it to the host"
                 ),
@@ -573,8 +578,9 @@ impl<'s> Cx<'s> {
         };
         let n = id.name.as_str();
         match self.lookup(n) {
-            Some(l) if self.frozen.contains(&l.idx) => err(
+            Some(l) if self.frozen.contains(&l.idx) => err_rule(
                 id.span,
+                "no-drop-captured",
                 format!(
                     "`{n}` is a resource the host keeps for this function, and every later run uses it again: do not drop it here; drop it in the code that handed the function over, once no run needs it"
                 ),

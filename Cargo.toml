@@ -1,7 +1,7 @@
 [workspace]
 exclude = ["fuzz"]
 resolver = "3"
-members = ["crates/tsw", "crates/bench", "crates/harness"]
+members = ["crates/tsw", "crates/bench", "crates/harness", "crates/cli"]
 
 [workspace.lints.rust]
 unreachable_pub = "warn"

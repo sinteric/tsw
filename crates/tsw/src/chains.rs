@@ -10,7 +10,7 @@ use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_SJOIN, TID_RAW, ma};
 use crate::syntax::{and_nonnull, flexible, kind_test, or_isnull, unparen};
 use crate::types::{Label, Ty};
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 const JOIN_FROM: usize = 4;
 
@@ -126,8 +126,9 @@ impl<'s> Cx<'s> {
             return self.lits_eq(n, &lt, &rt);
         }
         if matches!((&lt, &rt), (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)) {
-            return err(
+            return err_rule(
                 n.span,
+                "no-mixed-numbers",
                 format!(
                     "cannot mix {} and {}: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64",
                     self.ty_name(&lt),
@@ -204,8 +205,9 @@ impl<'s> Cx<'s> {
             };
             let k = lit.value.as_str().unwrap_or("");
             let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
-                return err(
+                return err_rule(
                     lit.span,
+                    "known-kind",
                     format!("\"{k}\" is not a kind of {}", self.unions[u].name),
                 );
             };
