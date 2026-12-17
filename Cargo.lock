@@ -2023,6 +2023,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-probe"
+version = "0.0.0"
+dependencies = [
+ "tsw",
+ "wasmi",
+ "wasmtime",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,19 @@
+[package]
+name = "web-probe"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tsw = { path = "../tsw" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+wasmi.workspace = true
+wasmtime.workspace = true

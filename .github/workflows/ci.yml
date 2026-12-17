@@ -39,6 +39,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p web-probe --target wasm32-unknown-unknown --release
+      - run: cargo test -p web-probe --test web
+        env:
+          TSW_WEB_PROBE: ${{ github.workspace }}/target/wasm32-unknown-unknown/release/web_probe.wasm
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
