@@ -223,7 +223,6 @@ class __Dec {
   toString() { return __Dec.__text(this.m, this.s); }
   toFixed(n) {
     __int(n, 0n, "toFixed");
-    if (n < 0n || n > 28n) __trap("decimal toFixed digits out of range");
     const r = this.round(n);
     return __Dec.__text(r.m * __P10(Number(n) - r.s), Number(n));
   }

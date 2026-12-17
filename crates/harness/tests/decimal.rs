@@ -288,14 +288,32 @@ fn decimal_stops_where_it_cannot_be_exact() {
 export function big(): i64 { return decimal(\"79228162514264337593543950335\").add(decimal(\"1\")).cmp(decimal(\"0\")); }
 export function inexact(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.000000000000001\")).cmp(decimal(\"0\")); }
 export function places(): i64 { return decimal(\"1\").round(-1).cmp(decimal(\"0\")); }
-export function shown(): i64 { return decimal(\"1\").toFixed(-1).length; }
 export function fine(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.00000000000001\")).cmp(decimal(\"0\")); }
 ";
     let wasm = tsw::compile(src).expect("compiles").wasm;
     for (engine, call) in ENGINES {
-        for name in ["zero", "big", "inexact", "places", "shown"] {
+        for name in ["zero", "big", "inexact", "places"] {
             assert!(call(&wasm, name).is_err(), "{engine}: {name} should stop");
         }
         assert_eq!(call(&wasm, "fine"), Ok(1), "{engine}: fine");
+    }
+}
+
+#[test]
+fn decimal_to_fixed_digits_are_checked_when_compiling() {
+    for (arg, rule) in [
+        ("-1", "to-fixed-digits"),
+        ("29", "to-fixed-digits"),
+        ("2.5", "to-fixed-digits"),
+        ("d", "to-fixed-literal"),
+        ("d + 1", "to-fixed-literal"),
+    ] {
+        let src = format!(
+            "export function shown(d: i64): i64 {{ return decimal(\"1\").toFixed({arg}).length; }}\n"
+        );
+        let Err(e) = tsw::compile(&src) else {
+            panic!("toFixed({arg}) compiles");
+        };
+        assert_eq!(e.rule, Some(rule), "toFixed({arg}): {}", e.msg);
     }
 }

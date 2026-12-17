@@ -49,10 +49,10 @@ export function signs(n: i64): string {
   return `${x.neg()} ${x.abs()} ${x.sub(x)} ${x.add(pad)} ${decimal("0").sub(x)}`;
 }
 
-export function fixed(n: i64, d: i64): string {
+export function fixed(n: i64): string {
   const x = toDecimal(n).div(decimal("8"));
   const pad = decimal("0.00");
-  return `${x.toFixed(d)} ${x.neg().toFixed(d)} ${toDecimal(n).toFixed(2)} ${toDecimal(n).add(pad).toFixed(0)}`;
+  return `${x.toFixed(0)} ${x.toFixed(2)} ${x.neg().toFixed(3)} ${x.toFixed(28)} ${toDecimal(n).toFixed(2)} ${toDecimal(n).add(pad).toFixed(0)}`;
 }
 
 export function money(cents: i64, qty: i64): string {

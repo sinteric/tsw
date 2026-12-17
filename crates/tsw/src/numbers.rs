@@ -1,4 +1,4 @@
-use oxc_ast::ast::{CallExpression, Expression};
+use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -16,6 +16,22 @@ fn int_literal(e: &Expression) -> Option<f64> {
         Expression::NumericLiteral(n) => Some(n.value),
         _ => None,
     }
+}
+
+fn is_negated_literal(e: &Expression) -> bool {
+    matches!(
+        unparen(e),
+        Expression::UnaryExpression(u)
+            if u.operator == UnaryOperator::UnaryNegation && int_literal(&u.argument).is_some()
+    )
+}
+
+fn dec_digits_range<T>(span: Span) -> R<T> {
+    err_rule(
+        span,
+        "to-fixed-digits",
+        "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds",
+    )
 }
 
 impl<'s> Cx<'s> {
@@ -132,28 +148,21 @@ impl<'s> Cx<'s> {
                 "`toFixed` on a decimal takes the number of digits after the point, from 0 to 28",
             );
         }
-        if let Some(v) = int_literal(args[0])
-            && !(0.0..=f64::from(MAX_SCALE)).contains(&v)
-        {
-            return err_rule(
-                args[0].span(),
-                "to-fixed-digits",
-                "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds",
-            );
-        }
+        let digits = match int_literal(args[0]) {
+            Some(v) if v.fract() == 0.0 && (0.0..=f64::from(MAX_SCALE)).contains(&v) => v as i64,
+            Some(_) => return dec_digits_range(args[0].span()),
+            None if is_negated_literal(args[0]) => return dec_digits_range(args[0].span()),
+            None => {
+                return err_rule(
+                    args[0].span(),
+                    "to-fixed-literal",
+                    "`toFixed` on a decimal needs its count of digits written as a number from 0 to 28, like `d.toFixed(2)`, so the compiler can check it",
+                );
+            }
+        };
         self.uses_dec = true;
         self.expr_as(obj, &Ty::Dec)?;
-        self.expr_as(args[0], &Ty::I64)?;
-        if int_literal(args[0]).is_none() {
-            let d = self.tmp(ValType::I64);
-            self.e(I::LocalTee(d));
-            self.e(I::I64Const(i64::from(MAX_SCALE)));
-            self.e(I::I64GtU);
-            self.e(I::If(BlockType::Empty));
-            self.trap(TrapKind::DecDigits);
-            self.e(I::End);
-            self.e(I::LocalGet(d));
-        }
+        self.e(I::I64Const(digits));
         self.e(I::Call(self.fb + F_DFIX));
         Ok(Ty::Str)
     }

@@ -189,8 +189,9 @@ export function label(n: i64): string {
 
 `toFixed` takes one count of digits: from 0 to 19 on an `f64`, which holds
 about 17 significant digits, so more cannot be exact; from 0 to 28 on a
-`decimal`, as many as a decimal holds. A count that is not a literal and is
-out of range stops the program.
+`decimal`, as many as a decimal holds. On an `f64`, a count that is not a
+literal and is out of range stops the program; on a `decimal` the count must
+be a literal (see [`to-fixed-literal`](#to-fixed-literal)).
 
 ```ts reject to-fixed-digits
 export function long(x: f64): string {
@@ -201,6 +202,27 @@ export function long(x: f64): string {
 ```ts fix to-fixed-digits
 export function long(x: f64): string {
   return x.toFixed(19);
+}
+```
+
+### `to-fixed-literal`
+
+`toFixed` on a `decimal` takes its count of digits as a number written in the
+code, from 0 to 28, so the compiler checks it and the program never stops on
+it. To pick the count while running, branch to a literal for each count.
+
+```ts reject to-fixed-literal
+export function price(cents: i64, whole: boolean): string {
+  const d = toDecimal(cents).div(decimal("100"));
+  const n = whole ? 0 : 2;
+  return d.toFixed(n);
+}
+```
+
+```ts fix to-fixed-literal
+export function price(cents: i64, whole: boolean): string {
+  const d = toDecimal(cents).div(decimal("100"));
+  return whole ? d.toFixed(0) : d.toFixed(2);
 }
 ```
 
@@ -240,7 +262,8 @@ the point. It gives the same results as Rust's `rust_decimal`, except that
 - `a.toFixed(n)` writes the decimal as a string with exactly `n` digits after
   the point: it rounds half to even as `round(n)` does, then adds zeros.
   `decimal("2").toFixed(2)` is `"2.00"`, `decimal("2.345").toFixed(2)` is
-  `"2.34"` and `decimal("-0.001").toFixed(2)` is `"0.00"`. `n` is 0 to 28.
+  `"2.34"` and `decimal("-0.001").toFixed(2)` is `"0.00"`. `n` is a number
+  from 0 to 28 written in the code.
   Show money with `toFixed(2)`; `toString` shows the digits the number has.
   In `rust_decimal` the same text is `round_dp(n)` followed by `rescale(n)`;
   `format!("{:.2}", d)` cuts digits instead of rounding them.

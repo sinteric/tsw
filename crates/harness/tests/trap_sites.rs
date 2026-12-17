@@ -120,12 +120,6 @@ fn division_shift_conversion_and_assert() {
         TrapKind::Digits,
         "toF64(a).toFixed(a)",
     );
-    check(
-        "export function run(a: i64): i64 {\n  const s = decimal(\"2\").toFixed(a);\n  return s.length;\n}\n",
-        29,
-        TrapKind::DecDigits,
-        "decimal(\"2\").toFixed(a)",
-    );
 }
 
 #[test]
