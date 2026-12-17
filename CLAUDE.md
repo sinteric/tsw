@@ -217,6 +217,11 @@ call, so the budget covers the work between two awaits.
   and one imported from another file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
+- `crates/harness/tests/world_types.rs`: a world's records and enums in its
+  printed declarations, by their world names, and those declarations compiled
+  against the world; a generic handle named with a record's name; a list of a
+  union in parentheses; generic imports and methods of generic resources
+  checked as written.
 - `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
   `wasm32-unknown-unknown` on wasmtime and on wasmi, so the compiler keeps
   running where `std` has no clock, threads or files. Build it with

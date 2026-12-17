@@ -3859,7 +3859,11 @@ An interface import, `import ui: interface { scale: func(k: s64) -> s64; }`,
 gives its functions to the namespace `ui`, and the program declares them in
 `declare namespace ui { ... }`.
 `World::declarations` writes the world's imports as the `declare` lines an app
-starts with, one `declare namespace` block for each interface. In this document's examples the world is written in `// world:`
+starts with, one `declare namespace` block for each interface. Each `record`
+and `enum` comes first as a `type` under its world name,
+`type row = { id: i64; name: string };` and `type tone = "quiet" | "loud";`,
+and the lines after it use that name, as in `Signal<row>` for the world's
+`Signal<row>`. In this document's examples the world is written in `// world:`
 comments.
 
 A function the world calls without `async` returns at once. To wait on the host
@@ -3907,8 +3911,10 @@ compiler stops at its declaration and names what the world gives, nearest
 name first. Call one of those, or write the step in the app. When the
 declaration differs from the world's, the fix is the declaration as the world
 writes it; if another import takes the shape that was declared, the message
-names it. A type parameter of a generic import or resource is checked by
-count only.
+names it. A generic import or a method of a generic resource is checked as
+written: the same number of type parameters, and each parameter and the result
+the same type as the world's, with the type parameters and the parameters of a
+function type free to have other names.
 
 ```ts reject host-from-world
 // world: world app {

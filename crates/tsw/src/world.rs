@@ -1,8 +1,8 @@
 use oxc_ast::ast::{
     BindingPattern, Class, ClassElement, Declaration, Function, Program, PropertyKey, Statement,
-    TSNamespaceDeclarationBody,
+    TSNamespaceDeclarationBody, TSTypeParameterDeclaration,
 };
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 
 use crate::abi::{Interface, Wit};
 use crate::limits::WIT_DEPTH;
@@ -16,6 +16,7 @@ pub struct World {
     pub exports: Vec<WorldExport>,
     pub imports: Vec<WorldFunc>,
     pub resources: Vec<WorldResource>,
+    pub types: Vec<(String, Wit)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ impl World {
             toks: tokens(text),
             at: 0,
             types: vec![],
+            named: vec![],
             generics: vec![],
             locals: vec![],
             depth: 0,
@@ -82,8 +84,24 @@ impl World {
 
     pub fn declarations(&self) -> String {
         let mut out = String::new();
+        for (n, w) in &self.types {
+            let body = match w {
+                Wit::Enum(_, cases) => cases
+                    .iter()
+                    .map(|c| format!("\"{c}\""))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                Wit::Record(fs) => record_ts(fs, &self.types),
+                _ => continue,
+            };
+            out.push_str("type ");
+            out.push_str(n);
+            out.push_str(" = ");
+            out.push_str(&body);
+            out.push_str(";\n");
+        }
         for r in &self.resources {
-            out.push_str(&declare_class(r));
+            out.push_str(&declare_class(r, &self.types));
             out.push('\n');
         }
         let mut spaces: Vec<&str> = vec![];
@@ -95,7 +113,7 @@ impl World {
                     }
                 }
                 None => {
-                    out.push_str(&declare_fn(f));
+                    out.push_str(&declare_fn(f, &self.types));
                     out.push('\n');
                 }
             }
@@ -107,7 +125,7 @@ impl World {
             for f in &self.imports {
                 if f.name.split_once('.').is_some_and(|(s, _)| s == sp) {
                     out.push_str("\n  ");
-                    out.push_str(&space_fn(f));
+                    out.push_str(&space_fn(f, &self.types));
                 }
             }
             out.push_str("\n}\n");
@@ -124,24 +142,30 @@ fn type_params(ps: &[String]) -> String {
     }
 }
 
-fn func_ts(f: &WorldFunc) -> String {
-    let ps: Vec<String> = f
-        .params
+fn params_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+    f.params
         .iter()
-        .map(|p| format!("{}: {}", p.name, param_ts(p)))
-        .collect();
-    format!("({}) => {}", ps.join(", "), result_ts(f))
+        .map(|p| format!("{}: {}", p.name, param_ts(p, named)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-fn param_ts(p: &WorldParam) -> String {
+fn func_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+    format!("({}) => {}", params_ts(f, named), result_ts(f, named))
+}
+
+fn param_ts(p: &WorldParam, named: &[(String, Wit)]) -> String {
     match &p.func {
-        Some(f) => func_ts(f),
-        None => wit_ts(&p.ty),
+        Some(f) => func_ts(f, named),
+        None => wit_ts(&p.ty, named),
     }
 }
 
-fn result_ts(f: &WorldFunc) -> String {
-    let r = f.result.as_ref().map_or_else(|| "void".to_owned(), wit_ts);
+fn result_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+    let r = f
+        .result
+        .as_ref()
+        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
     if f.is_async {
         format!("Promise<{r}>")
     } else {
@@ -149,34 +173,29 @@ fn result_ts(f: &WorldFunc) -> String {
     }
 }
 
-fn sig_ts(f: &WorldFunc) -> String {
-    let ps: Vec<String> = f
-        .params
-        .iter()
-        .map(|p| format!("{}: {}", p.name, param_ts(p)))
-        .collect();
+fn sig_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
     format!(
         "{}{}({}): {}",
         f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, n)| n),
         type_params(&f.type_params),
-        ps.join(", "),
-        result_ts(f)
+        params_ts(f, named),
+        result_ts(f, named)
     )
 }
 
-pub(crate) fn declare_fn(f: &WorldFunc) -> String {
-    format!("declare function {};", sig_ts(f))
+fn declare_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+    format!("declare function {};", sig_ts(f, named))
 }
 
-fn space_fn(f: &WorldFunc) -> String {
-    format!("function {};", sig_ts(f))
+fn space_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+    format!("function {};", sig_ts(f, named))
 }
 
-pub(crate) fn declare_class(r: &WorldResource) -> String {
+fn declare_class(r: &WorldResource, named: &[(String, Wit)]) -> String {
     let mut out = format!("declare class {}{} {{", r.name, type_params(&r.type_params));
     for m in &r.methods {
         out.push_str("\n  ");
-        out.push_str(&sig_ts(m));
+        out.push_str(&sig_ts(m, named));
         out.push(';');
     }
     if !r.methods.is_empty() {
@@ -221,6 +240,7 @@ struct WitText {
     toks: Vec<String>,
     at: usize,
     types: Vec<(String, Wit)>,
+    named: Vec<(String, Wit)>,
     generics: Vec<(String, usize)>,
     locals: Vec<String>,
     depth: usize,
@@ -291,6 +311,7 @@ impl WitText {
         if let Some(t) = self.peek() {
             return Err(format!("the world has `{t}` after its end"));
         }
+        w.types = std::mem::take(&mut self.named);
         Ok(w)
     }
 
@@ -461,7 +482,9 @@ impl WitText {
             fields.push((f, self.ty()?));
             self.eat(",");
         }
-        self.types.push((n, Wit::Record(fields)));
+        let w = Wit::Record(fields);
+        self.named.push((n.clone(), w.clone()));
+        self.types.push((n, w));
         Ok(())
     }
 
@@ -473,7 +496,9 @@ impl WitText {
             cases.push(self.next()?);
             self.eat(",");
         }
-        self.types.push((n.clone(), Wit::Enum(n, cases)));
+        let w = Wit::Enum(n.clone(), cases);
+        self.named.push((n.clone(), w.clone()));
+        self.types.push((n, w));
         Ok(())
     }
 
@@ -538,7 +563,8 @@ impl WitText {
                 self.expect("<")?;
                 let mut args = vec![];
                 while !self.eat(">") {
-                    args.push(wit_ts(&self.ty()?));
+                    let a = self.ty()?;
+                    args.push(wit_ts(&a, &self.named));
                     self.eat(",");
                 }
                 if args.len() != want {
@@ -559,7 +585,15 @@ impl WitText {
     }
 }
 
-pub(crate) fn wit_ts(w: &Wit) -> String {
+fn record_ts(fs: &[(String, Wit)], named: &[(String, Wit)]) -> String {
+    let fs: Vec<String> = fs
+        .iter()
+        .map(|(n, t)| format!("{n}: {}", wit_ts(t, named)))
+        .collect();
+    format!("{{ {} }}", fs.join("; "))
+}
+
+fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
     match w {
         Wit::S64 => "i64".to_owned(),
         Wit::F64 => "f64".to_owned(),
@@ -568,31 +602,36 @@ pub(crate) fn wit_ts(w: &Wit) -> String {
         Wit::F32 => "f32".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
-        Wit::List(t) => match **t {
-            Wit::Option(_) => format!("({})[]", wit_ts(t)),
-            _ => format!("{}[]", wit_ts(t)),
-        },
-        Wit::Option(t) => format!("{} | null", wit_ts(t)),
-        Wit::Record(fs) => {
-            let fs: Vec<String> = fs
-                .iter()
-                .map(|(n, t)| format!("{n}: {}", wit_ts(t)))
-                .collect();
-            format!("{{ {} }}", fs.join("; "))
+        Wit::List(t) => {
+            let el = wit_ts(t, named);
+            if el.contains(' ') {
+                format!("({el})[]")
+            } else {
+                format!("{el}[]")
+            }
         }
+        Wit::Option(t) => format!("{} | null", wit_ts(t, named)),
+        Wit::Record(fs) => named
+            .iter()
+            .find(|(_, k)| k == w)
+            .map_or_else(|| record_ts(fs, named), |(n, _)| n.clone()),
         Wit::Handle(n) | Wit::Enum(n, _) => n.clone(),
         Wit::Func => "function".to_owned(),
-        Wit::Variant(cs) => cs.iter().map(wit_ts).collect::<Vec<_>>().join(" | "),
+        Wit::Variant(cs) => cs
+            .iter()
+            .map(|c| wit_ts(c, named))
+            .collect::<Vec<_>>()
+            .join(" | "),
     }
 }
 
-fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool) -> String {
+fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool, world: &World) -> String {
     let ps: Vec<String> = params
         .iter()
         .enumerate()
-        .map(|(i, t)| format!("a{i}: {}", wit_ts(t)))
+        .map(|(i, t)| format!("a{i}: {}", wit_ts(t, &world.types)))
         .collect();
-    let r = result.map_or_else(|| "void".to_owned(), wit_ts);
+    let r = result.map_or_else(|| "void".to_owned(), |w| wit_ts(w, &world.types));
     if is_async {
         format!("({}) => Promise<{r}>", ps.join(", "))
     } else {
@@ -763,7 +802,87 @@ fn generic_count(n: Option<usize>, want: &[String]) -> bool {
     n.unwrap_or(0) == want.len()
 }
 
-fn check_fn(f: &Function<'_>, space: Option<&str>, interface: &Interface, world: &World) -> R<()> {
+fn norm(text: &str, rename: &[(&str, &str)]) -> String {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if !(c.is_alphanumeric() || c == '_' || c == '$') {
+            if !c.is_whitespace() {
+                out.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '_' || cs[i] == '$') {
+            i += 1;
+        }
+        let word: String = cs[start..i].iter().collect();
+        let mut j = i;
+        while j < cs.len() && cs[j].is_whitespace() {
+            j += 1;
+        }
+        if cs.get(j) == Some(&':') {
+            i = j + 1;
+            continue;
+        }
+        if word == "readonly" {
+            continue;
+        }
+        let word = rename
+            .iter()
+            .find(|(from, _)| *from == word)
+            .map_or(word.as_str(), |(_, to)| *to);
+        out.push_str(word);
+    }
+    out
+}
+
+fn same_text(
+    src: &str,
+    f: &Function<'_>,
+    rename: &[(&str, &str)],
+    want: &WorldFunc,
+    named: &[(String, Wit)],
+) -> bool {
+    if f.params.rest.is_some() || f.params.items.len() != want.params.len() {
+        return false;
+    }
+    let fits = f.params.items.iter().zip(&want.params).all(|(p, w)| {
+        p.type_annotation.as_ref().is_some_and(|ta| {
+            norm(ta.type_annotation.span().source_text(src), rename)
+                == norm(&param_ts(w, named), &[])
+        })
+    });
+    let got = f.return_type.as_ref().map_or_else(
+        || "void".to_owned(),
+        |ta| norm(ta.type_annotation.span().source_text(src), rename),
+    );
+    fits && got == norm(&result_ts(want, named), &[])
+}
+
+fn renames<'a>(
+    params: Option<&'a oxc_allocator::Box<'_, TSTypeParameterDeclaration<'_>>>,
+    want: &'a [String],
+) -> Vec<(&'a str, &'a str)> {
+    params.map_or_else(Vec::new, |t| {
+        t.params
+            .iter()
+            .zip(want)
+            .map(|(p, w)| (p.name.name.as_str(), w.as_str()))
+            .collect()
+    })
+}
+
+fn check_fn(
+    src: &str,
+    f: &Function<'_>,
+    space: Option<&str>,
+    interface: &Interface,
+    world: &World,
+) -> R<()> {
     let Some(id) = &f.id else { return Ok(()) };
     let qualified = space.map(|sp| format!("{sp}.{}", id.name));
     let name = qualified.as_deref().unwrap_or(id.name.as_str());
@@ -782,13 +901,20 @@ fn check_fn(f: &Function<'_>, space: Option<&str>, interface: &Interface, world:
         same_fn(interface, name, 0, &param_names(f), want)
     } else {
         generic_count(n, &want.type_params)
+            && same_text(
+                src,
+                f,
+                &renames(f.type_parameters.as_ref(), &want.type_params),
+                want,
+                &world.types,
+            )
     };
     if fits {
         return Ok(());
     }
     let decl = match space {
-        Some(_) => space_fn(want),
-        None => declare_fn(want),
+        Some(_) => space_fn(want, &world.types),
+        None => declare_fn(want, &world.types),
     };
     let names = param_names(f);
     let other = world
@@ -808,7 +934,7 @@ fn check_fn(f: &Function<'_>, space: Option<&str>, interface: &Interface, world:
     )
 }
 
-fn check_class(c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
+fn check_class(src: &str, c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
     let Some(id) = &c.id else { return Ok(()) };
     let name = id.name.as_str();
     let Some(want) = world.resource(name) else {
@@ -821,7 +947,7 @@ fn check_class(c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
             ),
         );
     };
-    let decl = declare_class(want);
+    let decl = declare_class(want, &world.types);
     let wrong = || {
         err_rule_fix(
             id.span,
@@ -834,6 +960,7 @@ fn check_class(c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
     if !generic_count(n, &want.type_params) {
         return wrong();
     }
+    let rename = renames(c.type_parameters.as_ref(), &want.type_params);
     for el in &c.body.body {
         let ClassElement::MethodDefinition(m) = el else {
             continue;
@@ -852,15 +979,18 @@ fn check_class(c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
                 ),
             );
         };
-        if want.type_params.is_empty()
-            && !same_fn(
+        let fits = if want.type_params.is_empty() {
+            same_fn(
                 interface,
                 &format!("[method]{name}.{}", k.name),
                 1,
                 &param_names(&m.value),
                 wm,
             )
-        {
+        } else {
+            m.value.type_parameters.is_none() && same_text(src, &m.value, &rename, wm, &world.types)
+        };
+        if !fits {
             return wrong();
         }
     }
@@ -875,8 +1005,8 @@ pub(crate) fn check(
 ) -> R<()> {
     for h in hosts(program) {
         match h {
-            Host::Fn(f, space) => check_fn(f, space, interface, world)?,
-            Host::Class(c) => check_class(c, interface, world)?,
+            Host::Fn(f, space) => check_fn(program.source_text, f, space, interface, world)?,
+            Host::Class(c) => check_class(program.source_text, c, interface, world)?,
         }
     }
     let decls = exported(program, from);
@@ -893,7 +1023,7 @@ pub(crate) fn check(
                 Some((Span::new(at.start, f.span.start), String::new())),
             );
         };
-        let wanted = shape(&want.params, want.result.as_ref(), want.is_async);
+        let wanted = shape(&want.params, want.result.as_ref(), want.is_async, world);
         if f.r#async && !want.is_async {
             return err_rule(
                 id.span,
@@ -923,7 +1053,7 @@ pub(crate) fn check(
             item.result.clone()
         };
         if item.params != want.params || result != want.result {
-            let got = shape(&item.params, result.as_ref(), f.r#async);
+            let got = shape(&item.params, result.as_ref(), f.r#async, world);
             return err_rule(
                 id.span,
                 RULE,
@@ -937,7 +1067,7 @@ pub(crate) fn check(
                 .is_some_and(|id| id.name == want.name.as_str())
         });
         if !found {
-            let wanted = shape(&want.params, want.result.as_ref(), want.is_async);
+            let wanted = shape(&want.params, want.result.as_ref(), want.is_async, world);
             let head = if want.is_async {
                 "export async function"
             } else {
