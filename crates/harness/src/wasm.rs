@@ -3,9 +3,9 @@ use wasmtime::{
     WasmTy,
 };
 
-use crate::canon::Val as Shaped;
 use crate::js::{Export, Scalar};
 use crate::{Outcome, Value};
+use tsw_host::canon::Val as Shaped;
 
 mod shaped;
 

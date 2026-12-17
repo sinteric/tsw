@@ -47,6 +47,10 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     (`start` and `end` byte offsets in that file, `line`, `col`, `text`) and
     `docs` (the rule's link in `docs/rules.md`). Exit code 0 is success, 1 a
     compile error, 2 a bad command or an unreadable file.
+  - `crates/host`: `tsw-host`, the Rust side that apps embed. `canon` is
+    the one canonical ABI: it reads and writes WIT values in guest memory
+    through a `Guest` trait that each engine implements, apart from the
+    compiler. `Shape` maps Rust types to their WIT shape.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
@@ -63,8 +67,8 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
-  tool can check. `crates/tsw` and `crates/harness` are library code;
-  `crates/cli`, `crates/bench` and `fuzz/` are application code.
+  tool can check. `crates/tsw`, `crates/host` and `crates/harness` are
+  library code; `crates/cli`, `crates/bench` and `fuzz/` are application code.
 - **Comments in code** — none, in every language, except `// SAFETY:` above an
   `unsafe` block.
 - **Formatting** — `python3 scripts/fmt.py` (`--check` reports only) runs the
@@ -93,8 +97,8 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
   and from host functions, kept functions and a `Signal<Row[]>`, compared with
   Node. `crates/harness/tests/record_abi.rs` calls exports with records and
-  lists through `harness::canon`, a host-side canonical ABI written apart from
-  the compiler, and checks that a list or option the program did not hand out
+  lists through `tsw_host::canon`, with `harness::guest` as its wasmtime
+  side, and checks that a list or option the program did not hand out
   stops it.
 - `crates/harness/tests/imports.rs`: programs in several files compared with
   Node, and the errors for imports. `harness::split` cuts a program into

@@ -1,4 +1,5 @@
-use harness::canon::{self, Guest, InStore, Val};
+use harness::guest::{InStore, from_wasmtime, to_wasmtime};
+use tsw_host::canon::{self, Flat, Guest, Val};
 use wasmtime::{Engine, Linker, Module, Store, Val as W};
 
 const SRC: &str = "type Row = { id: i64; name: string; done: boolean };
@@ -90,9 +91,9 @@ impl Wasm {
             .iter()
             .zip(&item.params)
             .map(|(v, w)| canon::fit(w, v.clone()))
-            .collect::<wasmtime::Result<_>>()?;
+            .collect::<Result<_, _>>()?;
         let flat = canon::lower_args(&mut self.guest(), &item.params, &args)?;
-        let r = self.raw(name, &flat)?;
+        let r = from_wasmtime(&self.raw(name, &to_wasmtime(&flat))?)?;
         canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
     }
 }
@@ -244,7 +245,7 @@ fn a_bad_option_or_string_traps() {
     w.guest().write(s, &bytes).expect("write");
     let item = w.iface.export("sum").expect("sum").clone();
     let mut list = canon::lower_args(&mut w.guest(), &item.params, &[rows()]).expect("lower");
-    let (W::I32(p), W::I32(_)) = (list[0], list[1]) else {
+    let (Flat::I32(p), Flat::I32(_)) = (list[0], list[1]) else {
         panic!("a list is two i32");
     };
     let name_at = u32::try_from(p).expect("in memory") + 8;
@@ -253,5 +254,8 @@ fn a_bad_option_or_string_traps() {
         .write(name_at + 4, &2u32.to_le_bytes())
         .expect("write");
     list.truncate(2);
-    assert!(traps(w.raw("sum", &list)), "a name that is not UTF-8");
+    assert!(
+        traps(w.raw("sum", &to_wasmtime(&list))),
+        "a name that is not UTF-8"
+    );
 }

@@ -570,6 +570,7 @@ dependencies = [
  "rust_decimal",
  "serde_json",
  "tsw",
+ "tsw-host",
  "wasmi",
  "wasmtime",
 ]
@@ -1611,6 +1612,13 @@ name = "tsw-cli"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+ "tsw",
+]
+
+[[package]]
+name = "tsw-host"
+version = "0.0.0"
+dependencies = [
  "tsw",
 ]
 

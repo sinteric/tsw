@@ -1,5 +1,6 @@
 use harness::Checker;
-use harness::canon::{self, InStore, Val};
+use harness::guest::{InStore, from_wasmtime, to_wasmtime};
+use tsw_host::canon::{self, Val};
 use wasmtime::{Engine, Linker, Module, Store, Val as W};
 
 #[test]
@@ -93,7 +94,7 @@ impl Wasm {
             inst: self.inst,
         };
         let flat = canon::lower_args(&mut g, &item.params, args).expect("lower");
-        let r = self.raw(name, &flat);
+        let r = self.raw(name, &to_wasmtime(&flat));
         let [W::I32(fp)] = r.as_slice() else {
             panic!("{name} returns {r:?}, not a frame");
         };
@@ -116,6 +117,7 @@ impl Wasm {
             store: &mut self.store,
             inst: self.inst,
         };
+        let r = from_wasmtime(&r).expect("flat");
         canon::take_result(&mut g, res.result.as_ref(), &r)
             .expect("take")
             .expect("a value")

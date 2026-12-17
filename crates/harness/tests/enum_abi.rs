@@ -1,5 +1,6 @@
-use harness::canon::{self, Guest, InStore, Val};
+use harness::guest::{InStore, from_wasmtime, to_wasmtime};
 use tsw::Wit;
+use tsw_host::canon::{self, Flat, Guest, Val};
 use wasmtime::{Engine, Linker, Module, Store, Val as W};
 
 const SRC: &str = "type Size = \"small\" | \"medium\" | \"large\";
@@ -97,9 +98,9 @@ impl Wasm {
             .iter()
             .zip(&item.params)
             .map(|(v, w)| canon::fit(w, v.clone()))
-            .collect::<wasmtime::Result<_>>()?;
+            .collect::<Result<_, _>>()?;
         let flat = canon::lower_args(&mut self.guest(), &item.params, &args)?;
-        let r = self.raw(name, &flat)?;
+        let r = from_wasmtime(&self.raw(name, &to_wasmtime(&flat))?)?;
         canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
     }
 }
@@ -207,10 +208,13 @@ fn a_case_out_of_range_traps() {
     );
     let item = w.iface.export("sizes").expect("sizes").clone();
     let list = canon::lower_args(&mut w.guest(), &item.params, &[items()]).expect("lower");
-    let W::I32(p) = list[0] else {
+    let Flat::I32(p) = list[0] else {
         panic!("a list starts with an i32");
     };
     let size_at = u32::try_from(p).expect("in memory") + 8;
     w.guest().write(size_at, &[9]).expect("write");
-    assert!(traps(w.raw("sizes", &list)), "a stored case out of range");
+    assert!(
+        traps(w.raw("sizes", &to_wasmtime(&list))),
+        "a stored case out of range"
+    );
 }

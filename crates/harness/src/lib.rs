@@ -1,6 +1,6 @@
-pub mod canon;
 mod diff;
 mod generator;
+pub mod guest;
 mod js;
 mod node;
 mod split;

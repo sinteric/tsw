@@ -1,5 +1,6 @@
+use std::fmt;
+
 use tsw::Wit;
-use wasmtime::{AsContextMut, Caller, Extern, Instance, Store, Val as W, ValType};
 
 pub const MAX_FLAT_PARAMS: usize = 16;
 
@@ -23,120 +24,113 @@ impl Val {
         }
     }
 
-    pub fn s64(&self) -> i64 {
+    pub fn s64(&self) -> Option<i64> {
         match self {
-            Val::S64(x) => *x,
-            _ => 0,
+            Val::S64(x) => Some(*x),
+            _ => None,
         }
     }
 
-    pub fn text(&self) -> &str {
+    pub fn text(&self) -> Option<&str> {
         match self {
-            Val::Str(s) => s,
-            _ => "",
+            Val::Str(s) => Some(s),
+            _ => None,
         }
     }
 }
 
-type Res<T> = wasmtime::Result<T>;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flat {
+    I32(i32),
+    I64(i64),
+    F64(f64),
+}
 
-fn bad(m: impl Into<String>) -> wasmtime::Error {
-    wasmtime::Error::msg(m.into())
+impl Flat {
+    pub fn i32(self) -> Option<i32> {
+        match self {
+            Flat::I32(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn i64(self) -> Option<i64> {
+        match self {
+            Flat::I64(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn f64(self) -> Option<f64> {
+        match self {
+            Flat::F64(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn zero(t: FlatType) -> Flat {
+        match t {
+            FlatType::I32 => Flat::I32(0),
+            FlatType::I64 => Flat::I64(0),
+            FlatType::F64 => Flat::F64(0.0),
+        }
+    }
+
+    pub fn ty(self) -> FlatType {
+        match self {
+            Flat::I32(_) => FlatType::I32,
+            Flat::I64(_) => FlatType::I64,
+            Flat::F64(_) => FlatType::F64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlatType {
+    I32,
+    I64,
+    F64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbiError(pub String);
+
+impl fmt::Display for AbiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AbiError {}
+
+fn bad(m: impl Into<String>) -> AbiError {
+    AbiError(m.into())
 }
 
 pub trait Guest {
-    fn read(&mut self, at: u32, n: u32) -> Res<Vec<u8>>;
-    fn write(&mut self, at: u32, bytes: &[u8]) -> Res<()>;
-    fn realloc(&mut self, align: u32, size: u32) -> Res<u32>;
-}
+    type Error: From<AbiError>;
 
-fn parts(mem: Option<Extern>, realloc: Option<Extern>) -> Res<(wasmtime::Memory, wasmtime::Func)> {
-    let m = mem
-        .and_then(Extern::into_memory)
-        .ok_or_else(|| bad("no memory"))?;
-    let r = realloc
-        .and_then(Extern::into_func)
-        .ok_or_else(|| bad("no cabi_realloc"))?;
-    Ok((m, r))
-}
-
-fn read_in(mut cx: impl AsContextMut, m: wasmtime::Memory, at: u32, n: u32) -> Res<Vec<u8>> {
-    let mut buf = vec![0; n as usize];
-    m.read(&mut cx, at as usize, &mut buf)?;
-    Ok(buf)
-}
-
-fn realloc_in(mut cx: impl AsContextMut, r: wasmtime::Func, align: u32, size: u32) -> Res<u32> {
-    let f = r.typed::<(i32, i32, i32, i32), i32>(&cx)?;
-    let p = f.call(&mut cx, (0, 0, align as i32, size as i32))?;
-    Ok(p as u32)
-}
-
-impl<T> Guest for Caller<'_, T> {
-    fn read(&mut self, at: u32, n: u32) -> Res<Vec<u8>> {
-        let (m, _) = parts(self.get_export("memory"), self.get_export("cabi_realloc"))?;
-        read_in(self, m, at, n)
-    }
-
-    fn write(&mut self, at: u32, bytes: &[u8]) -> Res<()> {
-        let (m, _) = parts(self.get_export("memory"), self.get_export("cabi_realloc"))?;
-        m.write(self, at as usize, bytes)?;
-        Ok(())
-    }
-
-    fn realloc(&mut self, align: u32, size: u32) -> Res<u32> {
-        let (_, r) = parts(self.get_export("memory"), self.get_export("cabi_realloc"))?;
-        realloc_in(self, r, align, size)
-    }
-}
-
-pub struct InStore<'a, T: 'static> {
-    pub store: &'a mut Store<T>,
-    pub inst: Instance,
-}
-
-impl<T> InStore<'_, T> {
-    fn parts(&mut self) -> Res<(wasmtime::Memory, wasmtime::Func)> {
-        let m = self.inst.get_export(&mut *self.store, "memory");
-        let r = self.inst.get_export(&mut *self.store, "cabi_realloc");
-        parts(m, r)
-    }
-}
-
-impl<T> Guest for InStore<'_, T> {
-    fn read(&mut self, at: u32, n: u32) -> Res<Vec<u8>> {
-        let (m, _) = self.parts()?;
-        read_in(&mut *self.store, m, at, n)
-    }
-
-    fn write(&mut self, at: u32, bytes: &[u8]) -> Res<()> {
-        let (m, _) = self.parts()?;
-        m.write(&mut *self.store, at as usize, bytes)?;
-        Ok(())
-    }
-
-    fn realloc(&mut self, align: u32, size: u32) -> Res<u32> {
-        let (_, r) = self.parts()?;
-        realloc_in(&mut *self.store, r, align, size)
-    }
+    fn read(&mut self, at: u32, n: u32) -> Result<Vec<u8>, Self::Error>;
+    fn write(&mut self, at: u32, bytes: &[u8]) -> Result<(), Self::Error>;
+    fn realloc(&mut self, align: u32, size: u32) -> Result<u32, Self::Error>;
 }
 
 fn align_to(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
 
-pub fn flat(w: &Wit) -> Vec<ValType> {
+pub fn flat(w: &Wit) -> Vec<FlatType> {
     match w {
-        Wit::S64 => vec![ValType::I64],
-        Wit::F64 => vec![ValType::F64],
-        Wit::String | Wit::List(_) => vec![ValType::I32, ValType::I32],
+        Wit::S64 => vec![FlatType::I64],
+        Wit::F64 => vec![FlatType::F64],
+        Wit::String | Wit::List(_) => vec![FlatType::I32, FlatType::I32],
         Wit::Record(fs) => fs.iter().flat_map(|(_, f)| flat(f)).collect(),
         Wit::Option(x) => {
-            let mut v = vec![ValType::I32];
+            let mut v = vec![FlatType::I32];
             v.extend(flat(x));
             v
         }
-        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => vec![ValType::I32],
+        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => vec![FlatType::I32],
     }
 }
 
@@ -176,26 +170,36 @@ fn offsets<'w>(ws: impl Iterator<Item = &'w Wit>) -> (u32, u32, Vec<u32>) {
     (align_to(s, a), a, out)
 }
 
-fn word(g: &mut impl Guest, at: u32) -> Res<u32> {
+fn word<G: Guest>(g: &mut G, at: u32) -> Result<u32, G::Error> {
     let b = g.read(at, 4)?;
-    Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    let b: [u8; 4] = b.try_into().map_err(|_| bad("short read"))?;
+    Ok(u32::from_le_bytes(b))
 }
 
-fn pair(g: &mut impl Guest, at: u32) -> Res<(u32, u32)> {
+fn pair<G: Guest>(g: &mut G, at: u32) -> Result<(u32, u32), G::Error> {
     Ok((word(g, at)?, word(g, at + 4)?))
 }
 
-pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
+fn byte<G: Guest>(g: &mut G, at: u32) -> Result<u8, G::Error> {
+    let b = g.read(at, 1)?;
+    Ok(*b.first().ok_or_else(|| bad("short read"))?)
+}
+
+pub fn load<G: Guest>(g: &mut G, w: &Wit, at: u32) -> Result<Val, G::Error> {
     Ok(match w {
         Wit::S64 => {
             let b = g.read(at, 8)?;
-            Val::S64(i64::from_le_bytes(b.try_into().map_err(|_| bad("short"))?))
+            Val::S64(i64::from_le_bytes(
+                b.try_into().map_err(|_| bad("short read"))?,
+            ))
         }
         Wit::F64 => {
             let b = g.read(at, 8)?;
-            Val::F64(f64::from_le_bytes(b.try_into().map_err(|_| bad("short"))?))
+            Val::F64(f64::from_le_bytes(
+                b.try_into().map_err(|_| bad("short read"))?,
+            ))
         }
-        Wit::Bool => Val::Bool(g.read(at, 1)?[0] != 0),
+        Wit::Bool => Val::Bool(byte(g, at)? != 0),
         Wit::Enum(_, cs) => {
             let b = g.read(at, size_align(w).0)?;
             let i = b.iter().rev().fold(0usize, |a, x| a << 8 | usize::from(*x));
@@ -217,26 +221,26 @@ pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
             }
             Val::Record(out)
         }
-        Wit::Option(x) => match g.read(at, 1)?[0] {
+        Wit::Option(x) => match byte(g, at)? {
             0 => Val::Opt(None),
             1 => {
                 let po = align_to(1, size_align(x).1);
                 Val::Opt(Some(Box::new(load(g, x, at + po)?)))
             }
-            d => return Err(bad(format!("option discriminant {d}"))),
+            d => return Err(bad(format!("option discriminant {d}")).into()),
         },
-        Wit::Handle(_) | Wit::Func => Val::Handle(word(g, at)? as i32),
+        Wit::Handle(_) | Wit::Func => Val::Handle(word(g, at)?.cast_signed()),
     })
 }
 
-fn string(g: &mut impl Guest, p: u32, n: u32) -> Res<Val> {
+fn string<G: Guest>(g: &mut G, p: u32, n: u32) -> Result<Val, G::Error> {
     let b = g.read(p, n)?;
     Ok(Val::Str(
         String::from_utf8(b).map_err(|e| bad(format!("string is not UTF-8: {e}")))?,
     ))
 }
 
-fn list(g: &mut impl Guest, el: &Wit, p: u32, n: u32) -> Res<Val> {
+fn list<G: Guest>(g: &mut G, el: &Wit, p: u32, n: u32) -> Result<Val, G::Error> {
     let size = size_align(el).0;
     let mut out = vec![];
     for i in 0..n {
@@ -245,7 +249,7 @@ fn list(g: &mut impl Guest, el: &Wit, p: u32, n: u32) -> Res<Val> {
     Ok(Val::List(out))
 }
 
-pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
+pub fn store<G: Guest>(g: &mut G, w: &Wit, v: &Val, at: u32) -> Result<(), G::Error> {
     match (w, v) {
         (Wit::S64, Val::S64(x)) => g.write(at, &x.to_le_bytes()),
         (Wit::F64, Val::F64(x)) => g.write(at, &x.to_le_bytes()),
@@ -267,12 +271,12 @@ pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
         }
         (Wit::Record(fs), Val::Record(vs)) => {
             if fs.len() != vs.len() {
-                return Err(bad(format!("{} fields where {} go", vs.len(), fs.len())));
+                return Err(bad(format!("{} fields where {} go", vs.len(), fs.len())).into());
             }
             let (_, _, offs) = offsets(fs.iter().map(|(_, f)| f));
             for (((name, f), o), (vn, x)) in fs.iter().zip(offs).zip(vs) {
                 if name != vn {
-                    return Err(bad(format!("field {vn} where {name} goes")));
+                    return Err(bad(format!("field {vn} where {name} goes")).into());
                 }
                 store(g, f, x, at + o)?;
             }
@@ -286,28 +290,35 @@ pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
             }
         }
         (Wit::Handle(_) | Wit::Func, Val::Handle(h)) => g.write(at, &h.to_le_bytes()),
-        (w, v) => Err(bad(format!("{v:?} is not a {w:?}"))),
+        (w, v) => Err(bad(format!("{v:?} is not a {w:?}")).into()),
     }
 }
 
-fn put_str(g: &mut impl Guest, s: &str) -> Res<(u32, u32)> {
-    let n = u32::try_from(s.len())?;
+fn length(n: usize) -> Result<u32, AbiError> {
+    u32::try_from(n).map_err(|_| bad(format!("{n} is too long to cross")))
+}
+
+fn put_str<G: Guest>(g: &mut G, s: &str) -> Result<(u32, u32), G::Error> {
+    let n = length(s.len())?;
     let p = g.realloc(1, n)?;
     g.write(p, s.as_bytes())?;
     Ok((p, n))
 }
 
-fn put_list(g: &mut impl Guest, el: &Wit, xs: &[Val]) -> Res<(u32, u32)> {
+fn put_list<G: Guest>(g: &mut G, el: &Wit, xs: &[Val]) -> Result<(u32, u32), G::Error> {
     let (size, align) = size_align(el);
-    let n = u32::try_from(xs.len())?;
-    let p = g.realloc(align, n * size)?;
+    let n = length(xs.len())?;
+    let bytes = n
+        .checked_mul(size)
+        .ok_or_else(|| bad(format!("a list of {n} is too long to cross")))?;
+    let p = g.realloc(align, bytes)?;
     for (i, x) in (0..n).zip(xs) {
         store(g, el, x, p + i * size)?;
     }
     Ok((p, n))
 }
 
-pub fn fit(w: &Wit, v: Val) -> Res<Val> {
+pub fn fit(w: &Wit, v: Val) -> Result<Val, AbiError> {
     Ok(match (w, v) {
         (Wit::Record(fs), Val::Record(mut vs)) => {
             let mut out = vec![];
@@ -321,27 +332,33 @@ pub fn fit(w: &Wit, v: Val) -> Res<Val> {
             }
             Val::Record(out)
         }
-        (Wit::List(el), Val::List(xs)) => {
-            Val::List(xs.into_iter().map(|x| fit(el, x)).collect::<Res<_>>()?)
-        }
+        (Wit::List(el), Val::List(xs)) => Val::List(
+            xs.into_iter()
+                .map(|x| fit(el, x))
+                .collect::<Result<_, _>>()?,
+        ),
         (Wit::Option(x), Val::Opt(Some(v))) => Val::Opt(Some(Box::new(fit(x, *v)?))),
         (_, v) => v,
     })
 }
 
-pub fn to_flat(g: &mut impl Guest, w: &Wit, v: &Val, out: &mut Vec<W>) -> Res<()> {
+fn addr(p: u32) -> Flat {
+    Flat::I32(p.cast_signed())
+}
+
+pub fn to_flat<G: Guest>(g: &mut G, w: &Wit, v: &Val, out: &mut Vec<Flat>) -> Result<(), G::Error> {
     match (w, v) {
-        (Wit::S64, Val::S64(x)) => out.push(W::I64(*x)),
-        (Wit::F64, Val::F64(x)) => out.push(W::F64(x.to_bits())),
-        (Wit::Bool, Val::Bool(b)) => out.push(W::I32(i32::from(*b))),
-        (Wit::Enum(_, cs), Val::Str(x)) => out.push(W::I32(case_index(cs, x)? as i32)),
+        (Wit::S64, Val::S64(x)) => out.push(Flat::I64(*x)),
+        (Wit::F64, Val::F64(x)) => out.push(Flat::F64(*x)),
+        (Wit::Bool, Val::Bool(b)) => out.push(Flat::I32(i32::from(*b))),
+        (Wit::Enum(_, cs), Val::Str(x)) => out.push(addr(case_index(cs, x)?)),
         (Wit::String, Val::Str(s)) => {
             let (p, n) = put_str(g, s)?;
-            out.extend([W::I32(p as i32), W::I32(n as i32)]);
+            out.extend([addr(p), addr(n)]);
         }
         (Wit::List(el), Val::List(xs)) => {
             let (p, n) = put_list(g, el, xs)?;
-            out.extend([W::I32(p as i32), W::I32(n as i32)]);
+            out.extend([addr(p), addr(n)]);
         }
         (Wit::Record(fs), Val::Record(vs)) => {
             for ((_, f), (_, x)) in fs.iter().zip(vs) {
@@ -349,39 +366,33 @@ pub fn to_flat(g: &mut impl Guest, w: &Wit, v: &Val, out: &mut Vec<W>) -> Res<()
             }
         }
         (Wit::Option(x), Val::Opt(o)) => {
-            out.push(W::I32(i32::from(o.is_some())));
+            out.push(Flat::I32(i32::from(o.is_some())));
             match o {
                 Some(v) => to_flat(g, x, v, out)?,
-                None => out.extend(flat(x).into_iter().map(zero)),
+                None => out.extend(flat(x).into_iter().map(Flat::zero)),
             }
         }
-        (Wit::Handle(_) | Wit::Func, Val::Handle(h)) => out.push(W::I32(*h)),
-        (w, v) => return Err(bad(format!("{v:?} is not a {w:?}"))),
+        (Wit::Handle(_) | Wit::Func, Val::Handle(h)) => out.push(Flat::I32(*h)),
+        (w, v) => return Err(bad(format!("{v:?} is not a {w:?}")).into()),
     }
     Ok(())
 }
 
-fn zero(t: ValType) -> W {
-    match t {
-        ValType::I64 => W::I64(0),
-        ValType::F64 => W::F64(0),
-        _ => W::I32(0),
-    }
+fn next<'a>(it: &mut impl Iterator<Item = &'a Flat>) -> Result<Flat, AbiError> {
+    it.next().copied().ok_or_else(|| bad("too few flat values"))
 }
 
-fn next<'a>(it: &mut impl Iterator<Item = &'a W>) -> Res<&'a W> {
-    it.next().ok_or_else(|| bad("too few flat values"))
+fn i32_of(v: Flat) -> Result<u32, AbiError> {
+    v.i32()
+        .map(i32::cast_unsigned)
+        .ok_or_else(|| bad("want i32"))
 }
 
-fn i32_of(v: &W) -> Res<u32> {
-    v.i32().map(|x| x as u32).ok_or_else(|| bad("want i32"))
-}
-
-pub fn from_flat<'a>(
-    g: &mut impl Guest,
+pub fn from_flat<'a, G: Guest>(
+    g: &mut G,
     w: &Wit,
-    it: &mut impl Iterator<Item = &'a W>,
-) -> Res<Val> {
+    it: &mut impl Iterator<Item = &'a Flat>,
+) -> Result<Val, G::Error> {
     Ok(match w {
         Wit::S64 => Val::S64(next(it)?.i64().ok_or_else(|| bad("want i64"))?),
         Wit::F64 => Val::F64(next(it)?.f64().ok_or_else(|| bad("want f64"))?),
@@ -412,16 +423,19 @@ pub fn from_flat<'a>(
                 Val::Opt(None)
             }
             1 => Val::Opt(Some(Box::new(from_flat(g, x, it)?))),
-            d => return Err(bad(format!("option discriminant {d}"))),
+            d => return Err(bad(format!("option discriminant {d}")).into()),
         },
-        Wit::Handle(_) | Wit::Func => Val::Handle(i32_of(next(it)?)? as i32),
+        Wit::Handle(_) | Wit::Func => Val::Handle(i32_of(next(it)?)?.cast_signed()),
     })
 }
 
-pub fn lift_args(g: &mut impl Guest, params: &[Wit], args: &[W]) -> Res<Vec<Val>> {
-    let n: usize = params.iter().map(|w| flat(w).len()).sum();
-    if n > MAX_FLAT_PARAMS {
-        let p = i32_of(args.first().ok_or_else(|| bad("no tuple pointer"))?)?;
+fn flat_len(ws: &[Wit]) -> usize {
+    ws.iter().map(|w| flat(w).len()).sum()
+}
+
+pub fn lift_args<G: Guest>(g: &mut G, params: &[Wit], args: &[Flat]) -> Result<Vec<Val>, G::Error> {
+    if flat_len(params) > MAX_FLAT_PARAMS {
+        let p = i32_of(*args.first().ok_or_else(|| bad("no tuple pointer"))?)?;
         let (_, _, offs) = offsets(params.iter());
         return params
             .iter()
@@ -433,15 +447,18 @@ pub fn lift_args(g: &mut impl Guest, params: &[Wit], args: &[W]) -> Res<Vec<Val>
     params.iter().map(|w| from_flat(g, w, &mut it)).collect()
 }
 
-pub fn lower_args(g: &mut impl Guest, params: &[Wit], vals: &[Val]) -> Res<Vec<W>> {
-    let n: usize = params.iter().map(|w| flat(w).len()).sum();
-    if n > MAX_FLAT_PARAMS {
+pub fn lower_args<G: Guest>(
+    g: &mut G,
+    params: &[Wit],
+    vals: &[Val],
+) -> Result<Vec<Flat>, G::Error> {
+    if flat_len(params) > MAX_FLAT_PARAMS {
         let (size, align, offs) = offsets(params.iter());
         let p = g.realloc(align, size)?;
         for ((w, v), o) in params.iter().zip(vals).zip(offs) {
             store(g, w, v, p + o)?;
         }
-        return Ok(vec![W::I32(p as i32)]);
+        return Ok(vec![addr(p)]);
     }
     let mut out = vec![];
     for (w, v) in params.iter().zip(vals) {
@@ -450,31 +467,31 @@ pub fn lower_args(g: &mut impl Guest, params: &[Wit], vals: &[Val]) -> Res<Vec<W
     Ok(out)
 }
 
-pub fn import_types(params: &[Wit], result: Option<&Wit>) -> (Vec<ValType>, Vec<ValType>) {
-    let mut p: Vec<ValType> = params.iter().flat_map(flat).collect();
+pub fn import_types(params: &[Wit], result: Option<&Wit>) -> (Vec<FlatType>, Vec<FlatType>) {
+    let mut p: Vec<FlatType> = params.iter().flat_map(flat).collect();
     if p.len() > MAX_FLAT_PARAMS {
-        p = vec![ValType::I32];
+        p = vec![FlatType::I32];
     }
     let r = result.map_or_default(flat);
     if r.len() > 1 {
-        p.push(ValType::I32);
+        p.push(FlatType::I32);
         return (p, vec![]);
     }
     (p, r)
 }
 
-pub fn give_result(
-    g: &mut impl Guest,
+pub fn give_result<G: Guest>(
+    g: &mut G,
     w: Option<&Wit>,
     v: &Val,
-    args: &[W],
-    results: &mut [W],
-) -> Res<()> {
+    args: &[Flat],
+    results: &mut [Flat],
+) -> Result<(), G::Error> {
     let Some(w) = w else {
         return Ok(());
     };
     if flat(w).len() > 1 {
-        let p = i32_of(args.last().ok_or_else(|| bad("no return pointer"))?)?;
+        let p = i32_of(*args.last().ok_or_else(|| bad("no return pointer"))?)?;
         return store(g, w, v, p);
     }
     let mut out = vec![];
@@ -485,26 +502,30 @@ pub fn give_result(
     Ok(())
 }
 
-pub fn take_result(g: &mut impl Guest, w: Option<&Wit>, results: &[W]) -> Res<Option<Val>> {
+pub fn take_result<G: Guest>(
+    g: &mut G,
+    w: Option<&Wit>,
+    results: &[Flat],
+) -> Result<Option<Val>, G::Error> {
     let Some(w) = w else {
         return Ok(None);
     };
     if flat(w).len() > 1 {
-        let p = i32_of(results.first().ok_or_else(|| bad("no result pointer"))?)?;
+        let p = i32_of(*results.first().ok_or_else(|| bad("no result pointer"))?)?;
         return load(g, w, p).map(Some);
     }
     from_flat(g, w, &mut results.iter()).map(Some)
 }
 
-fn case(cs: &[String], i: usize) -> Res<Val> {
+fn case(cs: &[String], i: usize) -> Result<Val, AbiError> {
     cs.get(i)
         .map(|c| Val::Str(c.clone()))
         .ok_or_else(|| bad(format!("enum case {i} of {}", cs.len())))
 }
 
-fn case_index(cs: &[String], x: &str) -> Res<u32> {
+fn case_index(cs: &[String], x: &str) -> Result<u32, AbiError> {
     cs.iter()
         .position(|c| c == x)
-        .map(|i| i as u32)
+        .and_then(|i| u32::try_from(i).ok())
         .ok_or_else(|| bad(format!("{x:?} is not one of {cs:?}")))
 }

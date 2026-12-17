@@ -4,7 +4,9 @@ use tsw::{Interface, Item};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
 use super::{Host, Kind, Pending, fns_of, kept_fn, modulo, zero};
-use crate::canon::{self, Val};
+use tsw_host::canon::{self, Flat, Val};
+
+use crate::guest::{InCaller, from_wasmtime, to_wasmtime, val_type};
 
 type Out = wasmtime::Result<Option<Val>>;
 
@@ -45,6 +47,10 @@ pub(super) fn link(
         };
         if name != "loadRows" {
             let (p, r) = canon::import_types(&item.params, item.result.as_ref());
+            let (p, r): (Vec<ValType>, Vec<ValType>) = (
+                p.into_iter().map(val_type).collect(),
+                r.into_iter().map(val_type).collect(),
+            );
             let same = |a: &[ValType], b: Vec<ValType>| {
                 a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| ValType::eq(x, y))
             };
@@ -57,16 +63,22 @@ pub(super) fn link(
         let item = item.clone();
         let iface = Arc::clone(iface);
         l.func_new("host", name, ft, move |mut c, args, results| {
-            let vals = canon::lift_args(&mut c, &item.params, args)?;
+            let flat = from_wasmtime(args)?;
+            let vals = canon::lift_args(&mut InCaller(&mut c), &item.params, &flat)?;
             if item.name == "loadRows" {
-                let n = vals.first().map_or(0, Val::s64);
+                let n = vals.first().and_then(Val::s64).unwrap_or(0);
                 results[0] = W::I32(c.data_mut().call(Pending::Rows(n)));
                 return Ok(());
             }
             let out = behave(&mut c, &iface, &item, vals)?;
             if let (Some(w), Some(v)) = (item.result.as_ref(), out) {
                 let v = canon::fit(w, v)?;
-                canon::give_result(&mut c, Some(w), &v, args, results)?;
+                let (_, r) = canon::import_types(&item.params, item.result.as_ref());
+                let mut out: Vec<Flat> = r.into_iter().map(Flat::zero).collect();
+                canon::give_result(&mut InCaller(&mut c), Some(w), &v, &flat, &mut out)?;
+                for (r, x) in results.iter_mut().zip(to_wasmtime(&out)) {
+                    *r = x;
+                }
             }
             Ok(())
         })?;
@@ -95,10 +107,10 @@ fn total(rs: &Val) -> i64 {
     };
     xs.iter()
         .map(|r| {
-            let id = r.field("id").map_or(0, Val::s64);
+            let id = r.field("id").and_then(Val::s64).unwrap_or(0);
             let len = r
                 .field("name")
-                .map_or(0, |s| s.text().encode_utf16().count());
+                .map_or(0, |s| s.text().unwrap_or_default().encode_utf16().count());
             let done = matches!(r.field("done"), Some(Val::Bool(true)));
             id.wrapping_add(i64::try_from(len).unwrap_or(0) + if done { 100 } else { 0 })
         })
@@ -120,10 +132,14 @@ fn call_kept(c: &mut Caller<'_, Host>, iface: &Interface, name: &str, h: i32, ar
     let f = kept_fn(c, name)?;
     let fns = fns_of(c)?;
     let mut a = vec![W::I32(fns), W::I32(h)];
-    a.extend(canon::lower_args(c, &item.params, args)?);
+    a.extend(to_wasmtime(&canon::lower_args(
+        &mut InCaller(c),
+        &item.params,
+        args,
+    )?));
     let mut r: Vec<W> = f.ty(&*c).results().map(|t| zero(&t)).collect();
     f.call(&mut *c, &a, &mut r)?;
-    canon::take_result(c, item.result.as_ref(), &r)
+    canon::take_result(&mut InCaller(c), item.result.as_ref(), &from_wasmtime(&r)?)
 }
 
 fn point(x: i64, y: i64) -> Val {
@@ -134,14 +150,14 @@ fn style_score(v: Option<&Val>) -> i64 {
     let Some(st) = v else {
         return 0;
     };
-    let size = st.field("size").map_or(0, Val::s64);
+    let size = st.field("size").and_then(Val::s64).unwrap_or(0);
     let color = st
         .field("color")
-        .map_or(0, |s| s.text().encode_utf16().count());
+        .map_or(0, |s| s.text().unwrap_or_default().encode_utf16().count());
     let bold = matches!(st.field("bold"), Some(Val::Bool(true)));
     let tag = match st.field("tag") {
         Some(Val::Opt(Some(t))) => {
-            i64::try_from(t.text().encode_utf16().count()).unwrap_or(0) * 100
+            i64::try_from(t.text().unwrap_or_default().encode_utf16().count()).unwrap_or(0) * 100
         }
         _ => 7,
     };
@@ -150,7 +166,7 @@ fn style_score(v: Option<&Val>) -> i64 {
 
 fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Val>) -> Out {
     let name = item.name.as_str();
-    let k = vals.first().map_or(0, Val::s64);
+    let k = vals.first().and_then(Val::s64).unwrap_or(0);
     Ok(Some(match name {
         "point" => point(k, modulo(i128::from(k), 1000) * 2),
         "rows" => rows(k),
@@ -162,15 +178,19 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         },
         "many" => Val::S64(
             vals.iter()
-                .map(|r| r.field("id").map_or(0, Val::s64))
+                .map(|r| r.field("id").and_then(Val::s64).unwrap_or(0))
                 .fold(0i64, i64::wrapping_add),
         ),
         "echoRows" => vals.into_iter().next().unwrap_or(Val::List(vec![])),
         "paintAt" => {
             let h = handle(vals.first());
             let f = "[fn]paintAt.f";
-            let a = call_kept(c, iface, f, h, &[point(3, 4)])?.map_or(0, |v| v.s64());
-            let b = call_kept(c, iface, f, h, &[point(-1, 9)])?.map_or(0, |v| v.s64());
+            let a = call_kept(c, iface, f, h, &[point(3, 4)])?
+                .and_then(|v| v.s64())
+                .unwrap_or(0);
+            let b = call_kept(c, iface, f, h, &[point(-1, 9)])?
+                .and_then(|v| v.s64())
+                .unwrap_or(0);
             Val::S64(a ^ b)
         }
         "styleOf" => {
