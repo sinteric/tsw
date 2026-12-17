@@ -1,0 +1,2 @@
+3:9: an array can be shorter than the pattern, so `[a, b] = xs` is not checked: read each element, `const a = xs[0];`, which is `T | null` [no-array-destructuring]
+fix 3:9: `[a, b] = xs` -> `a = xs[0], b = xs[1]`

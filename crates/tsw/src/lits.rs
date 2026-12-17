@@ -123,6 +123,18 @@ impl Cx<'_> {
         Ok(Ty::Lits(self.lit_set(vec![v.to_owned()])))
     }
 
+    pub(crate) fn lit_use(
+        &mut self,
+        lit: Option<&str>,
+        exp: Option<&Ty>,
+        span: Span,
+    ) -> Option<R<Ty>> {
+        let set = exp?.plain_lits()?;
+        let text = lit?;
+        self.lit_index(set, text)?;
+        Some(self.lit_const(set, text, span))
+    }
+
     pub(crate) fn lit_index(&self, set: usize, text: &str) -> Option<usize> {
         self.lits[set].members.iter().position(|m| m == text)
     }

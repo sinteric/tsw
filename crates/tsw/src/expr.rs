@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use oxc_ast::ast::{
     ArrayExpression, ArrayExpressionElement, BinaryOperator, CallExpression,
     ComputedMemberExpression, ConditionalExpression, Expression, IdentifierReference,
@@ -7,11 +9,12 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use crate::arrays::is_value_method;
 use crate::closures::is_array_method;
 use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::sites::TrapKind;
-use crate::syntax::{flexible, ident_of, plain_args, unparen};
+use crate::syntax::{and_nonnull, flexible, ident_of, or_isnull, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err, err_rule, err_rule_fix};
 
@@ -430,7 +433,7 @@ impl<'s> Cx<'s> {
         }
     }
 
-    fn ident_value(&mut self, id: &'s IdentifierReference<'s>) -> R<Ty> {
+    fn ident_value(&mut self, id: &'s IdentifierReference<'s>, exp: Option<&Ty>) -> R<Ty> {
         let n = id.name.as_str();
         if n == "undefined" {
             return err_rule(
@@ -449,13 +452,16 @@ impl<'s> Cx<'s> {
                     ),
                 );
             }
-            if let Some(r) = self.const_use(n) {
+            if let Some(r) = self.const_use(n, exp, id.span) {
                 return r;
             }
             return err(id.span, format!("unknown `{n}`"));
         };
         if l.lam.is_some() {
             return self.local_fn_value(n, id.span);
+        }
+        if let Some(r) = self.lit_use(l.lit.as_deref(), exp, id.span) {
+            return r;
         }
         for k in 0..l.ty.vals().len() as u32 {
             self.e(I::LocalGet(l.idx + k));
@@ -465,38 +471,72 @@ impl<'s> Cx<'s> {
 
     fn ternary(&mut self, c: &'s ConditionalExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
         self.cond(&c.test)?;
-        let typed = if flexible(self.src, &c.consequent) && !flexible(self.src, &c.alternate) {
-            &c.alternate
-        } else {
-            &c.consequent
-        };
+        let then_first = !(flexible(self.src, &c.consequent) && !flexible(self.src, &c.alternate));
         let t = match exp {
             Some(w) => w.clone(),
-            None => match self.expr_type_of_code(typed)?.value() {
-                Ty::NullLit => return err(c.span, "conditional needs a type annotation"),
-                t if t.is_ptr() => {
-                    let other = if std::ptr::eq(typed, &c.consequent) {
-                        &c.alternate
-                    } else {
-                        &c.consequent
-                    };
-                    match self.expr_type_of_code(other).map(Ty::value) {
+            None => {
+                let typed = self.arm_type(c, then_first)?;
+                let other = self.arm_type(c, !then_first);
+                match typed {
+                    Ty::NullLit => match other {
+                        Ok(Ty::NullLit) | Err(_) => {
+                            return err(c.span, "conditional needs a type annotation");
+                        }
+                        Ok(Ty::Null(o)) => Ty::Null(o),
+                        Ok(o) => Ty::Null(Box::new(o)),
+                    },
+                    t if other.as_ref().is_ok_and(|o| *o == Ty::NullLit) => match t {
+                        Ty::Null(_) => t,
+                        t => Ty::Null(Box::new(t)),
+                    },
+                    t if t.is_ptr() => match other {
                         Ok(o) if self.assignable(&t, &o) && !self.assignable(&o, &t) => o,
                         _ => t,
-                    }
+                    },
+                    t => t,
                 }
-                t => t,
-            },
+            }
         };
         let bt = self.block_type(&t);
         self.e(I::If(bt));
         self.labels.push(Label::Other);
-        self.expr_as(&c.consequent, &t)?;
+        self.in_arm(&c.test, true, |me| me.expr_as(&c.consequent, &t))?;
         self.e(I::Else);
-        self.expr_as(&c.alternate, &t)?;
+        self.in_arm(&c.test, false, |me| me.expr_as(&c.alternate, &t))?;
         self.labels.pop();
         self.e(I::End);
         Ok(t)
+    }
+
+    fn arm_type(&mut self, c: &'s ConditionalExpression<'s>, then: bool) -> R<Ty> {
+        let arm = if then { &c.consequent } else { &c.alternate };
+        if matches!(unparen(arm), Expression::NullLiteral(_)) {
+            return Ok(Ty::NullLit);
+        }
+        self.in_arm(&c.test, then, |me| me.expr_type_of_code(arm).map(Ty::value))
+    }
+
+    fn in_arm<T>(
+        &mut self,
+        test: &'s Expression<'s>,
+        then: bool,
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<T> {
+        let mut names = vec![];
+        let narrow = if then {
+            and_nonnull(test, &mut names);
+            true
+        } else {
+            or_isnull(test, &mut names)
+        };
+        if names.is_empty() || !narrow {
+            return f(self);
+        }
+        self.scopes.push(HashMap::new());
+        self.narrow_null(&names);
+        let r = f(self);
+        self.scopes.pop();
+        r
     }
 
     fn static_member(&mut self, m: &'s StaticMemberExpression<'s>) -> R<Ty> {
@@ -685,7 +725,7 @@ impl<'s> Cx<'s> {
                 _ => self.literal(s.value.as_str(), s.span),
             },
             Expression::TemplateLiteral(t) => self.template(t),
-            Expression::Identifier(id) => self.ident_value(id),
+            Expression::Identifier(id) => self.ident_value(id, exp),
             Expression::UnaryExpression(u) => self.unary_expr(u, exp),
             Expression::BinaryExpression(b) => self.binary(b, exp),
             Expression::LogicalExpression(l) => self.logical(l, exp),
@@ -723,6 +763,7 @@ impl<'s> Cx<'s> {
                 ),
             },
             Expression::AwaitExpression(a) => self.await_value(a),
+            Expression::ChainExpression(ch) => self.optional_chain(ch),
             other => err(other.span(), "expression not supported"),
         }
     }
@@ -832,6 +873,9 @@ impl<'s> Cx<'s> {
         if method == "join" && matches!(ot, Ty::Array(..)) {
             return self.join(&m.object, args, c.span);
         }
+        if is_value_method(method) && matches!(ot, Ty::Array(..)) {
+            return self.array_value_method(&m.object, method, args, c.span);
+        }
         if is_array_method(method) && matches!(ot, Ty::Array(..)) {
             return self.array_method(&m.object, method, args, exp, c.span);
         }
@@ -859,6 +903,7 @@ impl<'s> Cx<'s> {
             "trunc" => (1, I::F64Trunc),
             "min" => (2, I::F64Min),
             "max" => (2, I::F64Max),
+            "round" => (1, I::Nop),
             _ => return err(m.span, format!("Math.{method} is not supported")),
         };
         if args.len() != n {
@@ -867,7 +912,11 @@ impl<'s> Cx<'s> {
         for a in args {
             self.expr_as(a, &Ty::F64)?;
         }
-        self.e(i);
+        if method == "round" {
+            self.js_round();
+        } else {
+            self.e(i);
+        }
         Ok(Ty::F64)
     }
 
@@ -949,7 +998,7 @@ impl<'s> Cx<'s> {
             return self.unawaited(c.span, &format!("{obj}.{method}"), true);
         }
         self.expr(&m.object, None)?;
-        if args.len() != sig.params.len() {
+        if !self.args_fit(Some(sig.idx), args.len(), sig.params.len()) {
             return err(
                 c.span,
                 format!("`{method}` takes {} argument(s)", sig.params.len()),
@@ -958,6 +1007,7 @@ impl<'s> Cx<'s> {
         for (a, p) in args.iter().zip(&sig.params) {
             self.expr_as(a, p)?;
         }
+        self.fill_defaults(Some(sig.idx), args.len(), &sig.params, c.span)?;
         self.e(I::Call(sig.idx));
         Ok(sig.ret)
     }
@@ -1050,7 +1100,7 @@ impl<'s> Cx<'s> {
         if sig.asy.is_some() {
             return self.unawaited(c.span, name, false);
         }
-        if args.len() != sig.params.len() {
+        if !self.args_fit(Some(sig.idx), args.len(), sig.params.len()) {
             return err(
                 c.span,
                 format!("`{name}` takes {} argument(s)", sig.params.len()),
@@ -1059,6 +1109,7 @@ impl<'s> Cx<'s> {
         for (a, p) in args.iter().zip(&sig.params) {
             self.expr_as(a, p)?;
         }
+        self.fill_defaults(Some(sig.idx), args.len(), &sig.params, c.span)?;
         self.call_import(sig.idx, &sig.params, &sig.ret);
         Ok(sig.ret)
     }
@@ -1072,12 +1123,17 @@ impl<'s> Cx<'s> {
         r: Ty,
         ins: Vec<I<'static>>,
     ) -> R<Ty> {
-        if args.len() != ps.len() {
+        let fid = match ins.as_slice() {
+            [I::Call(k)] => Some(*k),
+            _ => None,
+        };
+        if !self.args_fit(fid, args.len(), ps.len()) {
             return err(c.span, format!("`{name}` takes {} argument(s)", ps.len()));
         }
         for (a, p) in args.iter().zip(ps) {
             self.expr_as(a, p)?;
         }
+        self.fill_defaults(fid, args.len(), ps, c.span)?;
         for i in ins {
             match i {
                 I::I64TruncF64S => self.marked(TrapKind::Convert, i),

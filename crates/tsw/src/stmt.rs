@@ -709,7 +709,8 @@ impl<'s> Cx<'s> {
         };
         for d in &v.declarations {
             let BindingPattern::BindingIdentifier(b) = &d.id else {
-                return err(d.span, "destructuring is not supported");
+                self.destructure(d, mutable)?;
+                continue;
             };
             let Some(init) = &d.init else {
                 return err(d.span, "a variable needs an initial value");
@@ -747,6 +748,10 @@ impl<'s> Cx<'s> {
                     }
                 }
             };
+            let lit = match (mutable, &d.type_annotation, unparen(init)) {
+                (false, None, Expression::StringLiteral(s)) => s.value.as_str().map(Into::into),
+                _ => None,
+            };
             let idx = self.new_local(&ty);
             self.freeze_alias(init, idx, &ty);
             if d.type_annotation.is_none() && ty.readonly() {
@@ -765,6 +770,7 @@ impl<'s> Cx<'s> {
                     idx,
                     mutable,
                     lam: None,
+                    lit,
                 },
             );
         }

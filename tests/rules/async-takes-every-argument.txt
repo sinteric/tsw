@@ -1,0 +1,1 @@
+1:31: an async function takes every argument: drop the default and pass the value at each call [async-takes-every-argument]

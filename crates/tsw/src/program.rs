@@ -851,6 +851,13 @@ impl<'s> Cx<'s> {
                 this,
                 gcx,
             }));
+            let ds = f
+                .params
+                .items
+                .iter()
+                .map(|p| p.initializer.as_deref())
+                .collect();
+            self.note_defaults(idx, ds);
             if let Some(ex) = exports {
                 Rc::make_mut(&mut self.boundary)
                     .insert(name.to_owned(), (sig.params.clone(), sig.ret.clone()));
@@ -994,13 +1001,9 @@ impl<'s> Cx<'s> {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
-            if prm.optional || prm.initializer.is_some() {
-                return err(
-                    prm.span,
-                    "optional and default parameters are not supported",
-                );
-            }
-            params.push(self.resolve(&ta.type_annotation)?);
+            let t = self.resolve(&ta.type_annotation)?;
+            self.param_default(f, prm, &t)?;
+            params.push(t);
         }
         if f.params.rest.is_some() {
             return err(f.span, "rest parameters are not supported");
@@ -1108,6 +1111,7 @@ impl<'s> Cx<'s> {
                 idx,
                 mutable,
                 lam: None,
+                lit: None,
             },
         );
     }

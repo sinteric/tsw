@@ -184,6 +184,10 @@ impl Printer<'_> {
                 return Err("parameter is not a plain name".into());
             };
             self.w(&b.name);
+            if let Some(d) = &prm.initializer {
+                self.w(" = ");
+                self.expr(d)?;
+            }
         }
         self.w(")");
         Ok(())
@@ -248,10 +252,14 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            let BindingPattern::BindingIdentifier(b) = &d.id else {
-                return Err("destructuring is not printed".into());
-            };
-            self.w(&b.name);
+            match &d.id {
+                BindingPattern::BindingIdentifier(b) => self.w(&b.name),
+                BindingPattern::ObjectPattern(o) => {
+                    let text = &self.src[o.span.start as usize..o.span.end as usize];
+                    self.w(text);
+                }
+                _ => return Err("this destructuring is not printed".into()),
+            }
             if let Some(init) = &d.init {
                 self.w(" = ");
                 self.expr(init)?;

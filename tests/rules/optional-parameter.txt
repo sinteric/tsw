@@ -1,0 +1,2 @@
+1:23: `?` leaves a parameter `undefined`, which tsw does not have: give it a default, `x: T | null = null` [optional-parameter]
+fix 1:23: `name?: string` -> `name: string | null = null`

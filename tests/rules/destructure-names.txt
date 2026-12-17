@@ -1,0 +1,1 @@
+5:14: `...rest` in a pattern is not supported: name each field, `const { a, b } = p` [destructure-names]
