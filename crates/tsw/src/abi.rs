@@ -220,10 +220,6 @@ impl<'s> Cx<'s> {
         (tag, off, align_to(off + ps, align), align)
     }
 
-    fn arm_slots(&self, k: usize) -> u32 {
-        align_to(self.arm_layout(k).2, 8)
-    }
-
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
         match t {
             Ty::Void | Ty::NullLit => (0, 1),
@@ -435,8 +431,13 @@ impl<'s> Cx<'s> {
     }
 
     fn spill_to(&mut self, t: &Ty) -> u32 {
-        let l = self.new_local(t);
-        for j in (0..t.vals().len() as u32).rev() {
+        let vals = match t {
+            Ty::Arms(_) => self.cflat(t),
+            _ => t.vals(),
+        };
+        let l = self.n_params + self.locals.len() as u32;
+        self.locals.extend(vals.iter().copied());
+        for j in (0..vals.len() as u32).rev() {
             self.e(I::LocalSet(l + j));
         }
         l
@@ -444,20 +445,7 @@ impl<'s> Cx<'s> {
 
     fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
         match t {
-            Ty::Arms(_) => {
-                let size = self.size_align(t).0;
-                self.get(addr);
-                if off > 0 {
-                    self.e(I::I32Const(off as i32));
-                    self.e(I::I32Add);
-                }
-                self.get(v);
-                self.e(I::I32Const(size as i32));
-                self.e(I::MemoryCopy {
-                    src_mem: 0,
-                    dst_mem: 0,
-                });
-            }
+            Ty::Arms(k) => self.arm_to_mem(*k, v, addr, off),
             Ty::I64 => {
                 self.get(addr);
                 self.get(v);
@@ -871,17 +859,9 @@ impl<'s> Cx<'s> {
     }
 
     fn lower_flat(&mut self, t: &Ty, v: u32) {
-        if let Ty::Arms(k) = t {
-            let base = self.arm_slots(*k);
-            for (j, vt) in self.cflat(t).into_iter().enumerate() {
-                let at = base + 8 * j as u32;
-                self.get(v);
-                self.e(match vt {
-                    ValType::I64 => I::I64Load(ma(at, 3)),
-                    ValType::F64 => I::F64Load(ma(at, 3)),
-                    ValType::F32 => I::F32Load(ma(at, 2)),
-                    _ => I::I32Load(ma(at, 2)),
-                });
+        if let Ty::Arms(_) = t {
+            for j in 0..self.cflat(t).len() as u32 {
+                self.get(v + j);
             }
         } else if *t == Ty::Str {
             self.get(v);
@@ -1145,29 +1125,14 @@ impl<'s> Cx<'s> {
     fn build_arm(&mut self, k: usize, i: usize, arm: &Ty) {
         let v = self.spill_to(arm);
         let flat = self.cflat(&Ty::Arms(k));
-        let (tag, off, _, _) = self.arm_layout(k);
-        let base = self.arm_slots(k);
-        let blk = self.alloc_raw(base + 8 * flat.len() as u32);
-        self.get(blk);
-        self.e(I::I32Const(i as i32));
-        self.e(match tag {
-            1 => I::I32Store8(ma(0, 0)),
-            2 => I::I32Store16(ma(0, 1)),
-            _ => I::I32Store(ma(0, 2)),
-        });
-        self.lower_mem(arm, v, blk, off);
         let case = self.cflat(arm);
         self.lower_flat(arm, v);
         let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
         for l in ls.iter().rev() {
             self.e(I::LocalSet(*l));
         }
-        self.get(blk);
         self.e(I::I32Const(i as i32));
-        self.e(I::I32Store(ma(base, 2)));
         for (j, want) in flat[1..].iter().enumerate() {
-            let at = base + 8 * (j as u32 + 1);
-            self.get(blk);
             match case.get(j) {
                 Some(have) => {
                     self.get(ls[j]);
@@ -1180,14 +1145,34 @@ impl<'s> Cx<'s> {
                     _ => I::I32Const(0),
                 }),
             }
-            self.e(match want {
-                ValType::I64 => I::I64Store(ma(at, 3)),
-                ValType::F64 => I::F64Store(ma(at, 3)),
-                ValType::F32 => I::F32Store(ma(at, 2)),
-                _ => I::I32Store(ma(at, 2)),
-            });
         }
-        self.get(blk);
+    }
+
+    fn arm_to_mem(&mut self, k: usize, v: u32, addr: u32, off: u32) {
+        let (tag, po, _, _) = self.arm_layout(k);
+        self.get(addr);
+        self.get(v);
+        self.e(match tag {
+            1 => I::I32Store8(ma(off, 0)),
+            2 => I::I32Store16(ma(off, 1)),
+            _ => I::I32Store(ma(off, 2)),
+        });
+        let flat = self.cflat(&Ty::Arms(k));
+        for (i, arm) in self.arms[k].clone().iter().enumerate() {
+            self.get(v);
+            self.e(I::I32Const(i as i32));
+            self.e(I::I32Eq);
+            self.e(I::If(BlockType::Empty));
+            let case = self.cflat(arm);
+            let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
+            for (j, (have, l)) in case.iter().zip(&ls).enumerate() {
+                self.get(v + 1 + j as u32);
+                split_from(self, flat[1 + j], *have);
+                self.e(I::LocalSet(*l));
+            }
+            self.flat_to_mem(arm, &mut ls.into_iter(), addr, off + po);
+            self.e(I::End);
+        }
     }
 }
 
@@ -1200,6 +1185,19 @@ fn join_from(cx: &mut Cx<'_>, have: ValType, want: ValType) {
             cx.e(I::I64ExtendI32U);
         }
         (ValType::F64, ValType::I64) => cx.e(I::I64ReinterpretF64),
+        _ => {}
+    }
+}
+
+fn split_from(cx: &mut Cx<'_>, joined: ValType, want: ValType) {
+    match (joined, want) {
+        (ValType::I64, ValType::I32) => cx.e(I::I32WrapI64),
+        (ValType::I32, ValType::F32) => cx.e(I::F32ReinterpretI32),
+        (ValType::I64, ValType::F32) => {
+            cx.e(I::I32WrapI64);
+            cx.e(I::F32ReinterpretI32);
+        }
+        (ValType::I64, ValType::F64) => cx.e(I::F64ReinterpretI64),
         _ => {}
     }
 }
