@@ -59,3 +59,10 @@ impl std::fmt::Display for Outcome {
         }
     }
 }
+
+pub fn options() -> tsw::Options<'static> {
+    tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..tsw::Options::default()
+    }
+}

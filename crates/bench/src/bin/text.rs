@@ -54,7 +54,11 @@ const SETS: [(i64, &str); 2] = [(0, "ASCII, 2,000 units"), (1, "Korean, 1,100 un
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     let t = Instant::now();
     println!("== {CALLS} operations on one long string, ms per call, fastest of {RUNS}");
     for (k, set) in SETS {

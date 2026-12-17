@@ -197,7 +197,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     let engine = Engine::default();
     let l = linker(&engine);
     let m = Module::new(&engine, &wasm).unwrap();

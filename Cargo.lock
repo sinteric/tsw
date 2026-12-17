@@ -571,6 +571,7 @@ dependencies = [
  "serde_json",
  "tsw",
  "wasmi",
+ "wasmparser 0.264.0",
  "wasmtime",
 ]
 

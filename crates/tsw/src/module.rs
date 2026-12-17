@@ -12,11 +12,11 @@ use oxc_span::Span;
 use crate::cx::Cx;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
-    G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE,
-    G_SITE, G_TO, INBOX_LEN, TID_RAW, ma,
+    G_DEPTH, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO,
+    G_RMODE, G_SITE, G_STACK, G_TO, INBOX_LEN, STACK_AT, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
-use crate::sites::SITE_GLOBAL;
+use crate::sites::{DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL};
 use crate::types::Ty;
 use crate::{R, casemap, decops, err, numparse, strops, text};
 
@@ -105,9 +105,10 @@ impl<'s> Cx<'s> {
             page_size_log2: None,
         });
         module.section(&mem);
-        module.section(&globals(heap_base, inbox, inbox_len));
+        let stack = self.call_stack.then_some(STACK_AT as i32);
+        module.section(&globals(heap_base, inbox, inbox_len, stack));
         let fb = self.fb;
-        module.section(&export_section(fb, &exports));
+        module.section(&export_section(fb, &exports, self.call_stack));
         if n_lifts > 0 {
             let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
             let mut el = ElementSection::new();
@@ -465,7 +466,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     .collect()
 }
 
-fn globals(heap_base: i32, inbox: i32, inbox_len: i32) -> GlobalSection {
+fn globals(heap_base: i32, inbox: i32, inbox_len: i32, stack: Option<i32>) -> GlobalSection {
     let mut g = GlobalSection::new();
     let gt = |m| GlobalType {
         val_type: ValType::I32,
@@ -486,10 +487,14 @@ fn globals(heap_base: i32, inbox: i32, inbox_len: i32) -> GlobalSection {
     g.global(gt(false), &ConstExpr::i32_const(inbox));
     g.global(gt(false), &ConstExpr::i32_const(inbox_len));
     g.global(gt(true), &ConstExpr::i32_const(0));
+    if let Some(stack) = stack {
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(gt(false), &ConstExpr::i32_const(stack));
+    }
     g
 }
 
-fn export_section(fb: u32, exports: &[(String, u32)]) -> ExportSection {
+fn export_section(fb: u32, exports: &[(String, u32)], call_stack: bool) -> ExportSection {
     let mut ex = ExportSection::new();
     ex.export("memory", ExportKind::Memory, 0);
     ex.export("__reset", ExportKind::Func, fb + F_RESET);
@@ -509,6 +514,10 @@ fn export_section(fb: u32, exports: &[(String, u32)]) -> ExportSection {
     ex.export("__inbox", ExportKind::Global, G_INBOX);
     ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
     ex.export(SITE_GLOBAL, ExportKind::Global, G_SITE);
+    if call_stack {
+        ex.export(DEPTH_GLOBAL, ExportKind::Global, G_DEPTH);
+        ex.export(STACK_GLOBAL, ExportKind::Global, G_STACK);
+    }
     for (n, i) in exports {
         ex.export(n, ExportKind::Func, *i);
     }

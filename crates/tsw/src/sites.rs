@@ -5,6 +5,9 @@ use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
 pub const SITE_GLOBAL: &str = "__site";
+pub const DEPTH_GLOBAL: &str = "__depth";
+pub const STACK_GLOBAL: &str = "__stack";
+pub const STACK_SLOTS: u32 = 256;
 pub(crate) const SECTION: &str = "tsw.sites";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -168,6 +171,20 @@ pub fn trap_sites(wasm: &[u8]) -> Vec<TrapSite> {
 pub fn trap_site(wasm: &[u8], site: u32) -> Option<TrapSite> {
     let i = (site as usize).checked_sub(1)?;
     trap_sites(wasm).into_iter().nth(i)
+}
+
+pub fn call_stack(wasm: &[u8], memory: &[u8], stack: u32, from: u32, depth: u32) -> Vec<TrapSite> {
+    let table = trap_sites(wasm);
+    let lowest = from.max(depth.saturating_sub(STACK_SLOTS));
+    (lowest..depth)
+        .rev()
+        .filter_map(|d| {
+            let at = stack as usize + (d % STACK_SLOTS) as usize * 4;
+            let bytes = memory.get(at..at + 4)?;
+            let id = u32::from_le_bytes(bytes.try_into().ok()?) as usize;
+            table.get(id.checked_sub(1)?).cloned()
+        })
+        .collect()
 }
 
 pub fn strip_sites(wasm: &[u8]) -> Vec<u8> {

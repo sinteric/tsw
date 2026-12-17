@@ -38,6 +38,9 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: cargo test -p harness
+        env:
+          TSW_CALL_STACK: "1"
 
   web:
     runs-on: ubuntu-latest

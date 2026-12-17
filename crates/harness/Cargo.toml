@@ -17,6 +17,7 @@ wasmtime.workspace = true
 [dev-dependencies]
 rust_decimal.workspace = true
 wasmi.workspace = true
+wasmparser.workspace = true
 
 [lints]
 workspace = true

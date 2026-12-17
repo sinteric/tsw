@@ -13,9 +13,9 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{G_SITE, TID_RAW};
+use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
 use crate::lits::is_lit_union;
-use crate::sites::{SiteTable, TrapKind};
+use crate::sites::{STACK_SLOTS, SiteTable, TrapKind};
 use crate::typepass::TypePass;
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
@@ -35,6 +35,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) types: Vec<(Vec<ValType>, Vec<ValType>)>,
     pub(crate) strings: Rc<HashMap<String, i32>>,
     pub(crate) data: Vec<u8>,
+    pub(crate) call_stack: bool,
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
     pub(crate) ck: Option<[u32; 3]>,
@@ -148,7 +149,8 @@ impl<'s> Cx<'s> {
             fns: Rc::default(),
             types: vec![],
             strings: Rc::default(),
-            data: vec![0u8; 24],
+            data: vec![0u8; STACK_AT as usize],
+            call_stack: false,
             code: vec![],
             locals: vec![],
             ck: None,
@@ -323,14 +325,47 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn e(&mut self, i: I<'static>) {
         match i {
-            I::Call(_) | I::CallIndirect { .. } => self.mark(TrapKind::Call),
-            I::Unreachable => self.mark(TrapKind::Stop),
+            I::Call(_) | I::CallIndirect { .. } => {
+                let id = self.mark(TrapKind::Call);
+                if self.call_stack {
+                    self.code.extend([
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(STACK_SLOTS as i32 - 1),
+                        I::I32And,
+                        I::I32Const(2),
+                        I::I32Shl,
+                        I::I32Const(id),
+                        I::I32Store(ma(STACK_AT, 2)),
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Add,
+                        I::GlobalSet(G_DEPTH),
+                        i,
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Sub,
+                        I::GlobalSet(G_DEPTH),
+                    ]);
+                    return;
+                }
+            }
+            I::Unreachable => {
+                self.mark(TrapKind::Stop);
+            }
             _ => {}
         }
         self.code.push(i);
     }
 
-    pub(crate) fn mark(&mut self, kind: TrapKind) {
+    pub(crate) fn keep_call_stack(&mut self, on: bool) {
+        self.call_stack = on;
+        if on {
+            self.data
+                .resize(STACK_AT as usize + STACK_SLOTS as usize * 4, 0);
+        }
+    }
+
+    pub(crate) fn mark(&mut self, kind: TrapKind) -> i32 {
         let id = if self.cur_span.is_empty() {
             0
         } else {
@@ -338,6 +373,7 @@ impl<'s> Cx<'s> {
         };
         self.code.push(I::I32Const(id));
         self.code.push(I::GlobalSet(G_SITE));
+        id
     }
 
     pub(crate) fn trap(&mut self, kind: TrapKind) {
