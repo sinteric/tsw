@@ -93,24 +93,19 @@ impl Wasm {
 
     fn call(&mut self, name: &str, args: &[Val]) -> wasmtime::Result<Option<Val>> {
         let item = self.iface.export(name).expect("in the interface").clone();
-        let args: Vec<Val> = args
-            .iter()
-            .zip(&item.params)
-            .map(|(v, w)| canon::fit(w, v.clone()))
-            .collect::<wasmtime::Result<_>>()?;
-        let flat = canon::lower_args(&mut self.guest(), &item.params, &args)?;
+        let flat = canon::lower_args(&mut self.guest(), &item.params, args)?;
         let r = self.raw(name, &flat)?;
         canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
     }
 }
 
 fn s(x: &str) -> Val {
-    Val::Str(x.into())
+    Val::Enum(x.into())
 }
 
 fn item(name: &str, size: &str, spare: &str) -> Val {
     Val::Record(vec![
-        ("name".into(), s(name)),
+        ("name".into(), Val::String(name.into())),
         ("size".into(), s(size)),
         ("spare".into(), s(spare)),
     ])
@@ -173,21 +168,22 @@ fn enums_inside_records_lists_and_options() {
         Some(Val::List(vec![s("small"), s("large"), s("medium")]))
     );
     assert_eq!(
-        w.call("orSmall", &[Val::Opt(None)]).expect("orSmall runs"),
+        w.call("orSmall", &[Val::Option(None)])
+            .expect("orSmall runs"),
         Some(s("small"))
     );
     assert_eq!(
-        w.call("orSmall", &[Val::Opt(Some(Box::new(s("large"))))])
+        w.call("orSmall", &[Val::Option(Some(Box::new(s("large"))))])
             .expect("orSmall runs"),
         Some(s("large"))
     );
     assert_eq!(
         w.call("maybeBig", &[Val::S64(1)]).expect("maybeBig runs"),
-        Some(Val::Opt(Some(Box::new(s("large")))))
+        Some(Val::Option(Some(Box::new(s("large")))))
     );
     assert_eq!(
         w.call("maybeBig", &[Val::S64(0)]).expect("maybeBig runs"),
-        Some(Val::Opt(None))
+        Some(Val::Option(None))
     );
 }
 

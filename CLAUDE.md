@@ -121,9 +121,15 @@ call, so the budget covers the work between two awaits.
     wasmtime, a call
     whose arguments match the export's types as read from the module goes
     through `Func::call_unchecked`, the one `unsafe` block in the crate.
+    `tsw_host::abi` is the canonical ABI the crate lifts and lowers with
+    (`load`, `store`, `to_flat`, `from_flat`, `lower_params`, `lift_params`,
+    `give_result`, `take_result`, `flat`, `size_align`), over any guest
+    memory that implements `abi::Memory` (its bytes and `cabi_realloc`).
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     runs it in Node next to the wasm in wasmtime, and compares results. It
-    also generates random well-typed programs.
+    also generates random well-typed programs. `harness::canon` is wasmtime
+    glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
+    run; the comparison with Node is the oracle that is independent of it.
   - `crates/bench`: timings of the samples against the same logic in native
     Rust (`cargo run --release -p bench`), of kept list-row functions from
     `crates/bench/apps/todos.ts`, packed against held
@@ -194,10 +200,11 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
   and from host functions, kept functions and a `Signal<Row[]>`, an `f32` host
   result and an async host function in a namespace, compared with Node; a
-  variant through `harness::canon` in memory and flat. `crates/harness/tests/record_abi.rs` calls exports with records and
-  lists through `harness::canon`, a host-side canonical ABI written apart from
-  the compiler, and checks that a list or option the program did not hand out
-  stops it.
+  variant through `harness::canon` in memory and flat.
+  `crates/harness/tests/record_abi.rs` calls exports with records and lists
+  through `harness::canon`, the host-side canonical ABI of `tsw-host`, written
+  apart from the compiler, and checks that a list or option the program did
+  not hand out stops it.
 - `crates/harness/tests/imports.rs`: programs in several files compared with
   Node, and the errors for imports. `harness::split` cuts a program into
   files that import each other; `generated.rs` and the differential fuzz

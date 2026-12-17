@@ -1,4 +1,4 @@
-use harness::canon::{self, Guest, InStore, Val};
+use harness::canon::{self, Guest, InStore, Read, Val};
 use wasmtime::{Engine, Linker, Module, Store, Val as W};
 
 const SRC: &str = "type Row = { id: i64; name: string; done: boolean };
@@ -86,12 +86,7 @@ impl Wasm {
 
     fn call(&mut self, name: &str, args: &[Val]) -> wasmtime::Result<Option<Val>> {
         let item = self.iface.export(name).expect("in the interface").clone();
-        let args: Vec<Val> = args
-            .iter()
-            .zip(&item.params)
-            .map(|(v, w)| canon::fit(w, v.clone()))
-            .collect::<wasmtime::Result<_>>()?;
-        let flat = canon::lower_args(&mut self.guest(), &item.params, &args)?;
+        let flat = canon::lower_args(&mut self.guest(), &item.params, args)?;
         let r = self.raw(name, &flat)?;
         canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
     }
@@ -100,7 +95,7 @@ impl Wasm {
 fn row(id: i64, name: &str, done: bool) -> Val {
     Val::Record(vec![
         ("id".into(), Val::S64(id)),
-        ("name".into(), Val::Str(name.into())),
+        ("name".into(), Val::String(name.into())),
         ("done".into(), Val::Bool(done)),
     ])
 }
@@ -128,7 +123,7 @@ fn a_record_comes_back_by_copy() {
     let card = Val::Record(vec![
         ("w".into(), Val::F64(1.5)),
         ("h".into(), Val::F64(-2.0)),
-        ("label".into(), Val::Opt(None)),
+        ("label".into(), Val::Option(None)),
         ("rows".into(), rows()),
     ]);
     let got = w
@@ -139,7 +134,7 @@ fn a_record_comes_back_by_copy() {
     assert_eq!(got.field("h"), Some(&Val::F64(-2.0)));
     assert_eq!(
         got.field("label"),
-        Some(&Val::Opt(Some(Box::new(Val::Str("none".into())))))
+        Some(&Val::Option(Some(Box::new(Val::String("none".into())))))
     );
     let Some(Val::List(rs)) = got.field("rows") else {
         panic!("rows is a list: {got:?}");
@@ -167,19 +162,19 @@ fn options_go_both_ways() {
     let mut w = start();
     assert_eq!(
         w.call("pick", &[Val::S64(4)]).expect("pick runs"),
-        Some(Val::Opt(Some(Box::new(Val::S64(8)))))
+        Some(Val::Option(Some(Box::new(Val::S64(8)))))
     );
     assert_eq!(
         w.call("pick", &[Val::S64(-4)]).expect("pick runs"),
-        Some(Val::Opt(None))
+        Some(Val::Option(None))
     );
     assert_eq!(
-        w.call("maybe", &[Val::Opt(Some(Box::new(Val::S64(9))))])
+        w.call("maybe", &[Val::Option(Some(Box::new(Val::S64(9))))])
             .expect("maybe runs"),
         Some(Val::S64(9))
     );
     assert_eq!(
-        w.call("maybe", &[Val::Opt(None)]).expect("maybe runs"),
+        w.call("maybe", &[Val::Option(None)]).expect("maybe runs"),
         Some(Val::S64(-1))
     );
 }
@@ -190,9 +185,9 @@ fn lists_of_strings_and_lists() {
     assert_eq!(
         w.call("names", &[rows()]).expect("names runs"),
         Some(Val::List(vec![
-            Val::Str("가나".into()),
-            Val::Str("abc".into()),
-            Val::Str(String::new()),
+            Val::String("가나".into()),
+            Val::String("abc".into()),
+            Val::String(String::new()),
         ]))
     );
     let grid = Val::List(vec![

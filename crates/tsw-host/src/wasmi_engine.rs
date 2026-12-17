@@ -7,6 +7,7 @@ use wasmi::{
     ValType,
 };
 
+use crate::abi::Memory as GuestMemory;
 use crate::engine::{
     Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State, guarded, trapped,
 };
@@ -77,16 +78,31 @@ fn handles<T>(s: &State<T>) -> Result<&Handles, Error> {
 
 macro_rules! guest {
     ($t:ty) => {
-        impl<T: 'static> Guest<T> for $t {
-            fn state(&mut self) -> &mut State<T> {
-                self.data_mut()
-            }
-
+        impl<T: 'static> GuestMemory for $t {
             fn memory(&mut self) -> &mut [u8] {
                 match handles(self.data()).ok().and_then(|h| h.memory) {
                     Some(m) => m.data_mut(self),
                     None => &mut [],
                 }
+            }
+
+            fn realloc(&mut self, align: i32, size: i32) -> Result<i32, Error> {
+                let f = handles(self.data())?
+                    .realloc
+                    .clone()
+                    .ok_or_else(|| Error::Link("the program exports no `cabi_realloc`".into()))?;
+                f.call(&mut *self, (0, 0, align, size))
+                    .map_err(|e| convert(self, e))
+            }
+
+            fn program(&mut self) -> Option<u64> {
+                Some(self.data().shape.id)
+            }
+        }
+
+        impl<T: 'static> Guest<T> for $t {
+            fn state(&mut self) -> &mut State<T> {
+                self.data_mut()
             }
 
             fn global(&mut self, g: Global) -> Result<i32, Error> {
@@ -134,15 +150,6 @@ macro_rules! guest {
                     .clone()
                     .ok_or_else(|| Error::Link("the program exports no `__reset`".into()))?;
                 f.call(&mut *self, ()).map_err(|e| convert(self, e))
-            }
-
-            fn realloc(&mut self, align: i32, size: i32) -> Result<i32, Error> {
-                let f = handles(self.data())?
-                    .realloc
-                    .clone()
-                    .ok_or_else(|| Error::Link("the program exports no `cabi_realloc`".into()))?;
-                f.call(&mut *self, (0, 0, align, size))
-                    .map_err(|e| convert(self, e))
             }
 
             fn call_raw(&mut self, f: usize, args: &[Raw], out: &mut [Raw]) -> Result<(), Error> {

@@ -1,6 +1,7 @@
-use harness::canon::{self, Guest, Val};
+use harness::canon::{self, Val};
 use harness::{Checker, Export, Mode, Outcome, Runner, Scalar, Value};
 use tsw::Wit;
+use tsw_host::abi::Memory;
 
 const DECLS: &str = "type Point = { x: i64; y: i64 };
 type Row = { id: i64; name: string; done: boolean };
@@ -140,20 +141,15 @@ export async function f(n: i64): Promise<i64> {
 
 struct Mem(Vec<u8>, u32);
 
-impl Guest for Mem {
-    fn read(&mut self, at: u32, n: u32) -> wasmtime::Result<Vec<u8>> {
-        Ok(self.0[at as usize..(at + n) as usize].to_vec())
+impl Memory for Mem {
+    fn memory(&mut self) -> &mut [u8] {
+        &mut self.0
     }
 
-    fn write(&mut self, at: u32, bytes: &[u8]) -> wasmtime::Result<()> {
-        self.0[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
-        Ok(())
-    }
-
-    fn realloc(&mut self, align: u32, size: u32) -> wasmtime::Result<u32> {
-        let at = self.1.div_ceil(align) * align;
-        self.1 = at + size;
-        Ok(at)
+    fn realloc(&mut self, align: i32, size: i32) -> Result<i32, tsw_host::Error> {
+        let at = self.1.div_ceil(align.cast_unsigned()) * align.cast_unsigned();
+        self.1 = at + size.cast_unsigned();
+        Ok(at.cast_signed())
     }
 }
 
@@ -162,7 +158,7 @@ fn a_variant_crosses_in_memory_and_flat() {
     let w = Wit::Variant(vec![Wit::String, Wit::S64, Wit::F32]);
     let mut g = Mem(vec![0; 256], 64);
     for v in [
-        Val::Variant(0, Box::new(Val::Str("가a".into()))),
+        Val::Variant(0, Box::new(Val::String("가a".into()))),
         Val::Variant(1, Box::new(Val::S64(-7))),
         Val::Variant(2, Box::new(Val::F32(1.5))),
     ] {
@@ -171,7 +167,7 @@ fn a_variant_crosses_in_memory_and_flat() {
         let mut flat = vec![];
         canon::to_flat(&mut g, &w, &v, &mut flat).expect("flattens");
         assert_eq!(flat.len(), canon::flat(&w).len());
-        let back = canon::from_flat(&mut g, &w, &mut flat.iter()).expect("lifts");
+        let back = canon::from_flat(&mut g, &w, &flat).expect("lifts");
         assert_eq!(back, v);
     }
     canon::store(&mut g, &w, &Val::Variant(1, Box::new(Val::S64(9))), 0).expect("stores");
