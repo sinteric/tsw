@@ -30,6 +30,7 @@ pub(crate) enum Ty {
     Res(usize),
     Fn(usize),
     Lits(usize),
+    Places,
 }
 
 pub(crate) const MAX_TYPE_DEPTH: usize = 64;
@@ -110,7 +111,7 @@ impl Ty {
         match self {
             Ty::I64 => Some(ValType::I64),
             Ty::F64 => Some(ValType::F64),
-            Ty::Bool | Ty::Res(_) | Ty::Lits(_) => Some(ValType::I32),
+            Ty::Bool | Ty::Res(_) | Ty::Lits(_) | Ty::Places => Some(ValType::I32),
             _ => None,
         }
     }

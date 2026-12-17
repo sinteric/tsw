@@ -1168,6 +1168,7 @@ impl<'s> Cx<'s> {
                 return Some(self.dec_builtin(c, name, args));
             }
             "parseInt" | "parseFloat" | "Number" => return Some(self.parse_call(c, name, args)),
+            "places" => return Some(self.places_call(c, args)),
             _ => return None,
         };
         Some(self.simple_call(c, name, args, ps, r, ins))

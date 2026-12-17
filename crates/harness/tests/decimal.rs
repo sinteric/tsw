@@ -287,12 +287,12 @@ fn decimal_stops_where_it_cannot_be_exact() {
     let src = "export function zero(): i64 { return decimal(\"1\").div(decimal(\"0.00\")).cmp(decimal(\"0\")); }
 export function big(): i64 { return decimal(\"79228162514264337593543950335\").add(decimal(\"1\")).cmp(decimal(\"0\")); }
 export function inexact(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.000000000000001\")).cmp(decimal(\"0\")); }
-export function places(): i64 { return decimal(\"1\").round(-1).cmp(decimal(\"0\")); }
+export function negative(): i64 { return decimal(\"1\").round(-1).cmp(decimal(\"0\")); }
 export function fine(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.00000000000001\")).cmp(decimal(\"0\")); }
 ";
     let wasm = tsw::compile(src).expect("compiles").wasm;
     for (engine, call) in ENGINES {
-        for name in ["zero", "big", "inexact", "places"] {
+        for name in ["zero", "big", "inexact", "negative"] {
             assert!(call(&wasm, name).is_err(), "{engine}: {name} should stop");
         }
         assert_eq!(call(&wasm, "fine"), Ok(1), "{engine}: fine");
@@ -312,6 +312,8 @@ fn to_fixed_digits_are_checked_when_compiling() {
         ("toF64(d)", "2.5", "to-fixed-digits"),
         ("toF64(d)", "d", "to-fixed-literal"),
         ("toF64(d)", "d % 20", "to-fixed-literal"),
+        ("decimal(\"1\")", "places(d)", "to-fixed-literal"),
+        ("toF64(d)", "places(d)", "to-fixed-literal"),
     ] {
         let src = format!(
             "export function shown(d: i64): i64 {{ return {on}.toFixed({arg}).length; }}\n"
@@ -320,5 +322,113 @@ fn to_fixed_digits_are_checked_when_compiling() {
             panic!("toFixed({arg}) compiles");
         };
         assert_eq!(e.rule, Some(rule), "{on}.toFixed({arg}): {}", e.msg);
+    }
+}
+
+#[test]
+fn places_is_checked_when_compiling() {
+    for (body, rule) in [
+        (
+            "const p = places(d); if (p === null) { return 0; } return toF64(d).toFixed(p).length;",
+            Some("to-fixed-literal"),
+        ),
+        (
+            "const p = places(d); return decimal(\"1\").toFixed(p).length;",
+            Some("to-fixed-literal"),
+        ),
+        (
+            "const p = places(d); if (p === null) { return 0; } return p + 1;",
+            None,
+        ),
+        (
+            "const p = places(d); if (p === null) { return 0; } return p < 3 ? 1 : 0;",
+            None,
+        ),
+        (
+            "const p = places(d); const q = places(d); if (p === null || q === null) { return 0; } return p === q ? 1 : 0;",
+            None,
+        ),
+        (
+            "const p: Places = 3; return decimal(\"1\").toFixed(p).length;",
+            None,
+        ),
+        ("return places(d, 1) === null ? 0 : 1;", None),
+        ("return places() === null ? 0 : 1;", None),
+    ] {
+        let src = format!("export function shown(d: i64): i64 {{ {body} }}\n");
+        let Err(e) = tsw::compile(&src) else {
+            panic!("`{body}` compiles");
+        };
+        assert_eq!(e.rule, rule, "`{body}`: {}", e.msg);
+    }
+    for src in [
+        "export function f(p: Places): string { return decimal(\"1\").toFixed(p); }\n",
+        "export function f(n: i64): Places | null { return places(n); }\n",
+        "export type Row = { p: Places };\nexport function f(r: Row): i64 { return 0; }\n",
+    ] {
+        let Err(e) = tsw::compile(src) else {
+            panic!("`{src}` compiles");
+        };
+        assert_eq!(e.rule, Some("no-places-across"), "`{src}`: {}", e.msg);
+    }
+}
+
+fn places_program(values: &[&str]) -> (String, Vec<String>) {
+    let mut src = String::from(
+        "function at(d: decimal, n: i64): string {\n  const p = places(n);\n  if (p === null) {\n    return \"none\";\n  }\n  return `${p}:${d.toFixed(p)}`;\n}\n",
+    );
+    let mut want = Vec::new();
+    for (k, v) in values.iter().enumerate() {
+        let _ = writeln!(
+            src,
+            "export function value{k}(n: i64): string {{ return at({}, n); }}",
+            lit(v)
+        );
+        for n in -3_i64..=31 {
+            want.push(match u32::try_from(n) {
+                Ok(m) if m <= 28 => format!("{m}:{}", fixed(d(v), m)),
+                _ => "none".to_owned(),
+            });
+        }
+    }
+    let _ = writeln!(src, "export function check(): i64 {{\n  let i: i64 = 0;");
+    for k in 0..values.len() {
+        let _ = writeln!(
+            src,
+            "  for (let n: i64 = -3; n <= 31; n += 1) {{\n    i += 1;\n    if (value{k}(n) !== (WANT[i - 1] ?? \"\")) {{\n      return i;\n    }}\n  }}"
+        );
+    }
+    src.push_str("  return 0;\n}\n");
+    let list = want
+        .iter()
+        .map(|w| format!("\"{w}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (src.replace("WANT", &format!("[{list}]")), want)
+}
+
+#[test]
+fn places_to_fixed_matches_rust_decimal_on_both_engines() {
+    let values = [
+        "2",
+        "-0.001",
+        "2.345",
+        "9.995",
+        "12.3456",
+        "-1.239",
+        "0",
+        "79228162514264337593543950335",
+        "0.0000000000000000000000000001",
+    ];
+    let (src, want) = places_program(&values);
+    let wasm = tsw::compile(&src).expect("compiles").wasm;
+    for (engine, call) in ENGINES {
+        let at = call(&wasm, "check").unwrap_or_else(|e| panic!("{engine}: stopped: {e}"));
+        assert_eq!(
+            at,
+            0,
+            "{engine}: case {at} is not {}",
+            want.get(at.max(1) as usize - 1).map_or("?", String::as_str)
+        );
     }
 }

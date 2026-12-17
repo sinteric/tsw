@@ -274,6 +274,7 @@ function __pnum(t) {
   if (e < -22) return null;
   return Number(t);
 }
+function places(n) { __int(n, 0n, "places"); return n >= 0n && n <= 28n ? n : null; }
 function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }
 function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
 function toI64(x) {

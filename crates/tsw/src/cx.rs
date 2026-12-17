@@ -220,6 +220,7 @@ impl<'s> Cx<'s> {
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
             Ty::Dec => "decimal".into(),
+            Ty::Places => "Places".into(),
             Ty::Void => "void".into(),
             Ty::NullLit => "null".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
@@ -459,6 +460,7 @@ impl<'s> Cx<'s> {
             "i64" => Ty::I64,
             "f64" => Ty::F64,
             "decimal" => Ty::Dec,
+            "Places" => Ty::Places,
             n => match self.aliases.get(n) {
                 Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
                 Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),

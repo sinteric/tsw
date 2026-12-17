@@ -51,3 +51,16 @@ export function fixedF64(n: i64, k: i64): i64 {
   }
   return c;
 }
+
+export function fixedPlaces(n: i64, k: i64): i64 {
+  const d = decimal("1234.5678");
+  let c = k;
+  for (let i = 0; i < n; i++) {
+    const p = places(2 + k);
+    if (p === null) {
+      return -1;
+    }
+    c += d.toFixed(p).length;
+  }
+  return c;
+}

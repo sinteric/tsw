@@ -55,6 +55,15 @@ export function fixed(n: i64): string {
   return `${x.toFixed(0)} ${x.toFixed(2)} ${x.neg().toFixed(3)} ${x.toFixed(28)} ${toDecimal(n).toFixed(2)} ${toDecimal(n).add(pad).toFixed(0)}`;
 }
 
+export function fixedAt(n: i64, k: i64): string {
+  const x = toDecimal(n).div(decimal("8"));
+  const p = places(k);
+  if (p === null) {
+    return `no ${k}`;
+  }
+  return `${p} ${x.toFixed(p)} ${x.neg().toFixed(p)}`;
+}
+
 export function money(cents: i64, qty: i64): string {
   const price = toDecimal(cents).div(decimal("100"));
   const total = price.mul(toDecimal(qty)).mul(decimal("1.075"));

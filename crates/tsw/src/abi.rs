@@ -76,7 +76,7 @@ impl<'s> Cx<'s> {
             ),
             Ty::Res(i) => Wit::Handle(self.resources[*i].name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits_name(*i), self.lits[*i].members.clone()),
-            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec => Wit::Func,
+            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec | Ty::Places => Wit::Func,
         })
     }
 
@@ -226,6 +226,11 @@ impl<'s> Cx<'s> {
                 span,
                 "no-decimal-across",
                 "a decimal cannot cross to the host yet: pass `d.toString()` and read it back with `parseDecimal(s)`",
+            ),
+            Ty::Places => err_rule(
+                span,
+                "no-places-across",
+                "`Places` does not cross to the host: pass the count as an i64 and check it with `places(n)` inside",
             ),
         }
     }
