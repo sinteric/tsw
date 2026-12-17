@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicI32;
 
 use tsw::{Interface, TrapSite, Wit};
 
@@ -292,11 +291,7 @@ impl<T> Cx<'_, T> {
 
     pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Kept<A, R> {
         let rt = &mut self.g.state().rt;
-        let block = Arc::clone(rt.current.get_or_insert_with(|| {
-            Arc::new(Block {
-                ptr: AtomicI32::new(-1),
-            })
-        }));
+        let block = Arc::clone(rt.current.get_or_insert_with(|| Arc::new(Block::pending())));
         Kept {
             block,
             func: f.func.clone(),

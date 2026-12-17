@@ -2017,7 +2017,9 @@ pointers still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
 `__compact(ptrs, n)`: it keeps only what those reach, moves it down to
 `__held_lo`, writes each pointer's new value over it and clears the call area;
 `__compact(0, 0)` lets go of everything. A handle of the wrong type, or out of
-range, stops the program.
+range, stops the program. `__compact` first needs room past the heap for a
+copy of the whole held area, so a held area larger than half of what the
+memory may still grow to cannot be compacted.
 
 Every later run of a kept function shares the values it uses, which stay
 in the held area, so the run copies nothing; this is why they are readonly
@@ -2072,7 +2074,9 @@ cut-off sequence) stop the program, and so does a pointer and length that
 The host sets how much memory each app may use, with the engine's own store
 limits: `StoreLimitsBuilder::memory_size` in wasmtime and in wasmi. The
 module itself allows the full 4 GiB, so an app that needs much memory runs as
-long as its host lets it. When the program needs more than the limit, it stops
+long as its host lets it. Every pointer the program hands the host, a held
+block, a frame or a blob, is an unsigned 32-bit address, so one past 2 GiB
+works as any other. When the program needs more than the limit, it stops
 with a trap; a host that has the engine trap when growing fails, as wasmtime's
 `trap_on_grow_failure(true)` does, sees that trap instead.
 
