@@ -75,11 +75,18 @@ call, so the budget covers the work between two awaits.
     message over 64 MiB ends the server with exit code 2. A WIT type nests at
     most 64 deep. `--world <file.wit>` checks the
     program against a world. With `--json` each command prints one JSON
-    object: `ok`, and `errors`, each with `code` (the rule id, or null),
-    `message`, `file`, `line` and `col` (1-based, columns in bytes), `fix`
-    (`start` and `end` byte offsets in that file, `line`, `col`, `text`) and
-    `docs` (the rule's link in `docs/rules.md`). Exit code 0 is success, 1 a
-    compile error, 2 a bad command or an unreadable file.
+    object with `ok`. `check`, `build` and `fix` add `errors`, each with
+    `code` (the rule id, or null), `message`, `file`, `line` and `col`
+    (1-based, columns in bytes), `fix` (`start` and `end` byte offsets in that
+    file, `line`, `col`, `text`) and `docs` (the rule's link in
+    `docs/rules.md`), and on success `wasm_bytes` and `sites` (a count);
+    `build` adds `out`, and `fix` adds `fixed` (each fix applied) and
+    `written`. `site` adds `sites`, each with `site`, `kind`, `message`,
+    `file`, `line`, `col`, `end_line` and `end_col`. `dts` adds
+    `declarations`. A run that ends with exit code 2 prints `ok: false` and
+    `failure`, its message. Exit code 0 is success, 1 a compile error, an
+    import that is missing included, and 2 a bad command or an unreadable
+    entry, module or WIT file.
   - `crates/tsw-host`: runs a compiled module on wasmi or wasmtime behind one
     API (`Engine::Wasmi`, `Engine::Wasmtime`). A `Host<T>` registers host
     functions as typed Rust closures checked against `Output::interface`
@@ -132,7 +139,14 @@ call, so the budget covers the work between two awaits.
     `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
     and of host calls that take a union against the same calls without one,
     from `crates/bench/apps/unions.ts`
-    (`cargo run --release -p bench --bin unions`), each on wasmi and wasmtime.
+    (`cargo run --release -p bench --bin unions`), of filtering titles made in
+    wasm with a host `toLowerCase`, an own one and none, against native Rust,
+    from `crates/bench/apps/case.ts` (`cargo run --release -p bench --bin case`),
+    of strings crossing to and from the host, from
+    `crates/bench/apps/strings.ts` (`cargo run --release -p bench --bin strings`),
+    and of length, comparison, search and slices on one long string, from
+    `crates/bench/apps/text.ts` (`cargo run --release -p bench --bin text`),
+    each on wasmi and wasmtime.
   - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
     browser build would use it. Its export `compile_all` compiles the samples
     and a program in two files and returns how many compiled.
@@ -167,7 +181,8 @@ call, so the budget covers the work between two awaits.
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
-- `crates/cli/tests/cli.rs`: the `tsw` command, its JSON and its fixes.
+- `crates/cli/tests/cli.rs`: the `tsw` command, its JSON (one object from
+  every command), its fixes and its exit codes.
   `crates/cli/tests/lsp.rs`: the language server, spoken to over pipes.
 - `crates/tsw/tests/front_end.rs`: errors that the front end reports instead
   of panicking or overflowing its stack (a constructor without a body,
@@ -177,8 +192,9 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
-  and from host functions, kept functions and a `Signal<Row[]>`, compared with
-  Node. `crates/harness/tests/record_abi.rs` calls exports with records and
+  and from host functions, kept functions and a `Signal<Row[]>`, an `f32` host
+  result and an async host function in a namespace, compared with Node; a
+  variant through `harness::canon` in memory and flat. `crates/harness/tests/record_abi.rs` calls exports with records and
   lists through `harness::canon`, a host-side canonical ABI written apart from
   the compiler, and checks that a list or option the program did not hand out
   stops it.
@@ -222,6 +238,46 @@ call, so the budget covers the work between two awaits.
   against the world; a generic handle named with a record's name; a list of a
   union in parentheses; generic imports and methods of generic resources
   checked as written.
+- `crates/harness/tests/async_errors.rs`: the errors and fixes for `await`
+  where it may not stand, a Promise passed along, a field or a method, and
+  `async` inserted where it may. `crates/harness/tests/async_params.rs`:
+  async exports that take strings, lists and records, compared with Node.
+  `crates/harness/tests/kept_async.rs`: async kept functions compared with
+  Node, in the interface, their mismatch errors, and `async` added to a plain
+  arrow. `crates/harness/tests/handoff_async.rs`: a hand-off after the last
+  wait matches Node, one before a wait names its rule.
+- `crates/harness/tests/budget.rs`: the run budget: one unit each time round
+  a loop and per recursive call, every loop form and recursion through two
+  functions stopped, calls that do not recur free, and one unit per callback
+  of an array method; without a budget nothing stops.
+- `crates/harness/tests/case.rs`: `toLowerCase` and `toUpperCase` over every
+  code point, final sigma, mixed text and ASCII runs, compared with Node.
+  `crates/harness/tests/strings.rs`: f64 written into a template string,
+  compared with Node.
+- `crates/harness/tests/decimal.rs`: decimal arithmetic and `toFixed` against
+  `rust_decimal` on both engines, where it stops because it cannot be exact,
+  and the digits and `Places` checked when compiling.
+- `crates/harness/tests/inbox.rs`: strings passed through the inbox, through
+  `cabi_realloc` or past the inbox's end, as arguments and returns, and bad
+  bytes there stopping the program.
+- `crates/harness/tests/long_code.rs` and
+  `crates/harness/tests/nesting.rs`: long chains and deep nesting compile in
+  linear time and match Node, code past the depth limit or arrays nested past
+  the type limit get a clear error, type names in a circle too, and small
+  code compiles on a small stack.
+- `crates/harness/tests/memory.rs`: the module allows the whole 4 GiB, a host
+  limit stops a program that keeps allocating, without one it grows past
+  256 MiB, and a string past the longest length traps.
+- `crates/harness/tests/world.rs`: reading a WIT world's exports, imports,
+  resources and types, what it cannot read, and a program checked against
+  it: a missing or extra export, async against sync, a type mismatch with
+  both shapes, records and lists by shape, only the entry file checked, and
+  the printed declarations compiled as a prelude.
+- `crates/tsw/tests/parser_limits.rs`: nested angle brackets and parentheses
+  rejected quickly. `crates/tsw/tests/type_pass.rs`: when the type pass tries
+  a step again, no generic instance or kept function is left behind, so the
+  wasm is the same as with the types written out.
+- `crates/web-probe/tests/native.rs`: the probe's programs compile natively.
 - `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
   `wasm32-unknown-unknown` on wasmtime and on wasmi, so the compiler keeps
   running where `std` has no clock, threads or files. Build it with

@@ -97,6 +97,12 @@ fn one<'a>(a: &'a Args, what: &str) -> Result<&'a str, String> {
     }
 }
 
+fn entry(a: &Args) -> Result<&str, String> {
+    let p = one(a, "entry file")?;
+    std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+    Ok(p)
+}
+
 fn world(a: &Args) -> Result<Option<World>, String> {
     let Some(p) = &a.world else {
         return Ok(None);
@@ -181,7 +187,7 @@ fn merged(mut v: Value, extra: &Value) -> Value {
 }
 
 fn check(a: &Args) -> Result<ExitCode, String> {
-    let entry = one(a, "entry file")?;
+    let entry = entry(a)?;
     let w = world(a)?;
     let opts = Options {
         world: w.as_ref(),
@@ -191,7 +197,7 @@ fn check(a: &Args) -> Result<ExitCode, String> {
 }
 
 fn build(a: &Args) -> Result<ExitCode, String> {
-    let entry = one(a, "entry file")?;
+    let entry = entry(a)?;
     let out = a.out.as_deref().ok_or("build needs -o <out.wasm>")?;
     let w = world(a)?;
     let opts = Options {
@@ -209,7 +215,7 @@ fn build(a: &Args) -> Result<ExitCode, String> {
 }
 
 fn fix(a: &Args) -> Result<ExitCode, String> {
-    let entry = one(a, "entry file")?;
+    let entry = entry(a)?;
     let w = world(a)?;
     let (dir, _) = split(entry);
     let mut texts: Vec<(PathBuf, String)> = vec![];
@@ -338,7 +344,14 @@ fn dts(a: &Args) -> Result<ExitCode, String> {
     let p = one(a, "WIT file")?;
     let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
     let w = World::parse(&text).map_err(|e| format!("{p}: {e}"))?;
-    print!("{}", w.declarations());
+    if a.json {
+        println!(
+            "{}",
+            json!({ "ok": true, "declarations": w.declarations() })
+        );
+    } else {
+        print!("{}", w.declarations());
+    }
     Ok(ExitCode::SUCCESS)
 }
 

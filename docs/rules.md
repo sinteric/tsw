@@ -3834,8 +3834,10 @@ export function f(): i64 {
   `same<i64>`. Functions outside a namespace stay in module `host`. Two
   namespaces can hold functions of the same name. A namespace's name is not
   also the name of a function, type, interface or class. A namespace written
-  twice is one namespace, and a namespace exported from a file is imported by name,
-  `import { ui } from "./ui.ts";`. In error messages and in the world a
+  twice in one file is one namespace. A namespace exported from a file is
+  imported by name, `import { ui } from "./ui.ts";`, and is not declared again
+  in the file that imports it
+  (see [`one-name-per-program`](#one-name-per-program)). In error messages and in the world a
   namespaced function is named `ui.scale`.
 
 ### `export-matches-world`

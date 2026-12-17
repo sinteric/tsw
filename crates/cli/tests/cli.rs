@@ -193,9 +193,61 @@ fn a_world_rejects_host_functions_it_does_not_give() {
 fn bad_use_exits_with_two() {
     let (code, _, err) = run(&["frobnicate"]);
     assert_eq!(code, 2, "{err}");
-    let (code, v) = json(&["check", "/nonexistent/folder/main.ts", "--json"]);
+    for cmd in ["check", "fix"] {
+        let (code, v) = json(&[cmd, "/nonexistent/folder/main.ts", "--json"]);
+        assert_eq!(code, 2, "{v}");
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(
+            v["failure"]
+                .as_str()
+                .is_some_and(|f| f.starts_with("/nonexistent/folder/main.ts: ")),
+            "{v}"
+        );
+    }
+    let d = folder(&[]);
+    let (code, _, err) = run(&["build", &path(&d, "none.ts"), "-o", &path(&d, "o.wasm")]);
+    assert_eq!(code, 2, "{err}");
+    assert!(!d.join("o.wasm").exists());
+}
+
+#[test]
+fn a_missing_import_is_a_compile_error() {
+    let d = folder(&[(
+        "main.ts",
+        "import { f } from \"./gone.ts\";\nexport function run(): i64 {\n  return f();\n}\n",
+    )]);
+    let (code, v) = json(&["check", &path(&d, "main.ts"), "--json"]);
     assert_eq!(code, 1, "{v}");
+    assert_eq!(v["errors"][0]["code"], "import-from-files", "{v}");
+}
+
+#[test]
+fn every_json_command_prints_one_object() {
+    let d = folder(&[
+        (
+            "app.wit",
+            "world app { import num: func() -> s64; export run: func(); }",
+        ),
+        (
+            "main.ts",
+            "export function d(a: i64, b: i64): i64 {\n  return idiv(a, b);\n}\n",
+        ),
+    ]);
+    let (code, v) = json(&["dts", &path(&d, "app.wit"), "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["declarations"], "declare function num(): i64;\n", "{v}");
+    let wasm = path(&d, "main.wasm");
+    let (code, v) = json(&["build", &path(&d, "main.ts"), "-o", &wasm, "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["out"], wasm.as_str(), "{v}");
+    let (code, v) = json(&["site", &wasm, "--json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["sites"][0]["site"], 1, "{v}");
+    let (code, v) = json(&["site", &path(&d, "none.wasm"), "--json"]);
+    assert_eq!(code, 2, "{v}");
     assert_eq!(v["ok"], false, "{v}");
+    assert!(v["failure"].is_string(), "{v}");
 }
 
 #[test]
