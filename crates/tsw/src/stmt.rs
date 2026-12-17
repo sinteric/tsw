@@ -328,6 +328,7 @@ impl<'s> Cx<'s> {
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
         self.e(I::Loop(BlockType::Empty));
+        self.spend();
         self.labels.push(Label::Continue);
         if nawait > 0 {
             self.rewind_cond(lo, nawait, |me| me.cond(&w.test))?;
@@ -365,6 +366,7 @@ impl<'s> Cx<'s> {
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
         self.e(I::Loop(BlockType::Empty));
+        self.spend();
         self.labels.push(Label::Other);
         if let Some(t) = &f.test {
             if nawait > 0 {
@@ -460,6 +462,7 @@ impl<'s> Cx<'s> {
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
         self.e(I::Loop(BlockType::Empty));
+        self.spend();
         self.labels.push(Label::Other);
         let more = |me: &mut Self| {
             me.e(I::LocalGet(i));
