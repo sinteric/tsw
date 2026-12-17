@@ -40,12 +40,28 @@ fn refs(files: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
+fn world(src: &str) -> Option<tsw::World> {
+    let text: Vec<&str> = src
+        .lines()
+        .filter_map(|l| l.strip_prefix("// world: "))
+        .collect();
+    if text.is_empty() {
+        return None;
+    }
+    Some(tsw::World::parse(&text.join("\n")).expect("the block's world reads"))
+}
+
 fn compile(src: &str) -> Result<tsw::Output, tsw::CompileError> {
-    match files(src) {
-        None => tsw::compile(src),
-        Some(fs) => {
+    let w = world(src);
+    match (files(src), &w) {
+        (None, None) => tsw::compile(src),
+        (None, Some(w)) => tsw::compile_for(src, w),
+        (Some(fs), w) => {
             let read = |p: &str| fs.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone());
-            tsw::compile_files(&fs[0].0, &read)
+            match w {
+                None => tsw::compile_files(&fs[0].0, &read),
+                Some(w) => tsw::compile_files_for(&fs[0].0, &read, w),
+            }
         }
     }
 }
@@ -174,6 +190,11 @@ fn rules_doc_examples() {
             Kind::Fix | Kind::Example => {
                 if let Kind::Fix = b.kind {
                     fixes.insert(b.id.clone());
+                }
+                if world(&b.src).is_some()
+                    && let Err(e) = compile(&b.src)
+                {
+                    failures.push(format!("{at}: does not fit its world: {e}"));
                 }
                 if let Err(m) = check(&mut checker, &b.src) {
                     failures.push(format!("{at}: {m}"));

@@ -1508,7 +1508,7 @@ button(k).label("Add").onClick(() => add(item));
 - Pass an arrow, a local function or a top-level function's name. The
   parameter types come from the declaration, so `(x) => ...` needs no type.
 - The host may run the function while the call is still running, as a painter
-  inside `view()` is, or keep it and run it later, as a click handler is.
+  is, or keep it and run it later, as a click handler is.
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
@@ -1646,7 +1646,7 @@ function bonus(x: i64): i64 {
   return x + 1;
 }
 
-export function view(n: i64): i64 {
+export function show(n: i64): i64 {
   const base = n * 10;
   const it = getItem(n);
   later(() => bonus(base));
@@ -3132,6 +3132,51 @@ export function f(): i64 {
   Nested types are spelled the same way, `signal<Box<string>[]>`, and
   several type arguments are separated by `, `. The host provides each set
   the program uses.
+
+### `export-matches-world`
+
+A host can give the compiler its WIT world, with `tsw::compile_for(src,
+&world)` or `tsw::compile_files_for`, and `tsw::World::parse` reads one from
+text. The compiler then checks the program's exports against it: every export
+the world names is there, with the same parameters and result, `async` exactly
+when the world's function is an `async func`, and the program exports nothing
+else. The reader takes `export name: func(...) -> T;` and
+`export name: async func(...) -> T;`, the types `s64`, `f64`, `bool`,
+`string`, `list<T>` and `option<T>`, and `record`, `enum`, `resource` and
+`type` definitions; it skips `import` lines. In this document's examples the
+world is written in `// world:` comments.
+
+A function the world calls without `async` returns at once. To wait on the host
+from it, hand an `async` arrow to a host function that takes a function
+returning `Promise`.
+
+```ts reject export-matches-world
+// world: world app {
+// world:   export total: func(n: s64) -> s64;
+// world: }
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function total(n: i64): Promise<i64> {
+  const v = await loadNum(n);
+  return v;
+}
+```
+
+```ts fix export-matches-world
+// world: world app {
+// world:   export total: func(n: s64) -> s64;
+// world: }
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export function total(n: i64): i64 {
+  laterAsync(async () => {
+    const v = await loadNum(n);
+    return v;
+  });
+  return n;
+}
+```
 
 ### `no-new-resource`
 
