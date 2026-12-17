@@ -1,0 +1,487 @@
+use std::sync::Arc;
+
+use tsw::Wit;
+
+use crate::engine::{Guest, Raw, RawTy};
+use crate::error::Error;
+use crate::val::{FuncRef, Val};
+
+pub(crate) const MAX_FLAT_PARAMS: usize = 16;
+
+fn align_to(n: u32, a: u32) -> u32 {
+    n.div_ceil(a) * a
+}
+
+pub(crate) fn flat(w: &Wit, out: &mut Vec<RawTy>) {
+    match w {
+        Wit::S64 => out.push(RawTy::I64),
+        Wit::F64 => out.push(RawTy::F64),
+        Wit::F32 => out.push(RawTy::F32),
+        Wit::S32 | Wit::U32 => out.push(RawTy::I32),
+        Wit::String | Wit::List(_) => out.extend([RawTy::I32, RawTy::I32]),
+        Wit::Record(fs) => {
+            for (_, f) in fs {
+                flat(f, out);
+            }
+        }
+        Wit::Option(x) => {
+            out.push(RawTy::I32);
+            flat(x, out);
+        }
+        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => out.push(RawTy::I32),
+    }
+}
+
+pub(crate) fn flat_len(w: &Wit) -> usize {
+    match w {
+        Wit::String | Wit::List(_) => 2,
+        Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
+        Wit::Option(x) => 1 + flat_len(x),
+        Wit::S32
+        | Wit::U32
+        | Wit::S64
+        | Wit::F32
+        | Wit::F64
+        | Wit::Bool
+        | Wit::Handle(_)
+        | Wit::Func
+        | Wit::Enum(..) => 1,
+    }
+}
+
+pub(crate) fn size_align(w: &Wit) -> (u32, u32) {
+    match w {
+        Wit::S64 | Wit::F64 => (8, 8),
+        Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
+        Wit::Bool => (1, 1),
+        Wit::Enum(_, cs) if cs.len() <= 256 => (1, 1),
+        Wit::Enum(..) => (2, 2),
+        Wit::String | Wit::List(_) => (8, 4),
+        Wit::Record(fs) => layout(fs.iter().map(|(_, f)| f)).0,
+        Wit::Option(x) => {
+            let (s, a) = size_align(x);
+            (align_to(align_to(1, a) + s, a), a)
+        }
+        Wit::Handle(_) | Wit::Func => (4, 4),
+    }
+}
+
+fn layout<'a>(fields: impl Iterator<Item = &'a Wit>) -> ((u32, u32), Vec<u32>) {
+    let (mut s, mut a) = (0, 1);
+    let mut offs = Vec::new();
+    for f in fields {
+        let (fs, fa) = size_align(f);
+        s = align_to(s, fa);
+        offs.push(s);
+        s += fs;
+        a = a.max(fa);
+    }
+    ((align_to(s, a), a), offs)
+}
+
+fn at(p: u32, n: u32) -> Result<std::ops::Range<usize>, Error> {
+    let lo = usize::try_from(p).map_err(|_| Error::ty("address out of range"))?;
+    let len = usize::try_from(n).map_err(|_| Error::ty("length out of range"))?;
+    Ok(lo..lo
+        .checked_add(len)
+        .ok_or_else(|| Error::ty("address overflow"))?)
+}
+
+pub(crate) fn read<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Vec<u8>, Error> {
+    let r = at(p, n)?;
+    g.memory()
+        .get(r)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| Error::ty("read past the end of memory"))
+}
+
+pub(crate) fn write<T>(g: &mut dyn Guest<T>, p: u32, bytes: &[u8]) -> Result<(), Error> {
+    let n = u32::try_from(bytes.len()).map_err(|_| Error::ty("value over 4 GiB"))?;
+    let r = at(p, n)?;
+    g.memory()
+        .get_mut(r)
+        .ok_or_else(|| Error::ty("write past the end of memory"))?
+        .copy_from_slice(bytes);
+    Ok(())
+}
+
+fn word<T>(g: &mut dyn Guest<T>, p: u32) -> Result<u32, Error> {
+    let b = read(g, p, 4)?;
+    let b: [u8; 4] = b.try_into().map_err(|_| Error::ty("short read"))?;
+    Ok(u32::from_le_bytes(b))
+}
+
+pub(crate) fn read_i64<T>(g: &mut dyn Guest<T>, p: u32) -> Result<i64, Error> {
+    let b = read(g, p, 8)?;
+    let b: [u8; 8] = b.try_into().map_err(|_| Error::ty("short read"))?;
+    Ok(i64::from_le_bytes(b))
+}
+
+pub(crate) fn realloc<T>(g: &mut dyn Guest<T>, align: u32, size: u32) -> Result<u32, Error> {
+    let a = i32::try_from(align).map_err(|_| Error::ty("alignment out of range"))?;
+    let s = i32::try_from(size).map_err(|_| Error::ty("value over 2 GiB"))?;
+    Ok(g.realloc(a, s)?.cast_unsigned())
+}
+
+pub(crate) fn u32_of(r: Option<&Raw>) -> Result<u32, Error> {
+    match r {
+        Some(Raw::I32(x)) => Ok(x.cast_unsigned()),
+        r => Err(Error::ty(format!("want i32, got {r:?}"))),
+    }
+}
+
+fn case_index(w: &Wit, cs: &[String], name: &str) -> Result<u32, Error> {
+    let i = cs
+        .iter()
+        .position(|c| c == name)
+        .ok_or_else(|| Error::ty(format!("`{name}` is not a case of {w:?}")))?;
+    u32::try_from(i).map_err(|_| Error::ty("too many cases"))
+}
+
+fn case(cs: &[String], i: u32) -> Result<Val, Error> {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| cs.get(i))
+        .map(|c| Val::Enum(c.clone()))
+        .ok_or_else(|| Error::ty(format!("enum position {i} past its last case")))
+}
+
+fn string<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Val, Error> {
+    let b = read(g, p, n)?;
+    String::from_utf8(b)
+        .map(Val::String)
+        .map_err(|e| Error::ty(format!("string is not UTF-8: {e}")))
+}
+
+fn list<T>(g: &mut dyn Guest<T>, el: &Wit, p: u32, n: u32) -> Result<Val, Error> {
+    let (s, _) = size_align(el);
+    let mut out = Vec::new();
+    for i in 0..n {
+        out.push(load(g, el, p + i * s)?);
+    }
+    Ok(Val::List(out))
+}
+
+pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Error> {
+    Ok(match w {
+        Wit::S32 => Val::S32(word(g, p)?.cast_signed()),
+        Wit::U32 => Val::U32(word(g, p)?),
+        Wit::F32 => Val::F32(f32::from_bits(word(g, p)?)),
+        Wit::S64 => Val::S64(read_i64(g, p)?),
+        Wit::F64 => Val::F64(f64::from_bits(read_i64(g, p)?.cast_unsigned())),
+        Wit::Bool => Val::Bool(read(g, p, 1)?.first().is_some_and(|b| *b != 0)),
+        Wit::Enum(_, cs) => {
+            let b = read(g, p, size_align(w).0)?;
+            case(cs, b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x)))?
+        }
+        Wit::String => {
+            let (q, n) = (word(g, p)?, word(g, p + 4)?);
+            string(g, q, n)?
+        }
+        Wit::List(el) => {
+            let (q, n) = (word(g, p)?, word(g, p + 4)?);
+            list(g, el, q, n)?
+        }
+        Wit::Record(fs) => {
+            let (_, offs) = layout(fs.iter().map(|(_, f)| f));
+            let mut out = Vec::new();
+            for ((name, f), o) in fs.iter().zip(offs) {
+                out.push((name.clone(), load(g, f, p + o)?));
+            }
+            Val::Record(out)
+        }
+        Wit::Option(x) => {
+            if read(g, p, 1)?.first().is_some_and(|b| *b != 0) {
+                let (_, a) = size_align(x);
+                Val::Option(Some(Box::new(load(g, x, p + align_to(1, a))?)))
+            } else {
+                Val::Option(None)
+            }
+        }
+        Wit::Handle(_) => Val::Handle(word(g, p)?),
+        Wit::Func => return Err(Error::ty("a function cannot sit in memory")),
+    })
+}
+
+fn put_str<T>(g: &mut dyn Guest<T>, s: &str) -> Result<(u32, u32), Error> {
+    let n = u32::try_from(s.len()).map_err(|_| Error::ty("string over 4 GiB"))?;
+    let p = realloc(g, 1, n)?;
+    write(g, p, s.as_bytes())?;
+    Ok((p, n))
+}
+
+fn put_list<T>(g: &mut dyn Guest<T>, el: &Wit, xs: &[Val]) -> Result<(u32, u32), Error> {
+    let (size, align) = size_align(el);
+    let n = u32::try_from(xs.len()).map_err(|_| Error::ty("list too long"))?;
+    let bytes = n
+        .checked_mul(size)
+        .ok_or_else(|| Error::ty("list over 4 GiB"))?;
+    let p = realloc(g, align, bytes)?;
+    for (i, x) in (0..n).zip(xs) {
+        store(g, el, x, p + i * size)?;
+    }
+    Ok((p, n))
+}
+
+fn field<'a>(vs: &'a [(String, Val)], name: &str) -> Result<&'a Val, Error> {
+    vs.iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v)
+        .ok_or_else(|| Error::ty(format!("no field `{name}`")))
+}
+
+fn mismatch(w: &Wit, v: &Val) -> Error {
+    Error::ty(format!("{v:?} does not fit {w:?}"))
+}
+
+pub(crate) fn store<T>(g: &mut dyn Guest<T>, w: &Wit, v: &Val, p: u32) -> Result<(), Error> {
+    match (w, v) {
+        (Wit::S32, Val::S32(x)) => write(g, p, &x.to_le_bytes()),
+        (Wit::U32, Val::U32(x)) => write(g, p, &x.to_le_bytes()),
+        (Wit::F32, Val::F32(x)) => write(g, p, &x.to_le_bytes()),
+        (Wit::S64, Val::S64(x)) => write(g, p, &x.to_le_bytes()),
+        (Wit::F64, Val::F64(x)) => write(g, p, &x.to_le_bytes()),
+        (Wit::Bool, Val::Bool(b)) => write(g, p, &[u8::from(*b)]),
+        (Wit::Enum(_, cs), Val::Enum(x)) => {
+            let i = case_index(w, cs, x)?;
+            let n = size_align(w).0 as usize;
+            write(g, p, &i.to_le_bytes()[..n])
+        }
+        (Wit::String, Val::String(s)) => {
+            let (q, n) = put_str(g, s)?;
+            write(g, p, &q.to_le_bytes())?;
+            write(g, p + 4, &n.to_le_bytes())
+        }
+        (Wit::List(el), Val::List(xs)) => {
+            let (q, n) = put_list(g, el, xs)?;
+            write(g, p, &q.to_le_bytes())?;
+            write(g, p + 4, &n.to_le_bytes())
+        }
+        (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
+            let (_, offs) = layout(fs.iter().map(|(_, f)| f));
+            for ((name, f), o) in fs.iter().zip(offs) {
+                store(g, f, field(vs, name)?, p + o)?;
+            }
+            Ok(())
+        }
+        (Wit::Option(x), Val::Option(o)) => {
+            write(g, p, &[u8::from(o.is_some())])?;
+            match o {
+                Some(v) => {
+                    let (_, a) = size_align(x);
+                    store(g, x, v, p + align_to(1, a))
+                }
+                None => Ok(()),
+            }
+        }
+        (Wit::Handle(_), Val::Handle(h)) => write(g, p, &h.to_le_bytes()),
+        _ => Err(mismatch(w, v)),
+    }
+}
+
+fn zeros(w: &Wit, out: &mut Vec<Raw>) {
+    let mut tys = Vec::new();
+    flat(w, &mut tys);
+    out.extend(tys.into_iter().map(RawTy::zero));
+}
+
+pub(crate) fn to_flat<T>(
+    g: &mut dyn Guest<T>,
+    w: &Wit,
+    v: &Val,
+    out: &mut Vec<Raw>,
+) -> Result<(), Error> {
+    match (w, v) {
+        (Wit::S32, Val::S32(x)) => out.push(Raw::I32(*x)),
+        (Wit::U32, Val::U32(x)) => out.push(Raw::I32(x.cast_signed())),
+        (Wit::F32, Val::F32(x)) => out.push(Raw::F32(x.to_bits())),
+        (Wit::S64, Val::S64(x)) => out.push(Raw::I64(*x)),
+        (Wit::F64, Val::F64(x)) => out.push(Raw::F64(x.to_bits())),
+        (Wit::Bool, Val::Bool(b)) => out.push(Raw::I32(i32::from(*b))),
+        (Wit::Enum(_, cs), Val::Enum(x)) => {
+            out.push(Raw::I32(case_index(w, cs, x)?.cast_signed()));
+        }
+        (Wit::String, Val::String(s)) => {
+            let (p, n) = put_str(g, s)?;
+            out.extend([Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())]);
+        }
+        (Wit::List(el), Val::List(xs)) => {
+            let (p, n) = put_list(g, el, xs)?;
+            out.extend([Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())]);
+        }
+        (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
+            for (name, f) in fs {
+                to_flat(g, f, field(vs, name)?, out)?;
+            }
+        }
+        (Wit::Option(x), Val::Option(o)) => {
+            out.push(Raw::I32(i32::from(o.is_some())));
+            match o {
+                Some(v) => to_flat(g, x, v, out)?,
+                None => zeros(x, out),
+            }
+        }
+        (Wit::Handle(_), Val::Handle(h)) => out.push(Raw::I32(h.cast_signed())),
+        (Wit::Func, Val::Func(f)) => out.push(Raw::I32(f.h)),
+        _ => return Err(mismatch(w, v)),
+    }
+    Ok(())
+}
+
+fn next<'a>(it: &mut impl Iterator<Item = &'a Raw>) -> Result<Raw, Error> {
+    it.next()
+        .copied()
+        .ok_or_else(|| Error::ty("too few flat values"))
+}
+
+fn i32_of(r: Raw) -> Result<u32, Error> {
+    u32_of(Some(&r))
+}
+
+pub(crate) fn from_flat<'a, T>(
+    g: &mut dyn Guest<T>,
+    w: &Wit,
+    func: Option<&Arc<str>>,
+    it: &mut impl Iterator<Item = &'a Raw>,
+) -> Result<Val, Error> {
+    Ok(match w {
+        Wit::S32 => Val::S32(i32_of(next(it)?)?.cast_signed()),
+        Wit::U32 => Val::U32(i32_of(next(it)?)?),
+        Wit::F32 => match next(it)? {
+            Raw::F32(x) => Val::F32(f32::from_bits(x)),
+            r => return Err(Error::ty(format!("want f32, got {r:?}"))),
+        },
+        Wit::S64 => match next(it)? {
+            Raw::I64(x) => Val::S64(x),
+            r => return Err(Error::ty(format!("want i64, got {r:?}"))),
+        },
+        Wit::F64 => match next(it)? {
+            Raw::F64(x) => Val::F64(f64::from_bits(x)),
+            r => return Err(Error::ty(format!("want f64, got {r:?}"))),
+        },
+        Wit::Bool => Val::Bool(i32_of(next(it)?)? != 0),
+        Wit::Enum(_, cs) => case(cs, i32_of(next(it)?)?)?,
+        Wit::String => {
+            let (p, n) = (i32_of(next(it)?)?, i32_of(next(it)?)?);
+            string(g, p, n)?
+        }
+        Wit::List(el) => {
+            let (p, n) = (i32_of(next(it)?)?, i32_of(next(it)?)?);
+            list(g, el, p, n)?
+        }
+        Wit::Record(fs) => {
+            let mut out = Vec::new();
+            for (name, f) in fs {
+                out.push((name.clone(), from_flat(g, f, None, it)?));
+            }
+            Val::Record(out)
+        }
+        Wit::Option(x) => {
+            let some = i32_of(next(it)?)? != 0;
+            let v = from_flat(g, x, None, it)?;
+            Val::Option(some.then(|| Box::new(v)))
+        }
+        Wit::Handle(_) => Val::Handle(i32_of(next(it)?)?),
+        Wit::Func => {
+            let export = func
+                .cloned()
+                .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
+            Val::Func(FuncRef {
+                export,
+                h: i32_of(next(it)?)?.cast_signed(),
+            })
+        }
+    })
+}
+
+pub(crate) fn lift_params<T>(
+    g: &mut dyn Guest<T>,
+    params: &[Wit],
+    funcs: &[Option<Arc<str>>],
+    args: &[Raw],
+) -> Result<Vec<Val>, Error> {
+    let n: usize = params.iter().map(flat_len).sum();
+    if n > MAX_FLAT_PARAMS {
+        let p = u32_of(args.first())?;
+        let (_, offs) = layout(params.iter());
+        return params
+            .iter()
+            .zip(offs)
+            .map(|(w, o)| load(g, w, p + o))
+            .collect();
+    }
+    let mut it = args.iter();
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, w)| from_flat(g, w, funcs.get(i).and_then(Option::as_ref), &mut it))
+        .collect()
+}
+
+pub(crate) fn lower_params<T>(
+    g: &mut dyn Guest<T>,
+    params: &[Wit],
+    vals: &[Val],
+    out: &mut Vec<Raw>,
+) -> Result<(), Error> {
+    if params.len() != vals.len() {
+        return Err(Error::ty(format!(
+            "{} values where {} go",
+            vals.len(),
+            params.len()
+        )));
+    }
+    let n: usize = params.iter().map(flat_len).sum();
+    if n > MAX_FLAT_PARAMS {
+        let ((size, align), offs) = layout(params.iter());
+        let p = realloc(g, align, size)?;
+        for ((w, v), o) in params.iter().zip(vals).zip(offs) {
+            store(g, w, v, p + o)?;
+        }
+        out.push(Raw::I32(p.cast_signed()));
+        return Ok(());
+    }
+    for (w, v) in params.iter().zip(vals) {
+        to_flat(g, w, v, out)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn give_result<T>(
+    g: &mut dyn Guest<T>,
+    w: Option<&Wit>,
+    v: Option<&Val>,
+    args: &[Raw],
+    results: &mut [Raw],
+) -> Result<(), Error> {
+    let (w, v) = match (w, v) {
+        (None, None) => return Ok(()),
+        (Some(w), Some(v)) => (w, v),
+        (w, v) => return Err(Error::ty(format!("result {v:?} does not fit {w:?}"))),
+    };
+    if flat_len(w) > 1 {
+        let p = u32_of(args.last())?;
+        return store(g, w, v, p);
+    }
+    let mut out = Vec::with_capacity(1);
+    to_flat(g, w, v, &mut out)?;
+    for (r, x) in results.iter_mut().zip(out) {
+        *r = x;
+    }
+    Ok(())
+}
+
+pub(crate) fn take_result<T>(
+    g: &mut dyn Guest<T>,
+    w: Option<&Wit>,
+    results: &[Raw],
+) -> Result<Option<Val>, Error> {
+    let Some(w) = w else {
+        return Ok(None);
+    };
+    if flat_len(w) > 1 {
+        let p = u32_of(results.first())?;
+        return load(g, w, p).map(Some);
+    }
+    from_flat(g, w, None, &mut results.iter()).map(Some)
+}

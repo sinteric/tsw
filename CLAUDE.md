@@ -72,6 +72,22 @@ call, so the budget covers the work between two awaits.
     (`start` and `end` byte offsets in that file, `line`, `col`, `text`) and
     `docs` (the rule's link in `docs/rules.md`). Exit code 0 is success, 1 a
     compile error, 2 a bad command or an unreadable file.
+  - `crates/tsw-host`: runs a compiled module on wasmi or wasmtime behind one
+    API (`Engine::Wasmi`, `Engine::Wasmtime`). A `Host<T>` registers host
+    functions as typed Rust closures checked against `Output::interface`
+    (`func`, `func_async` answering `Answer::Now` or `Answer::Later(ticket)`,
+    each by its name in the interface, `ui.scale` for a function in
+    `declare namespace ui`)
+    and instantiates a `Program<T>`, which calls exports by name or through a
+    checked `Export`, starts async exports and resumes them with `complete`,
+    runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
+    names a trap's source site. Values are the WIT types of the boundary
+    (`Value`, with `#[derive(Record)]` and `#[derive(Enum)]` from
+    `crates/tsw-host-derive`). The compiler writes `tsw::ABI_VERSION` into each
+    module (custom section `tsw.abi`, read by `tsw::abi_version`), and
+    `tsw-host` refuses a module without that version. On wasmtime, a call
+    whose arguments match the export's types as read from the module goes
+    through `Func::call_unchecked`, the one `unsafe` block in the crate.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
@@ -82,7 +98,10 @@ call, so the budget covers the work between two awaits.
     `crates/bench/apps/sorting.ts` with `sort` and by hand
     (`cargo run --release -p bench --bin sorting`), and of rows crossing to
     and from the host as records and lists, from `crates/bench/apps/records.ts`
-    (`cargo run --release -p bench --bin records`), each on wasmi and wasmtime.
+        (`cargo run --release -p bench --bin records`), and of calls through
+    `tsw-host` against the same calls made straight on the engine, from
+    `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
+    each on wasmi and wasmtime.
   - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
     browser build would use it. Its export `compile_all` compiles the samples
     and a program in two files and returns how many compiled.
@@ -91,7 +110,8 @@ call, so the budget covers the work between two awaits.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
-  tool can check. `crates/tsw` and `crates/harness` are library code;
+  tool can check. `crates/tsw`, `crates/tsw-host`, `crates/tsw-host-derive` and
+  `crates/harness` are library code;
   `crates/cli`, `crates/bench` and `fuzz/` are application code.
 - **Comments in code** — none, in every language, except `// SAFETY:` above an
   `unsafe` block.
@@ -163,6 +183,13 @@ call, so the budget covers the work between two awaits.
   `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both.
+- `crates/tsw-host/tests/basic.rs` and `crates/tsw-host/tests/boundary.rs`:
+  every test runs on wasmi and on wasmtime. They cover typed exports and host
+  functions with records, enums, options, lists and strings, values spilled to
+  memory past 16 flat parameters, refused types and imports, the ABI version
+  check, trap places, the memory cap, functions the host keeps and runs later,
+  async exports and kept async functions completed by the host, resources,
+  host functions in namespaces, and `f32`, `i32` and `u32` at the host.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text

@@ -37,10 +37,18 @@ pub struct Item {
     pub result: Option<Wit>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FnParam {
+    pub import: String,
+    pub index: usize,
+    pub export: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Interface {
     pub imports: Vec<Item>,
     pub exports: Vec<Item>,
+    pub fn_params: Vec<FnParam>,
 }
 
 impl Interface {
@@ -137,7 +145,14 @@ impl<'s> Cx<'s> {
             }
         }
         exports.sort_by(|a, b| a.name.cmp(&b.name));
-        Interface { imports, exports }
+        let mut fn_params = self.fn_params.clone();
+        fn_params.sort_by(|a, b| (&a.import, a.index).cmp(&(&b.import, b.index)));
+        fn_params.dedup();
+        Interface {
+            imports,
+            exports,
+            fn_params,
+        }
     }
 
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {

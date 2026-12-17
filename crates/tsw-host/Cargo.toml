@@ -1,0 +1,24 @@
+[package]
+name = "tsw-host"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = ["wasmi", "wasmtime"]
+wasmi = ["dep:wasmi"]
+wasmtime = ["dep:wasmtime"]
+
+[dependencies]
+tsw = { path = "../tsw" }
+tsw-host-derive = { path = "../tsw-host-derive" }
+wasmparser.workspace = true
+wasmi = { workspace = true, optional = true }
+wasmtime = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+wasmparser.workspace = true
