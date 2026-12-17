@@ -8,8 +8,8 @@ use crate::canon::{self, Val};
 
 type Out = wasmtime::Result<Option<Val>>;
 
-const FIXED: [&str; 9] = [
-    "point", "rows", "total", "half", "orZero", "many", "paintAt", "styleOf", "echoRows",
+const FIXED: [&str; 10] = [
+    "point", "rows", "total", "half", "orZero", "many", "paintAt", "styleOf", "echoRows", "snap",
 ];
 
 const SCALAR_SIGNALS: [&str; 3] = ["i64", "f64", "boolean"];
@@ -156,6 +156,10 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         "rows" => rows(k),
         "total" => Val::S64(vals.first().map_or(0, total)),
         "half" => Val::Opt((k % 2 == 0).then(|| Box::new(Val::S64(k / 2)))),
+        "snap" => match vals.first() {
+            Some(Val::F32(v)) => Val::F32((v * 4.0).floor() / 4.0),
+            _ => Val::F32(0.0),
+        },
         "orZero" => match vals.first() {
             Some(Val::Opt(Some(v))) => (**v).clone(),
             _ => Val::S64(0),

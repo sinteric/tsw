@@ -20,10 +20,11 @@ pub enum TrapKind {
     Call,
     Stop,
     Digits,
+    Narrow,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 8] = [
+    const ALL: [TrapKind; 9] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -32,6 +33,7 @@ impl TrapKind {
         TrapKind::Call,
         TrapKind::Stop,
         TrapKind::Digits,
+        TrapKind::Narrow,
     ];
 
     pub fn message(self) -> &'static str {
@@ -44,6 +46,7 @@ impl TrapKind {
             TrapKind::Call => "stopped inside this call",
             TrapKind::Stop => "stopped here",
             TrapKind::Digits => "toFixed digits outside 0 to 19",
+            TrapKind::Narrow => "integer outside the range of the host's i32 or u32",
         }
     }
 

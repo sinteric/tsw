@@ -472,7 +472,7 @@ impl<'s> Cx<'s> {
             self.expr_as(x, p)?;
         }
         if let AsyncSig::Host { .. } = asig {
-            self.lower_args(&sig.params);
+            self.lower_import_args(sig.idx, &sig.params);
         }
         self.e(I::Call(sig.idx));
         match &asig {

@@ -239,6 +239,51 @@ pub(crate) struct ResDef {
     pub(crate) drop_idx: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Num {
+    F32,
+    I32,
+    U32,
+}
+
+impl Num {
+    pub(crate) fn of(name: &str) -> Option<(Num, Ty)> {
+        Some(match name {
+            "f32" => (Num::F32, Ty::F64),
+            "i32" => (Num::I32, Ty::I64),
+            "u32" => (Num::U32, Ty::I64),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn wit(self) -> crate::abi::Wit {
+        match self {
+            Num::F32 => crate::abi::Wit::F32,
+            Num::I32 => crate::abi::Wit::S32,
+            Num::U32 => crate::abi::Wit::U32,
+        }
+    }
+
+    pub(crate) fn val(self) -> ValType {
+        match self {
+            Num::F32 => ValType::F32,
+            Num::I32 | Num::U32 => ValType::I32,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Narrow {
+    pub(crate) params: Vec<Option<Num>>,
+    pub(crate) ret: Option<Num>,
+}
+
+impl Narrow {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ret.is_none() && self.params.iter().all(Option::is_none)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Import {
     pub(crate) name: String,

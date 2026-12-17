@@ -3,7 +3,8 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
-use crate::types::Ty;
+use crate::sites::TrapKind;
+use crate::types::{Narrow, Num, Ty};
 use crate::{R, err, err_rule};
 
 pub(crate) const MAX_FLAT_PARAMS: usize = 16;
@@ -16,6 +17,9 @@ pub(crate) type Emit<'a, 'c> = &'a dyn Fn(&mut Cx<'c>);
 pub enum Wit {
     S64,
     F64,
+    S32,
+    U32,
+    F32,
     Bool,
     String,
     List(Box<Wit>),
@@ -88,11 +92,33 @@ impl<'s> Cx<'s> {
         }
     }
 
+    fn narrow_item(&self, it: &mut Item, params: &[Ty], w: &Narrow) {
+        let mut j = 0;
+        for (t, n) in params.iter().zip(&w.params) {
+            if self.wit(t).is_none() {
+                continue;
+            }
+            if let Some(n) = n {
+                it.params[j] = n.wit();
+            }
+            j += 1;
+        }
+        if let Some(n) = w.ret {
+            it.result = Some(n.wit());
+        }
+    }
+
     pub(crate) fn interface(&self) -> Interface {
         let mut imports: Vec<Item> = self
             .wit_imports
             .iter()
-            .map(|(n, p, r)| self.item(n, p, r))
+            .map(|(n, p, r)| {
+                let mut it = self.item(n, p, r);
+                if let Some(w) = self.narrow.get(n) {
+                    self.narrow_item(&mut it, p, w);
+                }
+                it
+            })
             .collect();
         imports.sort_by(|a, b| a.name.cmp(&b.name));
         imports.dedup_by(|a, b| a.name == b.name);
@@ -771,7 +797,16 @@ impl<'s> Cx<'s> {
             self.e(I::Call(idx));
             return;
         }
-        self.lower_args(params);
+        let narrow = self.lower_import_args(idx, params);
+        if let Some(n) = narrow.and_then(|w| w.ret) {
+            self.e(I::Call(idx));
+            self.e(match n {
+                Num::F32 => I::F64PromoteF32,
+                Num::I32 => I::I64ExtendI32S,
+                Num::U32 => I::I64ExtendI32U,
+            });
+            return;
+        }
         let rf = self.cflat(ret);
         if *ret == Ty::Str {
             self.e(I::I32Const(RET_AREA));
@@ -795,6 +830,49 @@ impl<'s> Cx<'s> {
             if let Ty::Lits(i) = ret {
                 self.check_enum(*i);
             }
+        }
+    }
+
+    pub(crate) fn lower_import_args(&mut self, idx: u32, params: &[Ty]) -> Option<Narrow> {
+        let narrow = self
+            .imports
+            .get(idx as usize)
+            .and_then(|i| self.narrow.get(&i.name))
+            .cloned();
+        match &narrow {
+            Some(w) => self.lower_narrow(params, w),
+            None => self.lower_args(params),
+        }
+        narrow
+    }
+
+    fn lower_narrow(&mut self, params: &[Ty], w: &Narrow) {
+        let mut spilled = vec![];
+        for t in params.iter().rev() {
+            spilled.push(self.spill_to(t));
+        }
+        spilled.reverse();
+        for ((t, v), n) in params.iter().zip(spilled).zip(&w.params) {
+            let Some(n) = n else {
+                self.lower_flat(t, v);
+                continue;
+            };
+            self.get(v);
+            if *n == Num::F32 {
+                self.e(I::F32DemoteF64);
+                continue;
+            }
+            if *n == Num::I32 {
+                self.e(I::I64Const(1 << 31));
+                self.e(I::I64Add);
+            }
+            self.e(I::I64Const(0xffff_ffff));
+            self.e(I::I64GtU);
+            self.e(I::If(BlockType::Empty));
+            self.trap(TrapKind::Narrow);
+            self.e(I::End);
+            self.get(v);
+            self.e(I::I32WrapI64);
         }
     }
 
