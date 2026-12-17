@@ -136,6 +136,7 @@ fn decl_names(d: &Declaration<'_>) -> Vec<(String, Span)> {
         Declaration::TSTypeAliasDeclaration(t) => vec![(t.id.name.to_string(), t.id.span)],
         Declaration::TSInterfaceDeclaration(i) => vec![(i.id.name.to_string(), i.id.span)],
         Declaration::TSEnumDeclaration(e) => vec![(e.id.name.to_string(), e.id.span)],
+        Declaration::TSNamespaceDeclaration(n) => vec![(n.id.name.to_string(), n.id.span)],
         Declaration::VariableDeclaration(v) => v
             .declarations
             .iter()

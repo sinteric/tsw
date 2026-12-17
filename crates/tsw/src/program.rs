@@ -4,7 +4,8 @@ use std::rc::Rc;
 use oxc_ast::ast::{
     AssignmentTarget, BindingPattern, Class, ClassElement, Declaration, Expression, Function,
     MethodDefinitionKind, MethodDefinitionType, Program, PropertyDefinitionType, PropertyKey,
-    Statement, TSAccessibility, TSInterfaceDeclaration, TSType, TSTypeName, TSUnionType,
+    Statement, TSAccessibility, TSInterfaceDeclaration, TSNamespaceDeclaration,
+    TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, TSTypeName, TSUnionType,
     VariableDeclaration,
 };
 use oxc_span::{GetSpan, Span};
@@ -24,12 +25,14 @@ use crate::{R, err, err_rule};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
 
+const NAMESPACE_RULE: &str = "namespace-for-host";
+
 #[derive(Default)]
 struct Decls<'s> {
     aliases: Vec<(&'s str, &'s TSType<'s>, Span)>,
     ifaces: Vec<&'s TSInterfaceDeclaration<'s>>,
     funcs: Vec<(&'s Function<'s>, bool)>,
-    host_decls: Vec<&'s Function<'s>>,
+    host_decls: Vec<(&'s Function<'s>, Option<&'s str>)>,
     classes: Vec<&'s Class<'s>>,
     uclasses: Vec<&'s Class<'s>>,
     consts: Vec<&'s VariableDeclaration<'s>>,
@@ -84,8 +87,9 @@ impl<'s> Cx<'s> {
             };
             match decl {
                 Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
-                    d.host_decls.push(f)
+                    d.host_decls.push((f, None))
                 }
+                Declaration::TSNamespaceDeclaration(n) => self.namespace(n, &mut d)?,
                 Declaration::FunctionDeclaration(f) => d.funcs.push((f, exported)),
                 Declaration::ClassDeclaration(c) if c.declare && c.type_parameters.is_some() => {
                     let Some(id) = &c.id else {
@@ -153,6 +157,51 @@ impl<'s> Cx<'s> {
             }
         }
         Ok(d)
+    }
+
+    fn namespace(&mut self, n: &'s TSNamespaceDeclaration<'s>, d: &mut Decls<'s>) -> R<()> {
+        let space = n.id.name.as_str();
+        let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
+            return err_rule(
+                n.id.span,
+                NAMESPACE_RULE,
+                format!("a namespace is one name: write `declare namespace {space} {{ ... }}`"),
+            );
+        };
+        if !n.declare || n.kind != TSNamespaceDeclarationKind::Namespace {
+            return err_rule(
+                n.span,
+                NAMESPACE_RULE,
+                format!(
+                    "a namespace only declares the functions a host gives: write `declare namespace {space} {{ function f(...): T; }}`"
+                ),
+            );
+        }
+        if !self.spaces.contains(space) && self.taken(space) {
+            return err(n.id.span, format!("`{space}` is already defined"));
+        }
+        self.spaces.insert(space);
+        for st in &b.body {
+            let decl = match st {
+                Statement::ExportDeclaration(x) => Some(&x.declaration),
+                _ => st.as_declaration(),
+            };
+            match decl {
+                Some(Declaration::FunctionDeclaration(f)) if f.body.is_none() => {
+                    d.host_decls.push((f, Some(space)));
+                }
+                _ => {
+                    return err_rule(
+                        st.span(),
+                        NAMESPACE_RULE,
+                        format!(
+                            "`declare namespace {space}` holds only the host's functions, `function f(...): T;`: declare classes, types and constants at top level"
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn gen_type(
@@ -432,6 +481,7 @@ impl<'s> Cx<'s> {
 
     fn taken(&self, name: &str) -> bool {
         self.fns.contains_key(name)
+            || self.spaces.contains(name)
             || self.host_fns.contains_key(name)
             || self.gfns.contains_key(name)
             || builtin(name)
@@ -441,11 +491,14 @@ impl<'s> Cx<'s> {
     }
 
     fn host_decls(&mut self, d: &Decls<'s>) -> R<()> {
-        for f in &d.host_decls {
+        for (f, space) in &d.host_decls {
             let Some(id) = &f.id else {
                 return err(f.span, "function needs a name");
             };
-            let name = id.name.as_str();
+            let name = match space {
+                Some(sp) => self.qualify(sp, id.name.as_str()),
+                None => id.name.as_str(),
+            };
             if self.taken(name) {
                 return err(id.span, format!("`{name}` is already defined"));
             }

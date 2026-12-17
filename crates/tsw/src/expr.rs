@@ -812,6 +812,9 @@ impl<'s> Cx<'s> {
         }
         let args = plain_args(c)?;
         let callee = unparen(&c.callee);
+        if let Some(name) = self.space_fn(callee) {
+            return self.fn_call(c, name, &args);
+        }
         if let Expression::StaticMemberExpression(m) = callee {
             return self.method_call(c, m, &args, exp);
         }

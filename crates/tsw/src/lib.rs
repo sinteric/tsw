@@ -264,13 +264,13 @@ fn compile_here(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, Co
             file: None,
         });
     }
-    let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
+    let mut cx = Cx::new(src, &alloc, handlers::free_names(&sem.semantic));
     cx.entry_from = from as u32;
     cx.keep_call_stack(opts.call_stack);
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {
         let late = std::mem::take(&mut cx.late);
-        cx = Cx::new(src, handlers::free_names(&sem.semantic));
+        cx = Cx::new(src, &alloc, handlers::free_names(&sem.semantic));
         cx.entry_from = from as u32;
         cx.keep_call_stack(opts.call_stack);
         wasm = cx.program(&ret.program, late).map_err(at)?;

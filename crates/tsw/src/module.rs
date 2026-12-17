@@ -23,6 +23,19 @@ use crate::{R, casemap, decops, err, numparse, strops, text};
 const MAX_PAGES: u64 = 1 << 16;
 
 impl<'s> Cx<'s> {
+    pub(crate) fn import_place(&self, name: &str) -> (String, String) {
+        let (head, rest) = match name.strip_prefix("[result]") {
+            Some(r) => ("[result]", r),
+            None => ("", name),
+        };
+        if let Some((space, field)) = rest.split_once('.')
+            && self.spaces.contains(space)
+        {
+            return (space.to_owned(), format!("{head}{field}"));
+        }
+        ("host".to_owned(), name.to_owned())
+    }
+
     pub(crate) fn finish(
         &mut self,
         types: Vec<(Vec<ValType>, Vec<ValType>)>,
@@ -36,7 +49,8 @@ impl<'s> Cx<'s> {
                 self.imports[i].params.clone(),
                 self.imports[i].results.clone(),
             );
-            imps.push((self.imports[i].name.clone(), self.type_idx(p, r)));
+            let (m, n) = self.import_place(&self.imports[i].name);
+            imps.push((m, n, self.type_idx(p, r)));
         }
         let mut fsec = FunctionSection::new();
         for (p, r) in helper_types() {
@@ -55,8 +69,8 @@ impl<'s> Cx<'s> {
         module.section(&tsec);
         if !imps.is_empty() {
             let mut isec = ImportSection::new();
-            for (n, ti) in &imps {
-                isec.import("host", n, EntityType::Function(*ti));
+            for (m, n, ti) in &imps {
+                isec.import(m, n, EntityType::Function(*ti));
             }
             module.section(&isec);
         }

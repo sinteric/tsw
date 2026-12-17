@@ -1,5 +1,6 @@
 use oxc_ast::ast::{
     BindingPattern, Class, ClassElement, Declaration, Function, Program, PropertyKey, Statement,
+    TSNamespaceDeclarationBody,
 };
 use oxc_span::Span;
 
@@ -67,15 +68,47 @@ impl World {
         self.resources.iter().find(|r| r.name == name)
     }
 
+    fn add_imports(&mut self, fs: Vec<WorldFunc>) -> Result<(), String> {
+        for f in fs {
+            if self.import(&f.name).is_some() {
+                return Err(format!("the world imports `{}` twice", f.name));
+            }
+            self.imports.push(f);
+        }
+        Ok(())
+    }
+
     pub fn declarations(&self) -> String {
         let mut out = String::new();
         for r in &self.resources {
             out.push_str(&declare_class(r));
             out.push('\n');
         }
+        let mut spaces: Vec<&str> = vec![];
         for f in &self.imports {
-            out.push_str(&declare_fn(f));
-            out.push('\n');
+            match f.name.split_once('.') {
+                Some((sp, _)) => {
+                    if !spaces.contains(&sp) {
+                        spaces.push(sp);
+                    }
+                }
+                None => {
+                    out.push_str(&declare_fn(f));
+                    out.push('\n');
+                }
+            }
+        }
+        for sp in spaces {
+            out.push_str("declare namespace ");
+            out.push_str(sp);
+            out.push_str(" {");
+            for f in &self.imports {
+                if f.name.split_once('.').is_some_and(|(s, _)| s == sp) {
+                    out.push_str("\n  ");
+                    out.push_str(&space_fn(f));
+                }
+            }
+            out.push_str("\n}\n");
         }
         out
     }
@@ -122,7 +155,7 @@ fn sig_ts(f: &WorldFunc) -> String {
         .collect();
     format!(
         "{}{}({}): {}",
-        f.name,
+        f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, n)| n),
         type_params(&f.type_params),
         ps.join(", "),
         result_ts(f)
@@ -131,6 +164,10 @@ fn sig_ts(f: &WorldFunc) -> String {
 
 pub(crate) fn declare_fn(f: &WorldFunc) -> String {
     format!("declare function {};", sig_ts(f))
+}
+
+fn space_fn(f: &WorldFunc) -> String {
+    format!("function {};", sig_ts(f))
 }
 
 pub(crate) fn declare_class(r: &WorldResource) -> String {
@@ -227,13 +264,7 @@ impl WitText {
         while !self.eat("}") {
             match self.next()?.as_str() {
                 "export" => w.exports.push(self.export()?),
-                "import" => {
-                    let f = self.import()?;
-                    if w.import(&f.name).is_some() {
-                        return Err(format!("the world imports `{}` twice", f.name));
-                    }
-                    w.imports.push(f);
-                }
+                "import" => w.add_imports(self.import()?)?,
                 "record" => self.record()?,
                 "enum" => self.enumeration()?,
                 "resource" => {
@@ -300,8 +331,33 @@ impl WitText {
         Ok(ps)
     }
 
-    fn import(&mut self) -> Result<WorldFunc, String> {
+    fn import(&mut self) -> Result<Vec<WorldFunc>, String> {
         let name = self.next()?;
+        if self.peek() != Some(":")
+            || self.toks.get(self.at + 1).map(String::as_str) != Some("interface")
+        {
+            return Ok(vec![self.import_fn(name)?]);
+        }
+        self.expect(":")?;
+        self.expect("interface")?;
+        self.expect("{")?;
+        let mut out = vec![];
+        while !self.eat("}") {
+            let n = self.next()?;
+            let f = self.import_fn(n)?;
+            out.push(WorldFunc {
+                name: format!("{name}.{}", f.name),
+                ..f
+            });
+        }
+        self.eat(";");
+        if out.is_empty() {
+            return Err(format!("the world's interface `{name}` has no functions"));
+        }
+        Ok(out)
+    }
+
+    fn import_fn(&mut self, name: String) -> Result<WorldFunc, String> {
         let type_params = self.generic_names()?;
         self.expect(":")?;
         self.locals.clone_from(&type_params);
@@ -525,7 +581,7 @@ fn exported<'a, 's>(program: &'a Program<'s>, from: u32) -> Vec<(Span, &'a Funct
 }
 
 enum Host<'a, 's> {
-    Fn(&'a Function<'s>),
+    Fn(&'a Function<'s>, Option<&'a str>),
     Class(&'a Class<'s>),
 }
 
@@ -541,9 +597,23 @@ fn hosts<'a, 's>(program: &'a Program<'s>) -> Vec<Host<'a, 's>> {
         };
         match d {
             Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
-                out.push(Host::Fn(f));
+                out.push(Host::Fn(f, None));
             }
             Declaration::ClassDeclaration(c) if c.declare => out.push(Host::Class(c)),
+            Declaration::TSNamespaceDeclaration(n) => {
+                let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
+                    continue;
+                };
+                for st in &b.body {
+                    let d = match st {
+                        Statement::ExportDeclaration(e) => Some(&e.declaration),
+                        _ => st.as_declaration(),
+                    };
+                    if let Some(Declaration::FunctionDeclaration(f)) = d {
+                        out.push(Host::Fn(f, Some(n.id.name.as_str())));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -657,9 +727,10 @@ fn generic_count(n: Option<usize>, want: &[String]) -> bool {
     n.unwrap_or(0) == want.len()
 }
 
-fn check_fn(f: &Function<'_>, interface: &Interface, world: &World) -> R<()> {
+fn check_fn(f: &Function<'_>, space: Option<&str>, interface: &Interface, world: &World) -> R<()> {
     let Some(id) = &f.id else { return Ok(()) };
-    let name = id.name.as_str();
+    let qualified = space.map(|sp| format!("{sp}.{}", id.name));
+    let name = qualified.as_deref().unwrap_or(id.name.as_str());
     let Some(want) = world.import(name) else {
         return err_rule(
             id.span,
@@ -679,7 +750,10 @@ fn check_fn(f: &Function<'_>, interface: &Interface, world: &World) -> R<()> {
     if fits {
         return Ok(());
     }
-    let decl = declare_fn(want);
+    let decl = match space {
+        Some(_) => space_fn(want),
+        None => declare_fn(want),
+    };
     let names = param_names(f);
     let other = world
         .imports
@@ -765,7 +839,7 @@ pub(crate) fn check(
 ) -> R<()> {
     for h in hosts(program) {
         match h {
-            Host::Fn(f) => check_fn(f, interface, world)?,
+            Host::Fn(f, space) => check_fn(f, space, interface, world)?,
             Host::Class(c) => check_class(c, interface, world)?,
         }
     }
