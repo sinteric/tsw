@@ -357,6 +357,7 @@ impl<'s> Cx<'s> {
             Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v)?,
             Some(other) => {
                 let e = other.as_expression().unwrap();
+                self.no_await_here(e)?;
                 self.expr_stmt(e)?
             }
         }
@@ -383,6 +384,7 @@ impl<'s> Cx<'s> {
         self.labels.pop();
         self.e(I::End);
         if let Some(u) = &f.update {
+            self.no_await_here(u)?;
             self.expr_stmt(u)?;
         }
         self.e(I::Br(0));
@@ -647,6 +649,13 @@ impl<'s> Cx<'s> {
         let mut group: Vec<usize> = vec![];
         let mut has_default = false;
         for c in &sw.cases {
+            if has_default {
+                return err_rule(
+                    c.span,
+                    "default-last",
+                    "`default` is the last case of a switch: move it after the others",
+                );
+            }
             match &c.test {
                 None if !group.is_empty() => {
                     return err(c.span, "default cannot share a body with cases");
@@ -710,6 +719,18 @@ impl<'s> Cx<'s> {
             VariableDeclarationKind::Const => false,
             _ => return err(v.span, "use let or const"),
         };
+        if v.declarations.len() > 1
+            && let Some(a) = v.declarations.iter().find_map(|d| match &d.init {
+                Some(Expression::AwaitExpression(a)) => Some(a),
+                _ => None,
+            })
+        {
+            return err_rule(
+                a.span,
+                "await-alone",
+                "an `await` declares one variable: `const a = await f(...);` on its own line, then the others",
+            );
+        }
         for d in &v.declarations {
             let BindingPattern::BindingIdentifier(b) = &d.id else {
                 self.destructure(d, mutable)?;
@@ -780,6 +801,22 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
+    fn no_await_here(&self, e: &Expression<'_>) -> R<()> {
+        let a = match unparen(e) {
+            Expression::AwaitExpression(a) => a,
+            Expression::AssignmentExpression(x) => match &x.right {
+                Expression::AwaitExpression(a) => a,
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        err_rule(
+            a.span,
+            "await-alone",
+            "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`; put the value in a `const` first, then use it",
+        )
+    }
+
     pub(crate) fn expr_stmt(&mut self, e: &'s Expression<'s>) -> R<()> {
         match unparen(e) {
             Expression::AssignmentExpression(a) => self.assign(a),
@@ -793,6 +830,7 @@ impl<'s> Cx<'s> {
             }
             Expression::SequenceExpression(s) => {
                 for x in &s.expressions {
+                    self.no_await_here(x)?;
                     self.expr_stmt(x)?;
                 }
                 Ok(())

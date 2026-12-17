@@ -154,7 +154,7 @@ pub(crate) fn is_await_stmt(s: &Statement) -> bool {
             .declarations
             .iter()
             .any(|d| matches!(d.init, Some(Expression::AwaitExpression(_)))),
-        Statement::ExpressionStatement(e) => match &e.expression {
+        Statement::ExpressionStatement(e) => match unparen(&e.expression) {
             Expression::AwaitExpression(_) => true,
             Expression::AssignmentExpression(a) => {
                 matches!(a.right, Expression::AwaitExpression(_))

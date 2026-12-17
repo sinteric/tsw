@@ -218,8 +218,9 @@ call, so the budget covers the work between two awaits.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
   `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
   `crates/tsw-host/tests/guest_input.rs`,
-  `crates/tsw-host/tests/wide_calls.rs` and
-  `crates/tsw-host/tests/trap_reports.rs`:
+  `crates/tsw-host/tests/wide_calls.rs`,
+  `crates/tsw-host/tests/trap_reports.rs` and
+  `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
   memory past 16 flat parameters (host functions, narrowed host functions
@@ -230,8 +231,10 @@ call, so the budget covers the work between two awaits.
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
-  array-method callbacks and by calls back through the host), and trap kinds
-  and places inside callbacks and after calls.
+  array-method callbacks and by calls back through the host), trap kinds
+  and places inside callbacks and after calls, `switch` with a `default`,
+  the statement forms of `await`, names that hide a function, and what a
+  kept function captures.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps

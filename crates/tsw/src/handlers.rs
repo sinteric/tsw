@@ -280,7 +280,7 @@ impl<'s> Cx<'s> {
         &self,
         f: &'s ArrowFunctionExpression<'s>,
         scope: Option<usize>,
-    ) -> R<Vec<(String, Ty)>> {
+    ) -> R<Vec<(String, Ty, u32)>> {
         let free = &self.free[&f.span.start];
         if let Some(t) = free.this {
             return err_rule(
@@ -313,28 +313,28 @@ impl<'s> Cx<'s> {
                     ),
                 );
             }
-            caps.push((n.clone(), l.ty.clone()));
+            caps.push((n.clone(), l.ty.clone(), l.idx));
         }
         Ok(caps)
     }
 
-    fn hand_over(&mut self, body: LiftBody<'s>, k: usize, caps: Vec<(String, Ty)>) {
+    fn hand_over(&mut self, body: LiftBody<'s>, k: usize, found: Vec<(String, Ty, u32)>) {
         let li = self.lifts.len();
         let fns_ty = Ty::arr(Ty::Fn(0));
         self.tid_of(&fns_ty);
         let mut slots = vec![];
         let mut ptrs = vec![];
         let mut s = 1u32;
-        for (n, t) in &caps {
-            let l = self.lookup(n).unwrap().clone();
+        for (_, t, idx) in &found {
             if kept_in_env(t) {
                 ptrs.push((8 * s, t.clone()));
             }
             for (j, v) in t.vals().into_iter().enumerate() {
-                slots.push((l.idx + j as u32, v, 8 * s));
+                slots.push((idx + j as u32, v, 8 * s));
                 s += 1;
             }
         }
+        let caps: Vec<(String, Ty)> = found.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.e(I::I32Const(8 * s as i32));
         self.e(I::I32Const(ENV_TID + li as i32));
         self.e(I::Call(self.fb + F_ALLOC));
