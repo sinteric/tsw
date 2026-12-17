@@ -260,6 +260,12 @@ impl<'s> Cx<'s> {
     }
 
     fn shift(&mut self, op: BinaryOperator) {
+        if let Some(&I::I64Const(k)) = self.code.last()
+            && (0..64).contains(&k)
+        {
+            self.shift_by(op, k);
+            return;
+        }
         let [a, b, r] = self.ck_locals();
         self.e(I::LocalSet(b));
         self.e(I::LocalSet(a));
@@ -278,6 +284,27 @@ impl<'s> Cx<'s> {
         self.e(I::I64Shl);
         self.e(I::LocalTee(r));
         self.e(I::LocalGet(b));
+        self.e(I::I64ShrS);
+        self.e(I::LocalGet(a));
+        self.e(I::I64Ne);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(r));
+    }
+
+    fn shift_by(&mut self, op: BinaryOperator, k: i64) {
+        if op == BinaryOperator::ShiftRight {
+            self.e(I::I64ShrS);
+            return;
+        }
+        self.code.pop();
+        let [a, _, r] = self.ck_locals();
+        self.e(I::LocalTee(a));
+        self.e(I::I64Const(k));
+        self.e(I::I64Shl);
+        self.e(I::LocalTee(r));
+        self.e(I::I64Const(k));
         self.e(I::I64ShrS);
         self.e(I::LocalGet(a));
         self.e(I::I64Ne);
