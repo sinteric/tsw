@@ -598,10 +598,11 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
         )));
     }
     let funcs = shape.fn_params.get(name).cloned().unwrap_or_default();
+    let spilled = abi::spills(&item.params);
     let name = name.to_owned();
     Ok(Arc::new(
         move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
-            let vals = abi::lift_params(g, &item.params, &funcs, args)?;
+            let vals = abi::lift_params(g, &item.params, spilled, &funcs, args)?;
             let reply = (hf.f)(&mut Cx { g: &mut *g }, vals)?;
             match (reply, hf.is_async) {
                 (Reply::Now(v), false) => {

@@ -13,25 +13,34 @@ fn align_to(n: u32, a: u32) -> u32 {
 }
 
 pub(crate) fn flat(w: &Wit, out: &mut Vec<RawTy>) {
+    flat_each(w, &mut |t| out.push(t));
+}
+
+fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
     match w {
-        Wit::S64 => out.push(RawTy::I64),
-        Wit::F64 => out.push(RawTy::F64),
-        Wit::F32 => out.push(RawTy::F32),
-        Wit::S32 | Wit::U32 => out.push(RawTy::I32),
-        Wit::String | Wit::List(_) => out.extend([RawTy::I32, RawTy::I32]),
+        Wit::S64 => out(RawTy::I64),
+        Wit::F64 => out(RawTy::F64),
+        Wit::F32 => out(RawTy::F32),
+        Wit::S32 | Wit::U32 => out(RawTy::I32),
+        Wit::String | Wit::List(_) => {
+            out(RawTy::I32);
+            out(RawTy::I32);
+        }
         Wit::Record(fs) => {
             for (_, f) in fs {
-                flat(f, out);
+                flat_each(f, out);
             }
         }
         Wit::Option(x) => {
-            out.push(RawTy::I32);
-            flat(x, out);
+            out(RawTy::I32);
+            flat_each(x, out);
         }
-        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => out.push(RawTy::I32),
+        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => out(RawTy::I32),
         Wit::Variant(cs) => {
-            out.push(RawTy::I32);
-            out.extend(joined(cs));
+            out(RawTy::I32);
+            for t in joined(cs) {
+                out(t);
+            }
         }
     }
 }
@@ -499,28 +508,39 @@ pub(crate) fn from_flat<'a, T>(
         Wit::Variant(cs) => {
             let i = i32_of(next(it)?)?;
             let c = case_of(cs, i)?;
-            let mut want = Vec::new();
-            flat(c, &mut want);
-            let mut raws = Vec::with_capacity(want.len());
-            for j in 0..cs.iter().map(flat_len).max().unwrap_or(0) {
-                let r = next(it)?;
-                if let Some(t) = want.get(j) {
-                    raws.push(from_joined(r, *t));
-                }
+            let width = cs.iter().map(flat_len).max().unwrap_or(0);
+            let mut got = [Raw::I32(0); MAX_FLAT_PARAMS];
+            let Some(got) = got.get_mut(..width) else {
+                return Err(Error::ty("a variant too wide to pass flat"));
+            };
+            for r in got.iter_mut() {
+                *r = next(it)?;
             }
-            Val::Variant(i, Box::new(from_flat(g, c, None, &mut raws.iter())?))
+            let mut n = 0;
+            flat_each(c, &mut |t| {
+                if let Some(r) = got.get_mut(n) {
+                    *r = from_joined(*r, t);
+                }
+                n += 1;
+            });
+            let v = from_flat(g, c, None, &mut got[..n.min(width)].iter())?;
+            Val::Variant(i, Box::new(v))
         }
     })
+}
+
+pub(crate) fn spills(params: &[Wit]) -> bool {
+    params.iter().map(flat_len).sum::<usize>() > MAX_FLAT_PARAMS
 }
 
 pub(crate) fn lift_params<T>(
     g: &mut dyn Guest<T>,
     params: &[Wit],
+    spilled: bool,
     funcs: &[Option<Arc<str>>],
     args: &[Raw],
 ) -> Result<Vec<Val>, Error> {
-    let n: usize = params.iter().map(flat_len).sum();
-    if n > MAX_FLAT_PARAMS {
+    if spilled {
         let p = u32_of(args.first())?;
         let (_, offs) = layout(params.iter());
         return params
@@ -550,8 +570,7 @@ pub(crate) fn lower_params<T>(
             params.len()
         )));
     }
-    let n: usize = params.iter().map(flat_len).sum();
-    if n > MAX_FLAT_PARAMS {
+    if spills(params) {
         let ((size, align), offs) = layout(params.iter());
         let p = realloc(g, align, size)?;
         for ((w, v), o) in params.iter().zip(vals).zip(offs) {
