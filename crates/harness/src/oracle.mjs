@@ -39,8 +39,9 @@ function __rem(a, b) {
   if (b === 0n) __trap("division by zero");
   return a % b;
 }
-function __shl(a, b) { __int(a, b, "<<"); return BigInt.asIntN(64, a << (b & 63n)); }
-function __shr(a, b) { __int(a, b, ">>"); return a >> (b & 63n); }
+function __count(b) { if (b < 0n || b > 63n) __trap("shift count out of range"); }
+function __shl(a, b) { __int(a, b, "<<"); __count(b); return __chk(a << b); }
+function __shr(a, b) { __int(a, b, ">>"); __count(b); return a >> b; }
 function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
@@ -103,9 +104,7 @@ function idiv(a, b) {
 function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
 function toI64(x) {
   if (typeof x !== "number") throw new __Mixed("toI64 of " + typeof x);
-  if (Number.isNaN(x)) return 0n;
-  if (x >= 9223372036854775807) return __MAX;
-  if (x <= -9223372036854775808) return __MIN;
+  if (Number.isNaN(x) || x >= 9223372036854775808 || x < -9223372036854775808) __trap("toI64 out of range");
   return BigInt(Math.trunc(x));
 }
 function assert(c) { if (c !== true) { if (c !== false) throw new __Mixed("assert of " + typeof c); __trap("assert"); } }

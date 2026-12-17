@@ -44,3 +44,24 @@ export function counter(n: i64): i64 {
   }
   return x;
 }
+
+export function shlEdge(n: i64): i64 {
+  return (n + 1) << 62;
+}
+
+export function shlCount(n: i64): i64 {
+  return 3 << (n + 60);
+}
+
+export function shrCount(n: i64): i64 {
+  return 1000 >> (n - 2);
+}
+
+export function truncEdge(n: i64): i64 {
+  return toI64(9223372036854775000.0 + toF64(n) * 1000.0);
+}
+
+export function truncNaN(n: i64): i64 {
+  const z = toF64(n - n);
+  return toI64(z / z);
+}

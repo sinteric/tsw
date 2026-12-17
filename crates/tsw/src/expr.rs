@@ -194,8 +194,8 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn checked(&mut self, op: BinaryOperator) {
-        let [a, b, r] = match self.ck {
+    fn ck_locals(&mut self) -> [u32; 3] {
+        match self.ck {
             Some(c) => c,
             None => {
                 let c = [
@@ -206,7 +206,11 @@ impl<'s> Cx<'s> {
                 self.ck = Some(c);
                 c
             }
-        };
+        }
+    }
+
+    pub(crate) fn checked(&mut self, op: BinaryOperator) {
+        let [a, b, r] = self.ck_locals();
         self.e(I::LocalSet(b));
         self.e(I::LocalTee(a));
         self.e(I::LocalGet(b));
@@ -255,6 +259,34 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(r));
     }
 
+    fn shift(&mut self, op: BinaryOperator) {
+        let [a, b, r] = self.ck_locals();
+        self.e(I::LocalSet(b));
+        self.e(I::LocalSet(a));
+        self.e(I::LocalGet(b));
+        self.e(I::I64Const(63));
+        self.e(I::I64GtU);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(a));
+        self.e(I::LocalGet(b));
+        if op == BinaryOperator::ShiftRight {
+            self.e(I::I64ShrS);
+            return;
+        }
+        self.e(I::I64Shl);
+        self.e(I::LocalTee(r));
+        self.e(I::LocalGet(b));
+        self.e(I::I64ShrS);
+        self.e(I::LocalGet(a));
+        self.e(I::I64Ne);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(r));
+    }
+
     pub(crate) fn arith(&mut self, op: BinaryOperator, t: &Ty, span: Span) -> R<()> {
         use BinaryOperator as B;
         let i = match (op, t) {
@@ -266,8 +298,10 @@ impl<'s> Cx<'s> {
             (B::BitwiseAnd, Ty::I64) => I::I64And,
             (B::BitwiseOR, Ty::I64) => I::I64Or,
             (B::BitwiseXOR, Ty::I64) => I::I64Xor,
-            (B::ShiftLeft, Ty::I64) => I::I64Shl,
-            (B::ShiftRight, Ty::I64) => I::I64ShrS,
+            (B::ShiftLeft | B::ShiftRight, Ty::I64) => {
+                self.shift(op);
+                return Ok(());
+            }
             (B::Addition, Ty::Str) => {
                 self.concat();
                 return Ok(());
@@ -972,7 +1006,7 @@ impl<'s> Cx<'s> {
     ) -> Option<R<Ty>> {
         let (ps, r, ins): (&[Ty], Ty, Vec<I<'static>>) = match name {
             "toF64" => (&[Ty::I64], Ty::F64, vec![I::F64ConvertI64S]),
-            "toI64" => (&[Ty::F64], Ty::I64, vec![I::I64TruncSatF64S]),
+            "toI64" => (&[Ty::F64], Ty::I64, vec![I::I64TruncF64S]),
             "idiv" => (&[Ty::I64, Ty::I64], Ty::I64, vec![I::I64DivS]),
             "assert" => (
                 &[Ty::Bool],

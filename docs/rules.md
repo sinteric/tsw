@@ -17,7 +17,11 @@ is a program in several files, and its first file is the main file.
 - A number literal takes the type of its place: `let x: number = 0` and
   `x * 2` make `0` and `2` f64. With no place to say, `const k = 2` is
   `i64`, and `1.5` is always `f64`.
-- `+ - *` on `i64` stop the program on overflow. `%` is for `i64` only.
+- `+ - *`, unary `-` and `<<` on `i64` stop the program on overflow, and
+  so does `idiv` of the smallest `i64` by `-1`. `<<` and `>>` take a shift
+  count from 0 to 63 and stop the program on any other. `toI64` stops the
+  program when the `f64` is NaN or outside the `i64` range. `%` is for `i64`
+  only.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
