@@ -18,8 +18,8 @@ use crate::lits::is_lit_union;
 use crate::sites::{STACK_SLOTS, SiteTable, TrapKind};
 use crate::typepass::TypePass;
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
-    StructDef, Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, Narrow, Num,
+    ResDef, Ro, StructDef, Ty, UnionDef,
 };
 use crate::{R, err, err_rule};
 
@@ -95,6 +95,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) tp: TypePass<'s>,
     pub(crate) boundary: Rc<HashMap<String, (Vec<Ty>, Ty)>>,
     pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
+    pub(crate) narrow: HashMap<String, Narrow>,
     pub(crate) cur_span: Span,
     pub(crate) sites: Rc<RefCell<SiteTable>>,
 }
@@ -210,6 +211,7 @@ impl<'s> Cx<'s> {
             tp: TypePass::default(),
             boundary: Rc::default(),
             wit_imports: vec![],
+            narrow: HashMap::new(),
             cur_span: Span::default(),
             sites: Rc::default(),
         }
@@ -495,6 +497,16 @@ impl<'s> Cx<'s> {
             "i64" => Ty::I64,
             "f64" => Ty::F64,
             "decimal" => Ty::Dec,
+            n if Num::of(n).is_some() && !self.aliases.contains_key(n) => {
+                return err_rule(
+                    r.span,
+                    "narrow-at-host",
+                    format!(
+                        "`{n}` is only for a parameter or the result of a host function: use `{}` here; it converts when it crosses",
+                        if n == "f32" { "f64" } else { "i64" }
+                    ),
+                );
+            }
             n => match self.aliases.get(n) {
                 Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
                 Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),

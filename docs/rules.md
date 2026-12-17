@@ -2369,6 +2369,17 @@ a host Promise.
   is `option<T>`, a named string union is an `enum` whose cases are its
   members in order, and a resource is its handle. `Output::interface` lists
   every import and export of the module with these types.
+- A host function or resource method can also take or give `f32`, `i32` or
+  `u32`, which are WIT `f32`, `s32` and `u32`, each one wasm `f32` or `i32`
+  in the import. Only there: a parameter or the result of a host function,
+  a resource method or a host Promise. In the program they are `f64` and
+  `i64`, and they convert when they cross. An `f64` passed as `f32` rounds
+  to the nearest `f32`, and one past the `f32` range becomes infinity. An
+  `i64` passed as `i32` or `u32` stops the program at that call when it is
+  outside the type's range. An `f32` result widens exactly, `i32` by its
+  sign and `u32` as unsigned. They are not part of a record, a list, an
+  export or a function handed to the host, and a function that takes one
+  cannot have parameters that go through memory.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
   host, and the program's value does not change. One the host passes in is a
@@ -2384,7 +2395,8 @@ a host Promise.
   instead. A result of more than one flat value goes through memory: a host
   function takes one more `i32` as its last parameter and writes the result
   there; an export returns a pointer to it.
-- In memory, `s64` and `f64` take 8 bytes aligned to 8; `bool` one byte; a
+- In memory, `s64` and `f64` take 8 bytes aligned to 8; `s32`, `u32` and
+  `f32` 4 bytes aligned to 4; `bool` one byte; a
   `string` or `list` two little-endian `u32`, the pointer and the count
   (bytes for a string, elements for a list), aligned to 4; a handle 4 bytes; a
   record its fields in order, each at its own alignment, the record aligned to
@@ -2517,6 +2529,30 @@ export function price(cents: i64): decimal {
 ```ts fix no-decimal-across
 export function price(cents: i64): string {
   return toDecimal(cents).div(decimal("100")).toString();
+}
+```
+
+### `narrow-at-host`
+
+`f32`, `i32` and `u32` name what a host function takes or gives, not a value
+the program keeps. Use `f64` or `i64` everywhere else; the value converts
+when it crosses.
+
+```ts reject narrow-at-host
+declare function snap(v: f32): f32;
+
+export function f(x: f64): f64 {
+  const v: f32 = x / 2;
+  return snap(v);
+}
+```
+
+```ts fix narrow-at-host
+declare function snap(v: f32): f32;
+
+export function f(x: f64): f64 {
+  const v = x / 2;
+  return snap(v);
 }
 ```
 
@@ -3553,7 +3589,8 @@ the world names is there, with the same parameters and result, `async` exactly
 when the world's function is an `async func`, and the program exports nothing
 else. The reader takes `export name: func(...) -> T;` and
 `export name: async func(...) -> T;`, the same with `import`, the types
-`s64`, `f64`, `bool`, `string`, `list<T>` and `option<T>`, and `record`,
+`s64`, `f64`, `s32`, `u32`, `f32`, `bool`, `string`, `list<T>` and
+`option<T>`, and `record`,
 `enum`, `resource` and `type` definitions. A resource lists its methods,
 `resource Item { price: func() -> s64; }`. WIT has no function types and no
 generics, so tsw reads two additions: a parameter of an import can be

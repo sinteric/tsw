@@ -131,6 +131,11 @@ world that `compile_for` takes.
   `TSW_CALL_STACK` set, the harness compiles every program with the option
   and checks that each call that returns leaves `__depth` at zero; CI runs
   the harness that way too.
+- `crates/harness/tests/narrow_numbers.rs`: host functions that take and
+  give `f32`, `i32` and `u32`: `f32` rounds to nearest, `i32` and `u32` stop
+  the program outside their range, results widen by their sign, all alike on
+  wasmi and wasmtime; the imports' wasm and WIT types, resource methods and a
+  host Promise, and that the types stay at the host.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for

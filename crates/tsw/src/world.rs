@@ -422,6 +422,9 @@ impl WitText {
         Ok(match t.as_str() {
             "s64" => Wit::S64,
             "f64" => Wit::F64,
+            "s32" => Wit::S32,
+            "u32" => Wit::U32,
+            "f32" => Wit::F32,
             "bool" => Wit::Bool,
             "string" => Wit::String,
             "list" | "option" | "own" | "borrow" => {
@@ -469,6 +472,9 @@ pub(crate) fn wit_ts(w: &Wit) -> String {
     match w {
         Wit::S64 => "i64".to_owned(),
         Wit::F64 => "f64".to_owned(),
+        Wit::S32 => "i32".to_owned(),
+        Wit::U32 => "u32".to_owned(),
+        Wit::F32 => "f32".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
         Wit::List(t) => match **t {

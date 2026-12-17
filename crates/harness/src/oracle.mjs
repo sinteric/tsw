@@ -338,6 +338,7 @@ function total(rs) {
   return s;
 }
 function half(k) { __int(k, 0n, "half"); return k % 2n === 0n ? k / 2n : null; }
+function snap(v) { const f = Math.fround(v); return Math.fround(Math.floor(f * 4) / 4); }
 function orZero(v) { return v === null ? 0n : v; }
 function many(...rs) { return BigInt.asIntN(64, rs.reduce((s, r) => s + r.id, 0n)); }
 function echoRows(rs) { return __copy(rs); }

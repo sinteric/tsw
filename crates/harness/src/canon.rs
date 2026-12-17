@@ -7,6 +7,9 @@ pub const MAX_FLAT_PARAMS: usize = 16;
 pub enum Val {
     S64(i64),
     F64(f64),
+    S32(i32),
+    U32(u32),
+    F32(f32),
     Bool(bool),
     Str(String),
     List(Vec<Val>),
@@ -129,6 +132,8 @@ pub fn flat(w: &Wit) -> Vec<ValType> {
     match w {
         Wit::S64 => vec![ValType::I64],
         Wit::F64 => vec![ValType::F64],
+        Wit::F32 => vec![ValType::F32],
+        Wit::S32 | Wit::U32 => vec![ValType::I32],
         Wit::String | Wit::List(_) => vec![ValType::I32, ValType::I32],
         Wit::Record(fs) => fs.iter().flat_map(|(_, f)| flat(f)).collect(),
         Wit::Option(x) => {
@@ -143,6 +148,7 @@ pub fn flat(w: &Wit) -> Vec<ValType> {
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::F64 => (8, 8),
+        Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
         Wit::Bool => (1, 1),
         Wit::Enum(_, cs) if cs.len() <= 256 => (1, 1),
         Wit::Enum(..) => (2, 2),
@@ -195,6 +201,9 @@ pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
             let b = g.read(at, 8)?;
             Val::F64(f64::from_le_bytes(b.try_into().map_err(|_| bad("short"))?))
         }
+        Wit::S32 => Val::S32(word(g, at)? as i32),
+        Wit::U32 => Val::U32(word(g, at)?),
+        Wit::F32 => Val::F32(f32::from_bits(word(g, at)?)),
         Wit::Bool => Val::Bool(g.read(at, 1)?[0] != 0),
         Wit::Enum(_, cs) => {
             let b = g.read(at, size_align(w).0)?;
@@ -249,6 +258,9 @@ pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
     match (w, v) {
         (Wit::S64, Val::S64(x)) => g.write(at, &x.to_le_bytes()),
         (Wit::F64, Val::F64(x)) => g.write(at, &x.to_le_bytes()),
+        (Wit::S32, Val::S32(x)) => g.write(at, &x.to_le_bytes()),
+        (Wit::U32, Val::U32(x)) => g.write(at, &x.to_le_bytes()),
+        (Wit::F32, Val::F32(x)) => g.write(at, &x.to_le_bytes()),
         (Wit::Bool, Val::Bool(b)) => g.write(at, &[u8::from(*b)]),
         (Wit::Enum(_, cs), Val::Str(x)) => {
             let i = case_index(cs, x)?;
@@ -333,6 +345,9 @@ pub fn to_flat(g: &mut impl Guest, w: &Wit, v: &Val, out: &mut Vec<W>) -> Res<()
     match (w, v) {
         (Wit::S64, Val::S64(x)) => out.push(W::I64(*x)),
         (Wit::F64, Val::F64(x)) => out.push(W::F64(x.to_bits())),
+        (Wit::S32, Val::S32(x)) => out.push(W::I32(*x)),
+        (Wit::U32, Val::U32(x)) => out.push(W::I32(*x as i32)),
+        (Wit::F32, Val::F32(x)) => out.push(W::F32(x.to_bits())),
         (Wit::Bool, Val::Bool(b)) => out.push(W::I32(i32::from(*b))),
         (Wit::Enum(_, cs), Val::Str(x)) => out.push(W::I32(case_index(cs, x)? as i32)),
         (Wit::String, Val::Str(s)) => {
@@ -365,6 +380,7 @@ fn zero(t: ValType) -> W {
     match t {
         ValType::I64 => W::I64(0),
         ValType::F64 => W::F64(0),
+        ValType::F32 => W::F32(0),
         _ => W::I32(0),
     }
 }
@@ -385,6 +401,9 @@ pub fn from_flat<'a>(
     Ok(match w {
         Wit::S64 => Val::S64(next(it)?.i64().ok_or_else(|| bad("want i64"))?),
         Wit::F64 => Val::F64(next(it)?.f64().ok_or_else(|| bad("want f64"))?),
+        Wit::S32 => Val::S32(i32_of(next(it)?)? as i32),
+        Wit::U32 => Val::U32(i32_of(next(it)?)?),
+        Wit::F32 => Val::F32(next(it)?.f32().ok_or_else(|| bad("want f32"))?),
         Wit::Bool => Val::Bool(i32_of(next(it)?)? != 0),
         Wit::Enum(_, cs) => case(cs, i32_of(next(it)?)? as usize)?,
         Wit::String => {
