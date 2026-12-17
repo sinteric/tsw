@@ -97,6 +97,7 @@ fn parse_reports_what_it_cannot_read() {
 
 const SMALL: &str = "
 world app {
+  import loadNum: async func(k: s64) -> s64;
   export total: func(n: s64) -> s64;
   export fetch: async func(k: s64) -> s64;
 }
@@ -238,11 +239,184 @@ fn only_the_entry_file_is_checked() {
             .map(|(_, s)| (*s).to_owned())
     };
     tsw::compile_files_for("main.ts", &read, &w).expect("compiles");
-    let w = World::parse("world app { export total: func(n: s64) -> s64; }").expect("parses");
+    let w = World::parse(
+        "world app { import loadNum: async func(k: s64) -> s64; export total: func(n: s64) -> s64; }",
+    )
+    .expect("parses");
     let e = match tsw::compile_files_for("main.ts", &read, &w) {
         Ok(_) => panic!("compiled"),
         Err(e) => e,
     };
     assert_eq!(e.file.as_deref(), Some("main.ts"));
     assert!(e.msg.starts_with("the host does not call `fetch`"));
+}
+
+const HOST: &str = "
+world app {
+  resource Signal<T> { get: func() -> T; set: func(v: T); }
+  import useSignal<T>: func(key: string, init: T) -> Signal<T>;
+  resource Item { price: func() -> s64; onSold: func(f: func()) -> Item; }
+  import getItem: func(k: s64) -> Item;
+  import laterWith: func(f: func(n: s64) -> s64);
+  import laterAsync: func(f: async func() -> s64);
+  import loadNum: async func(k: s64) -> s64;
+  export arm: func(k: s64);
+}
+";
+
+const ARM: &str = "export function arm(k: i64): void {\n  return;\n}\n";
+
+fn host() -> World {
+    World::parse(HOST).expect("parses")
+}
+
+#[test]
+fn parse_reads_imports_and_resources() {
+    let w = host();
+    let names: Vec<&str> = w.imports.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["useSignal", "getItem", "laterWith", "laterAsync", "loadNum"]
+    );
+    let later = w.import("laterAsync").expect("has laterAsync");
+    let cb = later.params[0].func.as_ref().expect("a function parameter");
+    assert!(cb.is_async);
+    assert_eq!(cb.result, Some(Wit::S64));
+    assert_eq!(later.params[0].ty, Wit::Func);
+    let sig = w.import("useSignal").expect("has useSignal");
+    assert_eq!(sig.type_params, ["T"]);
+    assert_eq!(sig.result, Some(Wit::Handle("Signal<T>".to_owned())));
+    let item = w.resource("Item").expect("has Item");
+    assert_eq!(item.methods.len(), 2);
+    assert!(w.import("loadNum").expect("has loadNum").is_async);
+}
+
+#[test]
+fn declarations_compile_as_a_prelude() {
+    let w = host();
+    let d = w.declarations();
+    assert_eq!(
+        d,
+        "declare class Signal<T> {\n  get(): T;\n  set(v: T): void;\n}\ndeclare class Item {\n  price(): i64;\n  onSold(f: () => void): Item;\n}\ndeclare function useSignal<T>(key: string, init: T): Signal<T>;\ndeclare function getItem(k: i64): Item;\ndeclare function laterWith(f: (n: i64) => i64): void;\ndeclare function laterAsync(f: () => Promise<i64>): void;\ndeclare function loadNum(k: i64): Promise<i64>;\n"
+    );
+    let src = format!(
+        "{d}\nexport function arm(k: i64): void {{\n  const s = useSignal<i64>(\"n\", k);\n  s.set(s.get() + 1);\n  laterWith((n) => n + k);\n  laterAsync(async () => {{\n    const v = await loadNum(k);\n    return v;\n  }});\n  const it = getItem(k).onSold(() => {{}});\n  drop(it);\n}}\n"
+    );
+    tsw::compile_for(&src, &w).expect("the world's own declarations fit it");
+}
+
+#[test]
+fn a_function_the_world_lacks_is_named_with_choices() {
+    let src = format!("declare function runAsync(f: () => Promise<i64>): void;\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert_eq!(e.rule, Some("host-from-world"));
+    assert_eq!((e.line, e.col), (1, 18));
+    assert_eq!(
+        e.msg,
+        "the host gives no function `runAsync`: an app calls only the functions its host's world gives, so call one of those or write this step in the app. It gives `laterAsync`, `loadNum`, `useSignal`, `getItem`, `laterWith`."
+    );
+    assert!(e.fix.is_none());
+}
+
+#[test]
+fn a_world_without_imports_takes_no_host_declarations() {
+    let w = World::parse("world app { export arm: func(k: s64); }").expect("parses");
+    let src = format!("declare function getNum(k: i64): i64;\n\n{ARM}");
+    let e = fails(&src, &w);
+    assert_eq!(e.rule, Some("host-from-world"));
+    assert!(e.msg.starts_with("the host gives no function `getNum`"));
+}
+
+#[test]
+fn a_different_shape_gets_the_world_declaration() {
+    let src = format!("declare function laterWith(f: (n: i64) => Promise<i64>): void;\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert_eq!(
+        e.msg,
+        "the host gives `laterWith` as `declare function laterWith(f: (n: i64) => i64): void;`: declare it that way"
+    );
+    let fixed = e.fix.expect("has a fix").apply(&src);
+    tsw::compile_for(&fixed, &host()).expect("fix compiles");
+}
+
+#[test]
+fn a_shape_another_import_takes_is_named() {
+    let src = format!("declare function laterWith(f: () => Promise<i64>): void;\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert!(
+        e.msg
+            .ends_with("declare it that way, or to pass this shape, call `laterAsync`"),
+        "{}",
+        e.msg
+    );
+}
+
+#[test]
+fn sync_and_async_host_functions_differ() {
+    let src = format!("declare function loadNum(k: i64): i64;\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert_eq!(
+        e.msg,
+        "the host gives `loadNum` as `declare function loadNum(k: i64): Promise<i64>;`: declare it that way"
+    );
+}
+
+#[test]
+fn resources_are_checked_by_method() {
+    let src = format!("declare class Item {{\n  price(): i64;\n  stock(): i64;\n}}\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert_eq!(
+        e.msg,
+        "the host gives `Item` no method `stock`. It gives `price`, `onSold`."
+    );
+    assert_eq!((e.line, e.col), (3, 3));
+    let src = format!("declare class Item {{\n  price(): f64;\n}}\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert!(
+        e.msg
+            .starts_with("the host gives `Item` as `declare class Item {")
+    );
+    let fixed = e.fix.expect("has a fix").apply(&src);
+    tsw::compile_for(&fixed, &host()).expect("fix compiles");
+    let src = format!("declare class Order {{\n  total(): i64;\n}}\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert_eq!(
+        e.msg,
+        "the host gives no resource `Order`: an app uses only the resources its host's world gives. It gives `Item`, `Signal`."
+    );
+}
+
+#[test]
+fn generics_are_checked_by_count() {
+    let src = format!("declare function useSignal<T, U>(key: string, init: T): U;\n\n{ARM}");
+    let e = fails(&src, &host());
+    assert!(e.msg.starts_with(
+        "the host gives `useSignal` as `declare function useSignal<T>(key: string, init: T): Signal<T>;`"
+    ));
+    let src = format!("declare class Signal<T> {{\n  get(): T;\n}}\n\n{ARM}");
+    tsw::compile_for(&src, &host()).expect("a subset of the methods fits");
+}
+
+#[test]
+fn parse_reports_bad_imports() {
+    for (text, want) in [
+        (
+            "world a { import f: func(); import f: func(); }",
+            "the world imports `f` twice",
+        ),
+        (
+            "world a { resource r { constructor: func(); } }",
+            "the world has `constructor` in resource `r`: tsw resources only have methods, so make it an import that returns `r`",
+        ),
+        (
+            "world a { resource s<T>; import f: func() -> s<s64, s64>; }",
+            "the world gives `s` 2 type arguments where it takes 1",
+        ),
+        (
+            "world a { resource r { m: func(); m: func(); } }",
+            "the world has method `m` twice in resource `r`",
+        ),
+    ] {
+        assert_eq!(World::parse(text).expect_err(text), want, "{text}");
+    }
 }

@@ -1,14 +1,19 @@
-use oxc_ast::ast::{Declaration, Function, Program, Statement};
+use oxc_ast::ast::{
+    BindingPattern, Class, ClassElement, Declaration, Function, Program, PropertyKey, Statement,
+};
 use oxc_span::Span;
 
 use crate::abi::{Interface, Wit};
 use crate::{R, err_rule, err_rule_fix};
 
 const RULE: &str = "export-matches-world";
+const HOST_RULE: &str = "host-from-world";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct World {
     pub exports: Vec<WorldExport>,
+    pub imports: Vec<WorldFunc>,
+    pub resources: Vec<WorldResource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,15 +24,127 @@ pub struct WorldExport {
     pub is_async: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldFunc {
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub params: Vec<WorldParam>,
+    pub result: Option<Wit>,
+    pub is_async: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldParam {
+    pub name: String,
+    pub ty: Wit,
+    pub func: Option<Box<WorldFunc>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldResource {
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub methods: Vec<WorldFunc>,
+}
+
 impl World {
     pub fn parse(text: &str) -> Result<World, String> {
         let mut p = WitText {
             toks: tokens(text),
             at: 0,
             types: vec![],
+            generics: vec![],
+            locals: vec![],
         };
         p.world()
     }
+
+    pub fn import(&self, name: &str) -> Option<&WorldFunc> {
+        self.imports.iter().find(|f| f.name == name)
+    }
+
+    pub fn resource(&self, name: &str) -> Option<&WorldResource> {
+        self.resources.iter().find(|r| r.name == name)
+    }
+
+    pub fn declarations(&self) -> String {
+        let mut out = String::new();
+        for r in &self.resources {
+            out.push_str(&declare_class(r));
+            out.push('\n');
+        }
+        for f in &self.imports {
+            out.push_str(&declare_fn(f));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+fn type_params(ps: &[String]) -> String {
+    if ps.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", ps.join(", "))
+    }
+}
+
+fn func_ts(f: &WorldFunc) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, param_ts(p)))
+        .collect();
+    format!("({}) => {}", ps.join(", "), result_ts(f))
+}
+
+fn param_ts(p: &WorldParam) -> String {
+    match &p.func {
+        Some(f) => func_ts(f),
+        None => wit_ts(&p.ty),
+    }
+}
+
+fn result_ts(f: &WorldFunc) -> String {
+    let r = f.result.as_ref().map_or_else(|| "void".to_owned(), wit_ts);
+    if f.is_async {
+        format!("Promise<{r}>")
+    } else {
+        r
+    }
+}
+
+fn sig_ts(f: &WorldFunc) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, param_ts(p)))
+        .collect();
+    format!(
+        "{}{}({}): {}",
+        f.name,
+        type_params(&f.type_params),
+        ps.join(", "),
+        result_ts(f)
+    )
+}
+
+pub(crate) fn declare_fn(f: &WorldFunc) -> String {
+    format!("declare function {};", sig_ts(f))
+}
+
+pub(crate) fn declare_class(r: &WorldResource) -> String {
+    let mut out = format!("declare class {}{} {{", r.name, type_params(&r.type_params));
+    for m in &r.methods {
+        out.push_str("\n  ");
+        out.push_str(&sig_ts(m));
+        out.push(';');
+    }
+    if !r.methods.is_empty() {
+        out.push('\n');
+    }
+    out.push('}');
+    out
 }
 
 fn tokens(text: &str) -> Vec<String> {
@@ -65,6 +182,8 @@ struct WitText {
     toks: Vec<String>,
     at: usize,
     types: Vec<(String, Wit)>,
+    generics: Vec<(String, usize)>,
+    locals: Vec<String>,
 }
 
 impl WitText {
@@ -108,13 +227,21 @@ impl WitText {
         while !self.eat("}") {
             match self.next()?.as_str() {
                 "export" => w.exports.push(self.export()?),
-                "import" => self.skip_item()?,
+                "import" => {
+                    let f = self.import()?;
+                    if w.import(&f.name).is_some() {
+                        return Err(format!("the world imports `{}` twice", f.name));
+                    }
+                    w.imports.push(f);
+                }
                 "record" => self.record()?,
                 "enum" => self.enumeration()?,
                 "resource" => {
-                    let n = self.next()?;
-                    self.expect(";")?;
-                    self.types.push((n.clone(), Wit::Handle(n)));
+                    let r = self.resource()?;
+                    if w.resource(&r.name).is_some() {
+                        return Err(format!("the world has resource `{}` twice", r.name));
+                    }
+                    w.resources.push(r);
                 }
                 "type" => {
                     let n = self.next()?;
@@ -130,18 +257,6 @@ impl WitText {
             return Err(format!("the world has `{t}` after its end"));
         }
         Ok(w)
-    }
-
-    fn skip_item(&mut self) -> Result<(), String> {
-        let mut depth = 0;
-        loop {
-            match self.next()?.as_str() {
-                "{" | "(" => depth += 1,
-                "}" | ")" => depth -= 1,
-                ";" if depth == 0 => return Ok(()),
-                _ => {}
-            }
-        }
     }
 
     fn export(&mut self) -> Result<WorldExport, String> {
@@ -168,6 +283,111 @@ impl WitText {
             params,
             result,
             is_async,
+        })
+    }
+
+    fn generic_names(&mut self) -> Result<Vec<String>, String> {
+        let mut ps = vec![];
+        if self.eat("<") {
+            while !self.eat(">") {
+                ps.push(self.next()?);
+                self.eat(",");
+            }
+            if ps.is_empty() {
+                return Err("the world has `<>` with no type parameter".to_owned());
+            }
+        }
+        Ok(ps)
+    }
+
+    fn import(&mut self) -> Result<WorldFunc, String> {
+        let name = self.next()?;
+        let type_params = self.generic_names()?;
+        self.expect(":")?;
+        self.locals.clone_from(&type_params);
+        let f = self.func(name, type_params);
+        self.locals.clear();
+        let f = f?;
+        self.expect(";")?;
+        Ok(f)
+    }
+
+    fn func(&mut self, name: String, type_params: Vec<String>) -> Result<WorldFunc, String> {
+        let is_async = self.eat("async");
+        self.expect("func")?;
+        self.expect("(")?;
+        let mut params = vec![];
+        while !self.eat(")") {
+            let pname = self.next()?;
+            self.expect(":")?;
+            if matches!(self.peek(), Some("func" | "async")) {
+                let inner = self.func(pname.clone(), vec![])?;
+                params.push(WorldParam {
+                    name: pname,
+                    ty: Wit::Func,
+                    func: Some(Box::new(inner)),
+                });
+            } else {
+                params.push(WorldParam {
+                    name: pname,
+                    ty: self.ty()?,
+                    func: None,
+                });
+            }
+            self.eat(",");
+        }
+        let result = if self.eat("->") {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        Ok(WorldFunc {
+            name,
+            type_params,
+            params,
+            result,
+            is_async,
+        })
+    }
+
+    fn resource(&mut self) -> Result<WorldResource, String> {
+        let name = self.next()?;
+        let type_params = self.generic_names()?;
+        if type_params.is_empty() {
+            self.types.push((name.clone(), Wit::Handle(name.clone())));
+        } else {
+            self.generics.push((name.clone(), type_params.len()));
+        }
+        let mut methods = vec![];
+        if !self.eat(";") {
+            self.expect("{")?;
+            self.locals.clone_from(&type_params);
+            while !self.eat("}") {
+                let m = self.next()?;
+                if m == "constructor" || m == "static" {
+                    self.locals.clear();
+                    return Err(format!(
+                        "the world has `{m}` in resource `{name}`: tsw resources only have methods, so make it an import that returns `{name}`"
+                    ));
+                }
+                self.expect(":")?;
+                let f = self.func(m, vec![])?;
+                self.expect(";")?;
+                if methods.iter().any(|x: &WorldFunc| x.name == f.name) {
+                    self.locals.clear();
+                    return Err(format!(
+                        "the world has method `{}` twice in resource `{name}`",
+                        f.name
+                    ));
+                }
+                methods.push(f);
+            }
+            self.locals.clear();
+        }
+        Ok(WorldResource {
+            name,
+            type_params,
+            methods,
         })
     }
 
@@ -213,6 +433,27 @@ impl WitText {
                     "option" => Wit::Option(Box::new(inner)),
                     _ => inner,
                 }
+            }
+            n if self.locals.iter().any(|l| l == n) => Wit::Handle(n.to_owned()),
+            n if self.generics.iter().any(|(g, _)| g == n) => {
+                let want = self
+                    .generics
+                    .iter()
+                    .find(|(g, _)| g == n)
+                    .map_or(0, |(_, k)| *k);
+                self.expect("<")?;
+                let mut args = vec![];
+                while !self.eat(">") {
+                    args.push(wit_ts(&self.ty()?));
+                    self.eat(",");
+                }
+                if args.len() != want {
+                    return Err(format!(
+                        "the world gives `{n}` {} type arguments where it takes {want}",
+                        args.len()
+                    ));
+                }
+                Wit::Handle(format!("{n}<{}>", args.join(", ")))
             }
             n => self
                 .types
@@ -277,12 +518,251 @@ fn exported<'a, 's>(program: &'a Program<'s>, from: u32) -> Vec<(Span, &'a Funct
         .collect()
 }
 
+enum Host<'a, 's> {
+    Fn(&'a Function<'s>),
+    Class(&'a Class<'s>),
+}
+
+fn hosts<'a, 's>(program: &'a Program<'s>) -> Vec<Host<'a, 's>> {
+    let mut out = vec![];
+    for st in &program.body {
+        let d = match st {
+            Statement::ExportDeclaration(e) => &e.declaration,
+            _ => match st.as_declaration() {
+                Some(d) => d,
+                None => continue,
+            },
+        };
+        match d {
+            Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
+                out.push(Host::Fn(f));
+            }
+            Declaration::ClassDeclaration(c) if c.declare => out.push(Host::Class(c)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.to_lowercase().chars().collect();
+    let b: Vec<char> = b.to_lowercase().chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = if ca == cb {
+                prev
+            } else {
+                1 + prev.min(row[j]).min(row[j + 1])
+            };
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
+
+fn choices<'w>(name: &str, names: impl Iterator<Item = &'w str>) -> String {
+    let mut ns: Vec<&str> = names.collect();
+    if ns.is_empty() {
+        return String::new();
+    }
+    ns.sort_by_key(|n| (distance(name, n), *n));
+    let shown: Vec<String> = ns.iter().take(8).map(|n| format!("`{n}`")).collect();
+    let more = if ns.len() > 8 {
+        format!(" and {} more", ns.len() - 8)
+    } else {
+        String::new()
+    };
+    format!(" It gives {}{more}.", shown.join(", "))
+}
+
+fn same_fn(
+    interface: &Interface,
+    iname: &str,
+    lead: usize,
+    names: &[String],
+    want: &WorldFunc,
+) -> bool {
+    let Some(item) = interface.import(iname) else {
+        return false;
+    };
+    let result = if want.is_async {
+        match interface.import(&format!("[result]{iname}")) {
+            Some(r) => r.result.clone(),
+            None => return false,
+        }
+    } else {
+        if interface.import(&format!("[result]{iname}")).is_some() {
+            return false;
+        }
+        item.result.clone()
+    };
+    if result != want.result || item.params.len() != lead + want.params.len() {
+        return false;
+    }
+    item.params[lead..]
+        .iter()
+        .zip(&want.params)
+        .zip(names)
+        .all(|((got, w), pname)| match &w.func {
+            None => *got == w.ty,
+            Some(cb) => *got == Wit::Func && same_callback(interface, iname, pname, cb),
+        })
+}
+
+fn same_callback(interface: &Interface, iname: &str, pname: &str, want: &WorldFunc) -> bool {
+    let ename = format!("[fn]{iname}.{pname}");
+    let Some(item) = interface.export(&ename) else {
+        return false;
+    };
+    let result = if want.is_async {
+        if item.result.is_some() {
+            return false;
+        }
+        match interface.export(&format!("{ename}$result")) {
+            Some(r) => r.result.clone(),
+            None => return false,
+        }
+    } else {
+        if interface.export(&format!("{ename}$result")).is_some() {
+            return false;
+        }
+        item.result.clone()
+    };
+    let params: Vec<Wit> = want.params.iter().map(|p| p.ty.clone()).collect();
+    result == want.result && item.params == params
+}
+
+fn param_names(f: &Function<'_>) -> Vec<String> {
+    f.params
+        .items
+        .iter()
+        .map(|p| match &p.pattern {
+            BindingPattern::BindingIdentifier(b) => b.name.to_string(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+fn generic_count(n: Option<usize>, want: &[String]) -> bool {
+    n.unwrap_or(0) == want.len()
+}
+
+fn check_fn(f: &Function<'_>, interface: &Interface, world: &World) -> R<()> {
+    let Some(id) = &f.id else { return Ok(()) };
+    let name = id.name.as_str();
+    let Some(want) = world.import(name) else {
+        return err_rule(
+            id.span,
+            HOST_RULE,
+            format!(
+                "the host gives no function `{name}`: an app calls only the functions its host's world gives, so call one of those or write this step in the app.{}",
+                choices(name, world.imports.iter().map(|f| f.name.as_str()))
+            ),
+        );
+    };
+    let n = f.type_parameters.as_ref().map(|t| t.params.len());
+    let fits = if want.type_params.is_empty() && n.is_none() {
+        same_fn(interface, name, 0, &param_names(f), want)
+    } else {
+        generic_count(n, &want.type_params)
+    };
+    if fits {
+        return Ok(());
+    }
+    let decl = declare_fn(want);
+    let names = param_names(f);
+    let other = world
+        .imports
+        .iter()
+        .find(|o| {
+            o.name != name && o.type_params.is_empty() && same_fn(interface, name, 0, &names, o)
+        })
+        .map_or_else(String::new, |o| {
+            format!(", or to pass this shape, call `{}`", o.name)
+        });
+    err_rule_fix(
+        id.span,
+        HOST_RULE,
+        format!("the host gives `{name}` as `{decl}`: declare it that way{other}"),
+        Some((f.span, decl)),
+    )
+}
+
+fn check_class(c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
+    let Some(id) = &c.id else { return Ok(()) };
+    let name = id.name.as_str();
+    let Some(want) = world.resource(name) else {
+        return err_rule(
+            id.span,
+            HOST_RULE,
+            format!(
+                "the host gives no resource `{name}`: an app uses only the resources its host's world gives.{}",
+                choices(name, world.resources.iter().map(|r| r.name.as_str()))
+            ),
+        );
+    };
+    let decl = declare_class(want);
+    let wrong = || {
+        err_rule_fix(
+            id.span,
+            HOST_RULE,
+            format!("the host gives `{name}` as `{decl}`: declare it that way"),
+            Some((c.span, decl.clone())),
+        )
+    };
+    let n = c.type_parameters.as_ref().map(|t| t.params.len());
+    if !generic_count(n, &want.type_params) {
+        return wrong();
+    }
+    for el in &c.body.body {
+        let ClassElement::MethodDefinition(m) = el else {
+            continue;
+        };
+        let PropertyKey::StaticIdentifier(k) = &m.key else {
+            continue;
+        };
+        let Some(wm) = want.methods.iter().find(|w| w.name == k.name.as_str()) else {
+            return err_rule(
+                k.span,
+                HOST_RULE,
+                format!(
+                    "the host gives `{name}` no method `{}`.{}",
+                    k.name,
+                    choices(&k.name, want.methods.iter().map(|m| m.name.as_str()))
+                ),
+            );
+        };
+        if want.type_params.is_empty()
+            && !same_fn(
+                interface,
+                &format!("[method]{name}.{}", k.name),
+                1,
+                &param_names(&m.value),
+                wm,
+            )
+        {
+            return wrong();
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check(
     program: &Program<'_>,
     from: u32,
     interface: &Interface,
     world: &World,
 ) -> R<()> {
+    for h in hosts(program) {
+        match h {
+            Host::Fn(f) => check_fn(f, interface, world)?,
+            Host::Class(c) => check_class(c, interface, world)?,
+        }
+    }
     let decls = exported(program, from);
     for (at, f) in &decls {
         let Some(id) = &f.id else { continue };

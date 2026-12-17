@@ -36,7 +36,7 @@ mod types;
 mod world;
 
 pub use abi::{Interface, Item, Wit};
-pub use world::{World, WorldExport};
+pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
