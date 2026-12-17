@@ -1205,7 +1205,8 @@ impl<'s> Cx<'s> {
         if let Some(rt) = &f.return_type {
             self.crossing_ok(ret, rt.span)?;
         }
-        for (prm, t) in f.params.items.iter().zip(params) {
+        let lead = usize::from(name.starts_with("[method]"));
+        for (i, (prm, t)) in f.params.items.iter().zip(params).enumerate() {
             let Ty::Fn(k) = t else {
                 self.crossing_ok(t, prm.span)?;
                 continue;
@@ -1219,7 +1220,13 @@ impl<'s> Cx<'s> {
             let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
                 return err(prm.span, "destructuring is not supported");
             };
-            self.fn_exports.push((format!("[fn]{name}.{}", b.name), *k));
+            let export = format!("[fn]{name}.{}", b.name);
+            self.fn_params.push(crate::abi::FnParam {
+                import: name.to_owned(),
+                index: lead + i,
+                export: export.clone(),
+            });
+            self.fn_exports.push((export, *k));
         }
         Ok(())
     }

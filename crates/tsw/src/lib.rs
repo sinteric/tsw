@@ -42,13 +42,15 @@ mod syntax;
 mod text;
 mod typepass;
 mod types;
+mod version;
 mod world;
 
-pub use abi::{Interface, Item, Wit};
+pub use abi::{FnParam, Interface, Item, Wit};
 pub use sites::{
     DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, TrapKind, TrapSite, call_stack,
     strip_sites, trap_site, trap_sites,
 };
+pub use version::{ABI_VERSION, abi_version};
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
@@ -134,6 +136,7 @@ pub fn compile_with(src: &str, opts: &Options<'_>) -> Result<Output, CompileErro
 
 fn with_sites(mut out: Output) -> Output {
     sites::append_section(&mut out.wasm, &out.sites);
+    version::append_section(&mut out.wasm);
     out
 }
 

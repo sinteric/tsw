@@ -1,0 +1,80 @@
+use std::fmt;
+
+use tsw::TrapSite;
+
+#[derive(Debug)]
+pub enum Error {
+    Trap(Trap),
+    Host(Box<dyn std::error::Error + Send + Sync>),
+    Link(String),
+    Abi { want: u32, got: Option<u32> },
+    Type(String),
+    Engine(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Trap {
+    pub message: String,
+    pub site: Option<TrapSite>,
+}
+
+impl Error {
+    pub fn host(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+        Error::Host(e.into())
+    }
+
+    pub fn trap(&self) -> Option<&Trap> {
+        match self {
+            Error::Trap(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn mismatch(what: &str, v: &crate::val::Val) -> Error {
+        Error::Type(format!("want {what}, got {v:?}"))
+    }
+
+    pub(crate) fn ty(m: impl Into<String>) -> Error {
+        Error::Type(m.into())
+    }
+
+    pub(crate) fn engine(m: impl fmt::Display) -> Error {
+        Error::Engine(m.to_string())
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Trap(t) => match &t.site {
+                Some(s) => write!(
+                    f,
+                    "the program stopped: {} at {}:{}:{} ({:?})",
+                    t.message,
+                    s.file.as_deref().unwrap_or("main.ts"),
+                    s.line,
+                    s.col,
+                    s.kind
+                ),
+                None => write!(f, "the program stopped: {}", t.message),
+            },
+            Error::Host(e) => write!(f, "host function failed: {e}"),
+            Error::Link(m) => write!(f, "cannot link the program: {m}"),
+            Error::Abi { want, got } => match got {
+                Some(g) => write!(
+                    f,
+                    "the program was compiled for tsw ABI {g}, and this host runs ABI {want}"
+                ),
+                None => write!(
+                    f,
+                    "the program has no tsw ABI version, and this host runs ABI {want}"
+                ),
+            },
+            Error::Type(m) => write!(f, "type mismatch: {m}"),
+            Error::Engine(m) => write!(f, "engine error: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}

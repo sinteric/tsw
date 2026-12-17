@@ -1,0 +1,662 @@
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::sync::atomic::AtomicI32;
+
+use tsw::{Interface, TrapSite, Wit};
+
+use crate::abi;
+use crate::engine::{Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape};
+use crate::error::Error;
+use crate::program::{Program, Store};
+use crate::val::{Args, FuncRef, Ret, Val, Value, same_all, same_ret};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Ticket(pub(crate) u64);
+
+pub enum Answer<R> {
+    Now(R),
+    Later(Ticket),
+}
+
+pub(crate) enum Reply {
+    Now(Option<Val>),
+    Later(Ticket),
+}
+
+type ErasedFn<T> = Arc<dyn Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Reply, Error> + Send + Sync>;
+
+pub struct HostFn<T> {
+    f: ErasedFn<T>,
+    params: Vec<Wit>,
+    result: Option<Wit>,
+    is_async: bool,
+}
+
+impl<T> Clone for HostFn<T> {
+    fn clone(&self) -> Self {
+        HostFn {
+            f: Arc::clone(&self.f),
+            params: self.params.clone(),
+            result: self.result.clone(),
+            is_async: self.is_async,
+        }
+    }
+}
+
+pub trait IntoFunc<T, A, R>: Send + Sync + 'static {
+    fn into_host_fn(self) -> HostFn<T>;
+}
+
+pub trait IntoAsyncFunc<T, A, R>: Send + Sync + 'static {
+    fn into_host_fn(self) -> HostFn<T>;
+}
+
+macro_rules! into_func {
+    ($($v:ident: $t:ident),*) => {
+        impl<T, F, R, $($t: Value + 'static),*> IntoFunc<T, ($($t,)*), R> for F
+        where
+            F: Fn(&mut Cx<'_, T>, $($t),*) -> Result<R, Error> + Send + Sync + 'static,
+            R: Ret + 'static,
+        {
+            fn into_host_fn(self) -> HostFn<T> {
+                HostFn {
+                    f: Arc::new(move |cx: &mut Cx<'_, T>, v: Vec<Val>| {
+                        let ($($v,)*) = <($($t,)*) as Args>::from_vals(v)?;
+                        Ok(Reply::Now(self(cx, $($v),*)?.into_ret()))
+                    }),
+                    params: <($($t,)*) as Args>::wits(),
+                    result: R::wit(),
+                    is_async: false,
+                }
+            }
+        }
+
+        impl<T, F, R, $($t: Value + 'static),*> IntoAsyncFunc<T, ($($t,)*), R> for F
+        where
+            F: Fn(&mut Cx<'_, T>, $($t),*) -> Result<Answer<R>, Error> + Send + Sync + 'static,
+            R: Ret + 'static,
+        {
+            fn into_host_fn(self) -> HostFn<T> {
+                HostFn {
+                    f: Arc::new(move |cx: &mut Cx<'_, T>, v: Vec<Val>| {
+                        let ($($v,)*) = <($($t,)*) as Args>::from_vals(v)?;
+                        Ok(match self(cx, $($v),*)? {
+                            Answer::Now(r) => Reply::Now(r.into_ret()),
+                            Answer::Later(t) => Reply::Later(t),
+                        })
+                    }),
+                    params: <($($t,)*) as Args>::wits(),
+                    result: R::wit(),
+                    is_async: true,
+                }
+            }
+        }
+    };
+}
+
+into_func!();
+into_func!(a: A);
+into_func!(a: A, b: B);
+into_func!(a: A, b: B, c: C);
+into_func!(a: A, b: B, c: C, d: D);
+into_func!(a: A, b: B, c: C, d: D, e: E);
+into_func!(a: A, b: B, c: C, d: D, e: E, f: G);
+into_func!(a: A, b: B, c: C, d: D, e: E, f: G, g: H);
+
+pub trait Resource: Send + 'static {
+    fn name() -> String;
+}
+
+pub struct Res<R> {
+    pub(crate) h: u32,
+    _r: PhantomData<fn() -> R>,
+}
+
+impl<R> Res<R> {
+    pub fn handle(&self) -> u32 {
+        self.h
+    }
+}
+
+impl<R> Clone for Res<R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for Res<R> {}
+
+impl<R> PartialEq for Res<R> {
+    fn eq(&self, o: &Self) -> bool {
+        self.h == o.h
+    }
+}
+
+impl<R> Eq for Res<R> {}
+
+impl<R> std::fmt::Debug for Res<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Res({})", self.h)
+    }
+}
+
+impl<R: Resource> Value for Res<R> {
+    fn wit() -> Wit {
+        Wit::Handle(R::name())
+    }
+
+    fn into_val(self) -> Val {
+        Val::Handle(self.h)
+    }
+
+    fn from_val(v: Val) -> Result<Self, Error> {
+        match v {
+            Val::Handle(h) => Ok(Res { h, _r: PhantomData }),
+            v => Err(Error::ty(format!("want a {} handle, got {v:?}", R::name()))),
+        }
+    }
+}
+
+pub(crate) fn new_res<T, R: Resource>(g: &mut dyn Guest<T>, r: R) -> Result<Res<R>, Error> {
+    let h = g.state().rt.resources.insert(R::name(), Box::new(r))?;
+    Ok(Res { h, _r: PhantomData })
+}
+
+pub(crate) fn res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Result<&mut R, Error> {
+    g.state()
+        .rt
+        .resources
+        .get_mut(r.h, &R::name())?
+        .downcast_mut::<R>()
+        .ok_or_else(|| Error::ty(format!("handle {} holds another type", r.h)))
+}
+
+pub struct GuestFn<A, R> {
+    pub(crate) func: FuncRef,
+    _f: PhantomData<fn(A) -> R>,
+}
+
+impl<A, R> Clone for GuestFn<A, R> {
+    fn clone(&self) -> Self {
+        GuestFn {
+            func: self.func.clone(),
+            _f: PhantomData,
+        }
+    }
+}
+
+impl<A, R> std::fmt::Debug for GuestFn<A, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GuestFn({}, {})", self.func.export, self.func.h)
+    }
+}
+
+impl<A: Args, R: Ret> Value for GuestFn<A, R> {
+    fn wit() -> Wit {
+        Wit::Func
+    }
+
+    fn into_val(self) -> Val {
+        Val::Func(self.func)
+    }
+
+    fn from_val(v: Val) -> Result<Self, Error> {
+        match v {
+            Val::Func(func) => Ok(GuestFn {
+                func,
+                _f: PhantomData,
+            }),
+            v => Err(Error::ty(format!("want a function, got {v:?}"))),
+        }
+    }
+}
+
+pub struct Kept<A, R> {
+    pub(crate) block: Arc<Block>,
+    pub(crate) func: FuncRef,
+    _f: PhantomData<fn(A) -> R>,
+}
+
+impl<A, R> Clone for Kept<A, R> {
+    fn clone(&self) -> Self {
+        Kept {
+            block: Arc::clone(&self.block),
+            func: self.func.clone(),
+            _f: PhantomData,
+        }
+    }
+}
+
+impl<A, R> std::fmt::Debug for Kept<A, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Kept({}, {})", self.func.export, self.func.h)
+    }
+}
+
+pub(crate) fn check_fn<A: Args, R: Ret>(
+    shape: &Shape,
+    export: &str,
+    is_async: bool,
+) -> Result<(), Error> {
+    let item = shape.export(export)?;
+    let done = format!("{export}$result");
+    let got_async = shape.iface.export(&done).is_some();
+    if got_async != is_async {
+        return Err(Error::ty(format!(
+            "`{export}` is {}async",
+            if got_async { "" } else { "not " }
+        )));
+    }
+    let result = if is_async {
+        shape.export(&done)?.result.as_ref()
+    } else {
+        item.result.as_ref()
+    };
+    if !same_all(&A::wits(), &item.params) || !same_ret(R::wit().as_ref(), result) {
+        return Err(Error::ty(format!(
+            "`{export}` takes {:?} and gives {result:?}, not {:?} and {:?}",
+            item.params,
+            A::wits(),
+            R::wit()
+        )));
+    }
+    Ok(())
+}
+
+pub struct Cx<'a, T> {
+    pub(crate) g: &'a mut dyn Guest<T>,
+}
+
+impl<T> Cx<'_, T> {
+    pub fn data(&mut self) -> &T {
+        &self.g.state().data
+    }
+
+    pub fn data_mut(&mut self) -> &mut T {
+        &mut self.g.state().data
+    }
+
+    pub fn call<A: Args, R: Ret>(&mut self, f: &GuestFn<A, R>, args: A) -> Result<R, Error> {
+        let shape = Arc::clone(&self.g.state().shape);
+        let name = &*f.func.export;
+        check_fn::<A, R>(&shape, name, false)?;
+        let item = shape.export(name)?;
+        let fns = self.g.global(Global::Fns)?;
+        let mut raw = vec![Raw::I32(fns), Raw::I32(f.func.h)];
+        abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
+        let out = self.g.invoke(shape.func(name)?, &raw)?;
+        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+    }
+
+    pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Kept<A, R> {
+        let rt = &mut self.g.state().rt;
+        let block = Arc::clone(rt.current.get_or_insert_with(|| {
+            Arc::new(Block {
+                ptr: AtomicI32::new(-1),
+            })
+        }));
+        Kept {
+            block,
+            func: f.func.clone(),
+            _f: PhantomData,
+        }
+    }
+
+    pub fn defer(&mut self) -> Ticket {
+        let rt = &mut self.g.state().rt;
+        rt.next_ticket += 1;
+        Ticket(rt.next_ticket)
+    }
+
+    pub fn new_res<R: Resource>(&mut self, r: R) -> Result<Res<R>, Error> {
+        new_res(self.g, r)
+    }
+
+    pub fn res<R: Resource>(&mut self, r: Res<R>) -> Result<&mut R, Error> {
+        res(self.g, r)
+    }
+}
+
+enum EngineImpl {
+    #[cfg(feature = "wasmi")]
+    Wasmi(wasmi::Engine),
+    #[cfg(feature = "wasmtime")]
+    Wasmtime(wasmtime::Engine),
+}
+
+pub struct Host<T> {
+    engine: EngineImpl,
+    fns: HashMap<String, HostFn<T>>,
+    max_memory: Option<usize>,
+}
+
+const HOST_MODULE: &str = "host";
+
+fn interface_name(module: &str, name: &str) -> String {
+    if module == HOST_MODULE {
+        return name.to_owned();
+    }
+    match name.strip_prefix("[result]") {
+        Some(rest) => format!("[result]{module}.{rest}"),
+        None => format!("{module}.{name}"),
+    }
+}
+
+impl<T: 'static> Host<T> {
+    pub fn new(engine: Engine) -> Host<T> {
+        let engine = match engine {
+            #[cfg(feature = "wasmi")]
+            Engine::Wasmi => EngineImpl::Wasmi(wasmi::Engine::default()),
+            #[cfg(feature = "wasmtime")]
+            Engine::Wasmtime => EngineImpl::Wasmtime(wasmtime::Engine::default()),
+        };
+        Host {
+            engine,
+            fns: HashMap::new(),
+            max_memory: None,
+        }
+    }
+
+    pub fn max_memory(&mut self, bytes: usize) -> &mut Self {
+        self.max_memory = Some(bytes);
+        self
+    }
+
+    pub fn func<A, R>(&mut self, name: &str, f: impl IntoFunc<T, A, R>) -> &mut Self {
+        self.fns.insert(name.to_owned(), f.into_host_fn());
+        self
+    }
+
+    pub fn func_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
+        self.fns.insert(name.to_owned(), f.into_host_fn());
+        self
+    }
+
+    pub fn instantiate(&self, out: &tsw::Output, data: T) -> Result<Program<T>, Error> {
+        self.instantiate_wasm(&out.wasm, &out.interface, &out.sites, data)
+    }
+
+    pub fn instantiate_wasm(
+        &self,
+        wasm: &[u8],
+        iface: &Interface,
+        sites: &[TrapSite],
+        data: T,
+    ) -> Result<Program<T>, Error> {
+        let got = tsw::abi_version(wasm);
+        if got != Some(tsw::ABI_VERSION) {
+            return Err(Error::Abi {
+                want: tsw::ABI_VERSION,
+                got,
+            });
+        }
+        let (shape, wanted) = read_module(wasm, iface, sites)?;
+        let shape = Arc::new(shape);
+        let imports = self.link(&shape, wanted)?;
+        let store = match &self.engine {
+            #[cfg(feature = "wasmi")]
+            EngineImpl::Wasmi(e) => Store::Wasmi(Box::new(crate::wasmi_engine::instantiate(
+                e,
+                wasm,
+                shape,
+                imports,
+                data,
+                self.max_memory,
+            )?)),
+            #[cfg(feature = "wasmtime")]
+            EngineImpl::Wasmtime(e) => {
+                Store::Wasmtime(Box::new(crate::wasmtime_engine::instantiate(
+                    e,
+                    wasm,
+                    shape,
+                    imports,
+                    data,
+                    self.max_memory,
+                )?))
+            }
+        };
+        Ok(Program::new(store))
+    }
+
+    fn link(&self, shape: &Arc<Shape>, wanted: Vec<Wanted>) -> Result<Vec<Import<T>>, Error> {
+        let mut out = Vec::new();
+        let mut missing = Vec::new();
+        for w in wanted {
+            let name = interface_name(&w.module, &w.name);
+            let f = match self.fns.get(&name) {
+                Some(hf) => adapter(shape, &name, hf.clone())?,
+                None => match builtin::<T>(shape, &name)? {
+                    Some(f) => f,
+                    None => {
+                        missing.push(format!("`{name}`"));
+                        continue;
+                    }
+                },
+            };
+            out.push(Import {
+                params: w.params,
+                results: w.results,
+                f,
+            });
+        }
+        if !missing.is_empty() {
+            return Err(Error::Link(format!(
+                "the host gives no {}",
+                missing.join(", ")
+            )));
+        }
+        Ok(out)
+    }
+}
+
+struct Wanted {
+    module: String,
+    name: String,
+    params: Vec<RawTy>,
+    results: Vec<RawTy>,
+}
+
+fn raw_ty(t: wasmparser::ValType) -> Result<RawTy, Error> {
+    Ok(match t {
+        wasmparser::ValType::I32 => RawTy::I32,
+        wasmparser::ValType::I64 => RawTy::I64,
+        wasmparser::ValType::F32 => RawTy::F32,
+        wasmparser::ValType::F64 => RawTy::F64,
+        t => return Err(Error::Link(format!("unsupported value type {t:?}"))),
+    })
+}
+
+fn sig(t: &wasmparser::FuncType) -> Result<(Vec<RawTy>, Vec<RawTy>), Error> {
+    let p = t
+        .params()
+        .iter()
+        .map(|t| raw_ty(*t))
+        .collect::<Result<_, _>>()?;
+    let r = t
+        .results()
+        .iter()
+        .map(|t| raw_ty(*t))
+        .collect::<Result<_, _>>()?;
+    Ok((p, r))
+}
+
+fn read_module(
+    wasm: &[u8],
+    iface: &Interface,
+    sites: &[TrapSite],
+) -> Result<(Shape, Vec<Wanted>), Error> {
+    use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
+    let bad = |e: wasmparser::BinaryReaderError| Error::Link(e.to_string());
+    let mut types = Vec::new();
+    let mut func_types: Vec<u32> = Vec::new();
+    let mut wanted = Vec::new();
+    let mut exports = Vec::new();
+    for p in Parser::new(0).parse_all(wasm) {
+        match p.map_err(bad)? {
+            Payload::TypeSection(r) => {
+                for t in r.into_iter_err_on_gc_types() {
+                    types.push(t.map_err(bad)?);
+                }
+            }
+            Payload::ImportSection(r) => {
+                for imp in r.into_imports() {
+                    let imp = imp.map_err(bad)?;
+                    let TypeRef::Func(ti) = imp.ty else {
+                        return Err(Error::Link(format!(
+                            "import `{}` is not a function",
+                            imp.name
+                        )));
+                    };
+                    let t = types
+                        .get(ti as usize)
+                        .ok_or_else(|| Error::Link("bad import type".into()))?;
+                    let (params, results) = sig(t)?;
+                    func_types.push(ti);
+                    wanted.push(Wanted {
+                        module: imp.module.to_owned(),
+                        name: imp.name.to_owned(),
+                        params,
+                        results,
+                    });
+                }
+            }
+            Payload::FunctionSection(r) => {
+                for t in r {
+                    func_types.push(t.map_err(bad)?);
+                }
+            }
+            Payload::ExportSection(r) => {
+                for e in r {
+                    let e = e.map_err(bad)?;
+                    if e.kind == ExternalKind::Func {
+                        exports.push((e.name.to_owned(), e.index));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut funcs = Vec::new();
+    let mut by_name = HashMap::new();
+    for (name, idx) in exports {
+        let t = func_types
+            .get(idx as usize)
+            .and_then(|ti| types.get(*ti as usize))
+            .ok_or_else(|| Error::Link(format!("bad type for export `{name}`")))?;
+        let (params, results) = sig(t)?;
+        by_name.insert(name.clone(), funcs.len());
+        funcs.push(FuncInfo {
+            name,
+            params,
+            results,
+        });
+    }
+    let mut fn_params: HashMap<String, Vec<Option<Arc<str>>>> = HashMap::new();
+    for fp in &iface.fn_params {
+        let v = fn_params.entry(fp.import.clone()).or_default();
+        if v.len() <= fp.index {
+            v.resize(fp.index + 1, None);
+        }
+        v[fp.index] = Some(Arc::from(fp.export.as_str()));
+    }
+    let reset = by_name
+        .get("__reset")
+        .copied()
+        .ok_or_else(|| Error::Link("the program exports no `__reset`".into()))?;
+    Ok((
+        Shape {
+            iface: iface.clone(),
+            sites: sites.to_vec(),
+            funcs,
+            by_name,
+            fn_params,
+            reset,
+        },
+        wanted,
+    ))
+}
+
+fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn<T>, Error> {
+    let item = shape.import(name)?.clone();
+    let done = shape.iface.import(&format!("[result]{name}"));
+    if hf.is_async != done.is_some() {
+        return Err(Error::Link(format!(
+            "the program imports `{name}` as {}async, and the host gives it {}async",
+            if done.is_some() { "" } else { "not " },
+            if hf.is_async { "" } else { "not " },
+        )));
+    }
+    let result = match done {
+        Some(d) => d.result.as_ref(),
+        None => item.result.as_ref(),
+    };
+    if !same_all(&hf.params, &item.params) || !same_ret(hf.result.as_ref(), result) {
+        return Err(Error::Link(format!(
+            "the program imports `{name}` taking {:?} and giving {result:?}; the host gives {:?} and {:?}",
+            item.params, hf.params, hf.result
+        )));
+    }
+    let funcs = shape.fn_params.get(name).cloned().unwrap_or_default();
+    let name = name.to_owned();
+    Ok(Arc::new(
+        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
+            let vals = abi::lift_params(g, &item.params, &funcs, args)?;
+            let reply = (hf.f)(&mut Cx { g: &mut *g }, vals)?;
+            match (reply, hf.is_async) {
+                (Reply::Now(v), false) => {
+                    abi::give_result(g, item.result.as_ref(), v.as_ref(), args, results)
+                }
+                (Reply::Now(v), true) => {
+                    g.state().rt.answer = v;
+                    set_ready(results, 1)
+                }
+                (Reply::Later(t), true) => {
+                    g.state().rt.waiting = Some((name.clone(), t.0));
+                    set_ready(results, 0)
+                }
+                (Reply::Later(_), false) => {
+                    Err(Error::ty("a function that is not async answered later"))
+                }
+            }
+        },
+    ))
+}
+
+fn set_ready(results: &mut [Raw], v: i32) -> Result<(), Error> {
+    let r = results
+        .first_mut()
+        .ok_or_else(|| Error::Link("an async import with no ready flag".into()))?;
+    *r = Raw::I32(v);
+    Ok(())
+}
+
+fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Error> {
+    if name == "__keep" {
+        return Ok(Some(Arc::new(
+            |_: &mut dyn Guest<T>, _: &[Raw], _: &mut [Raw]| Ok(()),
+        )));
+    }
+    if let Some(r) = name.strip_prefix("[resource-drop]") {
+        let r = r.to_owned();
+        return Ok(Some(Arc::new(
+            move |g: &mut dyn Guest<T>, args: &[Raw], _: &mut [Raw]| {
+                let h = abi::u32_of(args.first())?;
+                g.state().rt.resources.remove(h, &r).map(drop)
+            },
+        )));
+    }
+    if name.strip_prefix("[result]").is_some() {
+        let item = shape.import(name)?.clone();
+        return Ok(Some(Arc::new(
+            move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
+                let v = g.state().rt.answer.take();
+                if v.is_none() && item.result.is_some() {
+                    return Err(Error::ty(format!("`{}` has no answer yet", item.name)));
+                }
+                abi::give_result(g, item.result.as_ref(), v.as_ref(), args, results)
+            },
+        )));
+    }
+    Ok(None)
+}
