@@ -13,9 +13,10 @@ use crate::cx::Cx;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
     G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE,
-    G_TO, INBOX_LEN, TID_RAW, ma,
+    G_SITE, G_TO, INBOX_LEN, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
+use crate::sites::SITE_GLOBAL;
 use crate::types::Ty;
 use crate::{R, casemap, decops, err, strops, text};
 
@@ -480,6 +481,7 @@ fn globals(heap_base: i32, inbox: i32, inbox_len: i32) -> GlobalSection {
     g.global(gt(false), &ConstExpr::i32_const(heap_base));
     g.global(gt(false), &ConstExpr::i32_const(inbox));
     g.global(gt(false), &ConstExpr::i32_const(inbox_len));
+    g.global(gt(true), &ConstExpr::i32_const(0));
     g
 }
 
@@ -502,6 +504,7 @@ fn export_section(fb: u32, exports: &[(String, u32)]) -> ExportSection {
     ex.export("__fns", ExportKind::Global, G_FNS);
     ex.export("__inbox", ExportKind::Global, G_INBOX);
     ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
+    ex.export(SITE_GLOBAL, ExportKind::Global, G_SITE);
     for (n, i) in exports {
         ex.export(n, ExportKind::Func, *i);
     }

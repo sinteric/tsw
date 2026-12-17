@@ -9,6 +9,7 @@ use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
 
+use crate::sites::{TrapSite, line_starts, place};
 use crate::{CompileError, Fix, line_col};
 
 pub(crate) struct Unit {
@@ -536,6 +537,27 @@ impl Bundle {
             f.col = col;
         }
         e
+    }
+}
+
+impl Bundle {
+    pub(crate) fn relocate_sites(&self, sites: &mut [TrapSite]) {
+        let mut starts: Vec<Vec<usize>> = vec![vec![]; self.units.len()];
+        for s in sites {
+            let i = self
+                .units
+                .partition_point(|u| u.start <= s.start)
+                .saturating_sub(1);
+            let u = &self.units[i];
+            if starts[i].is_empty() {
+                starts[i] = line_starts(&self.text[u.start..u.start + u.len]);
+            }
+            s.start = s.start.saturating_sub(u.start).min(u.len);
+            s.end = s.end.saturating_sub(u.start).min(u.len);
+            (s.line, s.col) = place(&starts[i], s.start);
+            (s.end_line, s.end_col) = place(&starts[i], s.end);
+            s.file = Some(u.path.clone());
+        }
     }
 }
 

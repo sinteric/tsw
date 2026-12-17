@@ -85,6 +85,7 @@ pub(crate) const G_FNS: u32 = 11;
 pub(crate) const G_HELD_LO: u32 = 12;
 pub(crate) const G_INBOX: u32 = 13;
 pub(crate) const G_INBOX_LEN: u32 = 14;
+pub(crate) const G_SITE: u32 = 15;
 pub(crate) const INBOX_LEN: i32 = 16 * 1024;
 pub(crate) const ENV_TID: i32 = 1 << 20;
 pub(crate) const PACK_BIT: i32 = i32::MIN;

@@ -418,7 +418,10 @@ fn a_program_split_into_files_compiles_to_the_same_wasm() {
             let read = |p: &str| files.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone());
             let many = tsw::compile_files("main.ts", &read)
                 .unwrap_or_else(|e| panic!("seed {seed}, {parts} parts: {e}"));
-            assert!(one.wasm == many.wasm, "seed {seed}, {parts} parts");
+            assert!(
+                tsw::strip_sites(&one.wasm) == tsw::strip_sites(&many.wasm),
+                "seed {seed}, {parts} parts"
+            );
         }
     }
 }

@@ -171,6 +171,13 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn stmt(&mut self, s: &'s Statement<'s>) -> R<()> {
+        let prev = std::mem::replace(&mut self.cur_span, s.span());
+        let r = self.stmt_at(s);
+        self.cur_span = prev;
+        r
+    }
+
+    fn stmt_at(&mut self, s: &'s Statement<'s>) -> R<()> {
         if self.asy.is_some() && !self.guarded && count_awaits(s) == 0 {
             self.guard_open();
             let r = self.stmt_inner(s);

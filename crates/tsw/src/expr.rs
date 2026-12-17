@@ -10,6 +10,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 use crate::closures::is_array_method;
 use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
+use crate::sites::TrapKind;
 use crate::syntax::{flexible, ident_of, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
 use crate::{CompileError, R, err, err_rule, err_rule_fix};
@@ -237,7 +238,7 @@ impl<'s> Cx<'s> {
                 self.e(I::I64Const(0));
                 self.e(I::I64LtS);
                 self.e(I::If(BlockType::Empty));
-                self.e(I::Unreachable);
+                self.trap(TrapKind::Overflow);
                 self.e(I::End);
             }
             _ => {
@@ -251,7 +252,7 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalGet(b));
                 self.e(I::I64Ne);
                 self.e(I::If(BlockType::Empty));
-                self.e(I::Unreachable);
+                self.trap(TrapKind::Overflow);
                 self.e(I::End);
                 self.e(I::End);
             }
@@ -273,7 +274,7 @@ impl<'s> Cx<'s> {
         self.e(I::I64Const(63));
         self.e(I::I64GtU);
         self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
+        self.trap(TrapKind::Shift);
         self.e(I::End);
         self.e(I::LocalGet(a));
         self.e(I::LocalGet(b));
@@ -288,7 +289,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(a));
         self.e(I::I64Ne);
         self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
+        self.trap(TrapKind::Overflow);
         self.e(I::End);
         self.e(I::LocalGet(r));
     }
@@ -309,7 +310,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(a));
         self.e(I::I64Ne);
         self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
+        self.trap(TrapKind::Overflow);
         self.e(I::End);
         self.e(I::LocalGet(r));
     }
@@ -367,7 +368,11 @@ impl<'s> Cx<'s> {
                 );
             }
         };
-        self.e(i);
+        if matches!(i, I::I64RemS) {
+            self.marked(TrapKind::Divide, i);
+        } else {
+            self.e(i);
+        }
         Ok(())
     }
 
@@ -375,7 +380,10 @@ impl<'s> Cx<'s> {
         if let Some(t) = self.walked(e, exp) {
             return Ok(t);
         }
-        let t = self.expr_fresh(e, exp)?;
+        let prev = std::mem::replace(&mut self.cur_span, e.span());
+        let t = self.expr_fresh(e, exp);
+        self.cur_span = prev;
+        let t = t?;
         if t.too_deep() {
             return err(e.span(), too_deep_msg());
         }
@@ -1051,7 +1059,12 @@ impl<'s> Cx<'s> {
             self.expr_as(a, p)?;
         }
         for i in ins {
-            self.e(i);
+            match i {
+                I::I64TruncF64S => self.marked(TrapKind::Convert, i),
+                I::I64DivS => self.marked(TrapKind::Divide, i),
+                I::Unreachable => self.trap(TrapKind::Assert),
+                _ => self.e(i),
+            }
         }
         Ok(r)
     }

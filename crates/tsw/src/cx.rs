@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -12,8 +13,9 @@ use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::TID_RAW;
+use crate::layout::{G_SITE, TID_RAW};
 use crate::lits::is_lit_union;
+use crate::sites::{SiteTable, TrapKind};
 use crate::typepass::TypePass;
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
@@ -90,6 +92,8 @@ pub(crate) struct Cx<'s> {
     pub(crate) tp: TypePass<'s>,
     pub(crate) boundary: Rc<HashMap<String, (Vec<Ty>, Ty)>>,
     pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
+    pub(crate) cur_span: Span,
+    pub(crate) sites: Rc<RefCell<SiteTable>>,
 }
 
 #[derive(Clone)]
@@ -200,6 +204,8 @@ impl<'s> Cx<'s> {
             tp: TypePass::default(),
             boundary: Rc::default(),
             wit_imports: vec![],
+            cur_span: Span::default(),
+            sites: Rc::default(),
         }
     }
 
@@ -312,6 +318,31 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn e(&mut self, i: I<'static>) {
+        match i {
+            I::Call(_) | I::CallIndirect { .. } => self.mark(TrapKind::Call),
+            I::Unreachable => self.mark(TrapKind::Stop),
+            _ => {}
+        }
+        self.code.push(i);
+    }
+
+    pub(crate) fn mark(&mut self, kind: TrapKind) {
+        let id = if self.cur_span.is_empty() {
+            0
+        } else {
+            self.sites.borrow_mut().id(self.cur_span, kind)
+        };
+        self.code.push(I::I32Const(id));
+        self.code.push(I::GlobalSet(G_SITE));
+    }
+
+    pub(crate) fn trap(&mut self, kind: TrapKind) {
+        self.mark(kind);
+        self.code.push(I::Unreachable);
+    }
+
+    pub(crate) fn marked(&mut self, kind: TrapKind, i: I<'static>) {
+        self.mark(kind);
         self.code.push(i);
     }
 

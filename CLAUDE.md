@@ -11,6 +11,16 @@ The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
 trap. The host can set a lower limit of its own, such as wasmtime's
 `StoreLimits`.
 
+When a program stops with a trap, the host can say where in the source. The
+module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
+every call and every point that can stop, and ends with a custom section
+`tsw.sites` that maps each site to its file, line, column and kind (integer
+overflow, division by zero, shift count, number to i64, assertion, stopped
+inside a call). After a trap the host reads `__site` and passes it to
+`tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table.
+`tsw::strip_sites` returns the module without the section. This works on
+wasmi and wasmtime alike, since it needs no trap offset from the engine.
+
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
@@ -72,6 +82,9 @@ trap. The host can set a lower limit of its own, such as wasmtime's
   exports that take and return a named union as a WIT `enum`, in records,
   lists and options, and checks that a case past the last one stops the
   program. Generated programs use a `Size` union too.
+- `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
+  deep recursion and in a program of several files, read back as source
+  places on wasmi and wasmtime.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
