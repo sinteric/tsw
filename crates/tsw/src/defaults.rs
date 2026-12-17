@@ -34,8 +34,32 @@ impl<'s> Cx<'s> {
                 "a default value is built from literals and module constants, because it is filled in where the function is called: compute anything else inside the function",
             );
         }
-        self.const_value(d, Some(t))?;
+        self.apart(d, Some(t), false)?;
         Ok(Some(d))
+    }
+
+    pub(crate) fn host_params(&self, f: &'s Function<'s>) -> R<()> {
+        if let Some(t) = &f.this_param {
+            return err(t.span, "`this` parameters are not supported");
+        }
+        if let Some(r) = &f.params.rest {
+            return err(r.span, "rest parameters are not supported");
+        }
+        for prm in &f.params.items {
+            if prm.optional {
+                return err(
+                    prm.span,
+                    "a host function takes every argument: drop `?`, and take `T | null` for a value that may be missing",
+                );
+            }
+            if let Some(d) = &prm.initializer {
+                return err(
+                    d.span(),
+                    "a host function takes every argument: drop the default and pass the value at each call",
+                );
+            }
+        }
+        Ok(())
     }
 
     fn optional_param<T>(&self, prm: &'s FormalParameter<'s>) -> R<T> {

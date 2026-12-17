@@ -113,6 +113,9 @@ impl<'s> Cx<'s> {
         }
         let mut params = vec![];
         for p in &f.params.items {
+            if p.optional || p.initializer.is_some() {
+                return err(p.span, "a host function type is `(a: T, b: U) => R`");
+            }
             let Some(ta) = &p.type_annotation else {
                 return err(p.span, "parameter needs a type");
             };

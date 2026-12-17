@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    AssignmentTarget, BindingPattern, Class, ClassElement, Declaration, Expression, Function,
-    MethodDefinitionKind, MethodDefinitionType, Program, PropertyDefinitionType, PropertyKey,
-    Statement, TSAccessibility, TSInterfaceDeclaration, TSNamespaceDeclaration,
-    TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, TSTypeName, TSUnionType,
-    VariableDeclaration,
+    AssignmentOperator, AssignmentTarget, BindingPattern, Class, ClassElement, Declaration,
+    Expression, Function, MethodDefinitionKind, MethodDefinitionType, Program,
+    PropertyDefinitionType, PropertyKey, Statement, TSAccessibility, TSInterfaceDeclaration,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType,
+    TSTypeName, TSUnionType, VariableDeclaration,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
@@ -212,7 +212,7 @@ impl<'s> Cx<'s> {
         kind: GenKind<'s>,
         span: Span,
     ) -> R<()> {
-        if self.gtypes.contains_key(n) {
+        if self.gtypes.contains_key(n) || self.spaces.contains(n) {
             return err(span, format!("`{n}` is already defined"));
         }
         Rc::make_mut(&mut self.gtypes).insert(n, GenDecl { params, kind });
@@ -251,7 +251,7 @@ impl<'s> Cx<'s> {
     }
 
     fn fresh(&self, n: &str, span: Span) -> R<()> {
-        if self.gtypes.contains_key(n) || self.aliases.contains_key(n) {
+        if self.gtypes.contains_key(n) || self.aliases.contains_key(n) || self.spaces.contains(n) {
             return err(span, format!("`{n}` is already defined"));
         }
         Ok(())
@@ -259,7 +259,7 @@ impl<'s> Cx<'s> {
 
     fn register(&mut self, d: &Decls<'s>) -> R<()> {
         for (name, t, span) in &d.aliases {
-            if self.gtypes.contains_key(name) {
+            if self.gtypes.contains_key(name) || self.spaces.contains(name) {
                 return err(*span, format!("`{name}` is already defined"));
             }
             let a = self.register_alias(name, t);
@@ -766,6 +766,7 @@ impl<'s> Cx<'s> {
         let st = self.classes[ci].st;
         let cname = self.structs[st].name.clone();
         let mut ctor_params = vec![];
+        let mut ctor_defaults = vec![];
         for el in &c.body.body {
             let ClassElement::MethodDefinition(m) = el else {
                 continue;
@@ -783,15 +784,19 @@ impl<'s> Cx<'s> {
                     );
                 }
                 MethodDefinitionKind::Constructor => {
-                    ctor_params.extend(self.ctor_params(m)?);
+                    let (ps, ds) = self.ctor_params(m)?;
+                    ctor_params.extend(ps);
+                    ctor_defaults.extend(ds);
                 }
                 MethodDefinitionKind::Method => {
                     self.add_method(ci, &cname, k.name.as_str(), m)?;
                 }
             }
         }
-        Rc::make_mut(&mut self.classes[ci]).ctor = self.fb + N_HELPERS + self.jobs.len() as u32;
+        let ctor = self.fb + N_HELPERS + self.jobs.len() as u32;
+        Rc::make_mut(&mut self.classes[ci]).ctor = ctor;
         Rc::make_mut(&mut self.classes[ci]).ctor_params = ctor_params;
+        self.note_defaults(ctor, ctor_defaults);
         self.jobs.push(Rc::new(Job::Ctor {
             cls: ci,
             c,
@@ -800,7 +805,10 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    fn ctor_params(&mut self, m: &'s oxc_ast::ast::MethodDefinition<'s>) -> R<Vec<Ty>> {
+    fn ctor_params(
+        &mut self,
+        m: &'s oxc_ast::ast::MethodDefinition<'s>,
+    ) -> R<(Vec<Ty>, Vec<Option<&'s Expression<'s>>>)> {
         if m.value.body.is_none() {
             return err(
                 m.span,
@@ -813,7 +821,11 @@ impl<'s> Cx<'s> {
                 "a constructor cannot be async: wait in an async function first, `const v = await f(...);`, then pass `v` to `new`",
             );
         }
+        if let Some(r) = &m.value.params.rest {
+            return err(r.span, "rest parameters are not supported");
+        }
         let mut out = vec![];
+        let mut ds = vec![];
         for prm in &m.value.params.items {
             if prm.accessibility.is_some() || prm.readonly {
                 return err(
@@ -824,9 +836,11 @@ impl<'s> Cx<'s> {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
-            out.push(self.resolve(&ta.type_annotation)?);
+            let t = self.resolve(&ta.type_annotation)?;
+            ds.push(self.param_default(&m.value, prm, &t)?);
+            out.push(t);
         }
-        Ok(out)
+        Ok((out, ds))
     }
 
     fn add_method(
@@ -1138,6 +1152,7 @@ impl<'s> Cx<'s> {
         f: &'s Function<'s>,
         allow_fn: bool,
     ) -> R<(Vec<Ty>, Ty, bool, Narrow)> {
+        self.host_params(f)?;
         let mut params = vec![];
         let mut narrow = Narrow::default();
         for prm in &f.params.items {
@@ -1294,6 +1309,7 @@ impl<'s> Cx<'s> {
         self.ret = ret.clone();
         self.cur_class = this;
         self.in_ctor = false;
+        self.unset_until.clear();
         self.asy = None;
         self.guarded = false;
         self.frozen.clear();
@@ -1408,16 +1424,19 @@ impl<'s> Cx<'s> {
         }
         if let Some(m) = ctor {
             let body = m.value.body.as_ref().unwrap();
-            for s in &body.statements {
-                if let Statement::ExpressionStatement(es) = s
-                    && let Expression::AssignmentExpression(a) = &es.expression
-                    && let AssignmentTarget::StaticMemberExpression(sm) = &a.left
-                    && matches!(sm.object, Expression::ThisExpression(_))
-                {
-                    assigned.push(sm.property.name.to_string());
+            for (n, _) in &self.structs[st].fields {
+                if !assigned.contains(n) {
+                    self.unset_until.insert(n.clone(), u32::MAX);
                 }
             }
+            for (n, end) in this_sets(&body.statements) {
+                if let Some(until) = self.unset_until.get_mut(n) {
+                    *until = (*until).min(end);
+                }
+                assigned.push(n.to_owned());
+            }
             self.stmts(&body.statements)?;
+            self.unset_until.clear();
         }
         for (n, _) in self.structs[st].fields.clone() {
             if !assigned.contains(&n) {
@@ -1434,4 +1453,25 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(me));
         Ok(self.end_fn())
     }
+}
+
+fn this_sets<'a>(body: &'a [Statement<'a>]) -> Vec<(&'a str, u32)> {
+    body.iter()
+        .filter_map(|s| match s {
+            Statement::ExpressionStatement(es) => match &es.expression {
+                Expression::AssignmentExpression(a) if a.operator == AssignmentOperator::Assign => {
+                    match &a.left {
+                        AssignmentTarget::StaticMemberExpression(sm)
+                            if matches!(sm.object, Expression::ThisExpression(_)) =>
+                        {
+                            Some((sm.property.name.as_str(), s.span().end))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
