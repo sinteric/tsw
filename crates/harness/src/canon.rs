@@ -142,6 +142,32 @@ pub fn flat(w: &Wit) -> Vec<ValType> {
             v
         }
         Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => vec![ValType::I32],
+        Wit::Variant(cs) => {
+            let mut join: Vec<u8> = vec![];
+            for c in cs {
+                for (j, v) in flat(c).iter().enumerate() {
+                    let k = match v {
+                        ValType::I64 => 1,
+                        ValType::F32 => 2,
+                        ValType::F64 => 3,
+                        _ => 0,
+                    };
+                    match join.get(j) {
+                        None => join.push(k),
+                        Some(w) if *w == k => {}
+                        Some(w) => join[j] = if *w + k == 2 && *w != 1 { 0 } else { 1 },
+                    }
+                }
+            }
+            let mut out = vec![ValType::I32];
+            out.extend(join.into_iter().map(|k| match k {
+                1 => ValType::I64,
+                2 => ValType::F32,
+                3 => ValType::F64,
+                _ => ValType::I32,
+            }));
+            out
+        }
     }
 }
 
@@ -167,6 +193,17 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             (align_to(align_to(1, a) + s, a), a)
         }
         Wit::Handle(_) | Wit::Func => (4, 4),
+        Wit::Variant(cs) => {
+            let tag = if cs.len() <= 256 { 1 } else { 2 };
+            let (mut ps, mut pa) = (0, 1);
+            for c in cs {
+                let (s, a) = size_align(c);
+                ps = ps.max(s);
+                pa = pa.max(a);
+            }
+            let a = pa.max(tag);
+            (align_to(align_to(tag, pa) + ps, a), a)
+        }
     }
 }
 
@@ -235,6 +272,7 @@ pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
             d => return Err(bad(format!("option discriminant {d}"))),
         },
         Wit::Handle(_) | Wit::Func => Val::Handle(word(g, at)? as i32),
+        Wit::Variant(_) => return Err(bad("the harness does not read a variant")),
     })
 }
 
@@ -399,6 +437,7 @@ pub fn from_flat<'a>(
     it: &mut impl Iterator<Item = &'a W>,
 ) -> Res<Val> {
     Ok(match w {
+        Wit::Variant(_) => return Err(bad("the harness does not read a variant")),
         Wit::S64 => Val::S64(next(it)?.i64().ok_or_else(|| bad("want i64"))?),
         Wit::F64 => Val::F64(next(it)?.f64().ok_or_else(|| bad("want f64"))?),
         Wit::S32 => Val::S32(i32_of(next(it)?)? as i32),

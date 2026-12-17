@@ -16,5 +16,5 @@ pub use error::{Error, Trap};
 pub use host::{Answer, Cx, GuestFn, Host, IntoAsyncFunc, IntoFunc, Kept, Res, Resource, Ticket};
 pub use program::{Export, Program, Run, Task};
 pub use tsw::{ABI_VERSION, Wit};
-pub use tsw_host_derive::{Enum, Record};
+pub use tsw_host_derive::{Enum, Record, Variant};
 pub use val::{Args, FuncRef, Ret, Val, Value, take_field};

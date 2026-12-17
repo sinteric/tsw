@@ -82,8 +82,11 @@ call, so the budget covers the work between two awaits.
     checked `Export`, starts async exports and resumes them with `complete`,
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
     names a trap's source site. Values are the WIT types of the boundary
-    (`Value`, with `#[derive(Record)]` and `#[derive(Enum)]` from
-    `crates/tsw-host-derive`). The compiler writes `tsw::ABI_VERSION` into each
+    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
+    `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
+    a host function, like `string | Signal<string>`, crosses as a WIT variant
+    (`Val::Variant(case, value)`): the compiler picks the case from the
+    argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
     `tsw-host` refuses a module without that version. On wasmtime, a call
     whose arguments match the export's types as read from the module goes
@@ -101,7 +104,9 @@ call, so the budget covers the work between two awaits.
         (`cargo run --release -p bench --bin records`), and of calls through
     `tsw-host` against the same calls made straight on the engine, from
     `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
-    each on wasmi and wasmtime.
+    and of host calls that take a union against the same calls without one,
+    from `crates/bench/apps/unions.ts`
+    (`cargo run --release -p bench --bin unions`), each on wasmi and wasmtime.
   - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
     browser build would use it. Its export `compile_all` compiles the samples
     and a program in two files and returns how many compiled.
@@ -183,13 +188,15 @@ call, so the budget covers the work between two awaits.
   `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both.
-- `crates/tsw-host/tests/basic.rs` and `crates/tsw-host/tests/boundary.rs`:
+- `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs` and
+  `crates/tsw-host/tests/unions.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
   memory past 16 flat parameters, refused types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports and kept async functions completed by the host, resources,
-  host functions in namespaces, and `f32`, `i32` and `u32` at the host.
+  host functions in namespaces, `f32`, `i32` and `u32` at the host, and
+  union parameters that cross as WIT variants.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text

@@ -149,3 +149,65 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         }
     })
 }
+
+#[proc_macro_derive(Variant)]
+pub fn variant(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    variant_impl(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+fn variant_impl(input: &DeriveInput) -> syn::Result<Tokens> {
+    let Data::Enum(e) = &input.data else {
+        return Err(syn::Error::new_spanned(input, "Variant needs an enum"));
+    };
+    let mut idents = Vec::new();
+    let mut tys = Vec::new();
+    for v in &e.variants {
+        let Fields::Unnamed(f) = &v.fields else {
+            return Err(syn::Error::new_spanned(
+                v,
+                "each Variant case carries one value",
+            ));
+        };
+        let [one] = f.unnamed.iter().collect::<Vec<_>>()[..] else {
+            return Err(syn::Error::new_spanned(
+                v,
+                "each Variant case carries one value",
+            ));
+        };
+        idents.push(v.ident.clone());
+        tys.push(one.ty.clone());
+    }
+    let tags: Vec<u32> = (0..u32::try_from(idents.len()).unwrap_or(u32::MAX)).collect();
+    let ty = &input.ident;
+    let (imp, tyg, wh) = input.generics.split_for_impl();
+    Ok(quote! {
+        impl #imp ::tsw_host::Value for #ty #tyg #wh {
+            fn wit() -> ::tsw_host::Wit {
+                ::tsw_host::Wit::Variant(::std::vec![
+                    #(<#tys as ::tsw_host::Value>::wit()),*
+                ])
+            }
+
+            fn into_val(self) -> ::tsw_host::Val {
+                match self {
+                    #(#ty::#idents(x) => ::tsw_host::Val::Variant(
+                        #tags,
+                        ::std::boxed::Box::new(::tsw_host::Value::into_val(x)),
+                    ),)*
+                }
+            }
+
+            fn from_val(v: ::tsw_host::Val) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                match v {
+                    #(::tsw_host::Val::Variant(#tags, x) => ::std::result::Result::Ok(
+                        #ty::#idents(<#tys as ::tsw_host::Value>::from_val(*x)?),
+                    ),)*
+                    v => ::std::result::Result::Err(::tsw_host::Error::mismatch("variant", &v)),
+                }
+            }
+        }
+    })
+}

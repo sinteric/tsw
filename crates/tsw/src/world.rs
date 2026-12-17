@@ -267,6 +267,7 @@ impl WitText {
                 "import" => w.add_imports(self.import()?)?,
                 "record" => self.record()?,
                 "enum" => self.enumeration()?,
+                "variant" => self.variant()?,
                 "resource" => {
                     let r = self.resource()?;
                     if w.resource(&r.name).is_some() {
@@ -473,6 +474,25 @@ impl WitText {
         Ok(())
     }
 
+    fn variant(&mut self) -> Result<(), String> {
+        let n = self.next()?;
+        self.expect("{")?;
+        let mut cases = vec![];
+        while !self.eat("}") {
+            let c = self.next()?;
+            if !self.eat("(") {
+                return Err(format!(
+                    "case `{c}` of variant `{n}` has no type, which tsw does not read yet"
+                ));
+            }
+            cases.push(self.ty()?);
+            self.expect(")")?;
+            self.eat(",");
+        }
+        self.types.push((n, Wit::Variant(cases)));
+        Ok(())
+    }
+
     fn ty(&mut self) -> Result<Wit, String> {
         let t = self.next()?;
         Ok(match t.as_str() {
@@ -547,6 +567,7 @@ pub(crate) fn wit_ts(w: &Wit) -> String {
         }
         Wit::Handle(n) | Wit::Enum(n, _) => n.clone(),
         Wit::Func => "function".to_owned(),
+        Wit::Variant(cs) => cs.iter().map(wit_ts).collect::<Vec<_>>().join(" | "),
     }
 }
 

@@ -30,6 +30,7 @@ pub(crate) enum Ty {
     Res(usize),
     Fn(usize),
     Lits(usize),
+    Arms(usize),
 }
 
 pub(crate) const MAX_TYPE_DEPTH: usize = 64;
@@ -60,6 +61,7 @@ impl Ty {
                 | Ty::Variant(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
+                | Ty::Arms(_)
         )
     }
 
