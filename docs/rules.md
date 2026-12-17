@@ -3589,7 +3589,8 @@ the world names is there, with the same parameters and result, `async` exactly
 when the world's function is an `async func`, and the program exports nothing
 else. The reader takes `export name: func(...) -> T;` and
 `export name: async func(...) -> T;`, the same with `import`, the types
-`s64`, `f64`, `bool`, `string`, `list<T>` and `option<T>`, and `record`,
+`s64`, `f64`, `s32`, `u32`, `f32`, `bool`, `string`, `list<T>` and
+`option<T>`, and `record`,
 `enum`, `resource` and `type` definitions. A resource lists its methods,
 `resource Item { price: func() -> s64; }`. WIT has no function types and no
 generics, so tsw reads two additions: a parameter of an import can be
