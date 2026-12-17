@@ -8,8 +8,8 @@ use crate::canon::{self, Val};
 
 type Out = wasmtime::Result<Option<Val>>;
 
-const FIXED: [&str; 9] = [
-    "point", "rows", "total", "half", "orZero", "many", "paintAt", "styleOf", "echoRows",
+const FIXED: [&str; 10] = [
+    "point", "rows", "total", "half", "orZero", "many", "paintAt", "styleOf", "echoRows", "snap",
 ];
 
 const SCALAR_SIGNALS: [&str; 3] = ["i64", "f64", "boolean"];
@@ -36,11 +36,16 @@ pub(super) fn link(
     iface: &Arc<Interface>,
 ) -> wasmtime::Result<()> {
     for imp in module.imports() {
-        let name = imp.name();
-        if imp.module() != "host" || !shaped(name) {
+        let (space, name) = (imp.module(), imp.name());
+        if !shaped(name) {
             continue;
         }
-        let (Some(item), Some(ft)) = (iface.import(name), imp.ty().func().cloned()) else {
+        let qualified = if space == "host" {
+            name.to_owned()
+        } else {
+            format!("{space}.{name}")
+        };
+        let (Some(item), Some(ft)) = (iface.import(&qualified), imp.ty().func().cloned()) else {
             continue;
         };
         if name != "loadRows" {
@@ -54,9 +59,12 @@ pub(super) fn link(
                 )));
             }
         }
-        let item = item.clone();
+        let item = Item {
+            name: name.to_owned(),
+            ..item.clone()
+        };
         let iface = Arc::clone(iface);
-        l.func_new("host", name, ft, move |mut c, args, results| {
+        l.func_new(space, name, ft, move |mut c, args, results| {
             let vals = canon::lift_args(&mut c, &item.params, args)?;
             if item.name == "loadRows" {
                 let n = vals.first().map_or(0, Val::s64);
@@ -156,6 +164,10 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         "rows" => rows(k),
         "total" => Val::S64(vals.first().map_or(0, total)),
         "half" => Val::Opt((k % 2 == 0).then(|| Box::new(Val::S64(k / 2)))),
+        "snap" => match vals.first() {
+            Some(Val::F32(v)) => Val::F32((v * 4.0).floor() / 4.0),
+            _ => Val::F32(0.0),
+        },
         "orZero" => match vals.first() {
             Some(Val::Opt(Some(v))) => (**v).clone(),
             _ => Val::S64(0),

@@ -551,6 +551,11 @@ impl Program {
         {
             r = Err(f);
         }
+        if let Err(f) = self.settle_depth()
+            && r.is_ok()
+        {
+            r = Err(f);
+        }
         self.store.data_mut().kept.clear();
         let mut owned = std::mem::take(&mut self.store.data_mut().owned);
         owned.sort_unstable();
@@ -571,6 +576,30 @@ impl Program {
             Err(Fail::Trap(t)) => Ok(Outcome::Trap(t)),
             Err(Fail::Fuel) => Err(CallError::OutOfFuel),
             Err(Fail::Harness(m)) => Err(CallError::Harness(m)),
+        }
+    }
+
+    fn reset_depth(&mut self) -> Result<(), Fail> {
+        if let Some(g) = self.inst.get_global(&mut self.store, tsw::DEPTH_GLOBAL) {
+            g.set(&mut self.store, Val::I32(0))
+                .map_err(|e| Fail::Harness(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn settle_depth(&mut self) -> Result<(), Fail> {
+        let Some(g) = self.inst.get_global(&mut self.store, tsw::DEPTH_GLOBAL) else {
+            return Ok(());
+        };
+        let depth = g.get(&mut self.store).i32().unwrap_or(-1);
+        g.set(&mut self.store, Val::I32(0))
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        if depth == 0 {
+            Ok(())
+        } else {
+            Err(Fail::Harness(format!(
+                "the call stack is {depth} deep after the call"
+            )))
         }
     }
 
@@ -603,6 +632,7 @@ impl Program {
                 Err(Fail::Trap(t)) => {
                     self.store.data_mut().kept.clear();
                     self.later.push(Outcome::Trap(t));
+                    self.reset_depth()?;
                 }
                 Err(f) => return Err(f),
             }

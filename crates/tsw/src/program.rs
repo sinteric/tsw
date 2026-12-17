@@ -4,31 +4,36 @@ use std::rc::Rc;
 use oxc_ast::ast::{
     AssignmentTarget, BindingPattern, Class, ClassElement, Declaration, Expression, Function,
     MethodDefinitionKind, MethodDefinitionType, Program, PropertyDefinitionType, PropertyKey,
-    Statement, TSAccessibility, TSInterfaceDeclaration, TSType, TSTypeName, TSUnionType,
+    Statement, TSAccessibility, TSInterfaceDeclaration, TSNamespaceDeclaration,
+    TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, TSTypeName, TSUnionType,
     VariableDeclaration,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
-use crate::abi::is_compound;
+use crate::abi::{MAX_FLAT_PARAMS, is_compound};
+use crate::budget::Made;
 use crate::cx::{Cx, Job};
 use crate::files::EXPORT_FORM;
 use crate::generics::{GenDecl, GenFn, GenKind};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
 use crate::types::{
-    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, ResDef, Ro, StructDef, Ty, Variant,
+    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, Narrow, Num, ResDef, Ro, StructDef,
+    Ty, Variant,
 };
 use crate::{R, err, err_rule};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
+
+const NAMESPACE_RULE: &str = "namespace-for-host";
 
 #[derive(Default)]
 struct Decls<'s> {
     aliases: Vec<(&'s str, &'s TSType<'s>, Span)>,
     ifaces: Vec<&'s TSInterfaceDeclaration<'s>>,
     funcs: Vec<(&'s Function<'s>, bool)>,
-    host_decls: Vec<&'s Function<'s>>,
+    host_decls: Vec<(&'s Function<'s>, Option<&'s str>)>,
     classes: Vec<&'s Class<'s>>,
     uclasses: Vec<&'s Class<'s>>,
     consts: Vec<&'s VariableDeclaration<'s>>,
@@ -83,8 +88,9 @@ impl<'s> Cx<'s> {
             };
             match decl {
                 Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
-                    d.host_decls.push(f)
+                    d.host_decls.push((f, None))
                 }
+                Declaration::TSNamespaceDeclaration(n) => self.namespace(n, &mut d)?,
                 Declaration::FunctionDeclaration(f) => d.funcs.push((f, exported)),
                 Declaration::ClassDeclaration(c) if c.declare && c.type_parameters.is_some() => {
                     let Some(id) = &c.id else {
@@ -152,6 +158,51 @@ impl<'s> Cx<'s> {
             }
         }
         Ok(d)
+    }
+
+    fn namespace(&mut self, n: &'s TSNamespaceDeclaration<'s>, d: &mut Decls<'s>) -> R<()> {
+        let space = n.id.name.as_str();
+        let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
+            return err_rule(
+                n.id.span,
+                NAMESPACE_RULE,
+                format!("a namespace is one name: write `declare namespace {space} {{ ... }}`"),
+            );
+        };
+        if !n.declare || n.kind != TSNamespaceDeclarationKind::Namespace {
+            return err_rule(
+                n.span,
+                NAMESPACE_RULE,
+                format!(
+                    "a namespace only declares the functions a host gives: write `declare namespace {space} {{ function f(...): T; }}`"
+                ),
+            );
+        }
+        if !self.spaces.contains(space) && self.taken(space) {
+            return err(n.id.span, format!("`{space}` is already defined"));
+        }
+        self.spaces.insert(space);
+        for st in &b.body {
+            let decl = match st {
+                Statement::ExportDeclaration(x) => Some(&x.declaration),
+                _ => st.as_declaration(),
+            };
+            match decl {
+                Some(Declaration::FunctionDeclaration(f)) if f.body.is_none() => {
+                    d.host_decls.push((f, Some(space)));
+                }
+                _ => {
+                    return err_rule(
+                        st.span(),
+                        NAMESPACE_RULE,
+                        format!(
+                            "`declare namespace {space}` holds only the host's functions, `function f(...): T;`: declare classes, types and constants at top level"
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn gen_type(
@@ -336,7 +387,7 @@ impl<'s> Cx<'s> {
                     "generic methods are not supported yet: give the resource the type parameter, `declare class R<T>`",
                 );
             }
-            let (params, ret, promise) = self.decl_sig(&m.value, true)?;
+            let (params, ret, promise, mut narrow) = self.decl_sig(&m.value, true)?;
             if promise {
                 return err(
                     m.span,
@@ -347,7 +398,9 @@ impl<'s> Cx<'s> {
             self.host_fn_params(&m.value, &iname, &params, &ret, false)?;
             let mut all = vec![Ty::Res(ri)];
             all.extend(params.iter().cloned());
-            let (pv, rv) = self.host_sig(&all, &ret);
+            let (mut pv, mut rv) = self.host_sig(&all, &ret);
+            narrow.params.insert(0, None);
+            self.narrow_sig(m.span, &iname, &all, narrow, &mut pv, &mut rv)?;
             self.wit_imports.push((iname.clone(), all, ret.clone()));
             let idx = self.add_import(Import {
                 name: iname,
@@ -373,10 +426,11 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
-        let (params, ret, promise) = self.decl_sig(f, true)?;
+        let (params, ret, promise, narrow) = self.decl_sig(f, true)?;
         self.host_fn_params(f, name, &params, &ret, promise)?;
         if !promise {
-            let (pv, rv) = self.host_sig(&params, &ret);
+            let (mut pv, mut rv) = self.host_sig(&params, &ret);
+            self.narrow_sig(f.span, name, &params, narrow, &mut pv, &mut rv)?;
             self.wit_imports
                 .push((name.to_owned(), params.clone(), ret.clone()));
             let idx = self.add_import(Import {
@@ -391,12 +445,23 @@ impl<'s> Cx<'s> {
                 asy: None,
             });
         }
-        let (pv, _) = self.host_sig(&params, &Ty::Void);
+        let (mut pv, mut none) = self.host_sig(&params, &Ty::Void);
+        let at_result = Narrow {
+            params: vec![],
+            ret: narrow.ret,
+        };
+        let at_call = Narrow {
+            params: narrow.params,
+            ret: None,
+        };
+        self.narrow_sig(f.span, name, &params, at_call, &mut pv, &mut none)?;
         self.wit_imports
             .push((name.to_owned(), params.clone(), Ty::Void));
         self.wit_imports
             .push((format!("[result]{name}"), vec![], ret.clone()));
-        let (rp, rv) = self.host_sig(&[], &ret);
+        let (rp, mut rv) = self.host_sig(&[], &ret);
+        let rname = format!("[result]{name}");
+        self.narrow_sig(f.span, &rname, &[], at_result, &mut [], &mut rv)?;
         let idx = self.add_import(Import {
             name: name.to_owned(),
             params: pv,
@@ -417,6 +482,7 @@ impl<'s> Cx<'s> {
 
     fn taken(&self, name: &str) -> bool {
         self.fns.contains_key(name)
+            || self.spaces.contains(name)
             || self.host_fns.contains_key(name)
             || self.gfns.contains_key(name)
             || builtin(name)
@@ -426,11 +492,14 @@ impl<'s> Cx<'s> {
     }
 
     fn host_decls(&mut self, d: &Decls<'s>) -> R<()> {
-        for f in &d.host_decls {
+        for (f, space) in &d.host_decls {
             let Some(id) = &f.id else {
                 return err(f.span, "function needs a name");
             };
-            let name = id.name.as_str();
+            let name = match space {
+                Some(sp) => self.qualify(sp, id.name.as_str()),
+                None => id.name.as_str(),
+            };
             if self.taken(name) {
                 return err(id.span, format!("`{name}` is already defined"));
             }
@@ -527,20 +596,26 @@ impl<'s> Cx<'s> {
         let mut bodies = vec![];
         let mut ltypes = vec![];
         let mut lbodies = vec![];
+        let mut made = vec![];
+        let mut lmade = vec![];
         let (mut ji, mut li) = (0, 0);
         loop {
             if ji < self.jobs.len() {
                 let job = Rc::clone(&self.jobs[ji]);
                 ji += 1;
+                self.made = None;
                 let (t, b) = self.unit(|s| s.job((*job).clone()))?;
                 types.push(t);
                 bodies.push(b);
+                made.push(self.made.take());
             } else if li < self.lifts.len() {
                 let g = self.lifts[li].gcx.clone();
+                self.made = None;
                 let (t, b) = self.unit(|s| s.in_gen(g.clone(), |s| s.lift_fn(li)))?;
                 li += 1;
                 ltypes.push(t);
                 lbodies.push(b);
+                lmade.push(self.made.take());
             } else {
                 break;
             }
@@ -551,6 +626,9 @@ impl<'s> Cx<'s> {
         let lift_base = base + self.jobs.len() as u32;
         types.extend(ltypes);
         bodies.extend(lbodies);
+        let lifts_from = made.len();
+        made.extend(lmade);
+        self.spend_on_entry(base, lifts_from, made, &mut bodies);
         let mut next = lift_base + self.lifts.len() as u32;
         for (name, k) in self.fn_exports.clone() {
             let mut made = vec![(name.clone(), self.call_export(k))];
@@ -1025,25 +1103,95 @@ impl<'s> Cx<'s> {
         &mut self,
         f: &'s Function<'s>,
         allow_fn: bool,
-    ) -> R<(Vec<Ty>, Ty, bool)> {
+    ) -> R<(Vec<Ty>, Ty, bool, Narrow)> {
         let mut params = vec![];
+        let mut narrow = Narrow::default();
         for prm in &f.params.items {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
+            if let Some((n, t)) = self.narrow_of(&ta.type_annotation) {
+                params.push(t);
+                narrow.params.push(Some(n));
+                continue;
+            }
             self.fn_ok = allow_fn;
             let t = self.resolve(&ta.type_annotation);
             self.fn_ok = false;
             params.push(t?);
+            narrow.params.push(None);
         }
         let Some(rt) = &f.return_type else {
             return err(f.span, "host function needs a return type");
         };
+        if let TSType::TSTypeReference(r) = &rt.type_annotation
+            && let Some(ta) = &r.type_arguments
+            && let TSTypeName::IdentifierReference(id) = &r.type_name
+            && id.name == "Promise"
+            && let [inner] = ta.params.as_slice()
+            && let Some((n, t)) = self.narrow_of(inner)
+        {
+            narrow.ret = Some(n);
+            return Ok((params, t, true, narrow));
+        }
         if let Some(t) = self.promise_of(&rt.type_annotation)? {
-            return Ok((params, t, true));
+            return Ok((params, t, true, narrow));
+        }
+        if let Some((n, t)) = self.narrow_of(&rt.type_annotation) {
+            narrow.ret = Some(n);
+            return Ok((params, t, false, narrow));
         }
         let ret = self.resolve(&rt.type_annotation)?;
-        Ok((params, ret, false))
+        Ok((params, ret, false, narrow))
+    }
+
+    fn narrow_of(&self, t: &TSType<'_>) -> Option<(Num, Ty)> {
+        let TSType::TSTypeReference(r) = t else {
+            return None;
+        };
+        let TSTypeName::IdentifierReference(id) = &r.type_name else {
+            return None;
+        };
+        if r.type_arguments.is_some() || self.aliases.contains_key(id.name.as_str()) {
+            return None;
+        }
+        Num::of(id.name.as_str())
+    }
+
+    fn narrow_sig(
+        &mut self,
+        span: Span,
+        name: &str,
+        params: &[Ty],
+        narrow: Narrow,
+        pv: &mut [ValType],
+        rv: &mut Vec<ValType>,
+    ) -> R<()> {
+        if narrow.is_empty() {
+            return Ok(());
+        }
+        let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
+        if total > MAX_FLAT_PARAMS && narrow.params.iter().any(Option::is_some) {
+            return err_rule(
+                span,
+                "narrow-at-host",
+                format!(
+                    "`{name}` passes more than {MAX_FLAT_PARAMS} flat values, so its parameters go through memory, where `f32`, `i32` and `u32` do not go yet: declare them `f64` or `i64`"
+                ),
+            );
+        }
+        let mut k = 0;
+        for (t, n) in params.iter().zip(&narrow.params) {
+            if let Some(n) = n {
+                pv[k] = n.val();
+            }
+            k += self.cflat(t).len();
+        }
+        if let Some(n) = narrow.ret {
+            *rv = vec![n.val()];
+        }
+        self.narrow.insert(name.to_owned(), narrow);
+        Ok(())
     }
 
     fn export_crossing(&self, f: &'s Function<'s>, params: &[Ty], ret: &Ty) -> R<()> {
@@ -1067,7 +1215,8 @@ impl<'s> Cx<'s> {
         if let Some(rt) = &f.return_type {
             self.crossing_ok(ret, rt.span)?;
         }
-        for (prm, t) in f.params.items.iter().zip(params) {
+        let lead = usize::from(name.starts_with("[method]"));
+        for (i, (prm, t)) in f.params.items.iter().zip(params).enumerate() {
             let Ty::Fn(k) = t else {
                 self.crossing_ok(t, prm.span)?;
                 continue;
@@ -1081,7 +1230,13 @@ impl<'s> Cx<'s> {
             let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
                 return err(prm.span, "destructuring is not supported");
             };
-            self.fn_exports.push((format!("[fn]{name}.{}", b.name), *k));
+            let export = format!("[fn]{name}.{}", b.name);
+            self.fn_params.push(crate::abi::FnParam {
+                import: name.to_owned(),
+                index: lead + i,
+                export: export.clone(),
+            });
+            self.fn_exports.push((export, *k));
         }
         Ok(())
     }
@@ -1100,6 +1255,7 @@ impl<'s> Cx<'s> {
         self.guarded = false;
         self.frozen.clear();
         self.ro_init.clear();
+        self.body_span = None;
     }
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
@@ -1122,6 +1278,7 @@ impl<'s> Cx<'s> {
         for i in &self.code {
             func.instruction(i);
         }
+        self.made = Some(Made::of(&self.code, &self.locals, self.body_span.take()));
         self.cur_class = None;
         self.asy = None;
         func
@@ -1134,6 +1291,7 @@ impl<'s> Cx<'s> {
         this: Option<usize>,
     ) -> R<WFunction> {
         self.begin_fn(&sig.ret, this);
+        self.body_span = Some(f.span);
         let mut idx = 0u32;
         if let Some(ci) = this {
             self.bind("this", Ty::Struct(self.classes[ci].st, Ro::Mut), 0, false);
@@ -1162,6 +1320,7 @@ impl<'s> Cx<'s> {
         let st = self.classes[ci].st;
         let cty = Ty::Struct(st, Ro::Mut);
         self.begin_fn(&cty, Some(ci));
+        self.body_span = Some(c.span);
         self.in_ctor = true;
         let ctor = c.body.body.iter().find_map(|el| match el {
             ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => {

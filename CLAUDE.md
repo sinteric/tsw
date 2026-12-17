@@ -5,21 +5,46 @@ line and column. `tsw::compile_files(entry, &read)` compiles a program in
 several files: `read` gives a file's text by its path, the compiler follows
 the imports from `entry`, and the first error also names its file.
 
-The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
-`tsw::compile`, or `Options::max_memory_pages` (1 to 65536) from
-`tsw::compile_with(src, &Options)`. A program that needs more stops with a
-trap. The host can set a lower limit of its own, such as wasmtime's
-`StoreLimits`.
+The module's memory may grow to the 4 GiB a WebAssembly memory holds. The
+host sets each app's limit with the engine's store limits,
+`StoreLimitsBuilder::memory_size` in wasmtime and in wasmi, and a program that
+needs more stops with a trap.
 
 When a program stops with a trap, the host can say where in the source. The
 module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number to i64, assertion, stopped
-inside a call). After a trap the host reads `__site` and passes it to
+inside a call, budget used up). After a trap the host reads `__site` and passes it to
 `tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
+
+The host can also get the calls that led to a trap. `tsw::compile_with(src,
+&Options { call_stack: true, .. })`, and `tsw::compile_files_with`, keep a
+ring of the last 256 call sites in memory: each call writes its site at slot
+`__depth % 256` of the ring at `__stack` and adds one to `__depth` (both
+exported globals, `tsw::DEPTH_GLOBAL` and `tsw::STACK_GLOBAL`), and takes the
+one off when it returns. After a trap the host reads both and passes them,
+with the memory and the depth it set before its call, to
+`tsw::call_stack(&wasm, &memory, stack, from, depth)`, which gives the sites
+innermost first; the host then sets `__depth` back to that depth, since a trap
+leaves it high. Without the option the module is byte for byte the one
+`tsw::compile` gives, with no ring and no globals. `Options::world` is the
+world that `compile_for` takes.
+
+The host can stop a call that runs too long, the same way on every engine. The
+module exports a mutable i64 global `__budget` (`tsw::BUDGET_GLOBAL`). Each
+time round a `while`, `for` or `for ... of` loop, and on entry to a function
+that can call itself again, directly or through other functions, the code
+checks it: at 0 the call stops with a trap of kind `TrapKind::Budget` at that
+loop or function, and otherwise it takes one off. Loops inside the runtime and
+the array methods spend nothing, since their length is fixed when they start.
+The host sets the budget before each call and can read what is left after it;
+it starts at -1, which never reaches 0, so a host that never sets it gets no
+limit. The stop point depends only on the program, its input and the budget,
+so wasmi, wasmtime and a browser stop at the same place. An `await` ends the
+call, so the budget covers the work between two awaits.
 
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
@@ -30,7 +55,7 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
     `tsw check <entry.ts>` compiles a program and reports the first error;
     `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
-    drops the trap table); `tsw fix <entry.ts>` applies the error's fix and
+    drops the trap table, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
     source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
@@ -47,6 +72,29 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     (`start` and `end` byte offsets in that file, `line`, `col`, `text`) and
     `docs` (the rule's link in `docs/rules.md`). Exit code 0 is success, 1 a
     compile error, 2 a bad command or an unreadable file.
+  - `crates/tsw-host`: runs a compiled module on wasmi or wasmtime behind one
+    API (`Engine::Wasmi`, `Engine::Wasmtime`). A `Host<T>` registers host
+    functions as typed Rust closures checked against `Output::interface`
+    (`func`, `func_async` answering `Answer::Now` or `Answer::Later(ticket)`,
+    each by its name in the interface, `ui.scale` for a function in
+    `declare namespace ui`)
+    and instantiates a `Program<T>`, which calls exports by name or through a
+    checked `Export`, starts async exports and resumes them with `complete`,
+    runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
+    names a trap's source site. `Program::set_budget(Some(n))` gives every
+    later call, and every stretch of an async call between two awaits, a
+    budget of `n` (written to `__budget` before the call; host functions
+    called inside it share it); `budget_left` reads what the last call left,
+    `None` when no budget was set, and `set_budget(None)` lifts the limit. Values are the WIT types of the boundary
+    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
+    `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
+    a host function, like `string | Signal<string>`, crosses as a WIT variant
+    (`Val::Variant(case, value)`): the compiler picks the case from the
+    argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
+    module (custom section `tsw.abi`, read by `tsw::abi_version`), and
+    `tsw-host` refuses a module without that version. On wasmtime, a call
+    whose arguments match the export's types as read from the module goes
+    through `Func::call_unchecked`, the one `unsafe` block in the crate.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
@@ -57,16 +105,25 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     `crates/bench/apps/sorting.ts` with `sort` and by hand
     (`cargo run --release -p bench --bin sorting`), and of rows crossing to
     and from the host as records and lists, from `crates/bench/apps/records.ts`
-    (`cargo run --release -p bench --bin records`), and of writing amounts as
-    text from `crates/bench/apps/money.ts`, decimal `toString`, `toFixed` and `places` with `toFixed`
-    next to f64 `toFixed` (`cargo run --release -p bench --bin money`), each on
-    wasmi and wasmtime.
+    (`cargo run --release -p bench --bin records`), of writing amounts as
+    text from `crates/bench/apps/money.ts`, decimal `toString`, `toFixed` and
+    `places` with `toFixed` next to f64 `toFixed`
+    (`cargo run --release -p bench --bin money`), of calls through
+    `tsw-host` against the same calls made straight on the engine, from
+    `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
+    and of host calls that take a union against the same calls without one,
+    from `crates/bench/apps/unions.ts`
+    (`cargo run --release -p bench --bin unions`), each on wasmi and wasmtime.
+  - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
+    browser build would use it. Its export `compile_all` compiles the samples
+    and a program in two files and returns how many compiled.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
-  tool can check. `crates/tsw` and `crates/harness` are library code;
+  tool can check. `crates/tsw`, `crates/tsw-host`, `crates/tsw-host-derive` and
+  `crates/harness` are library code;
   `crates/cli`, `crates/bench` and `fuzz/` are application code.
 - **Comments in code** — none, in every language, except `// SAFETY:` above an
   `unsafe` block.
@@ -114,8 +171,42 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
 - `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
   deep recursion and in a program of several files, read back as source
   places on wasmi and wasmtime.
+- `crates/harness/tests/call_stack.rs`: with the option on, a trap in a
+  nested call gives every call that led to it, deep recursion keeps the
+  innermost 256, a call that returns leaves `__depth` where it was, and the
+  ring starts at the depth the host gave, on wasmi and wasmtime. With
+  `TSW_CALL_STACK` set, the harness compiles every program with the option
+  and checks that each call that returns leaves `__depth` at zero; CI runs
+  the harness that way too.
+- `crates/harness/tests/narrow_numbers.rs`: host functions that take and
+  give `f32`, `i32` and `u32`: `f32` rounds to nearest, `i32` and `u32` stop
+  the program outside their range, results widen by their sign, all alike on
+  wasmi and wasmtime; the imports' wasm and WIT types, resource methods and a
+  host Promise, and that the types stay at the host.
+- `crates/harness/tests/namespaces.rs`: host functions in
+  `declare namespace` import from a wasm module per namespace, under the
+  names `ui.f` in the interface; the same name in two namespaces on wasmi and
+  wasmtime; a world's `import ui: interface { ... }`, its printed
+  declarations and checks; what a namespace may not hold; merged namespaces
+  and one imported from another file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
+- `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
+  `wasm32-unknown-unknown` on wasmtime and on wasmi, so the compiler keeps
+  running where `std` has no clock, threads or files. Build it with
+  `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
+  give the module's path in `TSW_WEB_PROBE`; without it the test does
+  nothing. CI's `web` job does both.
+- `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
+  `crates/tsw-host/tests/unions.rs` and `crates/tsw-host/tests/budget.rs`:
+  every test runs on wasmi and on wasmtime. They cover typed exports and host
+  functions with records, enums, options, lists and strings, values spilled to
+  memory past 16 flat parameters, refused types and imports, the ABI version
+  check, trap places, the memory cap, functions the host keeps and runs later,
+  async exports and kept async functions completed by the host, resources,
+  host functions in namespaces, `f32`, `i32` and `u32` at the host, and
+  union parameters that cross as WIT variants, and the run budget (per call,
+  per stretch between awaits, shared with host calls, lifted again).
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text

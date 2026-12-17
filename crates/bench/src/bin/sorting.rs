@@ -91,7 +91,11 @@ engine!(interp, wasmi, instantiate_and_start);
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     let mut interp = interp::Sorter::new(&wasm);
     let mut jit = jit::Sorter::new(&wasm);
     println!("== sorting {SAMPLE}: rows sorted by hours, ms, median of {RUNS} runs");

@@ -185,6 +185,7 @@ impl<'s> Cx<'s> {
         frame: usize,
     ) -> R<WFunction> {
         self.begin_fn(&sig.ret, None);
+        self.body_span = Some(f.span);
         self.n_params = 1;
         let rs = self.tmp(ValType::I64);
         self.asy = Some(AsyncCx {

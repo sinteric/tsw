@@ -1,7 +1,8 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionExpression, Class, Expression, Function, PropertyKey, TSLiteral, TSSignature,
     TSType, TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
@@ -9,32 +10,37 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use crate::budget::Made;
 use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
-use crate::layout::{G_SITE, TID_RAW};
+use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
 use crate::lits::is_lit_union;
-use crate::sites::{SiteTable, TrapKind};
+use crate::sites::{STACK_SLOTS, SiteTable, TrapKind};
 use crate::typepass::TypePass;
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, ResDef, Ro,
-    StructDef, Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, Narrow, Num,
+    ResDef, Ro, StructDef, Ty, UnionDef,
 };
 use crate::{R, err, err_rule};
 
 #[derive(Clone)]
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
+    pub(crate) alloc: &'s Allocator,
+    pub(crate) spaces: HashSet<&'s str>,
     pub(crate) structs: Vec<Rc<StructDef>>,
     pub(crate) unions: Vec<UnionDef>,
     pub(crate) lits: Vec<LitSet>,
+    pub(crate) arms: Vec<Vec<Ty>>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     alias_depth: usize,
     pub(crate) fns: Rc<HashMap<&'s str, FnSig>>,
     pub(crate) types: Vec<(Vec<ValType>, Vec<ValType>)>,
     pub(crate) strings: Rc<HashMap<String, i32>>,
     pub(crate) data: Vec<u8>,
+    pub(crate) call_stack: bool,
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
     pub(crate) ck: Option<[u32; 3]>,
@@ -72,6 +78,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) free: Rc<HashMap<u32, Free>>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
+    pub(crate) fn_params: Vec<crate::abi::FnParam>,
     pub(crate) gcx: GenCx<'s>,
     pub(crate) gtypes: Rc<HashMap<&'s str, GenDecl<'s>>>,
     pub(crate) gfns: Rc<HashMap<&'s str, GenFn<'s>>>,
@@ -94,8 +101,11 @@ pub(crate) struct Cx<'s> {
     pub(crate) tp: TypePass<'s>,
     pub(crate) boundary: Rc<HashMap<String, (Vec<Ty>, Ty)>>,
     pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
+    pub(crate) narrow: HashMap<String, Narrow>,
     pub(crate) cur_span: Span,
     pub(crate) sites: Rc<RefCell<SiteTable>>,
+    pub(crate) body_span: Option<Span>,
+    pub(crate) made: Option<Made>,
 }
 
 #[derive(Clone)]
@@ -137,18 +147,22 @@ pub(crate) enum Job<'s> {
 }
 
 impl<'s> Cx<'s> {
-    pub(crate) fn new(src: &'s str, free: HashMap<u32, Free>) -> Self {
+    pub(crate) fn new(src: &'s str, alloc: &'s Allocator, free: HashMap<u32, Free>) -> Self {
         Cx {
             src,
+            alloc,
+            spaces: HashSet::new(),
             structs: vec![],
             unions: vec![],
             lits: vec![],
+            arms: vec![],
             aliases: HashMap::new(),
             alias_depth: 0,
             fns: Rc::default(),
             types: vec![],
             strings: Rc::default(),
-            data: vec![0u8; 24],
+            data: vec![0u8; STACK_AT as usize],
+            call_stack: false,
             code: vec![],
             locals: vec![],
             ck: None,
@@ -186,6 +200,7 @@ impl<'s> Cx<'s> {
             free: Rc::new(free),
             frozen: vec![],
             fn_exports: vec![],
+            fn_params: vec![],
             gcx: GenCx::default(),
             gtypes: Rc::default(),
             gfns: Rc::default(),
@@ -208,8 +223,11 @@ impl<'s> Cx<'s> {
             tp: TypePass::default(),
             boundary: Rc::default(),
             wit_imports: vec![],
+            narrow: HashMap::new(),
             cur_span: Span::default(),
             sites: Rc::default(),
+            body_span: None,
+            made: None,
         }
     }
 
@@ -261,6 +279,11 @@ impl<'s> Cx<'s> {
                     format!("({}) => {ret}", ps.join(", "))
                 }
             }
+            Ty::Arms(k) => self.arms[*k]
+                .iter()
+                .map(|t| self.ty_name(t))
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
 
@@ -324,14 +347,47 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn e(&mut self, i: I<'static>) {
         match i {
-            I::Call(_) | I::CallIndirect { .. } => self.mark(TrapKind::Call),
-            I::Unreachable => self.mark(TrapKind::Stop),
+            I::Call(_) | I::CallIndirect { .. } => {
+                let id = self.mark(TrapKind::Call);
+                if self.call_stack {
+                    self.code.extend([
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(STACK_SLOTS as i32 - 1),
+                        I::I32And,
+                        I::I32Const(2),
+                        I::I32Shl,
+                        I::I32Const(id),
+                        I::I32Store(ma(STACK_AT, 2)),
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Add,
+                        I::GlobalSet(G_DEPTH),
+                        i,
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Sub,
+                        I::GlobalSet(G_DEPTH),
+                    ]);
+                    return;
+                }
+            }
+            I::Unreachable => {
+                self.mark(TrapKind::Stop);
+            }
             _ => {}
         }
         self.code.push(i);
     }
 
-    pub(crate) fn mark(&mut self, kind: TrapKind) {
+    pub(crate) fn keep_call_stack(&mut self, on: bool) {
+        self.call_stack = on;
+        if on {
+            self.data
+                .resize(STACK_AT as usize + STACK_SLOTS as usize * 4, 0);
+        }
+    }
+
+    pub(crate) fn mark(&mut self, kind: TrapKind) -> i32 {
         let id = if self.cur_span.is_empty() {
             0
         } else {
@@ -339,6 +395,7 @@ impl<'s> Cx<'s> {
         };
         self.code.push(I::I32Const(id));
         self.code.push(I::GlobalSet(G_SITE));
+        id
     }
 
     pub(crate) fn trap(&mut self, kind: TrapKind) {
@@ -373,6 +430,24 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn lookup(&self, n: &str) -> Option<&Local> {
         self.scopes.iter().rev().find_map(|s| s.get(n))
+    }
+
+    pub(crate) fn qualify(&self, space: &str, name: &str) -> &'s str {
+        self.alloc.alloc_str(&format!("{space}.{name}"))
+    }
+
+    pub(crate) fn space_fn(&self, e: &Expression<'s>) -> Option<&'s str> {
+        let Expression::StaticMemberExpression(m) = e else {
+            return None;
+        };
+        let Expression::Identifier(id) = &m.object else {
+            return None;
+        };
+        let space = id.name.as_str();
+        if !self.spaces.contains(space) || self.lookup(space).is_some() {
+            return None;
+        }
+        Some(self.qualify(space, m.property.name.as_str()))
     }
 
     pub(crate) fn narrow_null(&mut self, names: &[&str]) {
@@ -419,6 +494,9 @@ impl<'s> Cx<'s> {
                 _ => rest.push(m),
             }
         }
+        if !has_null && rest.len() > 1 && self.fn_ok {
+            return self.arms_of(u.span, &rest);
+        }
         if has_null && rest.len() == 1 {
             let inner = self.resolve(rest[0])?;
             if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
@@ -434,6 +512,28 @@ impl<'s> Cx<'s> {
                 "a union of object types must be named with `type X = ...`; other unions are only `T | null`",
             )
         }
+    }
+
+    fn arms_of(&mut self, span: Span, rest: &[&'s TSType<'s>]) -> R<Ty> {
+        let mut arms: Vec<Ty> = vec![];
+        for m in rest {
+            let t = self.resolve(m)?;
+            if matches!(t, Ty::Fn(_) | Ty::Void | Ty::NullLit | Ty::Arms(_)) {
+                return err(
+                    m.span(),
+                    format!(
+                        "{} cannot be one type of a union that goes to the host",
+                        self.ty_name(&t)
+                    ),
+                );
+            }
+            if arms.iter().any(|a| a.plain() == t.plain()) {
+                return err(span, format!("{} is in this union twice", self.ty_name(&t)));
+            }
+            arms.push(t);
+        }
+        self.arms.push(arms);
+        Ok(Ty::Arms(self.arms.len() - 1))
     }
 
     fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> R<Ty> {
@@ -461,6 +561,16 @@ impl<'s> Cx<'s> {
             "f64" => Ty::F64,
             "decimal" => Ty::Dec,
             "Places" => Ty::Places,
+            n if Num::of(n).is_some() && !self.aliases.contains_key(n) => {
+                return err_rule(
+                    r.span,
+                    "narrow-at-host",
+                    format!(
+                        "`{n}` is only for a parameter or the result of a host function: use `{}` here; it converts when it crosses",
+                        if n == "f32" { "f64" } else { "i64" }
+                    ),
+                );
+            }
             n => match self.aliases.get(n) {
                 Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
                 Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),

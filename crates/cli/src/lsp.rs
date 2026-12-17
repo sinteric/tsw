@@ -4,7 +4,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use tsw::{CompileError, World};
+use tsw::{CompileError, Options, World};
 
 use crate::{RULES_URL, compile_over};
 
@@ -105,7 +105,11 @@ impl Server {
             .map(|(p, t)| (p.clone(), t.clone()))
             .collect();
         let dir = entry.parent().unwrap_or(Path::new(""));
-        let r = compile_over(&entry.to_string_lossy(), self.world.as_ref(), &texts);
+        let opts = Options {
+            world: self.world.as_ref(),
+            ..Options::default()
+        };
+        let r = compile_over(&entry.to_string_lossy(), &opts, &texts);
         self.errors.clear();
         let mut now = BTreeMap::new();
         if let Err(e) = r {

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use oxc_ast::ast::{
     AwaitExpression, BindingPattern, CallExpression, Expression, Function, StaticMemberExpression,
 };
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
@@ -222,6 +222,7 @@ impl<'s> Cx<'s> {
         frame: usize,
     ) -> R<WFunction> {
         self.begin_fn(&sig.ret, this);
+        self.body_span = Some(f.span);
         self.n_params = 1;
         let rs = self.tmp(ValType::I64);
         self.asy = Some(AsyncCx {
@@ -329,22 +330,24 @@ impl<'s> Cx<'s> {
         callee: &'s Expression<'s>,
         args: &[&'s Expression<'s>],
     ) -> R<Target<'s>> {
-        match callee {
-            Expression::Identifier(id) if self.gfns.contains_key(id.name.as_str()) => {
-                let n = id.name.as_str();
+        let named = match callee {
+            Expression::Identifier(id) => Some(id.name.as_str()),
+            _ => self.space_fn(callee),
+        };
+        if let Some(n) = named {
+            if self.gfns.contains_key(n) {
                 let sig = self.generic_call(n, c.type_arguments.as_deref(), args, c.span)?;
-                Ok((sig, None, n.to_owned()))
+                return Ok((sig, None, n.to_owned()));
             }
-            Expression::Identifier(id) => {
-                let n = id.name.as_str();
-                if c.type_arguments.is_some() {
-                    return err(c.span, format!("`{n}` takes no type arguments"));
-                }
-                match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
-                    Some(s) => Ok((s.clone(), None, n.to_owned())),
-                    None => err(id.span, format!("unknown function `{n}`")),
-                }
+            if c.type_arguments.is_some() {
+                return err(c.span, format!("`{n}` takes no type arguments"));
             }
+            return match self.host_fns.get(n).or_else(|| self.fns.get(n)) {
+                Some(s) => Ok((s.clone(), None, n.to_owned())),
+                None => err(callee.span(), format!("unknown function `{n}`")),
+            };
+        }
+        match callee {
             Expression::StaticMemberExpression(m) => self.await_method(m),
             _ => err(
                 c.span,
@@ -472,7 +475,7 @@ impl<'s> Cx<'s> {
             self.expr_as(x, p)?;
         }
         if let AsyncSig::Host { .. } = asig {
-            self.lower_args(&sig.params);
+            self.lower_import_args(sig.idx, &sig.params);
         }
         self.e(I::Call(sig.idx));
         match &asig {

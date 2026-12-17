@@ -1,0 +1,1 @@
+3:3: `declare namespace app` holds only the host's functions, `function f(...): T;`: declare classes, types and constants at top level [namespace-for-host]
