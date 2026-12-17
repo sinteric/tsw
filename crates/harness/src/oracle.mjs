@@ -86,7 +86,6 @@ function __str(o, m, args) {
   if (typeof o === "number" && m === "toFixed") {
     const f = args[0];
     if (typeof f !== "bigint") throw new __Mixed("toFixed digits are " + typeof f);
-    if (f < 0n || f > 19n) __trap("toFixed digits out of range");
     return o.toFixed(Number(f));
   }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);

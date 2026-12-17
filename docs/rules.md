@@ -45,8 +45,9 @@ below the code's `###` heading, and their errors carry the code above.
   JavaScript does: it rounds the exact value of `x` half up, so
   `(1.005).toFixed(2)` gives `"1.00"`, because `1.005` is stored a little
   below it.
-  `n` is 0 to 19, and a value past that range stops the program. A value of
-  `1e21` or more is written as `${x}` would write it.
+  `n` is a number from 0 to 19 written in the code (see
+  [`to-fixed-literal`](#to-fixed-literal)). A value of `1e21` or more is
+  written as `${x}` would write it.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
@@ -189,9 +190,7 @@ export function label(n: i64): string {
 
 `toFixed` takes one count of digits: from 0 to 19 on an `f64`, which holds
 about 17 significant digits, so more cannot be exact; from 0 to 28 on a
-`decimal`, as many as a decimal holds. On an `f64`, a count that is not a
-literal and is out of range stops the program; on a `decimal` the count must
-be a literal (see [`to-fixed-literal`](#to-fixed-literal)).
+`decimal`, as many as a decimal holds.
 
 ```ts reject to-fixed-digits
 export function long(x: f64): string {
@@ -207,9 +206,10 @@ export function long(x: f64): string {
 
 ### `to-fixed-literal`
 
-`toFixed` on a `decimal` takes its count of digits as a number written in the
-code, from 0 to 28, so the compiler checks it and the program never stops on
-it. To pick the count while running, branch to a literal for each count.
+`toFixed` takes its count of digits as a number written in the code, from 0
+to 19 on an `f64` and from 0 to 28 on a `decimal`, so the compiler checks it
+and the program never stops on it. To pick the count while running, branch to
+a literal for each count.
 
 ```ts reject to-fixed-literal
 export function price(cents: i64, whole: boolean): string {

@@ -114,12 +114,6 @@ fn division_shift_conversion_and_assert() {
         TrapKind::Assert,
         "assert(a < 0)",
     );
-    check(
-        "export function run(a: i64): i64 {\n  const s = toF64(a).toFixed(a);\n  return s.length;\n}\n",
-        20,
-        TrapKind::Digits,
-        "toF64(a).toFixed(a)",
-    );
 }
 
 #[test]

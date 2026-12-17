@@ -1,1 +1,1 @@
-4:20: `toFixed` on a decimal needs its count of digits written as a number from 0 to 28, like `d.toFixed(2)`, so the compiler can check it [to-fixed-literal]
+4:20: `toFixed` needs its count of digits written as a number from 0 to 28, like `d.toFixed(2)`, so the compiler can check it [to-fixed-literal]

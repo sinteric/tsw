@@ -300,20 +300,25 @@ export function fine(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\
 }
 
 #[test]
-fn decimal_to_fixed_digits_are_checked_when_compiling() {
-    for (arg, rule) in [
-        ("-1", "to-fixed-digits"),
-        ("29", "to-fixed-digits"),
-        ("2.5", "to-fixed-digits"),
-        ("d", "to-fixed-literal"),
-        ("d + 1", "to-fixed-literal"),
+fn to_fixed_digits_are_checked_when_compiling() {
+    for (on, arg, rule) in [
+        ("decimal(\"1\")", "-1", "to-fixed-digits"),
+        ("decimal(\"1\")", "29", "to-fixed-digits"),
+        ("decimal(\"1\")", "2.5", "to-fixed-digits"),
+        ("decimal(\"1\")", "d", "to-fixed-literal"),
+        ("decimal(\"1\")", "d + 1", "to-fixed-literal"),
+        ("toF64(d)", "-1", "to-fixed-digits"),
+        ("toF64(d)", "20", "to-fixed-digits"),
+        ("toF64(d)", "2.5", "to-fixed-digits"),
+        ("toF64(d)", "d", "to-fixed-literal"),
+        ("toF64(d)", "d % 20", "to-fixed-literal"),
     ] {
         let src = format!(
-            "export function shown(d: i64): i64 {{ return decimal(\"1\").toFixed({arg}).length; }}\n"
+            "export function shown(d: i64): i64 {{ return {on}.toFixed({arg}).length; }}\n"
         );
         let Err(e) = tsw::compile(&src) else {
             panic!("toFixed({arg}) compiles");
         };
-        assert_eq!(e.rule, Some(rule), "toFixed({arg}): {}", e.msg);
+        assert_eq!(e.rule, Some(rule), "{on}.toFixed({arg}): {}", e.msg);
     }
 }

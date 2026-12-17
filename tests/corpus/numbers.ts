@@ -89,9 +89,8 @@ export function intText(n: i64): i64 {
   return parseInt(`${n}`) ?? 0;
 }
 
-export function fixed(x: f64, k: i64): string {
-  const d = ((k % 20) + 20) % 20;
-  return x.toFixed(d);
+export function fixed(x: f64): string {
+  return `${x.toFixed(1)} ${x.toFixed(4)} ${x.toFixed(7)} ${x.toFixed(12)} ${x.toFixed(17)}`;
 }
 
 export function fixedSmall(x: f64): string {
@@ -125,8 +124,7 @@ export function fixedEdges(k: i64): string {
   ];
   const n = xs.length;
   const x = xs[((k % n) + n) % n] ?? 0;
-  const d = ((k % 7) + 7) % 7;
-  return `${x.toFixed(0)}|${x.toFixed(2)}|${x.toFixed(d)}|${x.toFixed(19)}`;
+  return `${x.toFixed(0)}|${x.toFixed(2)}|${x.toFixed(3)}|${x.toFixed(6)}|${x.toFixed(19)}`;
 }
 
 export function price(k: i64): string {
@@ -176,14 +174,14 @@ const EDGES: readonly f64[] = [
   1e21,
 ];
 
+function everyDigits(x: f64): string {
+  return `${x.toFixed(0)} ${x.toFixed(1)} ${x.toFixed(2)} ${x.toFixed(3)} ${x.toFixed(4)} ${x.toFixed(5)} ${x.toFixed(6)} ${x.toFixed(7)} ${x.toFixed(8)} ${x.toFixed(9)} ${x.toFixed(10)} ${x.toFixed(11)} ${x.toFixed(12)} ${x.toFixed(13)} ${x.toFixed(14)} ${x.toFixed(15)} ${x.toFixed(16)} ${x.toFixed(17)} ${x.toFixed(18)} ${x.toFixed(19)}`;
+}
+
 export function allFixed(): string {
   let out = "";
   for (const x of EDGES) {
-    let d = 0;
-    while (d <= 19) {
-      out = `${out}${x.toFixed(d)} ${(-x).toFixed(d)};`;
-      d = d + 1;
-    }
+    out = `${out}${everyDigits(x)};${everyDigits(-x)};`;
   }
   return out;
 }

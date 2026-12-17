@@ -1,12 +1,11 @@
 use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
-use wasm_encoder::{BlockType, Instruction as I, ValType};
+use wasm_encoder::Instruction as I;
 
 use crate::cx::Cx;
 use crate::decops::MAX_SCALE;
 use crate::layout::{F_DFIX, F_PINT, F_PNUM, F_TOFIXED};
 use crate::numparse::MAX_FIXED;
-use crate::sites::TrapKind;
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err_rule, err_rule_fix};
@@ -26,12 +25,19 @@ fn is_negated_literal(e: &Expression) -> bool {
     )
 }
 
-fn dec_digits_range<T>(span: Span) -> R<T> {
-    err_rule(
-        span,
-        "to-fixed-digits",
-        "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds",
-    )
+fn fixed_digits(arg: &Expression, max: i64, name: &str, range: &str) -> R<i32> {
+    match int_literal(arg) {
+        Some(v) if v.fract() == 0.0 && (0.0..=max as f64).contains(&v) => Ok(v as i32),
+        Some(_) => err_rule(arg.span(), "to-fixed-digits", range),
+        None if is_negated_literal(arg) => err_rule(arg.span(), "to-fixed-digits", range),
+        None => err_rule(
+            arg.span(),
+            "to-fixed-literal",
+            format!(
+                "`toFixed` needs its count of digits written as a number from 0 to {max}, like `{name}.toFixed(2)`, so the compiler can check it"
+            ),
+        ),
+    }
 }
 
 impl<'s> Cx<'s> {
@@ -107,30 +113,16 @@ impl<'s> Cx<'s> {
                 "`toFixed` takes the number of digits after the point, from 0 to 19",
             );
         }
-        if let Some(v) = int_literal(args[0])
-            && !(0.0..=MAX_FIXED as f64).contains(&v)
-        {
-            return err_rule(
-                args[0].span(),
-                "to-fixed-digits",
-                "`toFixed` keeps 0 to 19 digits after the point, because more cannot be exact in an f64",
-            );
-        }
+        let digits = fixed_digits(
+            args[0],
+            MAX_FIXED,
+            "x",
+            "`toFixed` keeps 0 to 19 digits after the point, because more cannot be exact in an f64",
+        )?;
         self.uses_ftos = true;
         self.uses_numparse = true;
         self.expr_as(obj, &Ty::F64)?;
-        self.expr_as(args[0], &Ty::I64)?;
-        if int_literal(args[0]).is_none() {
-            let d = self.tmp(ValType::I64);
-            self.e(I::LocalTee(d));
-            self.e(I::I64Const(MAX_FIXED));
-            self.e(I::I64GtU);
-            self.e(I::If(BlockType::Empty));
-            self.trap(TrapKind::Digits);
-            self.e(I::End);
-            self.e(I::LocalGet(d));
-        }
-        self.e(I::I32WrapI64);
+        self.e(I::I32Const(digits));
         self.e(I::Call(self.fb + F_TOFIXED));
         Ok(Ty::Str)
     }
@@ -148,21 +140,15 @@ impl<'s> Cx<'s> {
                 "`toFixed` on a decimal takes the number of digits after the point, from 0 to 28",
             );
         }
-        let digits = match int_literal(args[0]) {
-            Some(v) if v.fract() == 0.0 && (0.0..=f64::from(MAX_SCALE)).contains(&v) => v as i64,
-            Some(_) => return dec_digits_range(args[0].span()),
-            None if is_negated_literal(args[0]) => return dec_digits_range(args[0].span()),
-            None => {
-                return err_rule(
-                    args[0].span(),
-                    "to-fixed-literal",
-                    "`toFixed` on a decimal needs its count of digits written as a number from 0 to 28, like `d.toFixed(2)`, so the compiler can check it",
-                );
-            }
-        };
+        let digits = fixed_digits(
+            args[0],
+            i64::from(MAX_SCALE),
+            "d",
+            "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds",
+        )?;
         self.uses_dec = true;
         self.expr_as(obj, &Ty::Dec)?;
-        self.e(I::I64Const(digits));
+        self.e(I::I64Const(i64::from(digits)));
         self.e(I::Call(self.fb + F_DFIX));
         Ok(Ty::Str)
     }
