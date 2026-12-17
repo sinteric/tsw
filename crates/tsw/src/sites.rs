@@ -7,6 +7,7 @@ use wasmparser::{BinaryReader, Parser, Payload};
 pub const SITE_GLOBAL: &str = "__site";
 pub const DEPTH_GLOBAL: &str = "__depth";
 pub const STACK_GLOBAL: &str = "__stack";
+pub const BUDGET_GLOBAL: &str = "__budget";
 pub const STACK_SLOTS: u32 = 256;
 pub(crate) const SECTION: &str = "tsw.sites";
 
@@ -21,10 +22,11 @@ pub enum TrapKind {
     Stop,
     Digits,
     Narrow,
+    Budget,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 9] = [
+    const ALL: [TrapKind; 10] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -34,6 +36,7 @@ impl TrapKind {
         TrapKind::Stop,
         TrapKind::Digits,
         TrapKind::Narrow,
+        TrapKind::Budget,
     ];
 
     pub fn message(self) -> &'static str {
@@ -47,6 +50,7 @@ impl TrapKind {
             TrapKind::Stop => "stopped here",
             TrapKind::Digits => "toFixed digits outside 0 to 19",
             TrapKind::Narrow => "integer outside the range of the host's i32 or u32",
+            TrapKind::Budget => "the call used up the budget the host set",
         }
     }
 
