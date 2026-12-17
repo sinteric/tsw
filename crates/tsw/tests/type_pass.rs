@@ -2,7 +2,7 @@ fn same_wasm(untyped: &str, typed: &str) {
     let a = tsw::compile(untyped).expect("the program without types compiles");
     let b = tsw::compile(typed).expect("the program with types compiles");
     assert!(
-        a.wasm == b.wasm,
+        tsw::strip_sites(&a.wasm) == tsw::strip_sites(&b.wasm),
         "the program without types compiled to {} bytes, the one with types to {}",
         a.wasm.len(),
         b.wasm.len()

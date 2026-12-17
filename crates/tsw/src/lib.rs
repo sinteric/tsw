@@ -27,6 +27,7 @@ mod module;
 mod program;
 mod readonly;
 mod runtime;
+mod sites;
 mod sort;
 mod stmt;
 mod strings;
@@ -38,6 +39,7 @@ mod types;
 mod world;
 
 pub use abi::{Interface, Item, Wit};
+pub use sites::{SITE_GLOBAL, TrapKind, TrapSite, strip_sites, trap_site, trap_sites};
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
@@ -90,6 +92,7 @@ pub struct Output {
     pub float_literals: Vec<u32>,
     pub interface: Interface,
     pub modules: Vec<Module>,
+    pub sites: Vec<TrapSite>,
 }
 
 pub struct Module {
@@ -100,11 +103,16 @@ pub struct Module {
 pub(crate) type R<T> = Result<T, CompileError>;
 
 pub fn compile(src: &str) -> Result<Output, CompileError> {
-    compile_text(src, 0, None)
+    compile_text(src, 0, None).map(with_sites)
 }
 
 pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
-    compile_text(src, 0, Some(world))
+    compile_text(src, 0, Some(world)).map(with_sites)
+}
+
+fn with_sites(mut out: Output) -> Output {
+    sites::append_section(&mut out.wasm, &out.sites);
+    out
 }
 
 pub fn compile_files(
@@ -149,7 +157,8 @@ fn compile_files_in(
         .last()
         .map_or_else(Vec::new, |m| m.float_literals.clone());
     out.modules = modules;
-    Ok(out)
+    b.relocate_sites(&mut out.sites);
+    Ok(with_sites(out))
 }
 
 fn compile_text(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
@@ -272,7 +281,9 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
         path: String::new(),
         float_literals: float_literals.clone(),
     }];
+    let sites = cx.sites.borrow().resolve(src);
     Ok(Output {
+        sites,
         interface,
         modules,
         float_literals,
