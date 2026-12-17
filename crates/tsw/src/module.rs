@@ -154,7 +154,7 @@ impl<'s> Cx<'s> {
         let scan = self.scan_fn(false);
         let rscan = self.scan_fn(true);
         let mut code = CodeSection::new();
-        let hs = helpers(fb, scan, rscan);
+        let hs = helpers(fb, scan, rscan, self.call_stack);
         for f in &hs {
             code.function(f);
         }

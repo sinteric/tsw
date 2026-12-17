@@ -1,8 +1,8 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8, G_FNS,
-    G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    F_ALLOC, F_FWD, F_GC, F_PACK, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8, G_DEPTH,
+    G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
     G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT, RET_AREA,
     STR_HEAD, TID_FWD, TID_RAW, ma,
 };
@@ -248,21 +248,22 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
     out
 }
 
-fn reset_fn() -> WFunction {
-    build(
-        0,
-        vec![
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_HEAP),
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_LIVE_LO),
-            I::GlobalGet(G_HEAP_BASE),
-            I::GlobalSet(G_LIVE_HI),
-            I::I32Const(0),
-            I::GlobalSet(G_FNS),
-            I::End,
-        ],
-    )
+fn reset_fn(call_stack: bool) -> WFunction {
+    let mut b = vec![
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalSet(G_HEAP),
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalSet(G_LIVE_LO),
+        I::GlobalGet(G_HEAP_BASE),
+        I::GlobalSet(G_LIVE_HI),
+        I::I32Const(0),
+        I::GlobalSet(G_FNS),
+    ];
+    if call_stack {
+        b.extend([I::I32Const(0), I::GlobalSet(G_DEPTH)]);
+    }
+    b.push(I::End);
+    build(0, b)
 }
 
 fn alloc_fn() -> WFunction {
@@ -506,11 +507,16 @@ fn gc_fn(fb: u32) -> WFunction {
     build(7, b)
 }
 
-pub(crate) fn helpers(fb: u32, scan: WFunction, rscan: WFunction) -> Vec<WFunction> {
+pub(crate) fn helpers(
+    fb: u32,
+    scan: WFunction,
+    rscan: WFunction,
+    call_stack: bool,
+) -> Vec<WFunction> {
     let mut out = vec![
         alloc_fn(),
         reserve_fn(fb),
-        reset_fn(),
+        reset_fn(call_stack),
         fwd_fn(),
         scan,
         gc_fn(fb),

@@ -9,7 +9,16 @@ use crate::val::{FuncRef, Val};
 pub(crate) const MAX_FLAT_PARAMS: usize = 16;
 
 fn align_to(n: u32, a: u32) -> u32 {
-    n.div_ceil(a) * a
+    n.checked_next_multiple_of(a).unwrap_or(u32::MAX)
+}
+
+fn add(p: u32, o: u32) -> Result<u32, Error> {
+    p.checked_add(o)
+        .ok_or_else(|| Error::ty("address past 4 GiB"))
+}
+
+fn tag_of(b: &[u8]) -> u32 {
+    b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x))
 }
 
 pub(crate) fn flat(w: &Wit, out: &mut Vec<RawTy>) {
@@ -87,7 +96,7 @@ fn variant_layout(cs: &[Wit]) -> (u32, u32, u32, u32) {
     }
     let align = pa.max(tag);
     let off = align_to(tag, pa);
-    (tag, off, align_to(off + ps, align), align)
+    (tag, off, align_to(off.saturating_add(ps), align), align)
 }
 
 fn to_joined(r: Raw, want: RawTy) -> Raw {
@@ -140,13 +149,15 @@ pub(crate) fn size_align(w: &Wit) -> (u32, u32) {
         Wit::S64 | Wit::F64 => (8, 8),
         Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
         Wit::Bool => (1, 1),
-        Wit::Enum(_, cs) if cs.len() <= 256 => (1, 1),
-        Wit::Enum(..) => (2, 2),
+        Wit::Enum(_, cs) => {
+            let n = tag_size(cs.len());
+            (n, n)
+        }
         Wit::String | Wit::List(_) => (8, 4),
         Wit::Record(fs) => layout(fs.iter().map(|(_, f)| f)).0,
         Wit::Option(x) => {
             let (s, a) = size_align(x);
-            (align_to(align_to(1, a) + s, a), a)
+            (align_to(align_to(1, a).saturating_add(s), a), a)
         }
         Wit::Handle(_) | Wit::Func => (4, 4),
         Wit::Variant(cs) => {
@@ -163,7 +174,7 @@ fn layout<'a>(fields: impl Iterator<Item = &'a Wit>) -> ((u32, u32), Vec<u32>) {
         let (fs, fa) = size_align(f);
         s = align_to(s, fa);
         offs.push(s);
-        s += fs;
+        s = s.saturating_add(fs);
         a = a.max(fa);
     }
     ((align_to(s, a), a), offs)
@@ -245,11 +256,26 @@ fn string<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Val, Error> {
 
 fn list<T>(g: &mut dyn Guest<T>, el: &Wit, p: u32, n: u32) -> Result<Val, Error> {
     let (s, _) = size_align(el);
+    let span = n
+        .checked_mul(s.max(1))
+        .ok_or_else(|| Error::ty("list over 4 GiB"))?;
+    let r = at(p, span)?;
+    if r.end > g.memory().len() {
+        return Err(Error::ty("read past the end of memory"));
+    }
     let mut out = Vec::new();
     for i in 0..n {
-        out.push(load(g, el, p + i * s)?);
+        out.push(load(g, el, add(p, i * s)?)?);
     }
     Ok(Val::List(out))
+}
+
+fn present(d: u32) -> Result<bool, Error> {
+    match d {
+        0 => Ok(false),
+        1 => Ok(true),
+        d => Err(Error::ty(format!("option discriminant {d} is not 0 or 1"))),
+    }
 }
 
 pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Error> {
@@ -262,28 +288,28 @@ pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Erro
         Wit::Bool => Val::Bool(read(g, p, 1)?.first().is_some_and(|b| *b != 0)),
         Wit::Enum(_, cs) => {
             let b = read(g, p, size_align(w).0)?;
-            case(cs, b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x)))?
+            case(cs, tag_of(&b))?
         }
         Wit::String => {
-            let (q, n) = (word(g, p)?, word(g, p + 4)?);
+            let (q, n) = (word(g, p)?, word(g, add(p, 4)?)?);
             string(g, q, n)?
         }
         Wit::List(el) => {
-            let (q, n) = (word(g, p)?, word(g, p + 4)?);
+            let (q, n) = (word(g, p)?, word(g, add(p, 4)?)?);
             list(g, el, q, n)?
         }
         Wit::Record(fs) => {
             let (_, offs) = layout(fs.iter().map(|(_, f)| f));
             let mut out = Vec::new();
             for ((name, f), o) in fs.iter().zip(offs) {
-                out.push((name.clone(), load(g, f, p + o)?));
+                out.push((name.clone(), load(g, f, add(p, o)?)?));
             }
             Val::Record(out)
         }
         Wit::Option(x) => {
-            if read(g, p, 1)?.first().is_some_and(|b| *b != 0) {
+            if present(tag_of(&read(g, p, 1)?))? {
                 let (_, a) = size_align(x);
-                Val::Option(Some(Box::new(load(g, x, p + align_to(1, a))?)))
+                Val::Option(Some(Box::new(load(g, x, add(p, align_to(1, a))?)?)))
             } else {
                 Val::Option(None)
             }
@@ -292,9 +318,8 @@ pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Erro
         Wit::Func => return Err(Error::ty("a function cannot sit in memory")),
         Wit::Variant(cs) => {
             let (tag, off, _, _) = variant_layout(cs);
-            let b = read(g, p, tag)?;
-            let i = b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x));
-            Val::Variant(i, Box::new(load(g, case_of(cs, i)?, p + off)?))
+            let i = tag_of(&read(g, p, tag)?);
+            Val::Variant(i, Box::new(load(g, case_of(cs, i)?, add(p, off)?)?))
         }
     })
 }
@@ -314,7 +339,7 @@ fn put_list<T>(g: &mut dyn Guest<T>, el: &Wit, xs: &[Val]) -> Result<(u32, u32),
         .ok_or_else(|| Error::ty("list over 4 GiB"))?;
     let p = realloc(g, align, bytes)?;
     for (i, x) in (0..n).zip(xs) {
-        store(g, el, x, p + i * size)?;
+        store(g, el, x, add(p, i * size)?)?;
     }
     Ok((p, n))
 }
@@ -346,17 +371,17 @@ pub(crate) fn store<T>(g: &mut dyn Guest<T>, w: &Wit, v: &Val, p: u32) -> Result
         (Wit::String, Val::String(s)) => {
             let (q, n) = put_str(g, s)?;
             write(g, p, &q.to_le_bytes())?;
-            write(g, p + 4, &n.to_le_bytes())
+            write(g, add(p, 4)?, &n.to_le_bytes())
         }
         (Wit::List(el), Val::List(xs)) => {
             let (q, n) = put_list(g, el, xs)?;
             write(g, p, &q.to_le_bytes())?;
-            write(g, p + 4, &n.to_le_bytes())
+            write(g, add(p, 4)?, &n.to_le_bytes())
         }
         (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
             let (_, offs) = layout(fs.iter().map(|(_, f)| f));
             for ((name, f), o) in fs.iter().zip(offs) {
-                store(g, f, field(vs, name)?, p + o)?;
+                store(g, f, field(vs, name)?, add(p, o)?)?;
             }
             Ok(())
         }
@@ -365,7 +390,7 @@ pub(crate) fn store<T>(g: &mut dyn Guest<T>, w: &Wit, v: &Val, p: u32) -> Result
             match o {
                 Some(v) => {
                     let (_, a) = size_align(x);
-                    store(g, x, v, p + align_to(1, a))
+                    store(g, x, v, add(p, align_to(1, a))?)
                 }
                 None => Ok(()),
             }
@@ -375,7 +400,7 @@ pub(crate) fn store<T>(g: &mut dyn Guest<T>, w: &Wit, v: &Val, p: u32) -> Result
             let (tag, off, _, _) = variant_layout(cs);
             let c = case_of(cs, *i)?;
             write(g, p, &i.to_le_bytes()[..tag as usize])?;
-            store(g, c, x, p + off)
+            store(g, c, x, add(p, off)?)
         }
         _ => Err(mismatch(w, v)),
     }
@@ -424,7 +449,10 @@ pub(crate) fn to_flat<T>(
             }
         }
         (Wit::Handle(_), Val::Handle(h)) => out.push(Raw::I32(h.cast_signed())),
-        (Wit::Func, Val::Func(f)) => out.push(Raw::I32(f.h)),
+        (Wit::Func, Val::Func(f)) => {
+            g.state().shape.own(f.prog, "a function value")?;
+            out.push(Raw::I32(f.h));
+        }
         (Wit::Variant(cs), Val::Variant(i, x)) => {
             let c = case_of(cs, *i)?;
             out.push(Raw::I32(i.cast_signed()));
@@ -491,9 +519,14 @@ pub(crate) fn from_flat<'a, T>(
             Val::Record(out)
         }
         Wit::Option(x) => {
-            let some = i32_of(next(it)?)? != 0;
-            let v = from_flat(g, x, None, it)?;
-            Val::Option(some.then(|| Box::new(v)))
+            if present(i32_of(next(it)?)?)? {
+                Val::Option(Some(Box::new(from_flat(g, x, None, it)?)))
+            } else {
+                for _ in 0..flat_len(x) {
+                    next(it)?;
+                }
+                Val::Option(None)
+            }
         }
         Wit::Handle(_) => Val::Handle(i32_of(next(it)?)?),
         Wit::Func => {
@@ -501,6 +534,7 @@ pub(crate) fn from_flat<'a, T>(
                 .cloned()
                 .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
             Val::Func(FuncRef {
+                prog: g.state().shape.id,
                 export,
                 h: i32_of(next(it)?)?.cast_signed(),
             })
@@ -546,7 +580,7 @@ pub(crate) fn lift_params<T>(
         return params
             .iter()
             .zip(offs)
-            .map(|(w, o)| load(g, w, p + o))
+            .map(|(w, o)| load(g, w, add(p, o)?))
             .collect();
     }
     let mut it = args.iter();
@@ -574,7 +608,7 @@ pub(crate) fn lower_params<T>(
         let ((size, align), offs) = layout(params.iter());
         let p = realloc(g, align, size)?;
         for ((w, v), o) in params.iter().zip(vals).zip(offs) {
-            store(g, w, v, p + o)?;
+            store(g, w, v, add(p, o)?)?;
         }
         out.push(Raw::I32(p.cast_signed()));
         return Ok(());

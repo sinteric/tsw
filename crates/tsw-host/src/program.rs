@@ -22,6 +22,7 @@ pub struct Program<T: 'static> {
 }
 
 pub struct Export<A, R> {
+    prog: u64,
     name: Arc<str>,
     f: usize,
     params: Arc<[Wit]>,
@@ -33,6 +34,7 @@ pub struct Export<A, R> {
 impl<A, R> Clone for Export<A, R> {
     fn clone(&self) -> Self {
         Export {
+            prog: self.prog,
             name: Arc::clone(&self.name),
             f: self.f,
             params: Arc::clone(&self.params),
@@ -64,6 +66,7 @@ impl<R> Run<R> {
 }
 
 pub struct Task<R> {
+    prog: u64,
     export: Arc<str>,
     blob: Vec<u8>,
     off: i32,
@@ -204,6 +207,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         u32::try_from(g.global(Global::LiveHi)?).map_err(|_| Error::engine("bad __live_hi"))?;
     let blob = abi::read(g, lo, hi.saturating_sub(lo))?;
     Ok(Run::Waiting(Task {
+        prog: g.state().shape.id,
         export: Arc::clone(export),
         blob,
         off,
@@ -297,6 +301,7 @@ impl<T: 'static> Program<T> {
         check_fn::<A, R>(&shape, name, is_async)?;
         let item = shape.export(name)?;
         Ok(Export {
+            prog: shape.id,
             name: Arc::from(name),
             f: shape.func(name)?,
             params: Arc::from(item.params.as_slice()),
@@ -317,6 +322,7 @@ impl<T: 'static> Program<T> {
     }
 
     pub fn invoke<A: Args, R: Ret>(&mut self, f: &Export<A, R>, args: A) -> Result<R, Error> {
+        self.g().state().shape.own(f.prog, "this export")?;
         if f.is_async {
             return Err(Error::ty(format!("`{}` is async; start it", f.name)));
         }
@@ -333,6 +339,7 @@ impl<T: 'static> Program<T> {
         f: &Export<A, R>,
         args: A,
     ) -> Result<Run<R>, Error> {
+        self.g().state().shape.own(f.prog, "this export")?;
         if !f.is_async {
             return Err(Error::ty(format!("`{}` is not async; invoke it", f.name)));
         }
@@ -346,6 +353,7 @@ impl<T: 'static> Program<T> {
 
     pub fn complete<R: Ret, V: Ret>(&mut self, task: Task<R>, value: V) -> Result<Run<R>, Error> {
         let g = self.g();
+        g.state().shape.own(task.prog, "this task")?;
         let want = g
             .state()
             .shape
@@ -407,6 +415,7 @@ impl<T: 'static> Program<T> {
 
     fn kept_ptr<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, is_async: bool) -> Result<i32, Error> {
         let shape = Arc::clone(&self.g().state().shape);
+        shape.own(k.func.prog, "this kept function")?;
         check_fn::<A, R>(&shape, &k.func.export, is_async)?;
         let ptr = k.block.get();
         if ptr < 0 {

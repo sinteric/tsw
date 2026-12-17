@@ -370,26 +370,26 @@ impl<'s> Cx<'s> {
     }
 
     fn enum_width(&self, i: usize) -> u32 {
-        if self.lits[i].members.len() <= 256 {
-            1
-        } else {
-            2
+        match self.lits[i].members.len() {
+            0..=256 => 1,
+            257..=65536 => 2,
+            _ => 4,
         }
     }
 
     fn enum_store(&mut self, i: usize, off: u32) {
-        if self.enum_width(i) == 1 {
-            self.e(I::I32Store8(ma(off, 0)));
-        } else {
-            self.e(I::I32Store16(ma(off, 1)));
+        match self.enum_width(i) {
+            1 => self.e(I::I32Store8(ma(off, 0))),
+            2 => self.e(I::I32Store16(ma(off, 1))),
+            _ => self.e(I::I32Store(ma(off, 2))),
         }
     }
 
     fn enum_load(&mut self, i: usize, off: u32) {
-        if self.enum_width(i) == 1 {
-            self.e(I::I32Load8U(ma(off, 0)));
-        } else {
-            self.e(I::I32Load16U(ma(off, 1)));
+        match self.enum_width(i) {
+            1 => self.e(I::I32Load8U(ma(off, 0))),
+            2 => self.e(I::I32Load16U(ma(off, 1))),
+            _ => self.e(I::I32Load(ma(off, 2))),
         }
     }
 
