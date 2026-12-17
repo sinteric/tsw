@@ -20,13 +20,12 @@ pub enum TrapKind {
     Assert,
     Call,
     Stop,
-    Digits,
     Narrow,
     Budget,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 10] = [
+    const ALL: [TrapKind; 9] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -34,7 +33,6 @@ impl TrapKind {
         TrapKind::Assert,
         TrapKind::Call,
         TrapKind::Stop,
-        TrapKind::Digits,
         TrapKind::Narrow,
         TrapKind::Budget,
     ];
@@ -48,7 +46,6 @@ impl TrapKind {
             TrapKind::Assert => "assertion failed",
             TrapKind::Call => "stopped inside this call",
             TrapKind::Stop => "stopped here",
-            TrapKind::Digits => "toFixed digits outside 0 to 19",
             TrapKind::Narrow => "integer outside the range of the host's i32 or u32",
             TrapKind::Budget => "the call used up the budget the host set",
         }

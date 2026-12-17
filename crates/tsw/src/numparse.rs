@@ -4,7 +4,7 @@ use crate::layout::{F_ALLOC, F_FTOS, STR_HEAD, TID_RAW, ma};
 use crate::strops::B;
 use crate::text::umul;
 
-pub(crate) const MAX_FIXED: i64 = 19;
+const SPLIT: i32 = 19;
 const EXACT: i64 = 1 << 53;
 const MANT: i64 = (1 << 52) - 1;
 const BILLION: i64 = 1_000_000_000;
@@ -80,33 +80,60 @@ fn fraction(f: &mut B, l: &Fixed) {
     f.g(l.k).k64(1 << 52).i(I::I64Or).s(l.k);
     f.k(1075).g(l.r).i(I::I32Sub).s(l.j);
     f.i(I::Else).k(1074).s(l.j).end();
-    f.k64(1).s(l.p5).k64(1).s(l.p10).k(0).s(l.c);
+    f.k64(1).s(l.p5).k64(1).s(l.p10);
+    f.k64(1).s(l.p5b).k64(1).s(l.p10b).k(0).s(l.c);
     f.open();
     f.g(l.c).g(1).i(I::I32GeS).i(I::BrIf(1));
+    f.g(l.c).k(SPLIT).i(I::I32LtS).when();
     f.g(l.p5).k64(5).i(I::I64Mul).s(l.p5);
     f.g(l.p10).k64(10).i(I::I64Mul).s(l.p10);
+    f.i(I::Else);
+    f.g(l.p5b).k64(5).i(I::I64Mul).s(l.p5b);
+    f.g(l.p10b).k64(10).i(I::I64Mul).s(l.p10b);
+    f.end();
     f.add1(l.c);
     f.close();
     for x in umul(l.k, l.p5, l.lo, l.hi, l.t) {
         f.i(x);
     }
+    f.g(1).k(SPLIT).i(I::I32GtS).when();
+    for x in umul(l.lo, l.p5b, l.w, l.v, l.t) {
+        f.i(x);
+    }
+    f.g(l.hi).g(l.p5b).i(I::I64Mul).g(l.v).i(I::I64Add).s(l.hi);
+    f.g(l.w).s(l.lo);
+    f.end();
     f.g(l.j).g(1).i(I::I32Sub).s(l.s);
-    f.g(l.s).k(0).i(I::I32LeS).i(I::If(r64()));
-    f.g(l.lo)
-        .k(0)
-        .g(l.s)
-        .i(I::I32Sub)
-        .i(I::I64ExtendI32U)
-        .i(I::I64Shl);
-    f.i(I::Else);
     f.g(l.s).s(l.r);
     shr128(f, l.hi, l.lo, l.r);
+    f.s(l.n);
+    shr128(f, l.zero, l.hi, l.r);
+    f.s(l.nhi);
     f.g(l.s).k(1).i(I::I32Sub).s(l.r);
     shr128(f, l.hi, l.lo, l.r);
-    f.k64(1).i(I::I64And).i(I::I64Add);
-    f.end().s(l.n);
-    f.g(l.n).g(l.p10).i(I::I64Eq).when();
-    f.k64(0).s(l.n);
+    f.k64(1).i(I::I64And).s(l.w);
+    f.g(l.n).g(l.w).i(I::I64Add).t(l.n);
+    f.g(l.w)
+        .i(I::I64LtU)
+        .i(I::I64ExtendI32U)
+        .g(l.nhi)
+        .i(I::I64Add)
+        .s(l.nhi);
+    f.g(l.p10).s(l.plo).k64(0).s(l.phi);
+    f.g(1).k(SPLIT).i(I::I32GtS).when();
+    for x in umul(l.p10, l.p10b, l.plo, l.phi, l.t) {
+        f.i(x);
+    }
+    f.end();
+    f.g(l.n)
+        .g(l.plo)
+        .i(I::I64Eq)
+        .g(l.nhi)
+        .g(l.phi)
+        .i(I::I64Eq)
+        .i(I::I32And)
+        .when();
+    f.k64(0).s(l.n).k64(0).s(l.nhi);
     f.g(l.b)
         .k64(1)
         .i(I::I64Add)
@@ -116,6 +143,51 @@ fn fraction(f: &mut B, l: &Fixed) {
         .when();
     f.k64(0).s(l.b).g(l.a).k64(1).i(I::I64Add).s(l.a);
     f.end().end();
+}
+
+fn digits(f: &mut B, l: &Fixed) {
+    f.g(l.nhi).i(I::I64Eqz).when();
+    f.g(l.n).s(l.v).g(1).s(l.c);
+    put(f, l.p, l.v, l.c);
+    f.i(I::Else);
+    f.g(1).s(l.rc);
+    f.open();
+    f.g(l.rc).k(0).i(I::I32LeS).i(I::BrIf(1));
+    f.g(l.nhi).k64(BILLION).i(I::I64RemU).s(l.cur);
+    f.g(l.nhi).k64(BILLION).i(I::I64DivU).s(l.nhi);
+    f.g(l.cur)
+        .k64(32)
+        .i(I::I64Shl)
+        .g(l.n)
+        .k64(32)
+        .i(I::I64ShrU)
+        .i(I::I64Or)
+        .s(l.cur);
+    f.g(l.cur).k64(BILLION).i(I::I64DivU).s(l.q);
+    f.g(l.cur)
+        .k64(BILLION)
+        .i(I::I64RemU)
+        .k64(32)
+        .i(I::I64Shl)
+        .g(l.n)
+        .k64(0xffff_ffff)
+        .i(I::I64And)
+        .i(I::I64Or)
+        .s(l.cur);
+    f.g(l.q)
+        .k64(32)
+        .i(I::I64Shl)
+        .g(l.cur)
+        .k64(BILLION)
+        .i(I::I64DivU)
+        .i(I::I64Or)
+        .s(l.n);
+    f.g(l.cur).k64(BILLION).i(I::I64RemU).s(l.v);
+    f.g(l.rc).k(9).g(l.rc).k(9).i(I::I32LtS).i(I::Select).s(l.c);
+    f.g(l.rc).g(l.c).i(I::I32Sub).s(l.rc);
+    put(f, l.p, l.v, l.c);
+    f.close();
+    f.end();
 }
 
 struct Fixed {
@@ -142,6 +214,15 @@ struct Fixed {
     ilen: u32,
     ax: u32,
     fr: u32,
+    nhi: u32,
+    p5b: u32,
+    p10b: u32,
+    zero: u32,
+    cur: u32,
+    q: u32,
+    plo: u32,
+    phi: u32,
+    rc: u32,
 }
 
 const FIXED: Fixed = Fixed {
@@ -168,6 +249,15 @@ const FIXED: Fixed = Fixed {
     ilen: 31,
     ax: 32,
     fr: 33,
+    nhi: 34,
+    p5b: 35,
+    p10b: 36,
+    zero: 37,
+    cur: 38,
+    q: 39,
+    plo: 40,
+    phi: 41,
+    rc: 42,
 };
 
 fn whole(f: &mut B, l: &Fixed) {
@@ -232,8 +322,7 @@ fn write(f: &mut B, fb: u32, l: &Fixed) {
         .g(l.len)
         .i(I::I32Add)
         .s(l.p);
-    f.g(l.n).s(l.v).g(1).s(l.c);
-    put(f, l.p, l.v, l.c);
+    digits(f, l);
     f.g(1).when();
     store_char(f, l.p, b'.');
     f.end();
@@ -263,7 +352,7 @@ fn to_fixed(fb: u32) -> WFunction {
     f.when().g(0).call(fb, F_FTOS).i(I::Return).end();
     f.g(0).i(I::F64Const(0.0.into())).i(I::F64Lt).s(l.neg);
     f.g(0).i(I::F64Abs).s(l.ax);
-    f.k64(0).s(l.n);
+    f.k64(0).s(l.n).k64(0).s(l.nhi);
     f.g(l.ax)
         .i(I::F64Const((EXACT as f64).into()))
         .i(I::F64Ge)
@@ -282,7 +371,13 @@ fn to_fixed(fb: u32) -> WFunction {
     fraction(&mut f, l);
     f.end().end();
     write(&mut f, fb, l);
-    f.done(&[(21, ValType::I64), (9, ValType::I32), (2, ValType::F64)])
+    f.done(&[
+        (21, ValType::I64),
+        (9, ValType::I32),
+        (2, ValType::F64),
+        (8, ValType::I64),
+        (1, ValType::I32),
+    ])
 }
 
 fn null_i64(f: &mut B) {

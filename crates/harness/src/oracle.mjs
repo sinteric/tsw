@@ -86,7 +86,6 @@ function __str(o, m, args) {
   if (typeof o === "number" && m === "toFixed") {
     const f = args[0];
     if (typeof f !== "bigint") throw new __Mixed("toFixed digits are " + typeof f);
-    if (f < 0n || f > 19n) __trap("toFixed digits out of range");
     return o.toFixed(Number(f));
   }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
@@ -220,10 +219,16 @@ class __Dec {
   ge(b) { return this.cmp(b) >= 0n; }
   neg() { return new __Dec(-this.m, this.s); }
   abs() { return new __Dec(this.m < 0n ? -this.m : this.m, this.s); }
-  toString() {
-    const a = String(this.m < 0n ? -this.m : this.m).padStart(this.s + 1, "0");
-    const t = this.s === 0 ? a : a.slice(0, a.length - this.s) + "." + a.slice(a.length - this.s);
-    return (this.m < 0n ? "-" : "") + t;
+  toString() { return __Dec.__text(this.m, this.s); }
+  toFixed(n) {
+    __int(n, 0n, "toFixed");
+    const r = this.round(n);
+    return __Dec.__text(r.m * __P10(Number(n) - r.s), Number(n));
+  }
+  static __text(m, s) {
+    const a = String(m < 0n ? -m : m).padStart(s + 1, "0");
+    const t = s === 0 ? a : a.slice(0, a.length - s) + "." + a.slice(a.length - s);
+    return (m < 0n ? "-" : "") + t;
   }
 }
 function parseDecimal(t) {
@@ -269,6 +274,7 @@ function __pnum(t) {
   if (e < -22) return null;
   return Number(t);
 }
+function places(n) { __int(n, 0n, "places"); return n >= 0n && n <= 28n ? n : null; }
 function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }
 function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
 function toI64(x) {

@@ -105,7 +105,10 @@ call, so the budget covers the work between two awaits.
     `crates/bench/apps/sorting.ts` with `sort` and by hand
     (`cargo run --release -p bench --bin sorting`), and of rows crossing to
     and from the host as records and lists, from `crates/bench/apps/records.ts`
-        (`cargo run --release -p bench --bin records`), and of calls through
+    (`cargo run --release -p bench --bin records`), of writing amounts as
+    text from `crates/bench/apps/money.ts`, decimal `toString`, `toFixed` and
+    `places` with `toFixed` next to f64 `toFixed`
+    (`cargo run --release -p bench --bin money`), of calls through
     `tsw-host` against the same calls made straight on the engine, from
     `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
     and of host calls that take a union against the same calls without one,
@@ -163,6 +166,8 @@ call, so the budget covers the work between two awaits.
   exports that take and return a named union as a WIT `enum`, in records,
   lists and options, and checks that a case past the last one stops the
   program. Generated programs use a `Size` union too.
+- `crates/harness/tests/to_fixed.rs`: f64 `toFixed` from 0 to 28 digits on
+  wasmi and wasmtime, checked against the exact value that Rust prints.
 - `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
   deep recursion and in a program of several files, read back as source
   places on wasmi and wasmtime.

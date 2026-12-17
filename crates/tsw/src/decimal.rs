@@ -4,11 +4,28 @@ use wasm_encoder::Instruction as I;
 
 use crate::cx::Cx;
 use crate::layout::{F_DADD, F_DCMP, F_DDIV, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN, F_DTOS};
-use crate::syntax::unparen;
+use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 use crate::{R, decops, err_rule, err_rule_fix};
 
-const METHODS: &str = "add, sub, mul, div, round, cmp, eq, lt, le, gt, ge, neg, abs and toString";
+const METHODS: &str =
+    "add, sub, mul, div, round, cmp, eq, lt, le, gt, ge, neg, abs, toString and toFixed";
+
+fn zero_digits(e: &Expression) -> Option<usize> {
+    let Expression::CallExpression(c) = unparen(e) else {
+        return None;
+    };
+    if ident_of(&c.callee) != Some("decimal") || c.arguments.len() != 1 {
+        return None;
+    }
+    let Some(Expression::StringLiteral(s)) = c.arguments[0].as_expression().map(unparen) else {
+        return None;
+    };
+    let text = s.value.as_str()?;
+    let bytes = decops::parse(text)?;
+    let digits = text.split_once('.').map_or(0, |(_, f)| f.len());
+    (bytes[..12].iter().all(|&b| b == 0) && digits > 0).then_some(digits)
+}
 
 fn method_for(op: BinaryOperator) -> Option<(&'static str, bool)> {
     use BinaryOperator as B;
@@ -172,6 +189,18 @@ impl<'s> Cx<'s> {
                 );
             }
         };
+        if matches!(method, "add" | "sub")
+            && let [a] = args
+            && let Some(n) = zero_digits(a)
+        {
+            return err_rule(
+                a.span(),
+                "show-digits-with-to-fixed",
+                format!(
+                    "`{method}` with a zero gives back the other decimal as it is, without digits after the point; to show {n} digits, write `d.toFixed({n})`, which gives a string"
+                ),
+            );
+        }
         let want = usize::from(arg.is_some());
         if args.len() != want {
             return err_rule(

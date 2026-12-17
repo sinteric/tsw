@@ -45,7 +45,29 @@ export function order(a: i64, b: i64): boolean {
 
 export function signs(n: i64): string {
   const x = toDecimal(n).div(decimal("-4"));
-  return `${x.neg()} ${x.abs()} ${x.sub(x)} ${x.add(decimal("0.00"))} ${decimal("0").sub(x)}`;
+  const pad = decimal("0.00");
+  return `${x.neg()} ${x.abs()} ${x.sub(x)} ${x.add(pad)} ${decimal("0").sub(x)}`;
+}
+
+export function fixed(n: i64): string {
+  const x = toDecimal(n).div(decimal("8"));
+  const pad = decimal("0.00");
+  return `${x.toFixed(0)} ${x.toFixed(2)} ${x.neg().toFixed(3)} ${x.toFixed(28)} ${toDecimal(n).toFixed(2)} ${toDecimal(n).add(pad).toFixed(0)}`;
+}
+
+export function fixedAt(n: i64, k: i64): string {
+  const x = toDecimal(n).div(decimal("8"));
+  const p = places(k);
+  if (p === null) {
+    return `no ${k}`;
+  }
+  return `${p} ${x.toFixed(p)} ${x.neg().toFixed(p)}`;
+}
+
+export function money(cents: i64, qty: i64): string {
+  const price = toDecimal(cents).div(decimal("100"));
+  const total = price.mul(toDecimal(qty)).mul(decimal("1.075"));
+  return `${price.toFixed(2)} x ${qty} = ${total.toFixed(2)} (${total.round(2)})`;
 }
 
 export function grow(n: i64): string {

@@ -1,1 +1,1 @@
-2:20: `toFixed` keeps 0 to 19 digits after the point, because more cannot be exact in an f64 [to-fixed-digits]
+2:20: `toFixed` keeps 0 to 28 digits after the point [to-fixed-digits]

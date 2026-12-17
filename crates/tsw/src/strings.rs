@@ -65,6 +65,10 @@ impl<'s> Cx<'s> {
             Ty::Str => {}
             Ty::Lits(set) => self.widen(set),
             Ty::I64 => self.e(I::Call(self.fb + F_ITOS)),
+            Ty::Places => {
+                self.e(I::I64ExtendI32U);
+                self.e(I::Call(self.fb + F_ITOS));
+            }
             Ty::F64 => {
                 self.uses_ftos = true;
                 self.e(I::Call(self.fb + F_FTOS));

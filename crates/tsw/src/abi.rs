@@ -95,7 +95,7 @@ impl<'s> Cx<'s> {
                     .map(|a| self.wit(a))
                     .collect::<Option<_>>()?,
             ),
-            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec => Wit::Func,
+            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec | Ty::Places => Wit::Func,
         })
     }
 
@@ -330,6 +330,11 @@ impl<'s> Cx<'s> {
                 span,
                 "no-decimal-across",
                 "a decimal cannot cross to the host yet: pass `d.toString()` and read it back with `parseDecimal(s)`",
+            ),
+            Ty::Places => err_rule(
+                span,
+                "no-places-across",
+                "`Places` does not cross to the host: pass the count as an i64 and check it with `places(n)` inside",
             ),
         }
     }

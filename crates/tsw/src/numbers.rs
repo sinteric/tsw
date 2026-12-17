@@ -1,19 +1,42 @@
-use oxc_ast::ast::{CallExpression, Expression};
+use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
-use wasm_encoder::{BlockType, Instruction as I, ValType};
+use wasm_encoder::{Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_PINT, F_PNUM, F_TOFIXED};
-use crate::numparse::MAX_FIXED;
-use crate::sites::TrapKind;
+use crate::decops::MAX_SCALE;
+use crate::layout::{F_DFIX, F_PINT, F_PNUM, F_TOFIXED};
 use crate::syntax::unparen;
 use crate::types::Ty;
-use crate::{R, err_rule, err_rule_fix};
+use crate::{R, err, err_rule, err_rule_fix};
 
 fn int_literal(e: &Expression) -> Option<f64> {
     match unparen(e) {
         Expression::NumericLiteral(n) => Some(n.value),
         _ => None,
+    }
+}
+
+fn is_negated_literal(e: &Expression) -> bool {
+    matches!(
+        unparen(e),
+        Expression::UnaryExpression(u)
+            if u.operator == UnaryOperator::UnaryNegation && int_literal(&u.argument).is_some()
+    )
+}
+
+enum Digits {
+    Literal(i32),
+    Places,
+}
+
+fn literal_digits(arg: &Expression, max: i64, range: &str) -> Option<R<Digits>> {
+    match int_literal(arg) {
+        Some(v) if v.fract() == 0.0 && (0.0..=max as f64).contains(&v) => {
+            Some(Ok(Digits::Literal(v as i32)))
+        }
+        Some(_) => Some(err_rule(arg.span(), "to-fixed-digits", range)),
+        None if is_negated_literal(arg) => Some(err_rule(arg.span(), "to-fixed-digits", range)),
+        None => None,
     }
 }
 
@@ -64,56 +87,110 @@ impl<'s> Cx<'s> {
         args: &[&'s Expression<'s>],
         span: Span,
     ) -> R<Ty> {
+        if *ot == Ty::Dec {
+            return self.dec_fixed(obj, args, span);
+        }
         if *ot != Ty::F64 {
-            let fix = match ot {
-                Ty::I64 => "convert it first, `toF64(n).toFixed(2)`",
-                _ => "round a decimal with `d.round(2).toString()`",
-            };
             let tn = self.ty_name(ot);
             let at = obj.span();
-            let edit = (*ot == Ty::I64)
-                .then(|| self.src.get(at.start as usize..at.end as usize))
-                .flatten()
+            let edit = self
+                .src
+                .get(at.start as usize..at.end as usize)
                 .map(|text| (at, format!("toF64({text})")));
             return err_rule_fix(
                 span,
                 "to-fixed-f64",
-                format!("`toFixed` is for f64, not {tn}: {fix}"),
+                format!(
+                    "`toFixed` is for f64 and decimal, not {tn}: convert it first, `toF64(n).toFixed(2)`"
+                ),
                 edit,
             );
         }
+        let digits = self.fixed_digits(args, span)?;
+        self.uses_ftos = true;
+        self.uses_numparse = true;
+        self.expr_as(obj, &Ty::F64)?;
+        self.fixed_count(args, digits)?;
+        self.e(I::Call(self.fb + F_TOFIXED));
+        Ok(Ty::Str)
+    }
+
+    fn dec_fixed(
+        &mut self,
+        obj: &'s Expression<'s>,
+        args: &[&'s Expression<'s>],
+        span: Span,
+    ) -> R<Ty> {
+        let digits = self.fixed_digits(args, span)?;
+        self.uses_dec = true;
+        self.expr_as(obj, &Ty::Dec)?;
+        self.fixed_count(args, digits)?;
+        self.e(I::I64ExtendI32U);
+        self.e(I::Call(self.fb + F_DFIX));
+        Ok(Ty::Str)
+    }
+
+    fn fixed_digits(&mut self, args: &[&'s Expression<'s>], span: Span) -> R<Digits> {
         if args.len() != 1 {
             return err_rule(
                 span,
                 "to-fixed-digits",
-                "`toFixed` takes the number of digits after the point, from 0 to 19",
+                "`toFixed` takes the number of digits after the point, from 0 to 28",
             );
         }
-        if let Some(v) = int_literal(args[0])
-            && !(0.0..=MAX_FIXED as f64).contains(&v)
-        {
-            return err_rule(
-                args[0].span(),
-                "to-fixed-digits",
-                "`toFixed` keeps 0 to 19 digits after the point, because more cannot be exact in an f64",
+        let range = "`toFixed` keeps 0 to 28 digits after the point";
+        if let Some(d) = literal_digits(args[0], i64::from(MAX_SCALE), range) {
+            return d;
+        }
+        let t = self.expr_type_of_code(args[0])?;
+        if t == Ty::Places {
+            return Ok(Digits::Places);
+        }
+        let msg = if t == Ty::Null(Box::new(Ty::Places)) {
+            format!(
+                "{} may be null: check it with `=== null` first, then pass the `Places`",
+                self.ty_name(&t)
+            )
+        } else {
+            "`toFixed` needs its count of digits as a number from 0 to 28, like `x.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null`".to_owned()
+        };
+        err_rule(args[0].span(), "to-fixed-literal", msg)
+    }
+
+    fn fixed_count(&mut self, args: &[&'s Expression<'s>], digits: Digits) -> R<()> {
+        match digits {
+            Digits::Literal(n) => self.e(I::I32Const(n)),
+            Digits::Places => {
+                self.expr_as(args[0], &Ty::Places)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn places_call(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        args: &[&'s Expression<'s>],
+    ) -> R<Ty> {
+        if args.len() != 1 {
+            return err(
+                c.span,
+                "`places` takes one i64, a count of digits, and gives `Places | null`",
             );
         }
-        self.uses_ftos = true;
-        self.uses_numparse = true;
-        self.expr_as(obj, &Ty::F64)?;
         self.expr_as(args[0], &Ty::I64)?;
-        if int_literal(args[0]).is_none() {
-            let d = self.tmp(ValType::I64);
-            self.e(I::LocalTee(d));
-            self.e(I::I64Const(MAX_FIXED));
-            self.e(I::I64GtU);
-            self.e(I::If(BlockType::Empty));
-            self.trap(TrapKind::Digits);
-            self.e(I::End);
-            self.e(I::LocalGet(d));
-        }
+        let n = self.tmp(ValType::I64);
+        let ok = self.tmp(ValType::I32);
+        self.e(I::LocalTee(n));
+        self.e(I::I64Const(i64::from(MAX_SCALE)));
+        self.e(I::I64LeU);
+        self.e(I::LocalSet(ok));
+        self.e(I::LocalGet(n));
         self.e(I::I32WrapI64);
-        self.e(I::Call(self.fb + F_TOFIXED));
-        Ok(Ty::Str)
+        self.e(I::I32Const(0));
+        self.e(I::LocalGet(ok));
+        self.e(I::Select);
+        self.e(I::LocalGet(ok));
+        Ok(Ty::Null(Box::new(Ty::Places)))
     }
 }
