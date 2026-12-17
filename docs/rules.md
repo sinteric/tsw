@@ -3278,6 +3278,11 @@ export async function f(k: i64): Promise<i64> {
 
 ### `await-in-async`
 
+Only an async function waits. A function that is not async does not call an
+async function at all: make it `async`, or, where the host calls it and wants it
+to return at once, hand an `async` arrow that awaits to a host function that
+takes a function returning `Promise`.
+
 ```ts reject await-in-async
 declare function loadNum(k: i64): Promise<i64>;
 
@@ -3489,6 +3494,136 @@ async function g(): Promise<i64> {
 export async function f(): Promise<i64> {
   const n = await g();
   return n;
+}
+```
+
+### `async-returns-promise`
+
+An async function's result type is `Promise<T>`, and only an async function's
+is.
+
+```ts reject async-returns-promise
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): i64 {
+  const v = await loadNum(k);
+  return v;
+}
+```
+
+```ts fix async-returns-promise
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+```
+
+### `async-nullable-number`
+
+An async function does not return `i64 | null`, `f64 | null` or
+`boolean | null` yet. Return a record that holds the number, or `null`.
+
+```ts reject async-nullable-number
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64 | null> {
+  const v = await loadNum(k);
+  if (v < 0) {
+    return null;
+  }
+  return v;
+}
+```
+
+```ts fix async-nullable-number
+declare function loadNum(k: i64): Promise<i64>;
+
+type Found = { v: i64 };
+
+async function find(k: i64): Promise<Found | null> {
+  const v = await loadNum(k);
+  if (v < 0) {
+    return null;
+  }
+  return { v: v };
+}
+
+export async function f(k: i64): Promise<i64> {
+  const r = await find(k);
+  if (r === null) {
+    return -1;
+  }
+  return r.v;
+}
+```
+
+### `no-async-callback`
+
+An array method runs its callback to the end without waiting, so an async
+function is not a callback. Loop and wait inside the loop.
+
+```ts reject no-async-callback
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  const vs = ks.map(load);
+  return vs.length;
+}
+```
+
+```ts fix no-async-callback
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for (const x of ks) {
+    const v = await load(x);
+    sum += v;
+  }
+  return sum;
+}
+```
+
+### `no-for-await`
+
+```ts reject no-for-await
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for await (const x of ks) {
+    sum += x;
+  }
+  return sum;
+}
+```
+
+```ts fix no-for-await
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for (const x of ks) {
+    const v = await loadNum(x);
+    sum += v;
+  }
+  return sum;
 }
 ```
 

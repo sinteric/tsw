@@ -1,0 +1,1 @@
+10:21: `load` is async: an array callback runs to the end without waiting; loop with `for (const x of xs)` and write `const v = await load(x);` inside [no-async-callback]

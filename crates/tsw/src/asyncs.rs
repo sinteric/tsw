@@ -4,17 +4,81 @@ use std::rc::Rc;
 use oxc_ast::ast::{
     AwaitExpression, BindingPattern, CallExpression, Expression, Function, StaticMemberExpression,
 };
+use oxc_span::Span;
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, G_FNS, ma};
 use crate::syntax::{Waits, always_returns, plain_args, unparen};
 use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ro, Ty};
-use crate::{R, err};
+use crate::{R, err, err_rule, err_rule_fix};
 
 type Target<'s> = (FnSig, Option<(&'s Expression<'s>, Ty)>, String);
 
+pub(crate) const AWAIT_IN_ASYNC: &str = "await-in-async";
+const PROMISE_RULE: &str = "async-returns-promise";
+
 impl<'s> Cx<'s> {
+    pub(crate) fn needs_promise<T>(&self, t: Span) -> R<T> {
+        let text = &self.src[t.start as usize..t.end as usize];
+        err_rule_fix(
+            t,
+            PROMISE_RULE,
+            format!("an async function returns `Promise<T>`: write `Promise<{text}>`"),
+            Some((t, format!("Promise<{text}>"))),
+        )
+    }
+
+    pub(crate) fn needs_async<T>(&self, rt: Span, start: u32) -> R<T> {
+        let fix = self.src[start as usize..]
+            .starts_with("function")
+            .then(|| (Span::new(start, start), "async ".to_owned()));
+        err_rule_fix(
+            rt,
+            PROMISE_RULE,
+            "only an async function returns `Promise<T>`: add `async`, or return the value itself",
+            fix,
+        )
+    }
+
+    pub(crate) fn unawaited<T>(&self, span: Span, shown: &str, method: bool) -> R<T> {
+        if self.asy.is_none() || !self.lam_stack.is_empty() {
+            return err_rule(
+                span,
+                AWAIT_IN_ASYNC,
+                format!(
+                    "`{shown}` is async, and only an async function can wait for it: make this function `async` with a `Promise<...>` result, or hand an `async` arrow that awaits it to a host function that takes a function returning `Promise`"
+                ),
+            );
+        }
+        match self.await_slot {
+            Some((at, alone)) if at == span => {
+                let rule = match (method, alone) {
+                    (true, _) => "await-async-methods",
+                    (false, true) => "no-floating-promise",
+                    (false, false) => "no-stored-promise",
+                };
+                err_rule_fix(
+                    span,
+                    rule,
+                    format!("`{shown}` is async: wait for it with `await {shown}(...)`"),
+                    Some((Span::new(span.start, span.start), "await ".to_owned())),
+                )
+            }
+            _ => err_rule(
+                span,
+                if method {
+                    "await-async-methods"
+                } else {
+                    "no-stored-promise"
+                },
+                format!(
+                    "`{shown}` is async, and a promise cannot be stored or passed: write `const v = await {shown}(...);` as its own statement, then use `v`"
+                ),
+            ),
+        }
+    }
+
     pub(crate) fn slot_for(&mut self, idx: u32, ty: &Ty) -> u32 {
         let a = self.asy.as_ref().unwrap();
         if let Some(f) = a.slots.get(&idx) {
@@ -345,30 +409,42 @@ impl<'s> Cx<'s> {
         }
     }
 
-    pub(crate) fn await_value(&mut self, a: &'s AwaitExpression<'s>) -> R<Ty> {
+    fn await_call(&mut self, a: &'s AwaitExpression<'s>) -> R<&'s CallExpression<'s>> {
         if self.asy.is_none() {
-            return err(a.span, "await is only allowed inside an async function");
+            return err_rule(
+                a.span,
+                AWAIT_IN_ASYNC,
+                "await is only allowed inside an async function: make this function `async` with a `Promise<...>` result",
+            );
         }
         if self.await_span != Some(a.span) {
-            return err(
+            return err_rule(
                 a.span,
-                "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`",
+                "await-alone",
+                "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`; put the value in a `const` first, then use it",
             );
         }
         self.await_span = None;
-        let Expression::CallExpression(c) = unparen(&a.argument) else {
-            return err(
+        match unparen(&a.argument) {
+            Expression::CallExpression(c) => Ok(c),
+            _ => err(
                 a.span,
                 "await takes a direct call of an async function: `await f(...)`",
-            );
-        };
+            ),
+        }
+    }
+
+    pub(crate) fn await_value(&mut self, a: &'s AwaitExpression<'s>) -> R<Ty> {
+        let c = self.await_call(a)?;
         let args = plain_args(c)?;
         let callee = unparen(&c.callee);
         let (sig, this_obj, name) = self.await_target(c, callee, &args)?;
         let Some(asig) = sig.asy.clone() else {
-            return err(
+            return err_rule_fix(
                 c.span,
+                "await-async-only",
                 format!("`{name}` is not async: call it without `await`"),
+                Some((Span::new(a.span.start, c.span.start), String::new())),
             );
         };
         if args.len() != sig.params.len() {

@@ -1,1 +1,1 @@
-2:13: an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function`
+2:13: an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function` [no-async-arrow]

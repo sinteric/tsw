@@ -247,8 +247,10 @@ impl<'s> Cx<'s> {
                 if ret == Ty::Void {
                     self.expr_stmt(e)?;
                 } else {
-                    if let Expression::AwaitExpression(a) = unparen(e) {
-                        self.await_span = Some(a.span);
+                    match unparen(e) {
+                        Expression::AwaitExpression(a) => self.await_span = Some(a.span),
+                        Expression::CallExpression(c) => self.await_slot = Some((c.span, false)),
+                        _ => {}
                     }
                     self.e(I::LocalGet(0));
                     self.expr_as(e, &ret)?;

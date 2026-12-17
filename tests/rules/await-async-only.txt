@@ -1,1 +1,2 @@
-6:19: `g` is not async: call it without `await`
+6:19: `g` is not async: call it without `await` [await-async-only]
+fix 6:13: `await ` -> ``

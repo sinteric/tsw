@@ -246,13 +246,8 @@ fn scan(path: &str, src: String) -> Result<File, CompileError> {
         let span = d.labels.first().map_or(Span::new(0, 0), |l| {
             Span::new(l.offset(), l.offset() + l.len())
         });
-        return Err(fail(
-            path,
-            &src,
-            span,
-            None,
-            format!("syntax: {}", d.message),
-        ));
+        let (msg, rule) = crate::syntax_message(&d.message);
+        return Err(fail(path, &src, span, rule, msg));
     }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)

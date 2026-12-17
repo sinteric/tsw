@@ -201,12 +201,13 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
             .first()
             .map(|l| Span::new(l.offset(), l.offset() + l.len()));
         let (line, col) = span.map_or((0, 0), |s| line_col(src, s));
+        let (msg, rule) = syntax_message(&d.message);
         return Err(CompileError {
-            msg: format!("syntax: {}", d.message),
+            msg,
             line,
             col,
             fix: None,
-            rule: None,
+            rule,
             file: None,
         });
     }
@@ -278,6 +279,18 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
         check_emit_us,
         validate_us,
     })
+}
+
+pub(crate) fn syntax_message(text: &str) -> (String, Option<&'static str>) {
+    if text.starts_with("`await` is only allowed within async functions") {
+        return (
+            format!(
+                "syntax: {text}: make this function `async` with a `Promise<...>` result, or hand an `async` arrow to a host function that takes a function returning `Promise`"
+            ),
+            Some("await-in-async"),
+        );
+    }
+    (format!("syntax: {text}"), None)
 }
 
 pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {

@@ -255,7 +255,7 @@ impl<'s> Cx<'s> {
             let got = if f.r#async {
                 match self.promise_of(&rt.type_annotation)? {
                     Some(t) => t,
-                    None => return err(rt.span, "an async function returns `Promise<T>`"),
+                    None => return self.needs_promise(rt.type_annotation.span()),
                 }
             } else {
                 self.resolve(&rt.type_annotation)?
@@ -474,12 +474,16 @@ impl<'s> Cx<'s> {
         inner: u32,
         params: &[Ty],
         ret: &Ty,
-        (inner_params, _): Sig,
+        (inner_params, inner_results): Sig,
     ) -> (Sig, WFunction) {
         let taken: usize = params.iter().map(|t| t.vals().len()).sum();
         let extra: Vec<ValType> = inner_params.into_iter().skip(taken).collect();
         let post = |cx: &mut Self| cx.e(I::Call(inner));
-        self.entry(&[], params, ret, &extra, (&|_| {}, &post))
+        let ((p, r), body) = self.entry(&[], params, ret, &extra, (&|_| {}, &post));
+        if *ret == Ty::Void {
+            return ((p, inner_results), body);
+        }
+        ((p, r), body)
     }
 
     pub(crate) fn fpush_fn(&mut self) -> WFunction {

@@ -689,7 +689,10 @@ impl<'s> Cx<'s> {
 
     fn ctor_params(&mut self, m: &'s oxc_ast::ast::MethodDefinition<'s>) -> R<Vec<Ty>> {
         if m.value.r#async {
-            return err(m.span, "a constructor cannot be async");
+            return err(
+                m.span,
+                "a constructor cannot be async: wait in an async function first, `const v = await f(...);`, then pass `v` to `new`",
+            );
         }
         let mut out = vec![];
         for prm in &m.value.params.items {
@@ -957,7 +960,11 @@ impl<'s> Cx<'s> {
             if let Ty::Null(x) = &inner
                 && !x.is_ptr()
             {
-                return err(r.span, "an async result cannot be a nullable number yet");
+                return err_rule(
+                    r.span,
+                    "async-nullable-number",
+                    "an async result cannot be a nullable number yet: return a record, like `Promise<{ v: i64 } | null>`",
+                );
             }
             return Ok(Some(inner));
         }
@@ -993,13 +1000,8 @@ impl<'s> Cx<'s> {
         let p = self.promise_of(&rt.type_annotation)?;
         let ret = match (f.r#async, p) {
             (true, Some(t)) => t,
-            (true, None) => return err(rt.span, "an async function returns `Promise<T>`"),
-            (false, Some(_)) => {
-                return err(
-                    rt.span,
-                    "only an async function returns `Promise<T>`: add `async`",
-                );
-            }
+            (true, None) => return self.needs_promise(rt.type_annotation.span()),
+            (false, Some(_)) => return self.needs_async(rt.span, f.span.start),
             (false, None) => self.resolve(&rt.type_annotation)?,
         };
         Ok((params, ret, f.r#async))

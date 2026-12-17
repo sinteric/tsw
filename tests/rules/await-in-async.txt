@@ -1,1 +1,1 @@
-4:13: syntax: `await` is only allowed within async functions and at the top levels of modules
+4:13: syntax: `await` is only allowed within async functions and at the top levels of modules: make this function `async` with a `Promise<...>` result, or hand an `async` arrow to a host function that takes a function returning `Promise` [await-in-async]
