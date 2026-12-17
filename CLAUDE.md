@@ -209,11 +209,14 @@ call, so the budget covers the work between two awaits.
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
-  `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs` and
-  `crates/tsw-host/tests/guest_input.rs`:
+  `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
+  `crates/tsw-host/tests/guest_input.rs` and
+  `crates/tsw-host/tests/wide_calls.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
-  memory past 16 flat parameters, refused types and imports, the ABI version
+  memory past 16 flat parameters (host functions, narrowed host functions
+  and exports), booleans that come in as values other than 0 or 1, refused
+  types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports and kept async functions completed by the host, resources,
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and

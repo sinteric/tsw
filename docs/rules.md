@@ -2490,7 +2490,9 @@ a host Promise.
   value, followed by the flat values of `T` (zeros for `null`). When a
   function's parameters come to more than 16 flat values, the caller writes
   them to memory as a record of the parameters and passes one `i32` pointer
-  instead. A result of more than one flat value goes through memory: a host
+  instead, for a host function and an export alike. A function does not go
+  in memory, so a host function that takes a function cannot have more than
+  16 flat values: that is a compile error. A result of more than one flat value goes through memory: a host
   function takes one more `i32` as its last parameter and writes the result
   there; an export returns a pointer to it.
 - In memory, `s64` and `f64` take 8 bytes aligned to 8; `s32`, `u32` and
@@ -2509,8 +2511,9 @@ a host Promise.
   go through memory, with `cabi_realloc(0, 0, align, size)`, as it makes the
   bytes of a string. The program checks every list that comes in: a pointer
   and a count that `cabi_realloc` did not give out together stop the program,
-  and so do an option byte other than 0 or 1 and an `enum` position past its
-  last case. Strings inside records and
+  and so do an option discriminant other than 0 or 1, flat or in memory, and
+  an `enum` position past its last case. A `bool` that comes in, flat or in
+  memory, is `true` for any value but 0. Strings inside records and
   lists are checked as every string is.
 - What the program writes for the host, an argument or a result, stays valid
   until the host function returns, and an export's result until the next call

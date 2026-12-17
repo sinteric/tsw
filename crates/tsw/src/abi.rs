@@ -793,7 +793,15 @@ impl<'s> Cx<'s> {
                 }
             }
             Ty::Null(x) => {
-                self.flat_word(&Ty::Bool, flat, addr, off);
+                let l = flat.next().expect("one flat value per word");
+                self.get(addr);
+                self.get(l);
+                self.e(I::I32Const(2));
+                self.get(l);
+                self.e(I::I32Const(2));
+                self.e(I::I32LtU);
+                self.e(I::Select);
+                self.e(I::I32Store8(ma(off, 0)));
                 let po = self.payload_off(x);
                 self.flat_to_mem(x, flat, addr, off + po);
             }
@@ -813,6 +821,10 @@ impl<'s> Cx<'s> {
         if let Ty::Lits(i) = t {
             self.enum_store(*i, off);
             return;
+        }
+        if *t == Ty::Bool {
+            self.e(I::I32Const(0));
+            self.e(I::I32Ne);
         }
         self.e(match t {
             Ty::I64 => I::I64Store(ma(off, 3)),
@@ -835,12 +847,15 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn lower_args(&mut self, params: &[Ty]) {
-        if params.iter().all(|t| {
-            matches!(
-                t,
-                Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
-            )
-        }) {
+        let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
+        if total <= MAX_FLAT_PARAMS
+            && params.iter().all(|t| {
+                matches!(
+                    t,
+                    Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
+                )
+            })
+        {
             return;
         }
         let mut spilled = vec![];
@@ -848,7 +863,6 @@ impl<'s> Cx<'s> {
             spilled.push(self.spill_to(t));
         }
         spilled.reverse();
-        let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
         if total > MAX_FLAT_PARAMS {
             let (size, offs) = self.tuple_offsets(params);
             let blk = self.alloc_raw(size);
@@ -920,9 +934,18 @@ impl<'s> Cx<'s> {
             self.lift_flat(ret, &rf);
         } else {
             self.e(I::Call(idx));
-            if let Ty::Lits(i) = ret {
-                self.check_enum(*i);
+            self.check_scalar(ret);
+        }
+    }
+
+    fn check_scalar(&mut self, t: &Ty) {
+        match t {
+            Ty::Lits(i) => self.check_enum(*i),
+            Ty::Bool => {
+                self.e(I::I32Const(0));
+                self.e(I::I32Ne);
             }
+            _ => {}
         }
     }
 
@@ -933,8 +956,8 @@ impl<'s> Cx<'s> {
             .and_then(|i| self.narrow.get(&i.name))
             .cloned();
         match &narrow {
-            Some(w) => self.lower_narrow(params, w),
-            None => self.lower_args(params),
+            Some(w) if w.params.iter().any(Option::is_some) => self.lower_narrow(params, w),
+            _ => self.lower_args(params),
         }
         narrow
     }
@@ -995,9 +1018,7 @@ impl<'s> Cx<'s> {
             for j in 0..flat.len() as u32 {
                 self.get(at + j);
             }
-            if let Ty::Lits(i) = t {
-                self.check_enum(*i);
-            }
+            self.check_scalar(t);
         }
     }
 

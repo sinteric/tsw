@@ -239,6 +239,10 @@ fn a_bad_option_or_string_traps() {
         traps(w.raw("maybe", &[W::I32(2), W::I64(5)])),
         "discriminant 2"
     );
+    assert!(
+        traps(w.raw("maybe", &[W::I32(256), W::I64(5)])),
+        "discriminant 256"
+    );
     let bytes = [0xffu8, 0xfe];
     let s = w.guest().realloc(1, 2).expect("realloc");
     w.guest().write(s, &bytes).expect("write");
