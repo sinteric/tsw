@@ -263,6 +263,8 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     Ok(())
 }
 
+pub const MAX_NESTED: u32 = 64;
+
 pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
 }
@@ -285,8 +287,16 @@ impl<T> Cx<'_, T> {
         let fns = self.g.global(Global::Fns)?;
         let mut raw = vec![Raw::I32(fns), Raw::I32(f.func.h)];
         abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
-        let out = self.g.invoke(shape.func(name)?, &raw)?;
-        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+        let func = shape.func(name)?;
+        if self.g.state().rt.nested >= MAX_NESTED {
+            return Err(Error::host(format!(
+                "the host called back into the program more than {MAX_NESTED} levels deep"
+            )));
+        }
+        self.g.state().rt.nested += 1;
+        let out = self.g.invoke(func, &raw);
+        self.g.state().rt.nested -= 1;
+        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out?)?)
     }
 
     pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Kept<A, R> {

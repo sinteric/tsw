@@ -465,6 +465,10 @@ impl<'s> Cx<'s> {
         }
     }
 
+    pub(crate) fn splice(&mut self, code: impl IntoIterator<Item = I<'static>>) {
+        self.code.extend(code);
+    }
+
     pub(crate) fn buffered<T>(
         &mut self,
         f: impl FnOnce(&mut Self) -> R<T>,

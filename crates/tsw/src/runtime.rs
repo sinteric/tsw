@@ -3,8 +3,8 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::layout::{
     F_ALLOC, F_FWD, F_GC, F_PACK, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UNPACK, F_UTF8, G_DEPTH,
     G_FNS, G_FROM_HI, G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT, RET_AREA,
-    STR_HEAD, TID_FWD, TID_RAW, ma,
+    G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_SITE, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT,
+    RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
 };
 
 pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
@@ -258,6 +258,8 @@ fn reset_fn(call_stack: bool) -> WFunction {
         I::GlobalSet(G_LIVE_HI),
         I::I32Const(0),
         I::GlobalSet(G_FNS),
+        I::I32Const(0),
+        I::GlobalSet(G_SITE),
     ];
     if call_stack {
         b.extend([I::I32Const(0), I::GlobalSet(G_DEPTH)]);

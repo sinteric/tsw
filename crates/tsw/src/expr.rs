@@ -255,7 +255,7 @@ impl<'s> Cx<'s> {
                 self.e(I::If(BlockType::Empty));
                 self.e(I::LocalGet(r));
                 self.e(I::LocalGet(a));
-                self.e(I::I64DivS);
+                self.marked(TrapKind::Overflow, I::I64DivS);
                 self.e(I::LocalGet(b));
                 self.e(I::I64Ne);
                 self.e(I::If(BlockType::Empty));
@@ -265,6 +265,25 @@ impl<'s> Cx<'s> {
             }
         }
         self.e(I::LocalGet(r));
+    }
+
+    fn idiv(&mut self) {
+        let [a, b, _] = self.ck_locals();
+        self.e(I::LocalSet(b));
+        self.e(I::LocalSet(a));
+        self.e(I::LocalGet(a));
+        self.e(I::I64Const(i64::MIN));
+        self.e(I::I64Eq);
+        self.e(I::LocalGet(b));
+        self.e(I::I64Const(-1));
+        self.e(I::I64Eq);
+        self.e(I::I32And);
+        self.e(I::If(BlockType::Empty));
+        self.trap(TrapKind::Overflow);
+        self.e(I::End);
+        self.e(I::LocalGet(a));
+        self.e(I::LocalGet(b));
+        self.marked(TrapKind::Divide, I::I64DivS);
     }
 
     fn shift(&mut self, op: BinaryOperator) {
@@ -1146,7 +1165,7 @@ impl<'s> Cx<'s> {
         for i in ins {
             match i {
                 I::I64TruncF64S => self.marked(TrapKind::Convert, i),
-                I::I64DivS => self.marked(TrapKind::Divide, i),
+                I::I64DivS => self.idiv(),
                 I::Unreachable => self.trap(TrapKind::Assert),
                 _ => self.e(i),
             }

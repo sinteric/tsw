@@ -593,9 +593,7 @@ impl<'s> Cx<'s> {
         self.slot_addr(arr, i, el);
         let slot = self.tmp(ValType::I32);
         self.e(I::LocalTee(slot));
-        for x in value {
-            self.e(x.clone());
-        }
+        self.splice(value.iter().cloned());
         self.store(el, 0);
     }
 
@@ -679,14 +677,11 @@ impl<'s> Cx<'s> {
         }
         self.set_all(acc, &out_ty);
         self.loop_open(arr, &el, lp);
+        self.spend_at(span);
         match method {
             "map" => self.put(acc, i, &rt, &call),
             "filter" => self.keep_if(acc, x, &el, call),
-            "forEach" => {
-                for c in call {
-                    self.e(c);
-                }
-            }
+            "forEach" => self.splice(call),
             _ => self.stop_at(method, acc, &out_ty, (x, ii), &el, call),
         }
         self.loop_close(i);
@@ -695,9 +690,7 @@ impl<'s> Cx<'s> {
     }
 
     fn keep_if(&mut self, acc: u32, x: u32, el: &Ty, call: Vec<I<'static>>) {
-        for c in call {
-            self.e(c);
-        }
+        self.splice(call);
         self.e(I::If(BlockType::Empty));
         let len = self.tmp(ValType::I32);
         self.e(I::LocalGet(acc));
@@ -721,9 +714,7 @@ impl<'s> Cx<'s> {
         el: &Ty,
         call: Vec<I<'static>>,
     ) {
-        for c in call {
-            self.e(c);
-        }
+        self.splice(call);
         if method == "every" {
             self.e(I::I32Eqz);
         }
@@ -786,6 +777,7 @@ impl<'s> Cx<'s> {
         let (_, i, x, ii) = lp;
         let given = [(acc, acc_ty.clone()), (x, el.clone()), (ii, Ty::I64)];
         self.loop_open(arr, &el, lp);
+        self.spend_at(span);
         let got = self.invoke(cb, &given, Some(acc_ty), false, span)?;
         self.fit(&got, acc_ty, span)?;
         self.set_all(acc, acc_ty);

@@ -211,20 +211,13 @@ pub fn strip_sites(wasm: &[u8]) -> Vec<u8> {
         {
             continue;
         }
-        let Some((_, r)) = p.as_section() else {
+        let Some((id, r)) = p.as_section() else {
             continue;
         };
-        let mut n = r.end - r.start;
-        let mut head = 1usize;
-        loop {
-            head += 1;
-            n >>= 7;
-            if n == 0 {
-                break;
-            }
-        }
         let (s, e) = (r.start as usize, r.end as usize);
-        out.extend_from_slice(&wasm[s - head..e]);
+        out.push(id);
+        u32::try_from(e - s).unwrap_or(u32::MAX).encode(&mut out);
+        out.extend_from_slice(&wasm[s..e]);
     }
     out
 }
