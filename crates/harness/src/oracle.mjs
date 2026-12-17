@@ -192,19 +192,29 @@ function laterWith(f) { __kept.push([f, [7n]]); }
 function laterText(f) { __kept.push([f, []]); }
 function laterVoid(f) { __kept.push([f, []]); }
 function laterHear(f) { for (const t of __TEXTS) __kept.push([f, [t]]); }
+function laterAsync(f) { __kept.push([f, []]); }
+function laterAsyncWith(f) { __kept.push([f, [7n]]); }
+function laterAsyncText(f) { __kept.push([f, []]); }
+function laterAsyncVoid(f) { __kept.push([f, []]); }
 function paintText(f) { let r = 0n; for (const t of __TEXTS) r ^= f(t); return r; }
 const __LATER_MAX = 32;
-function __later() {
-  const out = [];
-  for (let i = 0; i < __kept.length && i < __LATER_MAX; i++) {
+function __later(from = 0, out = []) {
+  for (let i = from; i < __kept.length && i < __LATER_MAX; i++) {
     const [f, args] = __kept[i];
     const before = __kept.length;
+    let v;
     try {
-      out.push(__out(f(...args)));
+      v = f(...args);
     } catch (e) {
       __kept.length = before;
       out.push(__fail(e));
+      continue;
     }
+    if (v instanceof Promise) {
+      const fail = (e) => { __kept.length = before; return __fail(e); };
+      return v.then(__out, fail).then((o) => { out.push(o); return __later(i + 1, out); });
+    }
+    out.push(__out(v));
   }
   return out;
 }
@@ -230,9 +240,19 @@ function __invoke(f, args) {
   __kept = [];
   try {
     const r = globalThis[f](...args);
-    if (r instanceof Promise) return r.then(__out, __fail);
+    if (r instanceof Promise) {
+      return r.then((v) => {
+        const o = __out(v);
+        const later = __later();
+        if (later instanceof Promise) return later.then((l) => { o.later = l; return o; });
+        o.later = later;
+        return o;
+      }, __fail);
+    }
     const o = __out(r);
-    o.later = __later();
+    const later = __later();
+    if (later instanceof Promise) return later.then((l) => { o.later = l; return o; });
+    o.later = later;
     return o;
   } catch (e) {
     return __fail(e);

@@ -1,0 +1,2 @@
+3:34: an async function returns `Promise<T>`: write `Promise<i64>` [async-returns-promise]
+fix 3:34: `i64` -> `Promise<i64>`

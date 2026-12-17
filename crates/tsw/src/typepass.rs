@@ -25,7 +25,7 @@ enum Canon<'s> {
     Res(&'s str, Vec<Canon<'s>>),
     Array(Box<Canon<'s>>, bool),
     Null(Box<Canon<'s>>),
-    Fn(Vec<Canon<'s>>, Box<Canon<'s>>),
+    Fn(Vec<Canon<'s>>, Box<Canon<'s>>, bool),
     Unnamed(Ty),
 }
 
@@ -226,6 +226,7 @@ impl<'s> Cx<'s> {
                 Some(Canon::Fn(
                     f.params.iter().map(|p| self.canon(p)).collect(),
                     Box::new(self.canon(&f.ret)),
+                    f.asy,
                 ))
             }
             Ty::Array(e, m) => Some(Canon::Array(Box::new(self.canon(e)), *m)),
@@ -260,13 +261,17 @@ impl<'s> Cx<'s> {
             Canon::Res(n, a) => inst(self, n, a)?,
             Canon::Array(e, m) => Ty::Array(Box::new(self.uncanon(e, span)?), *m),
             Canon::Null(e) => Ty::Null(Box::new(self.uncanon(e, span)?)),
-            Canon::Fn(ps, r) => {
+            Canon::Fn(ps, r, asy) => {
                 let mut params = vec![];
                 for p in ps {
                     params.push(self.uncanon(p, span)?);
                 }
                 let ret = self.uncanon(r, span)?;
-                Ty::Fn(self.fn_index(FnTy { params, ret }))
+                Ty::Fn(self.fn_index(FnTy {
+                    params,
+                    ret,
+                    asy: *asy,
+                }))
             }
             Canon::Unnamed(t) => {
                 if self.tp.pass == Pass::Check {

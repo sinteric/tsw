@@ -12,7 +12,7 @@ use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{flexible, ident_of, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
-use crate::{CompileError, R, err};
+use crate::{CompileError, R, err, err_rule};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
 
@@ -674,6 +674,26 @@ impl<'s> Cx<'s> {
         exp: Option<&Ty>,
     ) -> R<Ty> {
         let method = m.property.name.as_str();
+        if matches!(method, "then" | "catch" | "finally")
+            && let Expression::CallExpression(inner) = unparen(&m.object)
+            && let Some(name) = ident_of(unparen(&inner.callee))
+            && self
+                .host_fns
+                .get(name)
+                .or_else(|| self.fns.get(name))
+                .is_some_and(|s| s.asy.is_some())
+        {
+            if self.asy.is_none() || !self.lam_stack.is_empty() {
+                return self.unawaited(inner.span, name, false);
+            }
+            return err_rule(
+                m.property.span,
+                "no-then",
+                format!(
+                    "a promise has no `.{method}`: write `const v = await {name}(...);` as its own statement, then use `v`"
+                ),
+            );
+        }
         if c.type_arguments.is_some() {
             return err(
                 c.span,
@@ -806,10 +826,8 @@ impl<'s> Cx<'s> {
             );
         }
         if sig.asy.is_some() {
-            return err(
-                c.span,
-                format!("`{method}` is async: write `await x.{method}(...)` as its own statement"),
-            );
+            let obj = ident_of(&m.object).unwrap_or("x");
+            return self.unawaited(c.span, &format!("{obj}.{method}"), true);
         }
         self.expr(&m.object, None)?;
         if args.len() != sig.params.len() {
@@ -882,12 +900,7 @@ impl<'s> Cx<'s> {
             .or_else(|| self.fns.get(name).cloned())
             && sig.asy.is_some()
         {
-            return err(
-                c.span,
-                format!(
-                    "`{name}` is async: write `await {name}(...)` as its own statement (promises cannot be stored or passed yet)"
-                ),
-            );
+            return self.unawaited(c.span, name, false);
         }
         if let Some(sig) = self.host_fns.get(name).cloned() {
             self.simple_call(c, name, args, &sig.params, Ty::Void, vec![])?;
@@ -915,10 +928,7 @@ impl<'s> Cx<'s> {
     ) -> R<Ty> {
         let sig = self.generic_call(name, c.type_arguments.as_deref(), args, c.span)?;
         if sig.asy.is_some() {
-            return err(
-                c.span,
-                format!("`{name}` is async: write `await {name}(...)` as its own statement"),
-            );
+            return self.unawaited(c.span, name, false);
         }
         if args.len() != sig.params.len() {
             return err(

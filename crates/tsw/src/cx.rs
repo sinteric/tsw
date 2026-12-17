@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName,
-    TSTypeOperatorOperator, TSTypeReference, TSUnionType,
+    ArrowFunctionExpression, Class, Function, PropertyKey, TSLiteral, TSSignature, TSType,
+    TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -50,6 +50,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) cur_class: Option<usize>,
     pub(crate) in_ctor: bool,
     pub(crate) await_span: Option<Span>,
+    pub(crate) await_slot: Option<(Span, bool)>,
     pub(crate) asy: Option<AsyncCx>,
     pub(crate) guarded: bool,
     pub(crate) var_types: HashMap<u32, Ty>,
@@ -119,6 +120,13 @@ pub(crate) enum Job<'s> {
         ret: Ty,
         frame: usize,
     },
+    KBody {
+        f: &'s ArrowFunctionExpression<'s>,
+        sig: FnSig,
+        caps: Vec<(String, Ty)>,
+        frame: usize,
+        gcx: GenCx<'s>,
+    },
 }
 
 impl<'s> Cx<'s> {
@@ -151,6 +159,7 @@ impl<'s> Cx<'s> {
             cur_class: None,
             in_ctor: false,
             await_span: None,
+            await_slot: None,
             asy: None,
             guarded: false,
             var_types: HashMap::new(),
@@ -231,11 +240,12 @@ impl<'s> Cx<'s> {
                     .iter()
                     .map(|t| self.ty_name(t))
                     .collect();
-                format!(
-                    "({}) => {}",
-                    ps.join(", "),
-                    self.ty_name(&self.fn_types[*k].ret)
-                )
+                let ret = self.ty_name(&self.fn_types[*k].ret);
+                if self.fn_types[*k].asy {
+                    format!("({}) => Promise<{ret}>", ps.join(", "))
+                } else {
+                    format!("({}) => {ret}", ps.join(", "))
+                }
             }
         }
     }

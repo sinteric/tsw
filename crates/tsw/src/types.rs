@@ -1,7 +1,10 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use oxc_ast::ast::TSType;
 use wasm_encoder::ValType;
+
+use crate::syntax::Waits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Ro {
@@ -167,6 +170,7 @@ pub(crate) struct AsyncCx {
     pub(crate) rs: u32,
     pub(crate) next: i64,
     pub(crate) slots: HashMap<u32, u32>,
+    pub(crate) waits: Rc<Waits>,
 }
 
 #[derive(Clone)]

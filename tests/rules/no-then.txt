@@ -1,1 +1,1 @@
-4:3: `loadNum` is async: write `await loadNum(...)` as its own statement (promises cannot be stored or passed yet)
+4:14: a promise has no `.then`: write `const v = await loadNum(...);` as its own statement, then use `v` [no-then]

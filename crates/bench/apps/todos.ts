@@ -4,7 +4,7 @@ declare function rows(n: i64, build: (i: i64) => i64): void;
 declare function onClick(row: i64, f: () => i64): void;
 declare function paintRow(id: i64, title: string, done: boolean): i64;
 
-export function view(n: i64): i64 {
+export function list(n: i64): i64 {
   const items: Todo[] = [];
   for (let i = 0; i < n; i++) {
     items.push({ id: i, title: `task number ${i}`, done: i % 3 === 0, hours: i % 7 });

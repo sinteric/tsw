@@ -1,0 +1,1 @@
+3:34: an async result cannot be a nullable number yet: return a record, like `Promise<{ v: i64 } | null>` [async-nullable-number]

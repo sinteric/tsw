@@ -545,14 +545,20 @@ impl<'s> Cx<'s> {
         let lift_base = base + self.jobs.len() as u32;
         types.extend(ltypes);
         bodies.extend(lbodies);
-        let call_base = lift_base + self.lifts.len() as u32;
-        for (j, (name, k)) in self.fn_exports.clone().into_iter().enumerate() {
-            let (t, b) = self.call_export(k);
-            types.push(t);
-            bodies.push(b);
-            exports.push((name, call_base + j as u32));
+        let mut next = lift_base + self.lifts.len() as u32;
+        for (name, k) in self.fn_exports.clone() {
+            let mut made = vec![(name.clone(), self.call_export(k))];
+            if self.fn_types[k].asy {
+                made.push((format!("{name}$resume"), self.kept_resume(k)));
+                made.push((format!("{name}$result"), self.kept_result(k)));
+            }
+            for (n, (t, b)) in made {
+                types.push(t);
+                bodies.push(b);
+                exports.push((n, next));
+                next += 1;
+            }
         }
-        let mut next = call_base + self.fn_exports.len() as u32;
         for ex in &mut exports {
             let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
                 continue;
@@ -615,6 +621,16 @@ impl<'s> Cx<'s> {
                 p.extend(sig.params.iter().flat_map(Ty::vals));
                 ((p, vec![ValType::I32]), self.async_start(&sig, frame, this))
             }
+            Job::KBody {
+                f,
+                sig,
+                caps,
+                frame,
+                gcx,
+            } => {
+                let body = self.in_gen(gcx, |s| s.kept_body(f, &sig, &caps, frame))?;
+                ((vec![ValType::I32], vec![]), body)
+            }
             Job::AResult { ret, frame } => {
                 let _ = frame;
                 self.code.clear();
@@ -673,7 +689,10 @@ impl<'s> Cx<'s> {
 
     fn ctor_params(&mut self, m: &'s oxc_ast::ast::MethodDefinition<'s>) -> R<Vec<Ty>> {
         if m.value.r#async {
-            return err(m.span, "a constructor cannot be async");
+            return err(
+                m.span,
+                "a constructor cannot be async: wait in an async function first, `const v = await f(...);`, then pass `v` to `new`",
+            );
         }
         let mut out = vec![];
         for prm in &m.value.params.items {
@@ -941,7 +960,11 @@ impl<'s> Cx<'s> {
             if let Ty::Null(x) = &inner
                 && !x.is_ptr()
             {
-                return err(r.span, "an async result cannot be a nullable number yet");
+                return err_rule(
+                    r.span,
+                    "async-nullable-number",
+                    "an async result cannot be a nullable number yet: return a record, like `Promise<{ v: i64 } | null>`",
+                );
             }
             return Ok(Some(inner));
         }
@@ -977,13 +1000,8 @@ impl<'s> Cx<'s> {
         let p = self.promise_of(&rt.type_annotation)?;
         let ret = match (f.r#async, p) {
             (true, Some(t)) => t,
-            (true, None) => return err(rt.span, "an async function returns `Promise<T>`"),
-            (false, Some(_)) => {
-                return err(
-                    rt.span,
-                    "only an async function returns `Promise<T>`: add `async`",
-                );
-            }
+            (true, None) => return self.needs_promise(rt.type_annotation.span()),
+            (false, Some(_)) => return self.needs_async(rt.span, f.span.start),
             (false, None) => self.resolve(&rt.type_annotation)?,
         };
         Ok((params, ret, f.r#async))

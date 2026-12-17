@@ -49,7 +49,7 @@ struct App {
     store: Store<Host>,
     inst: Instance,
     reset: TypedFunc<(), ()>,
-    view: TypedFunc<i64, i64>,
+    list: TypedFunc<i64, i64>,
     build: TypedFunc<(i32, i32, i64), i64>,
     click: TypedFunc<(i32, i32), i64>,
 }
@@ -59,14 +59,14 @@ impl App {
         let mut store = Store::new(engine, Host::default());
         let inst = l.instantiate(&mut store, m).unwrap();
         let reset = inst.get_typed_func(&mut store, "__reset").unwrap();
-        let view = inst.get_typed_func(&mut store, "view").unwrap();
+        let list = inst.get_typed_func(&mut store, "list").unwrap();
         let build = inst.get_typed_func(&mut store, "[fn]rows.build").unwrap();
         let click = inst.get_typed_func(&mut store, "[fn]onClick.f").unwrap();
         App {
             store,
             inst,
             reset,
-            view,
+            list,
             build,
             click,
         }
@@ -160,7 +160,7 @@ fn round<K: Kept + Default>(
 ) -> (f64, f64, usize) {
     let mut a = App::new(engine, m, l);
     a.reset.call(&mut a.store, ()).unwrap();
-    assert_eq!(a.view.call(&mut a.store, n).unwrap(), n, "view returns n");
+    assert_eq!(a.list.call(&mut a.store, n).unwrap(), n, "list returns n");
     let mut k = K::default();
     k.keep(&mut a);
     let b = a.store.data().builder.unwrap();

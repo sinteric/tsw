@@ -8,7 +8,7 @@ use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_SIZE, TID_RAW, ma};
 use crate::syntax::{always_returns, flexible, unparen};
 use crate::types::{Label, Local, Ty};
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 #[derive(Clone)]
 pub(crate) struct LamDef<'s> {
@@ -102,11 +102,16 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn lambda_shape(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
         if f.r#async {
-            return err(
+            return err_rule(
                 f.span,
-                "an arrow function cannot be async: write a top-level `async function`",
+                "no-async-arrow",
+                "an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function`",
             );
         }
+        self.arrow_form(f)
+    }
+
+    pub(crate) fn arrow_form(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
         if f.type_parameters.is_some() {
             return err(
                 f.span,
@@ -180,10 +185,11 @@ impl<'s> Cx<'s> {
                     None if self.fns.get(n).is_some_and(|s| s.asy.is_none()) => {
                         Ok(Callback::Top(id.name.as_str()))
                     }
-                    None if self.fns.contains_key(n) => err(
+                    None if self.fns.contains_key(n) => err_rule(
                         id.span,
+                        "no-async-callback",
                         format!(
-                            "`{n}` is async: an array callback runs to the end without waiting"
+                            "`{n}` is async: an array callback runs to the end without waiting; loop with `for (const x of xs)` and write `const v = await {n}(x);` inside"
                         ),
                     ),
                     None if self.gfns.contains_key(n) => err(

@@ -249,8 +249,10 @@ impl<'s> Cx<'s> {
             return err(r.span, "a constructor does not return: it makes `this`");
         }
         let rt = self.ret.clone();
-        if let Some(Expression::AwaitExpression(a)) = &r.argument {
-            self.await_span = Some(a.span);
+        match &r.argument {
+            Some(Expression::AwaitExpression(a)) => self.await_span = Some(a.span),
+            Some(Expression::CallExpression(c)) => self.await_slot = Some((c.span, false)),
+            _ => {}
         }
         let fp = self.asy.as_ref().map(|a| a.fp);
         if let (Some(fp), Some(_)) = (fp, &r.argument) {
@@ -380,7 +382,11 @@ impl<'s> Cx<'s> {
 
     fn for_of_var(&self, f: &'s ForOfStatement<'s>) -> R<(&'s str, bool)> {
         if f.r#await {
-            return err(f.span, "`for await` is not supported");
+            return err_rule(
+                f.span,
+                "no-for-await",
+                "`for await` is not supported: loop with `for (const x of xs)` and write `const v = await f(x);` inside",
+            );
         }
         let ForStatementLeft::VariableDeclaration(v) = &f.left else {
             return err(
@@ -704,8 +710,10 @@ impl<'s> Cx<'s> {
                 self.define_lambda(b.name.as_str(), f, mutable, d.span)?;
                 continue;
             }
-            if let Expression::AwaitExpression(a) = init {
-                self.await_span = Some(a.span);
+            match init {
+                Expression::AwaitExpression(a) => self.await_span = Some(a.span),
+                Expression::CallExpression(c) => self.await_slot = Some((c.span, false)),
+                _ => {}
             }
             let ty = match &d.type_annotation {
                 Some(ta) => {
@@ -767,8 +775,10 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Expression::CallExpression(_) | Expression::AwaitExpression(_) => {
-                if let Expression::AwaitExpression(a) = unparen(e) {
-                    self.await_span = Some(a.span);
+                match unparen(e) {
+                    Expression::AwaitExpression(a) => self.await_span = Some(a.span),
+                    Expression::CallExpression(c) => self.await_slot = Some((c.span, true)),
+                    _ => {}
                 }
                 let t = self.expr(e, None)?;
                 if let Some(n) = self.must_use(&t) {
@@ -819,6 +829,12 @@ impl<'s> Cx<'s> {
                 );
             }
             self.await_span = Some(w.span);
+        }
+        if let Expression::CallExpression(c) = &a.right
+            && matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_))
+            && op.is_none()
+        {
+            self.await_slot = Some((c.span, false));
         }
         self.rmw(target, op, Some(&a.right), a.span)
     }

@@ -11,10 +11,11 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::generics::GenCx;
+use crate::kept::ASYNC_RULE;
 use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_RESERVE, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
 
@@ -22,6 +23,7 @@ type Sig = (Vec<ValType>, Vec<ValType>);
 pub(crate) struct FnTy {
     pub(crate) params: Vec<Ty>,
     pub(crate) ret: Ty,
+    pub(crate) asy: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -30,12 +32,20 @@ pub(crate) enum LiftBody<'s> {
     Top(&'s str),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct KeptAsync {
+    pub(crate) start: u32,
+    pub(crate) body: u32,
+    pub(crate) wrap: usize,
+}
+
 #[derive(Clone)]
 pub(crate) struct Lift<'s> {
     pub(crate) gcx: GenCx<'s>,
     pub(crate) body: LiftBody<'s>,
     pub(crate) ty: usize,
     pub(crate) caps: Vec<(String, Ty)>,
+    pub(crate) asy: Option<KeptAsync>,
 }
 
 #[derive(Clone)]
@@ -109,22 +119,32 @@ impl<'s> Cx<'s> {
             self.crossing_ok(&t, p.span)?;
             params.push(t);
         }
-        let ret = self.resolve(&f.return_type.type_annotation)?;
+        let (ret, asy) = match self.promise_of(&f.return_type.type_annotation)? {
+            Some(t) => (t, true),
+            None => (self.resolve(&f.return_type.type_annotation)?, false),
+        };
         self.crossing_ok(&ret, f.return_type.span)?;
-        Ok(Ty::Fn(self.fn_index(FnTy { params, ret })))
+        Ok(Ty::Fn(self.fn_index(FnTy { params, ret, asy })))
     }
 
     pub(crate) fn escape(&mut self, e: &'s Expression<'s>, k: usize) -> R<Ty> {
-        if self.asy.is_some() {
-            return err(
+        if let Some(a) = &self.asy
+            && let Some(w) = a.waits.follows(e.span())
+        {
+            let (line, _) = crate::line_col(self.src, w);
+            return err_rule(
                 e.span(),
-                "an async function does not hand functions to the host yet: hand it over from a function without `await`, like `function keep(n: i64): void { later(() => n); }`",
+                "no-handler-in-async",
+                format!(
+                    "a function handed to the host here is lost at the `await` on line {line}, because the list of handed functions does not survive a wait: hand it over after the last `await`"
+                ),
             );
         }
         let ft = self.fn_types[k].clone();
         let (body, caps) = match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
-                self.lambda_shape(f)?;
+                self.kept_arrow_async(f, k)?;
+                self.arrow_form(f)?;
                 self.arrow_fits(f, &ft.params, &ft.ret)?;
                 let caps = self.captures(f, None)?;
                 (LiftBody::Arrow(f), caps)
@@ -134,6 +154,9 @@ impl<'s> Cx<'s> {
                 match self.lookup(n).map(|l| l.lam) {
                     Some(Some(j)) => {
                         let (f, scope) = (self.lam_defs[j].f, self.lam_defs[j].scope);
+                        if ft.asy {
+                            return err_rule(id.span, ASYNC_RULE, self.wrong_kind(n, k, false));
+                        }
                         if self.lam_defs[j].params != ft.params {
                             return err(id.span, self.wrong_fn(n, k));
                         }
@@ -152,10 +175,11 @@ impl<'s> Cx<'s> {
                         );
                     }
                     None => match self.fns.get(n) {
-                        Some(sig) if sig.asy.is_some() => {
-                            return err(
+                        Some(sig) if sig.asy.is_some() != ft.asy => {
+                            return err_rule(
                                 id.span,
-                                format!("`{n}` is async: the host runs a function to the end"),
+                                ASYNC_RULE,
+                                self.wrong_kind(n, k, sig.asy.is_some()),
                             );
                         }
                         Some(sig) if sig.params == ft.params && sig.ret == ft.ret => {
@@ -163,10 +187,15 @@ impl<'s> Cx<'s> {
                         }
                         Some(_) => return err(id.span, self.wrong_fn(n, k)),
                         None if self.gfns.contains_key(n) => {
+                            let call = if ft.asy {
+                                format!("async () => {{ await {n}(...); }}")
+                            } else {
+                                format!("() => {n}(...)")
+                            };
                             return err(
                                 id.span,
                                 format!(
-                                    "`{n}` is generic: hand over an arrow function that calls it, `() => {n}(...)`"
+                                    "`{n}` is generic: hand over an arrow function that calls it, `{call}`"
                                 ),
                             );
                         }
@@ -180,9 +209,14 @@ impl<'s> Cx<'s> {
                 }
             }
             other => {
+                let shape = if ft.asy {
+                    "an async arrow function like `async () => { ... }`"
+                } else {
+                    "an arrow function like `() => ...`"
+                };
                 return err(
                     other.span(),
-                    "pass a function here: an arrow function like `() => ...`, or the name of one",
+                    format!("pass a function here: {shape}, or the name of one"),
                 );
             }
         };
@@ -218,7 +252,14 @@ impl<'s> Cx<'s> {
             }
         }
         if let Some(rt) = &f.return_type {
-            let got = self.resolve(&rt.type_annotation)?;
+            let got = if f.r#async {
+                match self.promise_of(&rt.type_annotation)? {
+                    Some(t) => t,
+                    None => return self.needs_promise(rt.type_annotation.span()),
+                }
+            } else {
+                self.resolve(&rt.type_annotation)?
+            };
             if &got != ret {
                 return err(
                     rt.span,
@@ -233,7 +274,7 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    fn captures(
+    pub(crate) fn captures(
         &self,
         f: &'s ArrowFunctionExpression<'s>,
         scope: Option<usize>,
@@ -309,15 +350,22 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(env));
         self.e(I::Call(self.fb + F_FPUSH));
         self.env_ptrs.push(ptrs);
+        let asy = self.fn_types[k]
+            .asy
+            .then(|| self.kept_async(li, body, k, &caps));
         self.lifts.push(Rc::new(Lift {
             gcx: self.gcx.clone(),
             body,
             ty: k,
             caps,
+            asy,
         }));
     }
 
     pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {
+        if self.lifts[li].asy.is_some() {
+            return Ok(self.kept_start(li));
+        }
         let (body, k, caps) = {
             let l = &self.lifts[li];
             (l.body, l.ty, l.caps.clone())
@@ -376,9 +424,10 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn call_export(&mut self, k: usize) -> (Sig, WFunction) {
         let ft = self.fn_types[k].clone();
+        let ret = if ft.asy { Ty::Bool } else { ft.ret.clone() };
         let mut inner = vec![ValType::I32];
         inner.extend(ft.params.iter().flat_map(Ty::vals));
-        let ti = self.type_idx(inner, ft.ret.vals());
+        let ti = self.type_idx(inner, ret.vals());
         let env = std::cell::Cell::new(0);
         let pre = |cx: &mut Self| {
             let l = cx.tmp(ValType::I32);
@@ -414,7 +463,7 @@ impl<'s> Cx<'s> {
         self.entry(
             &[ValType::I32, ValType::I32],
             &ft.params,
-            &ft.ret,
+            &ret,
             &[],
             (&pre, &post),
         )
@@ -425,12 +474,16 @@ impl<'s> Cx<'s> {
         inner: u32,
         params: &[Ty],
         ret: &Ty,
-        (inner_params, _): Sig,
+        (inner_params, inner_results): Sig,
     ) -> (Sig, WFunction) {
         let taken: usize = params.iter().map(|t| t.vals().len()).sum();
         let extra: Vec<ValType> = inner_params.into_iter().skip(taken).collect();
         let post = |cx: &mut Self| cx.e(I::Call(inner));
-        self.entry(&[], params, ret, &extra, (&|_| {}, &post))
+        let ((p, r), body) = self.entry(&[], params, ret, &extra, (&|_| {}, &post));
+        if *ret == Ty::Void {
+            return ((p, inner_results), body);
+        }
+        ((p, r), body)
     }
 
     pub(crate) fn fpush_fn(&mut self) -> WFunction {
@@ -540,7 +593,7 @@ impl<'s> Cx<'s> {
     }
 }
 
-fn kept_in_env(t: &Ty) -> bool {
+pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
     match t {
         Ty::Null(x) => res(x),

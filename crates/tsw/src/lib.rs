@@ -17,6 +17,7 @@ mod expr;
 mod files;
 mod generics;
 mod handlers;
+mod kept;
 mod layout;
 mod limits;
 mod lits;
@@ -32,8 +33,10 @@ mod syntax;
 mod text;
 mod typepass;
 mod types;
+mod world;
 
 pub use abi::{Interface, Item, Wit};
+pub use world::{World, WorldExport};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
@@ -95,16 +98,36 @@ pub struct Module {
 pub(crate) type R<T> = Result<T, CompileError>;
 
 pub fn compile(src: &str) -> Result<Output, CompileError> {
-    compile_text(src, 0)
+    compile_text(src, 0, None)
+}
+
+pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
+    compile_text(src, 0, Some(world))
 }
 
 pub fn compile_files(
     entry: &str,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Output, CompileError> {
+    compile_files_in(entry, read, None)
+}
+
+pub fn compile_files_for(
+    entry: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+    world: &World,
+) -> Result<Output, CompileError> {
+    compile_files_in(entry, read, Some(world))
+}
+
+fn compile_files_in(
+    entry: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+    world: Option<&World>,
+) -> Result<Output, CompileError> {
     let b = files::bundle(entry, read)?;
     let from = b.units.last().map_or(0, |u| u.start);
-    let mut out = compile_text(&b.text, from).map_err(|e| b.relocate(e))?;
+    let mut out = compile_text(&b.text, from, world).map_err(|e| b.relocate(e))?;
     let mut modules: Vec<Module> = b
         .units
         .iter()
@@ -127,22 +150,22 @@ pub fn compile_files(
     Ok(out)
 }
 
-fn compile_text(src: &str, from: usize) -> Result<Output, CompileError> {
+fn compile_text(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
     if peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES {
-        return compile_here(src, from);
+        return compile_here(src, from, world);
     }
     std::thread::scope(|s| {
         for bytes in limits::STACK_BYTES {
             let spawned = std::thread::Builder::new()
                 .name("tsw-compile".into())
                 .stack_size(bytes)
-                .spawn_scoped(s, || compile_here(src, from));
+                .spawn_scoped(s, || compile_here(src, from, world));
             if let Ok(h) = spawned {
                 return h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             }
         }
-        compile_here(src, from)
+        compile_here(src, from, world)
     })
 }
 
@@ -167,7 +190,7 @@ fn locate(src: &str, mut e: CompileError) -> CompileError {
     e
 }
 
-fn compile_here(src: &str, from: usize) -> Result<Output, CompileError> {
+fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
     let t0 = std::time::Instant::now();
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
@@ -178,12 +201,13 @@ fn compile_here(src: &str, from: usize) -> Result<Output, CompileError> {
             .first()
             .map(|l| Span::new(l.offset(), l.offset() + l.len()));
         let (line, col) = span.map_or((0, 0), |s| line_col(src, s));
+        let (msg, rule) = syntax_message(&d.message);
         return Err(CompileError {
-            msg: format!("syntax: {}", d.message),
+            msg,
             line,
             col,
             fix: None,
-            rule: None,
+            rule,
             file: None,
         });
     }
@@ -239,6 +263,9 @@ fn compile_here(src: &str, from: usize) -> Result<Output, CompileError> {
     float_literals.sort_unstable();
     float_literals.dedup();
     let interface = cx.interface();
+    if let Some(w) = world {
+        world::check(&ret.program, from as u32, &interface, w).map_err(at)?;
+    }
     let modules = vec![Module {
         path: String::new(),
         float_literals: float_literals.clone(),
@@ -252,6 +279,18 @@ fn compile_here(src: &str, from: usize) -> Result<Output, CompileError> {
         check_emit_us,
         validate_us,
     })
+}
+
+pub(crate) fn syntax_message(text: &str) -> (String, Option<&'static str>) {
+    if text.starts_with("`await` is only allowed within async functions") {
+        return (
+            format!(
+                "syntax: {text}: make this function `async` with a `Promise<...>` result, or hand an `async` arrow to a host function that takes a function returning `Promise`"
+            ),
+            Some("await-in-async"),
+        );
+    }
+    (format!("syntax: {text}"), None)
 }
 
 pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {
@@ -281,6 +320,18 @@ pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, 
         }),
         rule: None,
         file: None,
+    })
+}
+
+pub(crate) fn err_rule_fix<T>(
+    span: Span,
+    rule: &'static str,
+    msg: impl Into<String>,
+    fix: Option<(Span, String)>,
+) -> R<T> {
+    err_fix(span, msg, fix).map_err(|mut e| {
+        e.rule = Some(rule);
+        e
     })
 }
 

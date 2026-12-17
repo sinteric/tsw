@@ -1508,7 +1508,7 @@ button(k).label("Add").onClick(() => add(item));
 - Pass an arrow, a local function or a top-level function's name. The
   parameter types come from the declaration, so `(x) => ...` needs no type.
 - The host may run the function while the call is still running, as a painter
-  inside `view()` is, or keep it and run it later, as a click handler is.
+  is, or keep it and run it later, as a click handler is.
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
@@ -1524,10 +1524,18 @@ button(k).label("Add").onClick(() => add(item));
   parameters and its result are values that can cross to the host (see
   [Values that cross to the host](#values-that-cross-to-the-host)); it can
   also return `void`.
-- An `async` function does not hand functions to the host itself. If a
-  function it calls hands one over and an `await` then waits, the program
-  stops, because the list of handed functions does not survive the wait: hand
-  them over after the last `await`, or from a call without `await`.
+- A function type that returns `Promise<T>` or `Promise<void>` takes an
+  `async` function: an `async` arrow, `async (n) => { ... }`, or the name of
+  a top-level `async function`. The host starts it, and it can `await` like
+  any other `async` function. A function type that does not return a Promise
+  takes a function without `async`, which the host runs to the end without
+  waiting (see [`async-matches-host`](#async-matches-host)).
+- An `async` function hands functions to the host after its last `await`.
+  The list of handed functions does not survive a wait, so a hand-off that an
+  `await` can follow, later in the function or in a loop around it, is an
+  error (see [`no-handler-in-async`](#no-handler-in-async)). If a function
+  it calls hands one over and an `await` then waits, the program stops, for
+  the same reason.
 
 For the host: a function arrives as an `i32` handle into the module's `__fns`
 list. The export `[fn]<host function>.<parameter>` runs one given to a host
@@ -1549,6 +1557,18 @@ range, stops the program.
 Every later run of a kept function shares the values it uses, which stay
 in the held area, so the run copies nothing; this is why they are readonly
 inside it.
+
+A function whose type returns a Promise runs as an `async` export does. The
+export `[fn]<host function>.<parameter>` takes `(fns, handle, ...arguments)`
+as above and returns an `i32` frame pointer instead of the result. The
+frame's first 8 bytes are its state, an `i64`: `-1` when the run is done,
+and otherwise the run waits on the host call it made last. To let it wait,
+call `__pack(frame)` and keep the live block, as for an `async` export; when
+the host call's answer is ready, restore the block, answer and call
+`[fn]<host function>.<parameter>$resume(frame)`. Once the state is `-1`,
+`[fn]<host function>.<parameter>$result(frame)` returns the result, as
+`<name>$result` does. The run copies what it uses out of the held area when
+it starts, so the host may call `__compact` while it waits.
 
 Every `string` that crosses between the host and the program crosses the same
 way, as in the WebAssembly component model's canonical ABI: as two `i32`s, a
@@ -1626,7 +1646,7 @@ function bonus(x: i64): i64 {
   return x + 1;
 }
 
-export function view(n: i64): i64 {
+export function show(n: i64): i64 {
   const base = n * 10;
   const it = getItem(n);
   later(() => bonus(base));
@@ -1838,18 +1858,61 @@ export function arm(k: i64): i64 {
 }
 ```
 
+### `async-matches-host`
+
+A function handed to the host is `async` exactly when its type returns a
+Promise. The host runs a function whose type returns a value or `void` to the
+end without waiting, so it cannot wait inside: hand that host function a
+function without `await`, or hand the `async` function to a host function
+whose function type returns `Promise`. A function the host starts and lets
+wait is `async`: write `async` before the arrow, or name a top-level
+`async function`.
+
+```ts reject async-matches-host
+declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(): Promise<i64> {
+  const n = await loadNum(3);
+  return n;
+}
+
+export function arm(): void {
+  later(load);
+}
+```
+
+```ts fix async-matches-host
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(): Promise<i64> {
+  const n = await loadNum(3);
+  return n;
+}
+
+export function arm(k: i64): void {
+  laterAsync(load);
+  laterAsync(async () => {
+    const n = await loadNum(k);
+    return n + 1;
+  });
+}
+```
+
 ### `no-handler-in-async`
 
-An `async` function does not hand functions to the host yet. Hand them over
-from a function without `await`.
+An `async` function hands functions to the host after its last `await`: the
+list of handed functions does not survive a wait. A hand-off that an `await`
+can follow, later in the function or in a loop around it, is an error.
 
 ```ts reject no-handler-in-async
 declare function later(f: () => i64): void;
 declare function loadNum(k: i64): Promise<i64>;
 
 export async function arm(k: i64): Promise<i64> {
+  later(() => k);
   const n = await loadNum(k);
-  later(() => n);
   return n;
 }
 ```
@@ -1858,13 +1921,9 @@ export async function arm(k: i64): Promise<i64> {
 declare function later(f: () => i64): void;
 declare function loadNum(k: i64): Promise<i64>;
 
-function keep(n: i64): void {
-  later(() => n);
-}
-
 export async function arm(k: i64): Promise<i64> {
   const n = await loadNum(k);
-  keep(n);
+  later(() => n + k);
   return n;
 }
 ```
@@ -3074,6 +3133,51 @@ export function f(): i64 {
   several type arguments are separated by `, `. The host provides each set
   the program uses.
 
+### `export-matches-world`
+
+A host can give the compiler its WIT world, with `tsw::compile_for(src,
+&world)` or `tsw::compile_files_for`, and `tsw::World::parse` reads one from
+text. The compiler then checks the program's exports against it: every export
+the world names is there, with the same parameters and result, `async` exactly
+when the world's function is an `async func`, and the program exports nothing
+else. The reader takes `export name: func(...) -> T;` and
+`export name: async func(...) -> T;`, the types `s64`, `f64`, `bool`,
+`string`, `list<T>` and `option<T>`, and `record`, `enum`, `resource` and
+`type` definitions; it skips `import` lines. In this document's examples the
+world is written in `// world:` comments.
+
+A function the world calls without `async` returns at once. To wait on the host
+from it, hand an `async` arrow to a host function that takes a function
+returning `Promise`.
+
+```ts reject export-matches-world
+// world: world app {
+// world:   export total: func(n: s64) -> s64;
+// world: }
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function total(n: i64): Promise<i64> {
+  const v = await loadNum(n);
+  return v;
+}
+```
+
+```ts fix export-matches-world
+// world: world app {
+// world:   export total: func(n: s64) -> s64;
+// world: }
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export function total(n: i64): i64 {
+  laterAsync(async () => {
+    const v = await loadNum(n);
+    return v;
+  });
+  return n;
+}
+```
+
 ### `no-new-resource`
 
 Only the host makes resources.
@@ -3173,6 +3277,11 @@ export async function f(k: i64): Promise<i64> {
 ```
 
 ### `await-in-async`
+
+Only an async function waits. A function that is not async does not call an
+async function at all: make it `async`, or, where the host calls it and wants it
+to return at once, hand an `async` arrow that awaits to a host function that
+takes a function returning `Promise`.
 
 ```ts reject await-in-async
 declare function loadNum(k: i64): Promise<i64>;
@@ -3385,6 +3494,136 @@ async function g(): Promise<i64> {
 export async function f(): Promise<i64> {
   const n = await g();
   return n;
+}
+```
+
+### `async-returns-promise`
+
+An async function's result type is `Promise<T>`, and only an async function's
+is.
+
+```ts reject async-returns-promise
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): i64 {
+  const v = await loadNum(k);
+  return v;
+}
+```
+
+```ts fix async-returns-promise
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+```
+
+### `async-nullable-number`
+
+An async function does not return `i64 | null`, `f64 | null` or
+`boolean | null` yet. Return a record that holds the number, or `null`.
+
+```ts reject async-nullable-number
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64 | null> {
+  const v = await loadNum(k);
+  if (v < 0) {
+    return null;
+  }
+  return v;
+}
+```
+
+```ts fix async-nullable-number
+declare function loadNum(k: i64): Promise<i64>;
+
+type Found = { v: i64 };
+
+async function find(k: i64): Promise<Found | null> {
+  const v = await loadNum(k);
+  if (v < 0) {
+    return null;
+  }
+  return { v: v };
+}
+
+export async function f(k: i64): Promise<i64> {
+  const r = await find(k);
+  if (r === null) {
+    return -1;
+  }
+  return r.v;
+}
+```
+
+### `no-async-callback`
+
+An array method runs its callback to the end without waiting, so an async
+function is not a callback. Loop and wait inside the loop.
+
+```ts reject no-async-callback
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  const vs = ks.map(load);
+  return vs.length;
+}
+```
+
+```ts fix no-async-callback
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(k: i64): Promise<i64> {
+  const v = await loadNum(k);
+  return v;
+}
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for (const x of ks) {
+    const v = await load(x);
+    sum += v;
+  }
+  return sum;
+}
+```
+
+### `no-for-await`
+
+```ts reject no-for-await
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for await (const x of ks) {
+    sum += x;
+  }
+  return sum;
+}
+```
+
+```ts fix no-for-await
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const ks = [k, k + 1, k + 2];
+  let sum = 0;
+  for (const x of ks) {
+    const v = await loadNum(x);
+    sum += v;
+  }
+  return sum;
 }
 ```
 
