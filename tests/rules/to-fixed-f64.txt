@@ -1,0 +1,2 @@
+2:10: `toFixed` is for f64, not i64: convert it first, `toF64(n).toFixed(2)` [to-fixed-f64]
+fix 2:10: `n` -> `toF64(n)`

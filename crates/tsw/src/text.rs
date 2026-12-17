@@ -312,7 +312,7 @@ pub(crate) fn mp5() -> WFunction {
     )
 }
 
-fn umul(a: u32, b: u32, lo: u32, hi: u32, t: u32) -> Vec<I<'static>> {
+pub(crate) fn umul(a: u32, b: u32, lo: u32, hi: u32, t: u32) -> Vec<I<'static>> {
     let (alo, ahi, blo, bhi, b00, b01, b10, b11, m1, m2) = (
         t,
         t + 1,

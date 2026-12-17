@@ -730,7 +730,11 @@ impl Printer<'_> {
             return Ok(());
         }
         match &c.callee {
-            Expression::Identifier(id) => self.w(&id.name),
+            Expression::Identifier(id) => self.w(match id.name.as_str() {
+                "parseInt" => "__pint",
+                "parseFloat" | "Number" => "__pnum",
+                n => n,
+            }),
             Expression::StaticMemberExpression(m) => {
                 self.paren(&m.object)?;
                 self.w(".");
@@ -844,7 +848,8 @@ const ARRAY_METHODS: [&str; 10] = [
     "toSorted",
 ];
 
-const STRING_METHODS: [&str; 15] = [
+const STRING_METHODS: [&str; 16] = [
+    "toFixed",
     "includes",
     "startsWith",
     "endsWith",

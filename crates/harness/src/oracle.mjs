@@ -83,6 +83,12 @@ function __str(o, m, args) {
       case "slice": return o.slice(...args.map((a) => Number(a)));
     }
   }
+  if (typeof o === "number" && m === "toFixed") {
+    const f = args[0];
+    if (typeof f !== "bigint") throw new __Mixed("toFixed digits are " + typeof f);
+    if (f < 0n || f > 19n) __trap("toFixed digits out of range");
+    return o.toFixed(Number(f));
+  }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
   const r = o[m](...args.map((a) => (typeof a === "bigint" ? Number(a) : a)));
   if (__half(r) || (Array.isArray(r) && r.some(__half))) __trap("a string cannot hold half a character");
@@ -234,6 +240,34 @@ function decimal(t) {
   const d = parseDecimal(t);
   if (d === null) throw new __Mixed("decimal literal " + t);
   return d;
+}
+function __pint(t) {
+  if (typeof t !== "string") throw new __Mixed("parseInt of " + typeof t);
+  if (!/^[+-]?[0-9]+$/.test(t)) return null;
+  const v = BigInt(t);
+  return v < __MIN || v > __MAX ? null : v;
+}
+function __pnum(t) {
+  if (typeof t !== "string") throw new __Mixed("Number of " + typeof t);
+  const g = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/.exec(t);
+  if (g === null) return null;
+  const fp = g[3] ?? "";
+  if (g[2].length + fp.length === 0) return null;
+  const digits = (g[2] + fp).replace(/^0+/, "");
+  const kept = digits.replace(/0+$/, "");
+  if (kept === "") return g[1] === "-" ? -0 : 0;
+  const top = 2n ** 53n;
+  let w = BigInt(kept);
+  if (w > top) return null;
+  const ex = g[4] === undefined ? 0 : Math.max(-1e6, Math.min(1e6, Number(g[4])));
+  let e = digits.length - kept.length - fp.length + ex;
+  while (e > 22) {
+    w *= 10n;
+    e -= 1;
+    if (w > top) return null;
+  }
+  if (e < -22) return null;
+  return Number(t);
 }
 function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }
 function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }

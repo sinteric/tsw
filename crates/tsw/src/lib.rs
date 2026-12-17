@@ -27,6 +27,8 @@ mod layout;
 mod limits;
 mod lits;
 mod module;
+mod numbers;
+mod numparse;
 mod optional;
 mod program;
 mod readonly;

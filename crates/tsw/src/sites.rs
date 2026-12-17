@@ -16,10 +16,11 @@ pub enum TrapKind {
     Assert,
     Call,
     Stop,
+    Digits,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 7] = [
+    const ALL: [TrapKind; 8] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -27,6 +28,7 @@ impl TrapKind {
         TrapKind::Assert,
         TrapKind::Call,
         TrapKind::Stop,
+        TrapKind::Digits,
     ];
 
     pub fn message(self) -> &'static str {
@@ -38,6 +40,7 @@ impl TrapKind {
             TrapKind::Assert => "assertion failed",
             TrapKind::Call => "stopped inside this call",
             TrapKind::Stop => "stopped here",
+            TrapKind::Digits => "toFixed digits outside 0 to 19",
         }
     }
 
