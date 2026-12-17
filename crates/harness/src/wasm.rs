@@ -481,6 +481,7 @@ impl Runner {
     pub fn new() -> Result<Runner, String> {
         let mut cfg = Config::new();
         cfg.consume_fuel(true);
+        cfg.memory_init_cow(false);
         cfg.cranelift_opt_level(OptLevel::None);
         let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
         let linker = linker(&engine)?;
@@ -494,6 +495,7 @@ impl Runner {
     pub fn load_with(&self, wasm: &[u8], iface: &tsw::Interface) -> Result<Program, String> {
         let module = Module::new(&self.engine, wasm).map_err(|e| format!("module: {e}"))?;
         let mut store = Store::new(&self.engine, Host::default());
+        store.set_fuel(FUEL).map_err(|e| format!("fuel: {e}"))?;
         let mut linker = self.linker.clone();
         shaped::link(&mut linker, &module, &std::sync::Arc::new(iface.clone()))
             .map_err(|e| format!("link: {e}"))?;

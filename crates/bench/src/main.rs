@@ -963,9 +963,16 @@ fn lean(i: &mut Inst, f: &str, ids: &[i64], nat: &Native, interleave: bool, seco
     );
 }
 
+#[cfg(target_arch = "x86_64")]
 fn tsc() -> u64 {
     // SAFETY: `_rdtsc` reads the time stamp counter and has no preconditions.
     unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn tsc() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(START.get_or_init(Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 fn tsc_ghz() -> f64 {

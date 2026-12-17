@@ -122,9 +122,11 @@ call, so the budget covers the work between two awaits.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
-  tool can check. `crates/tsw`, `crates/tsw-host`, `crates/tsw-host-derive` and
-  `crates/harness` are library code;
-  `crates/cli`, `crates/bench` and `fuzz/` are application code.
+  tool can check. `fuzz/Cargo.toml` repeats the workspace lints as its own
+  `[lints]`, and `python3 scripts/lints.py` fails when the two differ.
+  `crates/tsw`, `crates/tsw-host`, `crates/tsw-host-derive` and
+  `crates/harness` are library code; `crates/cli`, `crates/bench` and `fuzz/`
+  are application code.
 - **Comments in code** — none, in every language, except `// SAFETY:` above an
   `unsafe` block.
 - **Formatting** — `python3 scripts/fmt.py` (`--check` reports only) runs the
