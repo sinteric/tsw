@@ -115,6 +115,13 @@ impl<'s> Cx<'s> {
     }
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, lt: Ty) -> R<Ty> {
+        let lt = match lt {
+            Ty::Lits(set) if !is_eq(n.operator) => {
+                self.widen(set);
+                Ty::Str
+            }
+            t => t,
+        };
         let rt = self.expr(&n.right, (lt != Ty::Dec).then_some(&lt))?;
         if n.operator == B::Addition {
             self.mixed_add(&lt, &rt, n.span)?;

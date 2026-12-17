@@ -314,7 +314,30 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
+    fn name_alias_lits(&mut self, name: &str, t: &'s TSType<'s>, span: Span) -> R<()> {
+        let Ty::Lits(i) = self.resolve(t)? else {
+            return Ok(());
+        };
+        match &self.lits[i].name {
+            Some(other) if other != name => err_rule(
+                span,
+                "one-name-per-union",
+                format!("`{name}` has the same literals as `{other}`: use `{other}`"),
+            ),
+            Some(_) => Ok(()),
+            None => {
+                self.lits[i].name = Some(name.to_owned());
+                Ok(())
+            }
+        }
+    }
+
     fn fill(&mut self, d: &Decls<'s>) -> R<()> {
+        for (name, t, span) in &d.aliases {
+            if crate::lits::is_lit_union(t) {
+                self.name_alias_lits(name, t, *span)?;
+            }
+        }
         for (name, t, _) in &d.aliases {
             match (self.aliases.get(name), t) {
                 (Some(Alias::Struct(i)), TSType::TSTypeLiteral(l)) => {

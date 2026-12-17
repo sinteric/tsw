@@ -21,7 +21,9 @@ below the code's `###` heading, and their errors carry the code above.
   `string`, see [Strings](#strings).
 - A number literal takes the type of its place: `let x: number = 0` and
   `x * 2` make `0` and `2` f64. With no place to say, `const k = 2` is
-  `i64`, and `1.5` is always `f64`.
+  `i64`, and `1.5` is always `f64`. `0x1F`, `0o17` and `0b101` are integers
+  like `31`, `_` may group digits, and `-9223372036854775808` is the
+  smallest `i64`.
 - `+ - *`, unary `-` and `<<` on `i64` stop the program on overflow, and
   so does `idiv` of the smallest `i64` by `-1`. `<<` and `>>` take a shift
   count from 0 to 63 and stop the program on any other. `toI64` stops the
@@ -644,6 +646,16 @@ export function count(k: i64): i64 {
   use the literal.
 - A union fits another union that has all its members: a value of
   `"left" | "right"` goes where `"left" | "right" | "up"` is wanted.
+- A union written in place with the same members as a named union is that
+  type, wherever the name is declared. Two names for the same members are an
+  error, see [`one-name-per-union`](#one-name-per-union).
+- Where a union value meets a string, the result is a `string`: in `+`, in
+  `<` and the other orderings, and in `c ? a : b` or `a ?? b` whose other
+  side is a `string` or a literal that is not a member.
+- `const xs: Size[] | null = ["small"]` reads the literals as the element
+  type of the array, as it does without `| null`. An array of union values
+  is joined after making each one a string:
+  ``xs.map((x) => `${x}`).join(", ")``, see [`join-strings`](#join-strings).
 - `switch` on a union value has a case for every member, or a `default`
   after the last case, and no case twice. In an `async` function the value switched on is a
   variable.
@@ -747,6 +759,28 @@ export function weight(s: "small" | "large"): i64 {
 ```
 
 ```ts fix name-unions-across
+type Size = "small" | "large";
+
+export function weight(s: Size): i64 {
+  return s === "small" ? 1 : 5;
+}
+```
+
+### `one-name-per-union`
+
+A named union crosses to the host as a WIT `enum` named after it, so two
+names for the same members would leave the compiler to choose one.
+
+```ts reject one-name-per-union
+type Size = "small" | "large";
+type Fit = "small" | "large";
+
+export function weight(s: Size): i64 {
+  return s === "small" ? 1 : 5;
+}
+```
+
+```ts fix one-name-per-union
 type Size = "small" | "large";
 
 export function weight(s: Size): i64 {
