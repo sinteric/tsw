@@ -76,6 +76,13 @@ function __half(s) {
   return typeof s === "string" && /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 }
 function __str(o, m, args) {
+  if (Array.isArray(o)) {
+    switch (m) {
+      case "includes": return o.includes(args[0]);
+      case "indexOf": return BigInt(o.indexOf(args[0]));
+      case "slice": return o.slice(...args.map((a) => Number(a)));
+    }
+  }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
   const r = o[m](...args.map((a) => (typeof a === "bigint" ? Number(a) : a)));
   if (__half(r) || (Array.isArray(r) && r.some(__half))) __trap("a string cannot hold half a character");

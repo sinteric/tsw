@@ -27,9 +27,20 @@ below the code's `###` heading, and their errors carry the code above.
   count from 0 to 63 and stop the program on any other. `toI64` stops the
   program when the `f64` is NaN or outside the `i64` range. `%` is for `i64`
   only.
+- `Math.sqrt`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round`,
+  `Math.abs`, `Math.min` and `Math.max` work on `f64` and give `f64`.
+  `Math.round` rounds as JavaScript does: a half goes up, so `-2.5` gives
+  `-2`.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
+- `xs.includes(x)` tells whether an array holds `x`, and `xs.indexOf(x)`
+  gives its first position as `i64`, or `-1`. They compare numbers, strings,
+  booleans and string union members by value, and `includes` finds `NaN` as
+  JavaScript does. `xs.slice(start, end)` gives a copy of part of the array,
+  with JavaScript's rules: a negative bound counts from the end, and a bound
+  past either end stops there. `xs.reverse()` turns the array around in place
+  and gives it back; `xs.toReversed()` gives a reversed copy.
 - `for (const x of xs)` visits the elements of an array in order, as
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
@@ -39,7 +50,9 @@ below the code's `###` heading, and their errors carry the code above.
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
-  read with `x ?? fallback`.
+  read with `x ?? fallback`. `p !== null ? p.n : null` is narrowed too, and
+  gives `T | null` when one side is `null`. `?.` is not part of tsw, see
+  [`no-optional-chaining`](#no-optional-chaining).
 - Every variable starts with a value: `let n: i64 = 0`.
 - A program's memory can grow to the 4 GiB a WebAssembly memory holds. The
   host sets each app's limit when it starts the app, and a program that needs
@@ -422,6 +435,53 @@ export function letters(word: string): i64 {
 }
 ```
 
+### `search-compares-values`
+
+`includes` and `indexOf` compare values, so they search arrays of numbers,
+strings, booleans and string union members. For records and classes, say
+what matches with `some` or `findIndex`.
+
+```ts reject search-compares-values
+type P = { x: i64; y: i64 };
+
+export function has(n: i64): boolean {
+  const ps: P[] = [{ x: 1, y: 2 }];
+  return ps.includes({ x: n, y: 2 });
+}
+```
+
+```ts fix search-compares-values
+type P = { x: i64; y: i64 };
+
+export function has(n: i64): boolean {
+  const ps: P[] = [{ x: 1, y: 2 }];
+  return ps.some(p => p.x === n && p.y === 2);
+}
+```
+
+### `no-optional-chaining`
+
+`?.` gives `undefined`, which tsw does not have. Check for `null` and say
+what comes instead. The compiler writes the check when the value has a name.
+
+```ts reject no-optional-chaining
+type P = { n: i64 };
+
+export function count(k: i64): i64 {
+  const p: P | null = k > 0 ? { n: k } : null;
+  return p?.n ?? 0;
+}
+```
+
+```ts fix no-optional-chaining
+type P = { n: i64 };
+
+export function count(k: i64): i64 {
+  const p: P | null = k > 0 ? { n: k } : null;
+  return (p !== null ? p.n : null) ?? 0;
+}
+```
+
 ## String unions
 
 - `type Size = "small" | "medium" | "large"` is a type whose values are
@@ -431,6 +491,9 @@ export function letters(word: string): i64 {
   [Result unions](#result-unions).
 - A string literal where a union is wanted must be one of its members, and
   the compiler names the nearest member when it is not.
+- `const next = "done"` with no type is a `string`, and it is a union member
+  too wherever a union holding `"done"` is wanted, as in TypeScript. A
+  module constant works the same way. A `let` is a `string` only.
 - A union value is a string wherever a string goes: `const s: string = size`,
   a template, `===` against a string, `.length` and the other string
   methods. A `string` is not a union value: compare it with each literal and
@@ -680,6 +743,148 @@ export function widen(n: i64): i64 {
   const range = { ...RANGE };
   range.hi = range.hi + n;
   return range.hi;
+}
+```
+
+## Defaults and destructuring
+
+- A parameter may have a default, `rate: f64 = 0.5`. A call may leave out
+  the last arguments that have one, and the compiler fills them in where the
+  function is called, so a default is built from literals and module
+  constants. Methods take defaults too; functions inside functions and
+  `async` functions do not.
+- `const { x, y } = p` and `const { x: left } = p` read fields of a record
+  or a class into their own variables, one level deep, as `const x = p.x`
+  would. `let { x } = p` gives copies the code may change.
+
+```ts example
+const RATE: f64 = 0.1;
+
+type Order = { total: f64; items: i64 };
+
+function fee(total: f64, rate: f64 = RATE): f64 {
+  return total * rate;
+}
+
+export function charge(total: f64, items: i64): f64 {
+  const order: Order = { total, items };
+  const { total: sum, items: count } = order;
+  return fee(sum) + fee(toF64(count), 1.0);
+}
+```
+
+### `optional-parameter`
+
+`x?: T` leaves the parameter `undefined` when the call leaves it out, and
+tsw has no `undefined`. Give it a default instead.
+
+```ts reject optional-parameter
+export function greet(name?: string): string {
+  return `hi ${name ?? "there"}`;
+}
+```
+
+```ts fix optional-parameter
+export function greet(name: string | null = null): string {
+  return `hi ${name ?? "there"}`;
+}
+```
+
+### `default-from-literals`
+
+A default is filled in where the function is called, so it is built from
+literals and module constants. Compute anything else inside the function.
+
+```ts reject default-from-literals
+function scaled(x: i64, by: i64 = x * 2): i64 {
+  return x * by;
+}
+
+export function run(n: i64): i64 {
+  return scaled(n);
+}
+```
+
+```ts fix default-from-literals
+function scaled(x: i64, by: i64 | null = null): i64 {
+  return x * (by ?? x * 2);
+}
+
+export function run(n: i64): i64 {
+  return scaled(n);
+}
+```
+
+### `async-takes-every-argument`
+
+An `async` function is called with every argument, so its parameters take
+no default.
+
+```ts reject async-takes-every-argument
+async function wait(ms: i64 = 10): Promise<i64> {
+  return ms;
+}
+
+export async function run(n: i64): Promise<i64> {
+  const ms = await wait();
+  return ms + n;
+}
+```
+
+```ts fix async-takes-every-argument
+async function wait(ms: i64): Promise<i64> {
+  return ms;
+}
+
+export async function run(n: i64): Promise<i64> {
+  const ms = await wait(10);
+  return ms + n;
+}
+```
+
+### `destructure-names`
+
+Destructuring reads fields into plain names. A nested pattern, a default
+or `...rest` is not part of tsw: read the field, then destructure it.
+
+```ts reject destructure-names
+type P = { x: i64; y: i64 };
+
+export function sum(n: i64): i64 {
+  const p: P = { x: n, y: 1 };
+  const { x, ...rest } = p;
+  return x + rest.y;
+}
+```
+
+```ts fix destructure-names
+type P = { x: i64; y: i64 };
+
+export function sum(n: i64): i64 {
+  const p: P = { x: n, y: 1 };
+  const { x, y } = p;
+  return x + y;
+}
+```
+
+### `no-array-destructuring`
+
+An array can be shorter than the pattern, so each element is `T | null`.
+Read them by index, and the compiler writes that for a named array.
+
+```ts reject no-array-destructuring
+export function first(n: i64): i64 {
+  const xs: i64[] = [n, 2];
+  const [a, b] = xs;
+  return (a ?? 0) + (b ?? 0);
+}
+```
+
+```ts fix no-array-destructuring
+export function first(n: i64): i64 {
+  const xs: i64[] = [n, 2];
+  const a = xs[0], b = xs[1];
+  return (a ?? 0) + (b ?? 0);
 }
 ```
 
@@ -1557,6 +1762,27 @@ const PRICES: i64[] = [30, 10, 20];
 export function cheapest(n: i64): i64 {
   const sorted = PRICES.toSorted((a, b) => a - b);
   return (sorted[0] ?? 0) + n;
+}
+```
+
+### `reverse-readonly`
+
+`reverse` changes the array, so it does not take a readonly one.
+`toReversed` makes a reversed copy.
+
+```ts reject reverse-readonly
+const STEPS: i64[] = [1, 2, 3];
+
+export function last(n: i64): i64 {
+  return (STEPS.reverse()[0] ?? 0) + n;
+}
+```
+
+```ts fix reverse-readonly
+const STEPS: i64[] = [1, 2, 3];
+
+export function last(n: i64): i64 {
+  return (STEPS.toReversed()[0] ?? 0) + n;
 }
 ```
 

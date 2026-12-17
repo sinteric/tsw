@@ -1,0 +1,1 @@
+4:11: reverse changes the array, and `STEPS` is readonly i64[]: `STEPS.toReversed()` gives a reversed copy [reverse-readonly]

@@ -1,0 +1,2 @@
+5:10: `?.` is not part of tsw: check for `null` first, `p !== null ? p.n : null`, or narrow with `if (p !== null) { ... }` [no-optional-chaining]
+fix 5:10: `p?.n` -> `(p !== null ? p.n : null)`

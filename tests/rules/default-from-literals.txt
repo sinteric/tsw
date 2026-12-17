@@ -1,0 +1,1 @@
+1:35: a default value is built from literals and module constants, because it is filled in where the function is called: compute anything else inside the function [default-from-literals]

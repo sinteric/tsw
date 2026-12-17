@@ -97,6 +97,7 @@ impl<'s> Cx<'s> {
                 idx: 0,
                 mutable: false,
                 lam: Some(k),
+                lit: None,
             },
         );
         Ok(())
@@ -398,6 +399,7 @@ impl<'s> Cx<'s> {
                     idx: *idx,
                     mutable: false,
                     lam: None,
+                    lit: None,
                 },
             );
         }

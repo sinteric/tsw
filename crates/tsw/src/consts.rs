@@ -15,6 +15,7 @@ use crate::{R, err, err_rule};
 pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,
+    pub(crate) lit: Option<&'s str>,
 }
 
 impl<'s> Cx<'s> {
@@ -78,12 +79,16 @@ impl<'s> Cx<'s> {
                 return err(d.span, "a module constant holds a value made of literals");
             }
             self.const_names.insert(name, self.consts.len());
-            self.consts.push(ConstDef { init, ty });
+            let lit = match (&d.type_annotation, unparen(init)) {
+                (None, Expression::StringLiteral(s)) => s.value.as_str(),
+                _ => None,
+            };
+            self.consts.push(ConstDef { init, ty, lit });
         }
         Ok(())
     }
 
-    fn const_value(&mut self, init: &'s Expression<'s>, want: Option<&Ty>) -> R<Ty> {
+    pub(crate) fn const_value(&mut self, init: &'s Expression<'s>, want: Option<&Ty>) -> R<Ty> {
         let code = std::mem::take(&mut self.code);
         let locals = std::mem::take(&mut self.locals);
         let ck = self.ck.take();
@@ -103,7 +108,7 @@ impl<'s> Cx<'s> {
         r
     }
 
-    fn const_shape(&self, e: &'s Expression<'s>, me: &str) -> R<()> {
+    pub(crate) fn const_shape(&self, e: &'s Expression<'s>, me: &str) -> R<()> {
         match unparen(e) {
             Expression::NumericLiteral(_)
             | Expression::StringLiteral(_)
@@ -179,8 +184,11 @@ impl<'s> Cx<'s> {
         }
     }
 
-    pub(crate) fn const_use(&mut self, name: &str) -> Option<R<Ty>> {
+    pub(crate) fn const_use(&mut self, name: &str, exp: Option<&Ty>, span: Span) -> Option<R<Ty>> {
         let k = *self.const_names.get(name)?;
+        if let Some(r) = self.lit_use(self.consts[k].lit, exp, span) {
+            return Some(r);
+        }
         let (init, ty) = (self.consts[k].init, self.consts[k].ty.clone());
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let outer = std::mem::replace(&mut self.in_const, true);

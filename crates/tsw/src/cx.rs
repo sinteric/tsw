@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    ArrowFunctionExpression, Class, Function, PropertyKey, TSLiteral, TSSignature, TSType,
-    TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
+    ArrowFunctionExpression, Class, Expression, Function, PropertyKey, TSLiteral, TSSignature,
+    TSType, TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -77,6 +77,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) ty_insts: Rc<HashMap<(&'s str, Vec<Ty>), Ty>>,
     pub(crate) inst_args: Rc<HashMap<Ty, (&'s str, Vec<Ty>)>>,
     pub(crate) fn_insts: Rc<HashMap<(&'s str, Vec<Ty>), FnSig>>,
+    pub(crate) defaults: Rc<HashMap<u32, Vec<Option<&'s Expression<'s>>>>>,
     pub(crate) jobs: Vec<Rc<Job<'s>>>,
     pub(crate) fb_ready: bool,
     pub(crate) pending_classes: Vec<(usize, &'s Class<'s>, GenCx<'s>)>,
@@ -189,6 +190,7 @@ impl<'s> Cx<'s> {
             ty_insts: Rc::default(),
             inst_args: Rc::default(),
             fn_insts: Rc::default(),
+            defaults: Rc::default(),
             jobs: vec![],
             fb_ready: false,
             pending_classes: vec![],
