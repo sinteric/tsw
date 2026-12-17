@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use tsw::{Interface, Item, TrapSite};
 
@@ -42,15 +42,19 @@ pub(crate) enum Global {
     LiveLo,
     LiveHi,
     Budget,
+    Depth,
+    Stack,
 }
 
 impl Global {
-    pub(crate) const ALL: [Global; 5] = [
+    pub(crate) const ALL: [Global; 7] = [
         Global::Fns,
         Global::Site,
         Global::LiveLo,
         Global::LiveHi,
         Global::Budget,
+        Global::Depth,
+        Global::Stack,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -60,6 +64,8 @@ impl Global {
             Global::LiveLo => "__live_lo",
             Global::LiveHi => "__live_hi",
             Global::Budget => tsw::BUDGET_GLOBAL,
+            Global::Depth => tsw::DEPTH_GLOBAL,
+            Global::Stack => tsw::STACK_GLOBAL,
         }
     }
 }
@@ -88,15 +94,19 @@ pub(crate) trait Guest<T> {
 
 pub(crate) struct FuncInfo {
     pub(crate) name: String,
-    #[cfg_attr(
-        not(feature = "wasmtime"),
-        expect(dead_code, reason = "only the wasmtime engine reads parameter types")
-    )]
     pub(crate) params: Vec<RawTy>,
     pub(crate) results: Vec<RawTy>,
 }
 
+static NEXT_PROGRAM: AtomicU64 = AtomicU64::new(1);
+static NEXT_HANDLE: AtomicU32 = AtomicU32::new(1);
+
+pub(crate) fn program_id() -> u64 {
+    NEXT_PROGRAM.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct Shape {
+    pub(crate) id: u64,
     pub(crate) iface: Interface,
     pub(crate) sites: Vec<TrapSite>,
     pub(crate) funcs: Vec<FuncInfo>,
@@ -129,14 +139,41 @@ impl Shape {
             .ok_or_else(|| Error::Link(format!("the program imports no function `{name}`")))
     }
 
-    pub(crate) fn trap(&self, message: String, site: i32) -> Error {
-        let site = usize::try_from(site)
+    pub(crate) fn own(&self, prog: u64, what: &str) -> Result<(), Error> {
+        if prog == self.id {
+            Ok(())
+        } else {
+            Err(Error::ty(format!("{what} belongs to another program")))
+        }
+    }
+
+    fn site(&self, site: i32) -> Option<TrapSite> {
+        usize::try_from(site)
             .ok()
             .and_then(|s| s.checked_sub(1))
             .and_then(|s| self.sites.get(s))
-            .cloned();
-        Error::Trap(Trap { message, site })
+            .cloned()
     }
+}
+
+pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, message: String) -> Error {
+    let shape = Arc::clone(&g.state().shape);
+    let site = shape.site(g.global(Global::Site).unwrap_or(0));
+    let stack = match (g.global(Global::Stack), g.global(Global::Depth)) {
+        (Ok(at), Ok(depth)) => tsw::stack_sites(
+            &shape.sites,
+            g.memory(),
+            at.cast_unsigned(),
+            0,
+            depth.cast_unsigned(),
+        ),
+        _ => Vec::new(),
+    };
+    Error::Trap(Box::new(Trap {
+        message,
+        site,
+        stack,
+    }))
 }
 
 pub(crate) struct Block {
@@ -154,19 +191,18 @@ impl Block {
 }
 
 pub(crate) struct Resources {
-    next: u32,
     table: HashMap<u32, (String, Box<dyn Any + Send>)>,
 }
 
 impl Resources {
     pub(crate) fn insert(&mut self, name: String, v: Box<dyn Any + Send>) -> Result<u32, Error> {
-        self.next = self
-            .next
-            .checked_add(1)
-            .filter(|h| i32::try_from(*h).is_ok())
-            .ok_or_else(|| Error::engine("resource handles ran out"))?;
-        self.table.insert(self.next, (name, v));
-        Ok(self.next)
+        let h = NEXT_HANDLE
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |h| {
+                h.checked_add(1).filter(|n| i32::try_from(*n).is_ok())
+            })
+            .map_err(|_| Error::engine("resource handles ran out"))?;
+        self.table.insert(h, (name, v));
+        Ok(h)
     }
 
     pub(crate) fn get_mut(&mut self, h: u32, name: &str) -> Result<&mut (dyn Any + Send), Error> {
@@ -210,7 +246,6 @@ impl Rt {
             current: None,
             blocks: Vec::new(),
             resources: Resources {
-                next: 0,
                 table: HashMap::new(),
             },
             budget: None,
@@ -267,6 +302,22 @@ pub(crate) enum Handles {
 
 pub(crate) type RawFn<T> =
     Arc<dyn Fn(&mut dyn Guest<T>, &[Raw], &mut [Raw]) -> Result<(), Error> + Send + Sync>;
+
+pub(crate) fn guarded<T>(
+    f: &RawFn<T>,
+    g: &mut dyn Guest<T>,
+    args: &[Raw],
+    out: &mut [Raw],
+) -> Result<(), Error> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(g, args, out))).unwrap_or_else(|p| {
+        let m = p
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| p.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "no message".to_owned());
+        Err(Error::host(format!("the host function panicked: {m}")))
+    })
+}
 
 pub(crate) struct Import<T> {
     pub(crate) params: Vec<RawTy>,

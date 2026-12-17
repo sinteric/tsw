@@ -171,13 +171,23 @@ pub fn flat(w: &Wit) -> Vec<ValType> {
     }
 }
 
+fn tag_size(n: usize) -> u32 {
+    match n {
+        0..=256 => 1,
+        257..=65536 => 2,
+        _ => 4,
+    }
+}
+
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::F64 => (8, 8),
         Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
         Wit::Bool => (1, 1),
-        Wit::Enum(_, cs) if cs.len() <= 256 => (1, 1),
-        Wit::Enum(..) => (2, 2),
+        Wit::Enum(_, cs) => {
+            let n = tag_size(cs.len());
+            (n, n)
+        }
         Wit::String | Wit::List(_) => (8, 4),
         Wit::Record(fs) => {
             let (mut s, mut a) = (0, 1);
@@ -194,7 +204,7 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
         }
         Wit::Handle(_) | Wit::Func => (4, 4),
         Wit::Variant(cs) => {
-            let tag = if cs.len() <= 256 { 1 } else { 2 };
+            let tag = tag_size(cs.len());
             let (mut ps, mut pa) = (0, 1);
             for c in cs {
                 let (s, a) = size_align(c);

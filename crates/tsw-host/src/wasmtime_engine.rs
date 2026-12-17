@@ -6,7 +6,9 @@ use wasmtime::{
     Val as WVal, ValRaw, ValType,
 };
 
-use crate::engine::{Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State};
+use crate::engine::{
+    Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State, guarded, trapped,
+};
 use crate::error::Error;
 
 const BUF: usize = 20;
@@ -259,9 +261,7 @@ fn convert<T: 'static>(g: &mut dyn Guest<T>, e: wasmtime::Error) -> Error {
         Err(e) => e,
     };
     if e.downcast_ref::<wasmtime::Trap>().is_some() {
-        let site = g.global(Global::Site).unwrap_or(0);
-        let shape = Arc::clone(&g.state().shape);
-        return shape.trap(format!("{e:#}"), site);
+        return trapped(g, format!("{e:#}"));
     }
     Error::engine(format!("{e:#}"))
 }
@@ -319,7 +319,8 @@ pub(crate) fn instantiate<T: 'static>(
                     *d = t.zero();
                 }
                 let out = &mut o[..zeros.len()];
-                f(&mut c, &a[..params.len()], out).map_err(|e| wasmtime::Error::new(Fail(e)))?;
+                guarded(&f, &mut c, &a[..params.len()], out)
+                    .map_err(|e| wasmtime::Error::new(Fail(e)))?;
                 for (d, v) in results.iter_mut().zip(out.iter()) {
                     *d = to_w(*v);
                 }

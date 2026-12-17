@@ -4,7 +4,7 @@ use tsw::TrapSite;
 
 #[derive(Debug)]
 pub enum Error {
-    Trap(Trap),
+    Trap(Box<Trap>),
     Host(Box<dyn std::error::Error + Send + Sync>),
     Link(String),
     Abi { want: u32, got: Option<u32> },
@@ -16,6 +16,7 @@ pub enum Error {
 pub struct Trap {
     pub message: String,
     pub site: Option<TrapSite>,
+    pub stack: Vec<TrapSite>,
 }
 
 impl Error {

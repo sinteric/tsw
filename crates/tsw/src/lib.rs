@@ -49,7 +49,7 @@ mod world;
 pub use abi::{FnParam, Interface, Item, Wit};
 pub use sites::{
     BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, TrapKind, TrapSite,
-    call_stack, strip_sites, trap_site, trap_sites,
+    call_stack, stack_sites, strip_sites, trap_site, trap_sites,
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};

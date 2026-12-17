@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tsw::Wit;
@@ -25,6 +26,7 @@ pub enum Val {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuncRef {
+    pub(crate) prog: u64,
     pub(crate) export: Arc<str>,
     pub(crate) h: i32,
 }
@@ -285,17 +287,30 @@ impl<T: Value> Value for Option<T> {
     }
 }
 
+fn names<'a>(xs: impl Iterator<Item = &'a String>) -> Option<HashSet<&'a str>> {
+    let mut out = HashSet::new();
+    for x in xs {
+        if !out.insert(x.as_str()) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
     match (a, b) {
         (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => same(x, y),
         (Wit::Record(xs), Wit::Record(ys)) => {
-            xs.len() == ys.len()
+            let ys: HashMap<&str, &Wit> = ys.iter().map(|(n, y)| (n.as_str(), y)).collect();
+            names(xs.iter().map(|(n, _)| n)).is_some()
+                && xs.len() == ys.len()
                 && xs
                     .iter()
-                    .all(|(n, x)| ys.iter().any(|(m, y)| n == m && same(x, y)))
+                    .all(|(n, x)| ys.get(n.as_str()).is_some_and(|y| same(x, y)))
         }
         (Wit::Enum(_, xs), Wit::Enum(_, ys)) => {
-            xs.len() == ys.len() && xs.iter().all(|x| ys.contains(x))
+            let (xs, ys) = (names(xs.iter()), names(ys.iter()));
+            xs.is_some() && xs == ys
         }
         (Wit::Variant(xs), Wit::Variant(ys)) => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))

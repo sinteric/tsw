@@ -7,7 +7,9 @@ use wasmi::{
     ValType,
 };
 
-use crate::engine::{Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State};
+use crate::engine::{
+    Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State, guarded, trapped,
+};
 use crate::error::Error;
 
 const BUF: usize = 20;
@@ -191,9 +193,7 @@ fn convert<T: 'static>(g: &mut dyn Guest<T>, e: wasmi::Error) -> Error {
         };
     }
     if e.as_trap_code().is_some() {
-        let site = g.global(Global::Site).unwrap_or(0);
-        let shape = Arc::clone(&g.state().shape);
-        return shape.trap(e.to_string(), site);
+        return trapped(g, e.to_string());
     }
     Error::engine(e)
 }
@@ -250,7 +250,8 @@ pub(crate) fn instantiate<T: 'static>(
                     *d = t.zero();
                 }
                 let out = &mut o[..zeros.len()];
-                f(&mut c, &a[..params.len()], out).map_err(|e| wasmi::Error::host(Fail(e)))?;
+                guarded(&f, &mut c, &a[..params.len()], out)
+                    .map_err(|e| wasmi::Error::host(Fail(e)))?;
                 for (d, v) in results.iter_mut().zip(out.iter()) {
                     *d = to_w(*v);
                 }

@@ -28,8 +28,8 @@ exported globals, `tsw::DEPTH_GLOBAL` and `tsw::STACK_GLOBAL`), and takes the
 one off when it returns. After a trap the host reads both and passes them,
 with the memory and the depth it set before its call, to
 `tsw::call_stack(&wasm, &memory, stack, from, depth)`, which gives the sites
-innermost first; the host then sets `__depth` back to that depth, since a trap
-leaves it high. Without the option the module is byte for byte the one
+innermost first. A trap leaves `__depth` high; the exported `__reset` sets it
+back to zero. Without the option the module is byte for byte the one
 `tsw::compile` gives, with no ring and no globals. `Options::world` is the
 world that `compile_for` takes.
 
@@ -92,7 +92,16 @@ call, so the budget covers the work between two awaits.
     (`Val::Variant(case, value)`): the compiler picks the case from the
     argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
-    `tsw-host` refuses a module without that version. On wasmtime, a call
+    `tsw-host` refuses a module without that version, and at instantiation
+    it checks every import and export of the module against the types the
+    interface gives them (`Error::Link` when they differ). Exports, kept
+    functions, async tasks and resource handles belong to the program that
+    made them; another program refuses them. A host function that panics
+    ends the call with `Error::Host`, on both engines. A trap is
+    `Error::Trap` with its site and, when the module was compiled with
+    `call_stack`, the call stack (`Trap::stack`, innermost first); the
+    `__reset` it runs before each call also sets `__depth` back to zero. On
+    wasmtime, a call
     whose arguments match the export's types as read from the module goes
     through `Func::call_unchecked`, the one `unsafe` block in the crate.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
@@ -200,7 +209,8 @@ call, so the budget covers the work between two awaits.
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
-  `crates/tsw-host/tests/unions.rs` and `crates/tsw-host/tests/budget.rs`:
+  `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs` and
+  `crates/tsw-host/tests/guest_input.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
   memory past 16 flat parameters, refused types and imports, the ABI version

@@ -279,6 +279,7 @@ impl<T> Cx<'_, T> {
 
     pub fn call<A: Args, R: Ret>(&mut self, f: &GuestFn<A, R>, args: A) -> Result<R, Error> {
         let shape = Arc::clone(&self.g.state().shape);
+        shape.own(f.func.prog, "this function")?;
         let name = &*f.func.export;
         check_fn::<A, R>(&shape, name, false)?;
         let item = shape.export(name)?;
@@ -392,6 +393,7 @@ impl<T: 'static> Host<T> {
             });
         }
         let (shape, wanted) = read_module(wasm, iface, sites)?;
+        check_sigs(&shape, &wanted)?;
         let shape = Arc::new(shape);
         let imports = self.link(&shape, wanted)?;
         let store = match &self.engine {
@@ -566,6 +568,7 @@ fn read_module(
         .ok_or_else(|| Error::Link("the program exports no `__reset`".into()))?;
     Ok((
         Shape {
+            id: crate::engine::program_id(),
             iface: iface.clone(),
             sites: sites.to_vec(),
             funcs,
@@ -575,6 +578,102 @@ fn read_module(
         },
         wanted,
     ))
+}
+
+fn lowered(params: &[Wit]) -> Vec<RawTy> {
+    if abi::spills(params) {
+        return vec![RawTy::I32];
+    }
+    let mut out = Vec::new();
+    for p in params {
+        abi::flat(p, &mut out);
+    }
+    out
+}
+
+fn returned(result: Option<&Wit>) -> (Vec<RawTy>, Vec<RawTy>) {
+    let mut out = Vec::new();
+    match result {
+        Some(w) if abi::flat_len(w) > 1 => (vec![RawTy::I32], out),
+        Some(w) => {
+            abi::flat(w, &mut out);
+            (vec![], out)
+        }
+        None => (vec![], out),
+    }
+}
+
+fn import_sig(iface: &Interface, name: &str) -> Option<(Vec<RawTy>, Vec<RawTy>)> {
+    if name == "__keep" || name.starts_with("[resource-drop]") {
+        return None;
+    }
+    let item = iface.import(name)?;
+    let (ptr, results) = returned(item.result.as_ref());
+    if name.starts_with("[result]") {
+        return Some((ptr, results));
+    }
+    let mut params = lowered(&item.params);
+    if iface.import(&format!("[result]{name}")).is_some() {
+        return Some((params, vec![RawTy::I32]));
+    }
+    params.extend(ptr);
+    Some((params, results))
+}
+
+fn export_sig(iface: &Interface, name: &str) -> Option<(Vec<RawTy>, Vec<RawTy>)> {
+    let item = iface.export(name)?;
+    let results = |w: Option<&Wit>| match w {
+        Some(w) if abi::flat_len(w) > 1 => vec![RawTy::I32],
+        w => returned(w).1,
+    };
+    if let Some(base) = name.strip_suffix("$result")
+        && iface.export(base).is_some()
+    {
+        return Some((vec![RawTy::I32], results(item.result.as_ref())));
+    }
+    let mut params = Vec::new();
+    if iface.fn_params.iter().any(|f| f.export == name) {
+        params.extend([RawTy::I32, RawTy::I32]);
+    }
+    params.extend(lowered(&item.params));
+    if iface.export(&format!("{name}$result")).is_some() {
+        return Some((params, vec![RawTy::I32]));
+    }
+    Some((params, results(item.result.as_ref())))
+}
+
+fn check_sigs(shape: &Shape, wanted: &[Wanted]) -> Result<(), Error> {
+    let differs = |what: &str,
+                   name: &str,
+                   want: (Vec<RawTy>, Vec<RawTy>),
+                   p: &[RawTy],
+                   r: &[RawTy]| {
+        Error::Link(format!(
+            "the interface says {what} `{name}` takes {:?} and gives {:?}; the wasm takes {p:?} and gives {r:?}",
+            want.0, want.1
+        ))
+    };
+    for w in wanted {
+        let name = interface_name(&w.module, &w.name);
+        if let Some(want) = import_sig(&shape.iface, &name)
+            && (want.0 != w.params || want.1 != w.results)
+        {
+            return Err(differs("import", &name, want, &w.params, &w.results));
+        }
+    }
+    for item in &shape.iface.exports {
+        let Some(want) = export_sig(&shape.iface, &item.name) else {
+            continue;
+        };
+        let f = shape
+            .funcs
+            .get(shape.func(&item.name)?)
+            .ok_or_else(|| Error::Link(format!("no export `{}`", item.name)))?;
+        if want.0 != f.params || want.1 != f.results {
+            return Err(differs("export", &item.name, want, &f.params, &f.results));
+        }
+    }
+    Ok(())
 }
 
 fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn<T>, Error> {

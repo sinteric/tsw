@@ -178,7 +178,16 @@ pub fn trap_site(wasm: &[u8], site: u32) -> Option<TrapSite> {
 }
 
 pub fn call_stack(wasm: &[u8], memory: &[u8], stack: u32, from: u32, depth: u32) -> Vec<TrapSite> {
-    let table = trap_sites(wasm);
+    stack_sites(&trap_sites(wasm), memory, stack, from, depth)
+}
+
+pub fn stack_sites(
+    table: &[TrapSite],
+    memory: &[u8],
+    stack: u32,
+    from: u32,
+    depth: u32,
+) -> Vec<TrapSite> {
     let lowest = from.max(depth.saturating_sub(STACK_SLOTS));
     (lowest..depth)
         .rev()

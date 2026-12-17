@@ -2495,8 +2495,12 @@ a host Promise.
   (bytes for a string, elements for a list), aligned to 4; a handle 4 bytes; a
   record its fields in order, each at its own alignment, the record aligned to
   its widest field and its size rounded up to that; `option<T>` one byte, then
-  `T` at its alignment; an `enum` one byte, or two aligned to 2 past 256
-  cases.
+  `T` at its alignment; an `enum` one byte, two aligned to 2 past 256
+  cases, and four aligned to 4 past 65,536 cases.
+- The host checks what the program hands it the same way: an address past
+  the end of memory, a list whose elements would reach past it, and an option
+  byte other than 0 or 1 are errors, and a `null` option's payload is never
+  read.
 - The host makes the elements of a list, and the block for parameters that
   go through memory, with `cabi_realloc(0, 0, align, size)`, as it makes the
   bytes of a string. The program checks every list that comes in: a pointer
