@@ -562,6 +562,16 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
+    fn needs_wrapper(&self, params: &[Ty], ret: &Ty) -> bool {
+        let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
+        flat > MAX_FLAT_PARAMS
+            || params
+                .iter()
+                .chain([ret])
+                .any(|t| *t == Ty::Str || is_compound(t))
+            || params.iter().any(|t| matches!(t, Ty::Lits(_) | Ty::Bool))
+    }
+
     pub(crate) fn program(&mut self, p: &'s Program<'s>, preset: Vec<Import>) -> R<Vec<u8>> {
         let d = self.collect(p)?;
         self.register(&d)?;
@@ -647,12 +657,7 @@ impl<'s> Cx<'s> {
             let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
                 continue;
             };
-            if !params
-                .iter()
-                .chain([&ret])
-                .any(|t| *t == Ty::Str || is_compound(t))
-                && !params.iter().any(|t| matches!(t, Ty::Lits(_)))
-            {
+            if !self.needs_wrapper(&params, &ret) {
                 continue;
             }
             let inner = types[(ex.1 - base) as usize].clone();
@@ -1216,11 +1221,20 @@ impl<'s> Cx<'s> {
             self.crossing_ok(ret, rt.span)?;
         }
         let lead = usize::from(name.starts_with("[method]"));
+        let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
         for (i, (prm, t)) in f.params.items.iter().zip(params).enumerate() {
             let Ty::Fn(k) = t else {
                 self.crossing_ok(t, prm.span)?;
                 continue;
             };
+            if flat > MAX_FLAT_PARAMS {
+                return err(
+                    prm.span,
+                    format!(
+                        "`{name}` passes more than {MAX_FLAT_PARAMS} flat values, so its parameters go through memory, where a function does not go: pass fewer or smaller values with the function"
+                    ),
+                );
+            }
             if promise {
                 return err(
                     prm.span,
