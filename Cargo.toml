@@ -48,6 +48,7 @@ oxc_parser = "=0.163.0"
 oxc_ast = "=0.163.0"
 oxc_span = "=0.163.0"
 oxc_semantic = "=0.163.0"
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
 wasm-encoder = "0.264"
 wasmparser = "0.264"
 wasmi = "2"

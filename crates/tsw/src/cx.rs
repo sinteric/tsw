@@ -36,6 +36,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
     pub(crate) ck: Option<[u32; 3]>,
+    pub(crate) uses_dec: bool,
     pub(crate) n_params: u32,
     pub(crate) scopes: Vec<HashMap<String, Local>>,
     pub(crate) labels: Vec<Label>,
@@ -145,6 +146,7 @@ impl<'s> Cx<'s> {
             code: vec![],
             locals: vec![],
             ck: None,
+            uses_dec: false,
             n_params: 0,
             scopes: vec![],
             labels: vec![],
@@ -207,6 +209,7 @@ impl<'s> Cx<'s> {
             Ty::F64 => "f64".into(),
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
+            Ty::Dec => "decimal".into(),
             Ty::Void => "void".into(),
             Ty::NullLit => "null".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
@@ -296,6 +299,15 @@ impl<'s> Cx<'s> {
             .extend_from_slice(&(s.encode_utf16().count() as u32).to_le_bytes());
         self.data.extend_from_slice(s.as_bytes());
         Rc::make_mut(&mut self.strings).insert(s.to_owned(), p);
+        p
+    }
+
+    pub(crate) fn intern_dec(&mut self, bytes: [u8; 16]) -> i32 {
+        while !self.data.len().is_multiple_of(4) {
+            self.data.push(0);
+        }
+        let p = self.data.len() as i32;
+        self.data.extend_from_slice(&bytes);
         p
     }
 
@@ -406,6 +418,7 @@ impl<'s> Cx<'s> {
         Ok(match n {
             "i64" => Ty::I64,
             "f64" => Ty::F64,
+            "decimal" => Ty::Dec,
             n => match self.aliases.get(n) {
                 Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),
                 Some(Alias::Union(i)) => Ty::Union(*i, Ro::Mut),

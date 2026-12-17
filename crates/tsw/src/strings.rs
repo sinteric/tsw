@@ -4,7 +4,7 @@ use wasm_encoder::{Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::layout::{
-    F_ALLOC, F_CONCAT, F_FTOS, F_ITOS, F_SLEN, F_STREQ, F_ULIM, STR_HEAD, TID_RAW, ma,
+    F_ALLOC, F_CONCAT, F_DTOS, F_FTOS, F_ITOS, F_SLEN, F_STREQ, F_ULIM, STR_HEAD, TID_RAW, ma,
 };
 use crate::types::Ty;
 use crate::{R, err};
@@ -43,7 +43,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn mixed_add(&self, lt: &Ty, rt: &Ty, span: Span) -> R<()> {
-        let scalar = |t: &Ty| matches!(t, Ty::I64 | Ty::F64 | Ty::Bool);
+        let scalar = |t: &Ty| matches!(t, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Dec);
         let mixed = (*lt == Ty::Str && scalar(rt)) || (scalar(lt) && *rt == Ty::Str);
         if !mixed {
             return Ok(());
@@ -68,6 +68,10 @@ impl<'s> Cx<'s> {
                 self.uses_ftos = true;
                 self.e(I::Call(self.fb + F_FTOS));
             }
+            Ty::Dec => {
+                self.uses_dec = true;
+                self.e(I::Call(self.fb + F_DTOS));
+            }
             Ty::Bool => {
                 let (yes, no) = (self.intern("true"), self.intern("false"));
                 let v = self.tmp(ValType::I32);
@@ -90,7 +94,7 @@ impl<'s> Cx<'s> {
                 return err(
                     e.span(),
                     format!(
-                        "a template takes string, i64, f64 or boolean, not {}: put a field of it in the template",
+                        "a template takes string, i64, f64, decimal or boolean, not {}: put a field of it in the template",
                         self.ty_name(&t)
                     ),
                 );

@@ -1,0 +1,2 @@
+3:13: `*` does not work on decimal: write `p.mul(toDecimal(qty))` [decimal-methods]
+fix 3:13: `p * toDecimal(qty)` -> `p.mul(toDecimal(qty))`

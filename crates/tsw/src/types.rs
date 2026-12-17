@@ -19,6 +19,7 @@ pub(crate) enum Ty {
     F64,
     Bool,
     Str,
+    Dec,
     Void,
     NullLit,
     Struct(usize, Ro),
@@ -52,7 +53,13 @@ impl Ty {
     pub(crate) fn is_ptr(&self) -> bool {
         matches!(
             self,
-            Ty::Str | Ty::Struct(..) | Ty::Union(..) | Ty::Variant(..) | Ty::Array(..) | Ty::Fn(_)
+            Ty::Str
+                | Ty::Dec
+                | Ty::Struct(..)
+                | Ty::Union(..)
+                | Ty::Variant(..)
+                | Ty::Array(..)
+                | Ty::Fn(_)
         )
     }
 

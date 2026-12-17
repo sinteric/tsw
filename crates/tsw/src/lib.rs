@@ -13,6 +13,8 @@ mod chains;
 mod closures;
 mod consts;
 mod cx;
+mod decimal;
+mod decops;
 mod expr;
 mod files;
 mod generics;

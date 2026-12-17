@@ -12,7 +12,7 @@ use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{flexible, ident_of, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
-use crate::{CompileError, R, err, err_rule};
+use crate::{CompileError, R, err, err_rule, err_rule_fix};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
 
@@ -314,6 +314,16 @@ impl<'s> Cx<'s> {
                 return err(span, "`/` is for f64; for i64 use idiv(a, b)");
             }
             (B::Remainder, Ty::F64) => return err(span, "`%` is for i64 only"),
+            (_, Ty::Dec) => {
+                return err_rule(
+                    span,
+                    "decimal-methods",
+                    format!(
+                        "`{}` does not work on decimal: assign the result of a method, like `total = total.add(x)`",
+                        op.as_str()
+                    ),
+                );
+            }
             (_, t @ Ty::Null(_)) => {
                 return err(
                     span,
@@ -347,6 +357,9 @@ impl<'s> Cx<'s> {
     }
 
     fn num_lit(&mut self, n: &'s NumericLiteral<'s>, exp: Option<&Ty>) -> R<Ty> {
+        if matches!(exp, Some(Ty::Dec)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::Dec) {
+            return self.dec_number(n.span);
+        }
         let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
         let is_float = raw.contains(['.', 'e', 'E']);
         let want_f =
@@ -541,6 +554,11 @@ impl<'s> Cx<'s> {
         match u.operator {
             UnaryOperator::UnaryNegation => {
                 if let Expression::NumericLiteral(_) = unparen(&u.argument) {
+                    if matches!(exp, Some(Ty::Dec))
+                        || matches!(exp, Some(Ty::Null(t)) if **t == Ty::Dec)
+                    {
+                        return self.dec_number(u.span);
+                    }
                     let t = self.expr(&u.argument, exp)?;
                     match self.code.pop().unwrap() {
                         I::I64Const(v) => self.e(I::I64Const(-v)),
@@ -559,6 +577,16 @@ impl<'s> Cx<'s> {
                         self.checked(BinaryOperator::Subtraction);
                     }
                     Ty::F64 => self.e(I::F64Neg),
+                    Ty::Dec => {
+                        let a = self.text(u.argument.span());
+                        let fix = format!("({a}).neg()");
+                        return err_rule_fix(
+                            u.span,
+                            "decimal-methods",
+                            format!("unary `-` does not work on decimal: write `{fix}`"),
+                            Some((u.span, fix)),
+                        );
+                    }
                     t => return err(u.span, format!("cannot negate {}", self.ty_name(&t))),
                 }
                 Ok(t)
@@ -743,6 +771,9 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
+        if ot == Ty::Dec {
+            return self.dec_method(&m.object, method, args, c.span);
+        }
         if ot == Ty::Str || matches!(ot, Ty::Lits(_)) {
             return self.string_method(&m.object, method, args, c.span);
         }
@@ -1014,6 +1045,9 @@ impl<'s> Cx<'s> {
                 vec![I::I32Eqz, I::If(BlockType::Empty), I::Unreachable, I::End],
             ),
             "drop" => return Some(self.drop_call(c, args)),
+            "decimal" | "parseDecimal" | "toDecimal" => {
+                return Some(self.dec_builtin(c, name, args));
+            }
             _ => return None,
         };
         Some(self.simple_call(c, name, args, ps, r, ins))
