@@ -143,7 +143,8 @@ impl Checker {
                 js: js.to_owned(),
             })
         };
-        let out = tsw::compile(src).map_err(|e| fail(format!("compile error: {e}"), ""))?;
+        let out = tsw::compile_with(src, &crate::options())
+            .map_err(|e| fail(format!("compile error: {e}"), ""))?;
         let js = to_js(src, &out.float_literals).map_err(|e| fail(format!("printer: {e}"), ""))?;
         self.compare(out, js, args_for, &fail)
     }
@@ -164,7 +165,7 @@ impl Checker {
                 .map(|(_, s)| (*s).to_owned())
         };
         let entry = files.first().map_or("main.ts", |(n, _)| n);
-        let out = tsw::compile_files(entry, &read)
+        let out = tsw::compile_files_with(entry, &read, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
         let mut code = String::new();
         let mut exports = vec![];

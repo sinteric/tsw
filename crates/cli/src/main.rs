@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
-use tsw::{CompileError, Output, World};
+use tsw::{CompileError, Options, Output, World};
 
 mod lsp;
 
@@ -11,7 +11,7 @@ const MAX_FIXES: usize = 100;
 
 const USAGE: &str = "usage:
   tsw check <entry.ts> [--world <file.wit>] [--json]
-  tsw build <entry.ts> -o <out.wasm> [--world <file.wit>] [--strip-sites] [--json]
+  tsw build <entry.ts> -o <out.wasm> [--world <file.wit>] [--strip-sites] [--call-stack] [--json]
   tsw fix <entry.ts> [--world <file.wit>] [--dry-run] [--json]
   tsw site <module.wasm> [<site>] [--json]
   tsw dts <file.wit>
@@ -25,6 +25,7 @@ struct Args {
     json: bool,
     dry_run: bool,
     strip: bool,
+    call_stack: bool,
 }
 
 fn parse(argv: Vec<String>) -> Result<Args, String> {
@@ -38,12 +39,14 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
         json: false,
         dry_run: false,
         strip: false,
+        call_stack: false,
     };
     while let Some(s) = it.next() {
         match s.as_str() {
             "--json" => a.json = true,
             "--dry-run" => a.dry_run = true,
             "--strip-sites" => a.strip = true,
+            "--call-stack" => a.call_stack = true,
             "--world" => a.world = Some(it.next().ok_or("--world needs a file")?),
             "-o" => a.out = Some(it.next().ok_or("-o needs a file")?),
             f if f.starts_with('-') => return Err(format!("unknown flag `{f}`")),
@@ -180,14 +183,22 @@ fn merged(mut v: Value, extra: &Value) -> Value {
 fn check(a: &Args) -> Result<ExitCode, String> {
     let entry = one(a, "entry file")?;
     let w = world(a)?;
-    Ok(report(a, &compile_over(entry, w.as_ref(), &[]), json!({})))
+    let opts = Options {
+        world: w.as_ref(),
+        ..Options::default()
+    };
+    Ok(report(a, &compile_over(entry, &opts, &[]), json!({})))
 }
 
 fn build(a: &Args) -> Result<ExitCode, String> {
     let entry = one(a, "entry file")?;
     let out = a.out.as_deref().ok_or("build needs -o <out.wasm>")?;
     let w = world(a)?;
-    let mut r = compile_over(entry, w.as_ref(), &[]);
+    let opts = Options {
+        world: w.as_ref(),
+        call_stack: a.call_stack,
+    };
+    let mut r = compile_over(entry, &opts, &[]);
     if let Ok(o) = &mut r {
         if a.strip {
             o.wasm = tsw::strip_sites(&o.wasm);
@@ -204,7 +215,11 @@ fn fix(a: &Args) -> Result<ExitCode, String> {
     let mut texts: Vec<(PathBuf, String)> = vec![];
     let mut applied = vec![];
     let r = loop {
-        let r = compile_over(entry, w.as_ref(), &texts);
+        let opts = Options {
+            world: w.as_ref(),
+            ..Options::default()
+        };
+        let r = compile_over(entry, &opts, &texts);
         let Err(e) = &r else { break r };
         let (Some(f), Some(file)) = (&e.fix, &e.file) else {
             break r;
@@ -258,7 +273,7 @@ fn fix(a: &Args) -> Result<ExitCode, String> {
 
 pub(crate) fn compile_over(
     entry: &str,
-    w: Option<&World>,
+    opts: &Options<'_>,
     texts: &[(PathBuf, String)],
 ) -> Result<Output, CompileError> {
     let (dir, name) = split(entry);
@@ -269,10 +284,7 @@ pub(crate) fn compile_over(
             None => std::fs::read_to_string(path).ok(),
         }
     };
-    match w {
-        Some(w) => tsw::compile_files_for(&name, &read, w),
-        None => tsw::compile_files(&name, &read),
-    }
+    tsw::compile_files_with(&name, &read, opts)
 }
 
 fn site_json(id: usize, s: &tsw::TrapSite) -> Value {

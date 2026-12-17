@@ -135,7 +135,11 @@ const VARIANTS: [(&str, &str); 5] = [
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     println!("== {ROWS} rows, ms per call, fastest of {RUNS}, runs interleaved");
     println!("{:<40}{:>10}{:>10}", "", "wasmi", "wasmtime");
     let mut want = None;

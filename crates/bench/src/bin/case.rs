@@ -110,7 +110,11 @@ const SETS: [(i64, &str); 3] = [(0, "ASCII only"), (10, "1 in 10 Korean"), (1, "
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     println!("== filter \"mil\" over {ROWS} titles made in wasm, ms per call, fastest of {RUNS}");
     for (k, set) in SETS {
         println!("-- {set}");

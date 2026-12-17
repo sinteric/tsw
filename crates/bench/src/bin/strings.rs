@@ -161,7 +161,11 @@ const VARIANTS: [(&str, &str); 4] = [
 
 fn main() {
     let src = std::fs::read_to_string(SAMPLE).unwrap();
-    let wasm = tsw::compile(&src).unwrap().wasm;
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     println!(
         "== {ROWS} strings from the host into wasm, ms per call, fastest of {RUNS}, runs interleaved"
     );

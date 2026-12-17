@@ -498,7 +498,11 @@ impl Rng {
 
 fn compile(name: &str) -> Vec<u8> {
     let src = std::fs::read_to_string(format!("{SAMPLES}/{name}")).unwrap();
-    match tsw::compile(&src) {
+    let opts = tsw::Options {
+        call_stack: std::env::var_os("TSW_CALL_STACK").is_some(),
+        ..Default::default()
+    };
+    match tsw::compile_with(&src, &opts) {
         Ok(o) => o.wasm,
         Err(e) => panic!("{name}: {e}"),
     }

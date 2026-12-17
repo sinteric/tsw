@@ -45,7 +45,10 @@ mod types;
 mod world;
 
 pub use abi::{Interface, Item, Wit};
-pub use sites::{SITE_GLOBAL, TrapKind, TrapSite, strip_sites, trap_site, trap_sites};
+pub use sites::{
+    DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, TrapKind, TrapSite, call_stack,
+    strip_sites, trap_site, trap_sites,
+};
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
@@ -105,12 +108,28 @@ pub struct Module {
 
 pub(crate) type R<T> = Result<T, CompileError>;
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options<'w> {
+    pub world: Option<&'w World>,
+    pub call_stack: bool,
+}
+
 pub fn compile(src: &str) -> Result<Output, CompileError> {
-    compile_text(src, 0, None).map(with_sites)
+    compile_with(src, &Options::default())
 }
 
 pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
-    compile_text(src, 0, Some(world)).map(with_sites)
+    compile_with(
+        src,
+        &Options {
+            world: Some(world),
+            ..Options::default()
+        },
+    )
+}
+
+pub fn compile_with(src: &str, opts: &Options<'_>) -> Result<Output, CompileError> {
+    compile_text(src, 0, opts).map(with_sites)
 }
 
 fn with_sites(mut out: Output) -> Output {
@@ -122,7 +141,7 @@ pub fn compile_files(
     entry: &str,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Output, CompileError> {
-    compile_files_in(entry, read, None)
+    compile_files_with(entry, read, &Options::default())
 }
 
 pub fn compile_files_for(
@@ -130,17 +149,24 @@ pub fn compile_files_for(
     read: &dyn Fn(&str) -> Option<String>,
     world: &World,
 ) -> Result<Output, CompileError> {
-    compile_files_in(entry, read, Some(world))
+    compile_files_with(
+        entry,
+        read,
+        &Options {
+            world: Some(world),
+            ..Options::default()
+        },
+    )
 }
 
-fn compile_files_in(
+pub fn compile_files_with(
     entry: &str,
     read: &dyn Fn(&str) -> Option<String>,
-    world: Option<&World>,
+    opts: &Options<'_>,
 ) -> Result<Output, CompileError> {
     let b = files::bundle(entry, read)?;
     let from = b.units.last().map_or(0, |u| u.start);
-    let mut out = compile_text(&b.text, from, world).map_err(|e| b.relocate(e))?;
+    let mut out = compile_text(&b.text, from, opts).map_err(|e| b.relocate(e))?;
     let mut modules: Vec<Module> = b
         .units
         .iter()
@@ -164,22 +190,22 @@ fn compile_files_in(
     Ok(with_sites(out))
 }
 
-fn compile_text(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
+fn compile_text(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
     if peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES {
-        return compile_here(src, from, world);
+        return compile_here(src, from, opts);
     }
     std::thread::scope(|s| {
         for bytes in limits::STACK_BYTES {
             let spawned = std::thread::Builder::new()
                 .name("tsw-compile".into())
                 .stack_size(bytes)
-                .spawn_scoped(s, || compile_here(src, from, world));
+                .spawn_scoped(s, || compile_here(src, from, opts));
             if let Ok(h) = spawned {
                 return h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             }
         }
-        compile_here(src, from, world)
+        compile_here(src, from, opts)
     })
 }
 
@@ -204,7 +230,7 @@ fn locate(src: &str, mut e: CompileError) -> CompileError {
     e
 }
 
-fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
+fn compile_here(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, CompileError> {
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
@@ -240,11 +266,13 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
     }
     let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
     cx.entry_from = from as u32;
+    cx.keep_call_stack(opts.call_stack);
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {
         let late = std::mem::take(&mut cx.late);
         cx = Cx::new(src, handlers::free_names(&sem.semantic));
         cx.entry_from = from as u32;
+        cx.keep_call_stack(opts.call_stack);
         wasm = cx.program(&ret.program, late).map_err(at)?;
         if !cx.late.is_empty() {
             return Err(CompileError {
@@ -271,7 +299,7 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
     float_literals.sort_unstable();
     float_literals.dedup();
     let interface = cx.interface();
-    if let Some(w) = world {
+    if let Some(w) = opts.world {
         world::check(&ret.program, from as u32, &interface, w).map_err(at)?;
     }
     let modules = vec![Module {

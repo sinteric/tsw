@@ -20,6 +20,19 @@ inside a call). After a trap the host reads `__site` and passes it to
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
 
+The host can also get the calls that led to a trap. `tsw::compile_with(src,
+&Options { call_stack: true, .. })`, and `tsw::compile_files_with`, keep a
+ring of the last 256 call sites in memory: each call writes its site at slot
+`__depth % 256` of the ring at `__stack` and adds one to `__depth` (both
+exported globals, `tsw::DEPTH_GLOBAL` and `tsw::STACK_GLOBAL`), and takes the
+one off when it returns. After a trap the host reads both and passes them,
+with the memory and the depth it set before its call, to
+`tsw::call_stack(&wasm, &memory, stack, from, depth)`, which gives the sites
+innermost first; the host then sets `__depth` back to that depth, since a trap
+leaves it high. Without the option the module is byte for byte the one
+`tsw::compile` gives, with no ring and no globals. `Options::world` is the
+world that `compile_for` takes.
+
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
@@ -29,7 +42,7 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
     `tsw check <entry.ts>` compiles a program and reports the first error;
     `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
-    drops the trap table); `tsw fix <entry.ts>` applies the error's fix and
+    drops the trap table, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
     source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
@@ -111,6 +124,13 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
 - `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
   deep recursion and in a program of several files, read back as source
   places on wasmi and wasmtime.
+- `crates/harness/tests/call_stack.rs`: with the option on, a trap in a
+  nested call gives every call that led to it, deep recursion keeps the
+  innermost 256, a call that returns leaves `__depth` where it was, and the
+  ring starts at the depth the host gave, on wasmi and wasmtime. With
+  `TSW_CALL_STACK` set, the harness compiles every program with the option
+  and checks that each call that returns leaves `__depth` at zero; CI runs
+  the harness that way too.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
