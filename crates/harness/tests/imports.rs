@@ -338,7 +338,7 @@ fn fixes_point_into_the_right_file() {
     let f = e.fix.expect("a fix");
     assert_eq!(e.file.as_deref(), Some("main.ts"));
     assert_eq!(
-        f.apply(files[0].1).lines().next(),
+        f.apply(files[0].1).expect("the fix applies").lines().next(),
         Some("import { a } from \"./a.ts\";")
     );
     let files: &[(&str, &str)] = &[
@@ -351,7 +351,11 @@ fn fixes_point_into_the_right_file() {
     let e = reject(files);
     let f = e.fix.expect("a fix");
     assert_eq!(e.file.as_deref(), Some("lib/a.ts"));
-    assert!(f.apply(files[1].1).starts_with("export function a"));
+    assert!(
+        f.apply(files[1].1)
+            .expect("the fix applies")
+            .starts_with("export function a")
+    );
     let files: &[(&str, &str)] = &[(
         "app/main.ts",
         "export function f(): i64 {\n  return b();\n}\n",

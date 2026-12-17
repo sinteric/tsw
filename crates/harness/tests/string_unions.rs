@@ -302,5 +302,9 @@ fn a_typo_gets_the_nearest_literal() {
         panic!("compiled");
     };
     let fix = e.fix.expect("a fix");
-    assert!(fix.apply(src).contains("const s: Size = \"small\";"));
+    assert!(
+        fix.apply(src)
+            .expect("the fix applies")
+            .contains("const s: Size = \"small\";")
+    );
 }

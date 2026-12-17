@@ -778,6 +778,12 @@ impl<'s> Cx<'s> {
     }
 
     fn ctor_params(&mut self, m: &'s oxc_ast::ast::MethodDefinition<'s>) -> R<Vec<Ty>> {
+        if m.value.body.is_none() {
+            return err(
+                m.span,
+                "a class has one constructor, with a body: remove this `constructor(...);` line",
+            );
+        }
         if m.value.r#async {
             return err(
                 m.span,

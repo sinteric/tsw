@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -173,4 +174,98 @@ fn an_error_in_an_imported_file_shows_on_that_file() {
     c.recv();
     c.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
     assert!(c.child.wait().expect("server ends").success(), "clean exit");
+}
+
+fn world_diagnostics(world: &str, dir: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
+    let uri = format!("file://{}/main.ts", dir.display());
+    let mut c = Client::start();
+    c.send(
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "initializationOptions": { "world": world }
+        }}),
+    );
+    let init = c.recv();
+    assert_eq!(init["id"], 1, "{init}");
+    c.send(&json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": { "uri": uri, "languageId": "typescript", "version": 1,
+            "text": "declare function nope(): i64;\nexport function run(): i64 {\n  return nope();\n}\n" }
+    }}));
+    let mut shown = vec![];
+    let d = loop {
+        let m = c.recv();
+        if m["method"] == "window/showMessage" {
+            shown.push(m["params"].clone());
+        }
+        if m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri {
+            break m["params"]["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+    };
+    c.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown" }));
+    c.recv();
+    c.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
+    assert!(c.child.wait().expect("server ends").success(), "clean exit");
+    (shown, d)
+}
+
+#[test]
+fn a_world_that_does_not_load_is_reported() {
+    let dir = folder("world");
+    let good = dir.join("app.wit");
+    std::fs::write(&good, "world app { export run: func() -> s64; }").expect("written");
+    let bad = dir.join("broken.wit");
+    std::fs::write(&bad, "world app { this is not wit").expect("written");
+    let (shown, d) = world_diagnostics(&good.to_string_lossy(), &dir);
+    assert!(shown.is_empty(), "{shown:?}");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0]["code"], "host-from-world", "{d:?}");
+    for w in [bad, dir.join("missing.wit")] {
+        let (shown, d) = world_diagnostics(&w.to_string_lossy(), &dir);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0]["type"], 1, "{shown:?}");
+        assert_eq!(d.len(), 1, "{d:?}");
+        let msg = d[0]["message"].as_str().unwrap_or_default();
+        assert!(msg.contains("does not load"), "{d:?}");
+        assert!(msg.contains(&*w.to_string_lossy()), "{d:?}");
+        assert_eq!(shown[0]["message"], d[0]["message"], "{shown:?}");
+    }
+}
+
+#[test]
+fn a_message_over_the_size_limit_ends_the_server() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tsw"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("tsw lsp starts");
+    let mut input = child.stdin.take().expect("stdin");
+    input
+        .write_all(b"Content-Length: 1099511627776\r\n\r\n")
+        .expect("sent");
+    input.flush().expect("flushed");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("waits") {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            panic!("the server is still reading");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(input);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut err)
+        .expect("read");
+    assert_eq!(status.code(), Some(2), "{err}");
+    assert!(err.contains("byte limit"), "{err}");
 }

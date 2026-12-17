@@ -94,6 +94,16 @@ impl SiteTable {
         i
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(crate) fn truncate(&mut self, n: usize) {
+        for at in self.list.drain(n..) {
+            self.ids.remove(&at);
+        }
+    }
+
     pub(crate) fn resolve(&self, src: &str) -> Vec<TrapSite> {
         let starts = line_starts(src);
         self.list

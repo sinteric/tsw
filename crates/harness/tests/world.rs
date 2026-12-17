@@ -144,7 +144,11 @@ fn an_extra_export_gets_a_fix() {
         e.msg,
         "the host does not call `more`: its world has no export by that name, so drop `export`"
     );
-    let fixed = e.fix.expect("has a fix").apply(&src);
+    let fixed = e
+        .fix
+        .expect("has a fix")
+        .apply(&src)
+        .expect("the fix applies");
     assert!(fixed.contains("\nfunction more("));
     tsw::compile_for(&fixed, &w).expect("fix compiles");
 }
@@ -335,7 +339,11 @@ fn a_different_shape_gets_the_world_declaration() {
         e.msg,
         "the host gives `laterWith` as `declare function laterWith(f: (n: i64) => i64): void;`: declare it that way"
     );
-    let fixed = e.fix.expect("has a fix").apply(&src);
+    let fixed = e
+        .fix
+        .expect("has a fix")
+        .apply(&src)
+        .expect("the fix applies");
     tsw::compile_for(&fixed, &host()).expect("fix compiles");
 }
 
@@ -376,7 +384,11 @@ fn resources_are_checked_by_method() {
         e.msg
             .starts_with("the host gives `Item` as `declare class Item {")
     );
-    let fixed = e.fix.expect("has a fix").apply(&src);
+    let fixed = e
+        .fix
+        .expect("has a fix")
+        .apply(&src)
+        .expect("the fix applies");
     tsw::compile_for(&fixed, &host()).expect("fix compiles");
     let src = format!("declare class Order {{\n  total(): i64;\n}}\n\n{ARM}");
     let e = fails(&src, &host());

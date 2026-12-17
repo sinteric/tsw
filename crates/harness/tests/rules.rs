@@ -82,7 +82,7 @@ fn apply(src: &str, file: Option<&str>, f: &tsw::Fix) -> (String, String) {
             for (n, s) in &mut fs {
                 if n == name {
                     s[f.start..f.end].clone_into(&mut before);
-                    *s = f.apply(s);
+                    *s = f.apply(s).expect("the fix applies");
                 }
             }
             let joined = fs
@@ -91,7 +91,10 @@ fn apply(src: &str, file: Option<&str>, f: &tsw::Fix) -> (String, String) {
                 .collect::<String>();
             (joined, before)
         }
-        _ => (f.apply(src), src[f.start..f.end].to_owned()),
+        _ => (
+            f.apply(src).expect("the fix applies"),
+            src[f.start..f.end].to_owned(),
+        ),
     }
 }
 

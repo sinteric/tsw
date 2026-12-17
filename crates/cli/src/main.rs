@@ -232,7 +232,9 @@ fn fix(a: &Args) -> Result<ExitCode, String> {
             Some((_, t)) => t.clone(),
             None => std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?,
         };
-        let new = f.apply(&old);
+        let Some(new) = f.apply(&old) else {
+            break r;
+        };
         if new == old {
             break r;
         }

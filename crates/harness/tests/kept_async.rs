@@ -207,7 +207,7 @@ fn a_plain_arrow_gets_async_added() {
     let Err(e) = tsw::compile(&src) else {
         panic!("compiled");
     };
-    let fixed = e.fix.expect("a fix").apply(&src);
+    let fixed = e.fix.expect("a fix").apply(&src).expect("the fix applies");
     assert!(fixed.contains("laterAsync(async () => k);"), "{fixed}");
     let mut c = Checker::new().expect("node and wasmtime start");
     if let Err(m) = c.check(&fixed) {

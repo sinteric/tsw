@@ -76,8 +76,10 @@ pub struct Fix {
 }
 
 impl Fix {
-    pub fn apply(&self, src: &str) -> String {
-        format!("{}{}{}", &src[..self.start], self.text, &src[self.end..])
+    pub fn apply(&self, src: &str) -> Option<String> {
+        let head = src.get(..self.start)?;
+        let tail = src.get(self.end..)?;
+        (self.start <= self.end).then(|| format!("{head}{}{tail}", self.text))
     }
 }
 
@@ -196,20 +198,25 @@ pub fn compile_files_with(
 
 fn compile_text(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
-    if peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES {
-        return compile_here(src, from, opts);
+    let small = peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES;
+    deep_stack(small, &|| compile_here(src, from, opts))
+}
+
+pub(crate) fn deep_stack<T: Send>(small: bool, work: &(dyn Fn() -> T + Sync)) -> T {
+    if small {
+        return work();
     }
     std::thread::scope(|s| {
         for bytes in limits::STACK_BYTES {
             let spawned = std::thread::Builder::new()
                 .name("tsw-compile".into())
                 .stack_size(bytes)
-                .spawn_scoped(s, || compile_here(src, from, opts));
+                .spawn_scoped(s, work);
             if let Ok(h) = spawned {
                 return h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             }
         }
-        compile_here(src, from, opts)
+        work()
     })
 }
 
@@ -220,7 +227,7 @@ pub(crate) fn line_col(src: &str, span: Span) -> (usize, usize) {
     (line, col)
 }
 
-fn locate(src: &str, mut e: CompileError) -> CompileError {
+pub(crate) fn locate(src: &str, mut e: CompileError) -> CompileError {
     if e.line == 0 && e.col > 0 {
         let (l, c) = line_col(src, Span::new(e.col as u32 - 1, e.col as u32));
         e.line = l;
@@ -259,10 +266,13 @@ fn compile_here(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, Co
         .with_build_nodes(true)
         .build(&ret.program);
     if let Some(d) = sem.diagnostics.first() {
+        let (line, col) = d.labels.first().map_or((0, 0), |l| {
+            line_col(src, Span::new(l.offset(), l.offset() + l.len()))
+        });
         return Err(CompileError {
             msg: format!("semantic: {}", d.message),
-            line: 0,
-            col: 0,
+            line,
+            col,
             fix: None,
             rule: None,
             file: None,

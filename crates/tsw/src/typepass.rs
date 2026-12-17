@@ -26,6 +26,7 @@ enum Canon<'s> {
     Array(Box<Canon<'s>>, bool),
     Null(Box<Canon<'s>>),
     Fn(Vec<Canon<'s>>, Box<Canon<'s>>, bool),
+    Lits(Vec<String>),
     Unnamed(Ty),
 }
 
@@ -72,6 +73,7 @@ impl<'s> Cx<'s> {
             self.resources.len(),
             self.fn_types.len(),
         ];
+        let sites = self.sites.borrow().len();
         let mut check = self.clone();
         check.tp = TypePass {
             pass: Pass::Check,
@@ -86,6 +88,7 @@ impl<'s> Cx<'s> {
         }
         let TypePass { frames, table, .. } = std::mem::take(&mut check.tp);
         drop(check);
+        self.sites.borrow_mut().truncate(sites);
         self.tp = TypePass {
             pass: Pass::Emit,
             base,
@@ -179,18 +182,27 @@ impl<'s> Cx<'s> {
         if let Some(t) = self.recorded(e, Kind::Reduce)? {
             return attempt(self, &t);
         }
-        let snap = self.clone();
+        let snap = self.snapshot();
         match attempt(self, first) {
             Ok(t) => {
                 self.record(e, Kind::Reduce, first);
                 Ok(t)
             }
             Err(failed) => {
-                *self = snap;
+                self.restore(snap);
                 self.record(e, Kind::Reduce, then);
                 attempt(self, then).map_err(|_| failed)
             }
         }
+    }
+
+    pub(crate) fn snapshot(&self) -> (Self, usize) {
+        (self.clone(), self.sites.borrow().len())
+    }
+
+    pub(crate) fn restore(&mut self, (snap, sites): (Self, usize)) {
+        *self = snap;
+        self.sites.borrow_mut().truncate(sites);
     }
 
     pub(crate) fn fn_index(&mut self, ft: FnTy) -> usize {
@@ -231,6 +243,7 @@ impl<'s> Cx<'s> {
             }
             Ty::Array(e, m) => Some(Canon::Array(Box::new(self.canon(e)), *m)),
             Ty::Null(e) => Some(Canon::Null(Box::new(self.canon(e)))),
+            Ty::Lits(i) => Some(Canon::Lits(self.lits[*i].members.clone())),
             t => return Canon::Base(t.clone()),
         };
         made.unwrap_or_else(|| Canon::Unnamed(t.clone()))
@@ -261,6 +274,7 @@ impl<'s> Cx<'s> {
             Canon::Res(n, a) => inst(self, n, a)?,
             Canon::Array(e, m) => Ty::Array(Box::new(self.uncanon(e, span)?), *m),
             Canon::Null(e) => Ty::Null(Box::new(self.uncanon(e, span)?)),
+            Canon::Lits(members) => Ty::Lits(self.lit_set(members.clone())),
             Canon::Fn(ps, r, asy) => {
                 let mut params = vec![];
                 for p in ps {

@@ -15,7 +15,7 @@ fn reject(body: &str) -> (tsw::CompileError, String) {
 fn fixed(body: &str) -> String {
     let (e, src) = reject(body);
     let f = e.fix.unwrap_or_else(|| panic!("no fix for: {}", e.msg));
-    let out = f.apply(&src);
+    let out = f.apply(&src).expect("the fix applies");
     if let Err(e) = tsw::compile(&out) {
         panic!("the fix does not compile: {e}\n{out}");
     }
