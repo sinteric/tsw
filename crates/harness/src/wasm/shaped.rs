@@ -40,10 +40,10 @@ pub(super) fn link(
         if !shaped(name) {
             continue;
         }
-        let qualified = if space == "host" {
-            name.to_owned()
-        } else {
-            format!("{space}.{name}")
+        let qualified = match (space, name.split_once(']')) {
+            ("host", _) => name.to_owned(),
+            (_, Some((tag, bare))) if name.starts_with('[') => format!("{tag}]{space}.{bare}"),
+            _ => format!("{space}.{name}"),
         };
         let (Some(item), Some(ft)) = (iface.import(&qualified), imp.ty().func().cloned()) else {
             continue;
@@ -165,7 +165,7 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         "total" => Val::S64(vals.first().map_or(0, total)),
         "half" => Val::Opt((k % 2 == 0).then(|| Box::new(Val::S64(k / 2)))),
         "snap" => match vals.first() {
-            Some(Val::F32(v)) => Val::F32((v * 4.0).floor() / 4.0),
+            Some(Val::F32(v)) => Val::F32(((f64::from(*v) * 4.0).floor() / 4.0) as f32),
             _ => Val::F32(0.0),
         },
         "orZero" => match vals.first() {

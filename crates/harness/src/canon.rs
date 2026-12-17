@@ -16,6 +16,7 @@ pub enum Val {
     Record(Vec<(String, Val)>),
     Opt(Option<Box<Val>>),
     Handle(i32),
+    Variant(u32, Box<Val>),
 }
 
 impl Val {
@@ -282,7 +283,53 @@ pub fn load(g: &mut impl Guest, w: &Wit, at: u32) -> Res<Val> {
             d => return Err(bad(format!("option discriminant {d}"))),
         },
         Wit::Handle(_) | Wit::Func => Val::Handle(word(g, at)? as i32),
-        Wit::Variant(_) => return Err(bad("the harness does not read a variant")),
+        Wit::Variant(cs) => {
+            let tag = tag_size(cs.len());
+            let b = g.read(at, tag)?;
+            let i = b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x));
+            let c = arm(cs, i)?;
+            Val::Variant(i, Box::new(load(g, c, at + payload_at(cs))?))
+        }
+    })
+}
+
+fn arm(cs: &[Wit], i: u32) -> Res<&Wit> {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| cs.get(i))
+        .ok_or_else(|| bad(format!("variant case {i} of {}", cs.len())))
+}
+
+fn payload_at(cs: &[Wit]) -> u32 {
+    let a = cs.iter().map(|c| size_align(c).1).max().unwrap_or(1);
+    align_to(tag_size(cs.len()), a)
+}
+
+fn widen(v: &W, to: &ValType) -> Res<W> {
+    Ok(match (v, to) {
+        (W::I32(x), ValType::I64) => W::I64(i64::from(*x as u32)),
+        (W::F32(x), ValType::I32) => W::I32(*x as i32),
+        (W::F32(x), ValType::I64) => W::I64(i64::from(*x)),
+        (W::F64(x), ValType::I64) => W::I64(*x as i64),
+        (W::I32(_), ValType::I32)
+        | (W::I64(_), ValType::I64)
+        | (W::F32(_), ValType::F32)
+        | (W::F64(_), ValType::F64) => *v,
+        _ => return Err(bad(format!("{v:?} does not widen to {to:?}"))),
+    })
+}
+
+fn narrow(v: &W, to: &ValType) -> Res<W> {
+    Ok(match (v, to) {
+        (W::I64(x), ValType::I32) => W::I32(*x as i32),
+        (W::I32(x), ValType::F32) => W::F32(*x as u32),
+        (W::I64(x), ValType::F32) => W::F32(*x as u32),
+        (W::I64(x), ValType::F64) => W::F64(*x as u64),
+        (W::I32(_), ValType::I32)
+        | (W::I64(_), ValType::I64)
+        | (W::F32(_), ValType::F32)
+        | (W::F64(_), ValType::F64) => *v,
+        _ => return Err(bad(format!("{v:?} does not narrow to {to:?}"))),
     })
 }
 
@@ -346,6 +393,12 @@ pub fn store(g: &mut impl Guest, w: &Wit, v: &Val, at: u32) -> Res<()> {
             }
         }
         (Wit::Handle(_) | Wit::Func, Val::Handle(h)) => g.write(at, &h.to_le_bytes()),
+        (Wit::Variant(cs), Val::Variant(i, x)) => {
+            let c = arm(cs, *i)?;
+            let n = tag_size(cs.len()) as usize;
+            g.write(at, &i.to_le_bytes()[..n])?;
+            store(g, c, x, at + payload_at(cs))
+        }
         (w, v) => Err(bad(format!("{v:?} is not a {w:?}"))),
     }
 }
@@ -419,6 +472,19 @@ pub fn to_flat(g: &mut impl Guest, w: &Wit, v: &Val, out: &mut Vec<W>) -> Res<()
             }
         }
         (Wit::Handle(_) | Wit::Func, Val::Handle(h)) => out.push(W::I32(*h)),
+        (Wit::Variant(cs), Val::Variant(i, x)) => {
+            let c = arm(cs, *i)?;
+            let joined = flat(w);
+            let mut own = vec![];
+            to_flat(g, c, x, &mut own)?;
+            out.push(W::I32(*i as i32));
+            for (j, t) in joined.into_iter().enumerate().skip(1) {
+                out.push(match own.get(j - 1) {
+                    Some(v) => widen(v, &t)?,
+                    None => zero(t),
+                });
+            }
+        }
         (w, v) => return Err(bad(format!("{v:?} is not a {w:?}"))),
     }
     Ok(())
@@ -447,7 +513,20 @@ pub fn from_flat<'a>(
     it: &mut impl Iterator<Item = &'a W>,
 ) -> Res<Val> {
     Ok(match w {
-        Wit::Variant(_) => return Err(bad("the harness does not read a variant")),
+        Wit::Variant(cs) => {
+            let i = i32_of(next(it)?)?;
+            let c = arm(cs, i)?;
+            let mut slots = vec![];
+            for _ in 1..flat(w).len() {
+                slots.push(next(it)?);
+            }
+            let own = flat(c)
+                .iter()
+                .zip(slots)
+                .map(|(t, v)| narrow(v, t))
+                .collect::<Res<Vec<W>>>()?;
+            Val::Variant(i, Box::new(from_flat(g, c, &mut own.iter())?))
+        }
         Wit::S64 => Val::S64(next(it)?.i64().ok_or_else(|| bad("want i64"))?),
         Wit::F64 => Val::F64(next(it)?.f64().ok_or_else(|| bad("want f64"))?),
         Wit::S32 => Val::S32(i32_of(next(it)?)? as i32),

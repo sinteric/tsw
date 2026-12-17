@@ -1,4 +1,6 @@
-use harness::Checker;
+use harness::canon::{self, Guest, Val};
+use harness::{Checker, Export, Mode, Outcome, Runner, Scalar, Value};
+use tsw::Wit;
 
 const DECLS: &str = "type Point = { x: i64; y: i64 };
 type Row = { id: i64; name: string; done: boolean };
@@ -15,9 +17,10 @@ declare function many(a: Row, b: Row, c: Row, d: Row, e: Row, f: Row): i64;
 declare function echoRows(rs: Row[]): Row[];
 declare function paintAt(f: (p: Point) => i64): i64;
 declare function styleOf(f: (k: i64) => Style): i64;
+declare function snap(v: f32): f32;
 ";
 
-const PROGRAMS: [&str; 10] = [
+const PROGRAMS: [&str; 11] = [
     "export function f(k: i64): i64 {
   const p = point(k);
   return p.x * 3 + p.y;
@@ -86,6 +89,9 @@ const PROGRAMS: [&str; 10] = [
   }
   return s + rs.length;
 }",
+    "export function f(n: i64): f64 {
+  return snap(1e38) + snap(-3.4e38) + snap(1.3);
+}",
 ];
 
 #[test]
@@ -100,4 +106,76 @@ fn records_and_lists_cross_like_node() {
             );
         }
     }
+}
+
+#[test]
+fn a_namespaced_async_import_takes_its_shaped_result() {
+    let src = "type Row = { id: i64; name: string; done: boolean };
+declare namespace ui {
+  function loadRows(n: i64): Promise<Row[]>;
+}
+export async function f(n: i64): Promise<i64> {
+  const rs = await ui.loadRows(n);
+  let s = 0;
+  for (const r of rs) {
+    s = s + r.id;
+  }
+  return s + rs.length;
+}
+";
+    let out = tsw::compile(src).expect("compiles");
+    let runner = Runner::new().expect("wasmtime starts");
+    let mut prog = runner.load_with(&out.wasm, &out.interface).expect("links");
+    let ex = Export {
+        name: "f".into(),
+        params: vec![Scalar::I64],
+        ret: Scalar::I64,
+        is_async: true,
+    };
+    for mode in [Mode::Ready, Mode::Suspend] {
+        let got = prog.call(&ex, &[Value::I64(3)], mode);
+        assert!(matches!(got, Ok(Outcome::Value(Value::I64(36)))), "{got:?}");
+    }
+}
+
+struct Mem(Vec<u8>, u32);
+
+impl Guest for Mem {
+    fn read(&mut self, at: u32, n: u32) -> wasmtime::Result<Vec<u8>> {
+        Ok(self.0[at as usize..(at + n) as usize].to_vec())
+    }
+
+    fn write(&mut self, at: u32, bytes: &[u8]) -> wasmtime::Result<()> {
+        self.0[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn realloc(&mut self, align: u32, size: u32) -> wasmtime::Result<u32> {
+        let at = self.1.div_ceil(align) * align;
+        self.1 = at + size;
+        Ok(at)
+    }
+}
+
+#[test]
+fn a_variant_crosses_in_memory_and_flat() {
+    let w = Wit::Variant(vec![Wit::String, Wit::S64, Wit::F32]);
+    let mut g = Mem(vec![0; 256], 64);
+    for v in [
+        Val::Variant(0, Box::new(Val::Str("가a".into()))),
+        Val::Variant(1, Box::new(Val::S64(-7))),
+        Val::Variant(2, Box::new(Val::F32(1.5))),
+    ] {
+        canon::store(&mut g, &w, &v, 0).expect("stores");
+        assert_eq!(canon::load(&mut g, &w, 0).expect("loads"), v);
+        let mut flat = vec![];
+        canon::to_flat(&mut g, &w, &v, &mut flat).expect("flattens");
+        assert_eq!(flat.len(), canon::flat(&w).len());
+        let back = canon::from_flat(&mut g, &w, &mut flat.iter()).expect("lifts");
+        assert_eq!(back, v);
+    }
+    canon::store(&mut g, &w, &Val::Variant(1, Box::new(Val::S64(9))), 0).expect("stores");
+    assert_eq!(g.0[0], 1);
+    assert_eq!(&g.0[8..16], &9i64.to_le_bytes());
+    assert!(canon::store(&mut g, &w, &Val::Variant(3, Box::new(Val::S64(1))), 0).is_err());
 }
