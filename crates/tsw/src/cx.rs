@@ -1,7 +1,8 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionExpression, Class, Expression, Function, PropertyKey, TSLiteral, TSSignature,
     TSType, TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
@@ -26,6 +27,8 @@ use crate::{R, err, err_rule};
 #[derive(Clone)]
 pub(crate) struct Cx<'s> {
     pub(crate) src: &'s str,
+    pub(crate) alloc: &'s Allocator,
+    pub(crate) spaces: HashSet<&'s str>,
     pub(crate) structs: Vec<Rc<StructDef>>,
     pub(crate) unions: Vec<UnionDef>,
     pub(crate) lits: Vec<LitSet>,
@@ -139,9 +142,11 @@ pub(crate) enum Job<'s> {
 }
 
 impl<'s> Cx<'s> {
-    pub(crate) fn new(src: &'s str, free: HashMap<u32, Free>) -> Self {
+    pub(crate) fn new(src: &'s str, alloc: &'s Allocator, free: HashMap<u32, Free>) -> Self {
         Cx {
             src,
+            alloc,
+            spaces: HashSet::new(),
             structs: vec![],
             unions: vec![],
             lits: vec![],
@@ -410,6 +415,24 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn lookup(&self, n: &str) -> Option<&Local> {
         self.scopes.iter().rev().find_map(|s| s.get(n))
+    }
+
+    pub(crate) fn qualify(&self, space: &str, name: &str) -> &'s str {
+        self.alloc.alloc_str(&format!("{space}.{name}"))
+    }
+
+    pub(crate) fn space_fn(&self, e: &Expression<'s>) -> Option<&'s str> {
+        let Expression::StaticMemberExpression(m) = e else {
+            return None;
+        };
+        let Expression::Identifier(id) = &m.object else {
+            return None;
+        };
+        let space = id.name.as_str();
+        if !self.spaces.contains(space) || self.lookup(space).is_some() {
+            return None;
+        }
+        Some(self.qualify(space, m.property.name.as_str()))
     }
 
     pub(crate) fn narrow_null(&mut self, names: &[&str]) {

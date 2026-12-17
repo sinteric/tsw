@@ -3579,6 +3579,17 @@ export function f(): i64 {
   Nested types are spelled the same way, `signal<Box<string>[]>`, and
   several type arguments are separated by `, `. The host provides each set
   the program uses.
+- Host functions can be grouped in a namespace,
+  `declare namespace ui { function scale(k: i64): i64; }`, and called as
+  `ui.scale(k)`. A namespace holds only bodiless functions: plain, async and
+  generic ones (see [`namespace-for-host`](#namespace-for-host)). Each
+  namespace is its own wasm import module: `ui.scale` imports `scale` from
+  module `ui`, an async one `[result]load` from it, and a generic one
+  `same<i64>`. Functions outside a namespace stay in module `host`. Two
+  namespaces can hold functions of the same name. A namespace written twice
+  is one namespace, and a namespace exported from a file is imported by name,
+  `import { ui } from "./ui.ts";`. In error messages and in the world a
+  namespaced function is named `ui.scale`.
 
 ### `export-matches-world`
 
@@ -3597,8 +3608,11 @@ generics, so tsw reads two additions: a parameter of an import can be
 `func(...) -> T` or `async func(...) -> T`, a function the host takes, and an
 import or a resource can have type parameters, `resource Signal<T> { get:
 func() -> T; }` and `import signal<T>: func(v: T) -> Signal<T>;`.
+An interface import, `import ui: interface { scale: func(k: s64) -> s64; }`,
+gives its functions to the namespace `ui`, and the program declares them in
+`declare namespace ui { ... }`.
 `World::declarations` writes the world's imports as the `declare` lines an app
-starts with. In this document's examples the world is written in `// world:`
+starts with, one `declare namespace` block for each interface. In this document's examples the world is written in `// world:`
 comments.
 
 A function the world calls without `async` returns at once. To wait on the host
@@ -3680,6 +3694,36 @@ export function arm(k: i64): void {
     const n = await loadNum(k);
     return n;
   });
+}
+```
+
+### `namespace-for-host`
+
+A `declare namespace` groups host functions, and nothing else: no classes,
+types, values or bodies. A namespace without `declare` is not supported.
+Declare a resource or a type at the top level, and write the app's own
+functions outside the namespace.
+
+```ts reject namespace-for-host
+declare namespace app {
+  function half(k: i64): i64 | null;
+  class Item {
+    price(): i64;
+  }
+}
+
+export function f(k: i64): i64 {
+  return app.half(k) ?? 0;
+}
+```
+
+```ts fix namespace-for-host
+declare namespace app {
+  function half(k: i64): i64 | null;
+}
+
+export function f(k: i64): i64 {
+  return app.half(k) ?? 0;
 }
 ```
 

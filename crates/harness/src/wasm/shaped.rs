@@ -36,11 +36,16 @@ pub(super) fn link(
     iface: &Arc<Interface>,
 ) -> wasmtime::Result<()> {
     for imp in module.imports() {
-        let name = imp.name();
-        if imp.module() != "host" || !shaped(name) {
+        let (space, name) = (imp.module(), imp.name());
+        if !shaped(name) {
             continue;
         }
-        let (Some(item), Some(ft)) = (iface.import(name), imp.ty().func().cloned()) else {
+        let qualified = if space == "host" {
+            name.to_owned()
+        } else {
+            format!("{space}.{name}")
+        };
+        let (Some(item), Some(ft)) = (iface.import(&qualified), imp.ty().func().cloned()) else {
             continue;
         };
         if name != "loadRows" {
@@ -54,9 +59,12 @@ pub(super) fn link(
                 )));
             }
         }
-        let item = item.clone();
+        let item = Item {
+            name: name.to_owned(),
+            ..item.clone()
+        };
         let iface = Arc::clone(iface);
-        l.func_new("host", name, ft, move |mut c, args, results| {
+        l.func_new(space, name, ft, move |mut c, args, results| {
             let vals = canon::lift_args(&mut c, &item.params, args)?;
             if item.name == "loadRows" {
                 let n = vals.first().map_or(0, Val::s64);

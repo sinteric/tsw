@@ -136,6 +136,12 @@ world that `compile_for` takes.
   the program outside their range, results widen by their sign, all alike on
   wasmi and wasmtime; the imports' wasm and WIT types, resource methods and a
   host Promise, and that the types stay at the host.
+- `crates/harness/tests/namespaces.rs`: host functions in
+  `declare namespace` import from a wasm module per namespace, under the
+  names `ui.f` in the interface; the same name in two namespaces on wasmi and
+  wasmtime; a world's `import ui: interface { ... }`, its printed
+  declarations and checks; what a namespace may not hold; merged namespaces
+  and one imported from another file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for

@@ -8,8 +8,8 @@ use oxc_ast::ast::{
     ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
     LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind,
     PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
-    TSType, TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
-    VariableDeclarationKind,
+    TSNamespaceDeclarationBody, TSType, TemplateLiteral, UnaryExpression, UnaryOperator,
+    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
@@ -146,6 +146,30 @@ impl Printer<'_> {
                 Ok(())
             }
             Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
+                Ok(())
+            }
+            Declaration::TSNamespaceDeclaration(n) => {
+                let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
+                    return Err(format!("cannot print namespace at {:?}", n.span));
+                };
+                let names: Vec<&str> = b
+                    .body
+                    .iter()
+                    .filter_map(|st| match st {
+                        Statement::ExportDeclaration(e) => Some(&e.declaration),
+                        _ => st.as_declaration(),
+                    })
+                    .filter_map(|d| match d {
+                        Declaration::FunctionDeclaration(f) => f.id.as_ref(),
+                        _ => None,
+                    })
+                    .map(|id| id.name.as_str())
+                    .collect();
+                self.w(&format!(
+                    "const {} = {{ {} }};\n",
+                    n.id.name,
+                    names.join(", ")
+                ));
                 Ok(())
             }
             other => Err(format!("cannot print declaration at {:?}", other.span())),
@@ -333,7 +357,8 @@ impl Printer<'_> {
             Statement::FunctionDeclaration(_)
             | Statement::ClassDeclaration(_)
             | Statement::TSTypeAliasDeclaration(_)
-            | Statement::TSInterfaceDeclaration(_) => {
+            | Statement::TSInterfaceDeclaration(_)
+            | Statement::TSNamespaceDeclaration(_) => {
                 let Some(d) = s.as_declaration() else {
                     return Err("not a declaration".into());
                 };
