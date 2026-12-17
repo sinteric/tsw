@@ -103,7 +103,12 @@ impl<'s> Cx<'s> {
             .collect();
         for (n, k) in &self.fn_exports {
             let ft = &self.fn_types[*k];
-            exports.push(self.item(n, &ft.params, &ft.ret));
+            if ft.asy {
+                exports.push(self.item(n, &ft.params, &Ty::Void));
+                exports.push(self.item(&format!("{n}$result"), &[], &ft.ret));
+            } else {
+                exports.push(self.item(n, &ft.params, &ft.ret));
+            }
         }
         exports.sort_by(|a, b| a.name.cmp(&b.name));
         Interface { imports, exports }

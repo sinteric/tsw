@@ -104,9 +104,13 @@ impl<'s> Cx<'s> {
         if f.r#async {
             return err(
                 f.span,
-                "an arrow function cannot be async: write a top-level `async function`",
+                "an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function`",
             );
         }
+        self.arrow_form(f)
+    }
+
+    pub(crate) fn arrow_form(&self, f: &'s ArrowFunctionExpression<'s>) -> R<()> {
         if f.type_parameters.is_some() {
             return err(
                 f.span,

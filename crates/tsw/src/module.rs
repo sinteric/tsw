@@ -153,6 +153,7 @@ impl<'s> Cx<'s> {
         code.function(&strops::set_units());
         code.function(&runtime::size_fn());
         code.function(&runtime::units_fn());
+        code.function(&runtime::thaw_fn(fb));
         for b in bodies {
             code.function(b);
         }
@@ -440,6 +441,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I32], vec![ValType::I32]),
         (vec![ValType::I64], vec![ValType::I32]),
         (vec![ValType::I64], vec![ValType::I32]),
+        (vec![ValType::I32], vec![ValType::I32]),
     ]
 }
 

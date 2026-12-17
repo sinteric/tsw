@@ -1,0 +1,1 @@
+10:9: `load` is async, but the host wants () => i64, a function it runs to the end without waiting: hand over a function without `await`, or hand `load` to a host function that takes a function returning `Promise` [async-matches-host]

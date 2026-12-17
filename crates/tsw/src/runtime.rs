@@ -1123,3 +1123,69 @@ fn from_held(start: u32, end: u32) -> Vec<I<'static>> {
     b.extend(reach(&held));
     b
 }
+
+pub(crate) fn thaw_fn(fb: u32) -> WFunction {
+    let (p, start, end, q, tid, n) = (0, 1, 2, 3, 4, 5);
+    let mut b = vec![
+        I::LocalGet(p),
+        I::GlobalGet(G_HELD_LO),
+        I::I32LtU,
+        I::LocalGet(p),
+        I::GlobalGet(G_HEAP_BASE),
+        I::I32GeU,
+        I::I32Or,
+        I::If(BlockType::Empty),
+        I::LocalGet(p),
+        I::Return,
+        I::End,
+    ];
+    b.extend(from_held(start, end));
+    b.extend([I::LocalGet(p), I::Call(fb + F_FWD), I::LocalSet(n)]);
+    b.extend(cheney(start, q, tid, fb));
+    b.extend([
+        I::GlobalGet(G_TO),
+        I::GlobalSet(G_HEAP),
+        I::GlobalGet(G_HELD_LO),
+        I::LocalSet(q),
+        I::Block(BlockType::Empty),
+        I::Loop(BlockType::Empty),
+        I::LocalGet(q),
+        I::GlobalGet(G_HEAP_BASE),
+        I::I32GeU,
+        I::BrIf(1),
+        I::LocalGet(q),
+        I::I32Load(ma(0, 2)),
+        I::I32Const(TID_FWD),
+        I::I32Eq,
+        I::If(BlockType::Empty),
+        I::LocalGet(q),
+        I::LocalGet(q),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(8),
+        I::I32Sub,
+        I::I64Load(ma(0, 3)),
+        I::I64Store(ma(0, 3)),
+        I::End,
+        I::LocalGet(q),
+        I::I32Const(8),
+        I::I32Add,
+        I::LocalGet(q),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(7),
+        I::I32Add,
+        I::I32Const(-8),
+        I::I32And,
+        I::I32Add,
+        I::LocalSet(q),
+        I::Br(0),
+        I::End,
+        I::End,
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_LO),
+        I::I32Const(0),
+        I::GlobalSet(G_FROM_HI),
+        I::LocalGet(n),
+        I::End,
+    ]);
+    build(5, b)
+}

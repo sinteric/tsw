@@ -545,14 +545,20 @@ impl<'s> Cx<'s> {
         let lift_base = base + self.jobs.len() as u32;
         types.extend(ltypes);
         bodies.extend(lbodies);
-        let call_base = lift_base + self.lifts.len() as u32;
-        for (j, (name, k)) in self.fn_exports.clone().into_iter().enumerate() {
-            let (t, b) = self.call_export(k);
-            types.push(t);
-            bodies.push(b);
-            exports.push((name, call_base + j as u32));
+        let mut next = lift_base + self.lifts.len() as u32;
+        for (name, k) in self.fn_exports.clone() {
+            let mut made = vec![(name.clone(), self.call_export(k))];
+            if self.fn_types[k].asy {
+                made.push((format!("{name}$resume"), self.kept_resume(k)));
+                made.push((format!("{name}$result"), self.kept_result(k)));
+            }
+            for (n, (t, b)) in made {
+                types.push(t);
+                bodies.push(b);
+                exports.push((n, next));
+                next += 1;
+            }
         }
-        let mut next = call_base + self.fn_exports.len() as u32;
         for ex in &mut exports {
             let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
                 continue;
@@ -614,6 +620,16 @@ impl<'s> Cx<'s> {
                 };
                 p.extend(sig.params.iter().flat_map(Ty::vals));
                 ((p, vec![ValType::I32]), self.async_start(&sig, frame, this))
+            }
+            Job::KBody {
+                f,
+                sig,
+                caps,
+                frame,
+                gcx,
+            } => {
+                let body = self.in_gen(gcx, |s| s.kept_body(f, &sig, &caps, frame))?;
+                ((vec![ValType::I32], vec![]), body)
             }
             Job::AResult { ret, frame } => {
                 let _ = frame;

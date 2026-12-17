@@ -1524,6 +1524,12 @@ button(k).label("Add").onClick(() => add(item));
   parameters and its result are values that can cross to the host (see
   [Values that cross to the host](#values-that-cross-to-the-host)); it can
   also return `void`.
+- A function type that returns `Promise<T>` or `Promise<void>` takes an
+  `async` function: an `async` arrow, `async (n) => { ... }`, or the name of
+  a top-level `async function`. The host starts it, and it can `await` like
+  any other `async` function. A function type that does not return a Promise
+  takes a function without `async`, which the host runs to the end without
+  waiting (see [`async-matches-host`](#async-matches-host)).
 - An `async` function does not hand functions to the host itself. If a
   function it calls hands one over and an `await` then waits, the program
   stops, because the list of handed functions does not survive the wait: hand
@@ -1549,6 +1555,18 @@ range, stops the program.
 Every later run of a kept function shares the values it uses, which stay
 in the held area, so the run copies nothing; this is why they are readonly
 inside it.
+
+A function whose type returns a Promise runs as an `async` export does. The
+export `[fn]<host function>.<parameter>` takes `(fns, handle, ...arguments)`
+as above and returns an `i32` frame pointer instead of the result. The
+frame's first 8 bytes are its state, an `i64`: `-1` when the run is done,
+and otherwise the run waits on the host call it made last. To let it wait,
+call `__pack(frame)` and keep the live block, as for an `async` export; when
+the host call's answer is ready, restore the block, answer and call
+`[fn]<host function>.<parameter>$resume(frame)`. Once the state is `-1`,
+`[fn]<host function>.<parameter>$result(frame)` returns the result, as
+`<name>$result` does. The run copies what it uses out of the held area when
+it starts, so the host may call `__compact` while it waits.
 
 Every `string` that crosses between the host and the program crosses the same
 way, as in the WebAssembly component model's canonical ABI: as two `i32`s, a
@@ -1835,6 +1853,48 @@ export function arm(k: i64): i64 {
   const it = getItem(k);
   later(() => it.price());
   return 0;
+}
+```
+
+### `async-matches-host`
+
+A function handed to the host is `async` exactly when its type returns a
+Promise. The host runs a function whose type returns a value or `void` to the
+end without waiting, so it cannot wait inside: hand that host function a
+function without `await`, or hand the `async` function to a host function
+whose function type returns `Promise`. A function the host starts and lets
+wait is `async`: write `async` before the arrow, or name a top-level
+`async function`.
+
+```ts reject async-matches-host
+declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(): Promise<i64> {
+  const n = await loadNum(3);
+  return n;
+}
+
+export function arm(): void {
+  later(load);
+}
+```
+
+```ts fix async-matches-host
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+async function load(): Promise<i64> {
+  const n = await loadNum(3);
+  return n;
+}
+
+export function arm(k: i64): void {
+  laterAsync(load);
+  laterAsync(async () => {
+    const n = await loadNum(k);
+    return n + 1;
+  });
 }
 ```
 

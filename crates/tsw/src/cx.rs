@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    Class, Function, PropertyKey, TSLiteral, TSSignature, TSType, TSTypeName,
-    TSTypeOperatorOperator, TSTypeReference, TSUnionType,
+    ArrowFunctionExpression, Class, Function, PropertyKey, TSLiteral, TSSignature, TSType,
+    TSTypeName, TSTypeOperatorOperator, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -119,6 +119,13 @@ pub(crate) enum Job<'s> {
         ret: Ty,
         frame: usize,
     },
+    KBody {
+        f: &'s ArrowFunctionExpression<'s>,
+        sig: FnSig,
+        caps: Vec<(String, Ty)>,
+        frame: usize,
+        gcx: GenCx<'s>,
+    },
 }
 
 impl<'s> Cx<'s> {
@@ -231,11 +238,12 @@ impl<'s> Cx<'s> {
                     .iter()
                     .map(|t| self.ty_name(t))
                     .collect();
-                format!(
-                    "({}) => {}",
-                    ps.join(", "),
-                    self.ty_name(&self.fn_types[*k].ret)
-                )
+                let ret = self.ty_name(&self.fn_types[*k].ret);
+                if self.fn_types[*k].asy {
+                    format!("({}) => Promise<{ret}>", ps.join(", "))
+                } else {
+                    format!("({}) => {ret}", ps.join(", "))
+                }
             }
         }
     }

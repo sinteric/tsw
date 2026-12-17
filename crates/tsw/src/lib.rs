@@ -17,6 +17,7 @@ mod expr;
 mod files;
 mod generics;
 mod handlers;
+mod kept;
 mod layout;
 mod limits;
 mod lits;
@@ -281,6 +282,18 @@ pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, 
         }),
         rule: None,
         file: None,
+    })
+}
+
+pub(crate) fn err_rule_fix<T>(
+    span: Span,
+    rule: &'static str,
+    msg: impl Into<String>,
+    fix: Option<(Span, String)>,
+) -> R<T> {
+    err_fix(span, msg, fix).map_err(|mut e| {
+        e.rule = Some(rule);
+        e
     })
 }
 

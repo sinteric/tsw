@@ -45,6 +45,10 @@ enum Kept {
     Void,
     Sold(i64),
     Hear(&'static str),
+    AsyncNum,
+    AsyncWith,
+    AsyncText,
+    AsyncVoid,
 }
 
 impl Kept {
@@ -56,14 +60,27 @@ impl Kept {
             Kept::Void => "[fn]laterVoid.f",
             Kept::Sold(_) => "[fn][method]Item.onSold.f",
             Kept::Hear(_) => "[fn]laterHear.f",
+            Kept::AsyncNum => "[fn]laterAsync.f",
+            Kept::AsyncWith => "[fn]laterAsyncWith.f",
+            Kept::AsyncText => "[fn]laterAsyncText.f",
+            Kept::AsyncVoid => "[fn]laterAsyncVoid.f",
         }
+    }
+
+    fn is_async(self) -> bool {
+        matches!(
+            self,
+            Kept::AsyncNum | Kept::AsyncWith | Kept::AsyncText | Kept::AsyncVoid
+        )
     }
 
     fn ret(self) -> Scalar {
         match self {
-            Kept::Num | Kept::With | Kept::Sold(_) => Scalar::I64,
-            Kept::Text | Kept::Hear(_) => Scalar::Str,
-            Kept::Void => Scalar::Void,
+            Kept::Num | Kept::With | Kept::Sold(_) | Kept::AsyncNum | Kept::AsyncWith => {
+                Scalar::I64
+            }
+            Kept::Text | Kept::Hear(_) | Kept::AsyncText => Scalar::Str,
+            Kept::Void | Kept::AsyncVoid => Scalar::Void,
         }
     }
 }
@@ -369,6 +386,10 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         ("laterWith", Kept::With),
         ("laterText", Kept::Text),
         ("laterVoid", Kept::Void),
+        ("laterAsync", Kept::AsyncNum),
+        ("laterAsyncWith", Kept::AsyncWith),
+        ("laterAsyncText", Kept::AsyncText),
+        ("laterAsyncVoid", Kept::AsyncVoid),
     ] {
         l.func_wrap("host", name, move |mut c: Caller<'_, Host>, h: i32| {
             c.data_mut().kept.push((kind, h));
@@ -566,7 +587,13 @@ impl Program {
         while i < queue.len() && i < LATER_MAX {
             let (b, kind, h) = queue[i];
             i += 1;
-            match self.run_kept(held[b], kind, h, i) {
+            let r = if kind.is_async() {
+                let left = queue[i..].to_vec();
+                self.run_kept_async(&mut held, b, (kind, h), i, &left)
+            } else {
+                self.run_kept(held[b], kind, h, i)
+            };
+            match r {
                 Ok(v) => {
                     self.later.push(Outcome::Value(v));
                     self.hold(&mut held, &mut queue)?;
@@ -660,6 +687,60 @@ impl Program {
         }
         let out = self.invoke(kind.export(), &args)?;
         self.value_of(&out, kind.ret())
+    }
+
+    fn run_kept_async(
+        &mut self,
+        held: &mut [i32],
+        b: usize,
+        (kind, h): (Kept, i32),
+        round: usize,
+        left: &[(usize, Kept, i32)],
+    ) -> Result<Value, Fail> {
+        self.reset()?;
+        let ready = self.store.data().ready;
+        self.store.data_mut().ready = round.is_multiple_of(2);
+        let out = self.drive_kept_async(held, b, (kind, h), round, left);
+        self.store.data_mut().ready = ready;
+        out
+    }
+
+    fn drive_kept_async(
+        &mut self,
+        held: &mut [i32],
+        b: usize,
+        (kind, h): (Kept, i32),
+        round: usize,
+        left: &[(usize, Kept, i32)],
+    ) -> Result<Value, Fail> {
+        let mut args = vec![Val::I32(held[b]), Val::I32(h)];
+        if kind == Kept::AsyncWith {
+            args.push(Val::I64(7));
+        }
+        let start = kind.export();
+        let mut fp = self.one_i32(start, &args)?;
+        let mut scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
+        loop {
+            if self.state(fp)? == -1 {
+                let out = self.invoke(&format!("{start}$result"), &[Val::I32(fp)])?;
+                return self.value_of(&out, kind.ret());
+            }
+            let Some(p) = self.store.data_mut().pending.take() else {
+                return Err(Fail::Harness(
+                    "a kept async function suspended without a pending host call".into(),
+                ));
+            };
+            let off = self.one_i32("__pack", &[Val::I32(fp)])?;
+            let blob = self.live()?;
+            let mut roots = left.to_vec();
+            roots.push((b, kind, h));
+            self.compact(held, &roots)?;
+            let v = self.store.data_mut().answer(p);
+            self.store.data_mut().result = v;
+            scramble = scramble.wrapping_add(0x5b);
+            fp = self.restore(&blob, off, scramble)?;
+            self.invoke(&format!("{start}$resume"), &[Val::I32(fp)])?;
+        }
     }
 
     fn put_str(&mut self, text: &str) -> Result<(i32, i32), Fail> {

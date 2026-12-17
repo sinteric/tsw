@@ -734,7 +734,7 @@ impl Printer<'_> {
     }
 
     fn arrow(&mut self, f: &ArrowFunctionExpression) -> R {
-        self.w("(");
+        self.w(if f.r#async { "(async " } else { "(" });
         self.params(&f.params)?;
         self.w(" => ");
         match &f.body {
