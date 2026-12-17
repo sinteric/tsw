@@ -929,11 +929,15 @@ export function widen(n: i64): i64 {
 - A parameter may have a default, `rate: f64 = 0.5`. A call may leave out
   the last arguments that have one, and the compiler fills them in where the
   function is called, so a default is built from literals and module
-  constants. Methods take defaults too; functions inside functions and
-  `async` functions do not.
-- `const { x, y } = p` and `const { x: left } = p` read fields of a record
-  or a class into their own variables, one level deep, as `const x = p.x`
-  would. `let { x } = p` gives copies the code may change.
+  constants. Methods and constructors take defaults too; functions inside
+  functions and `async` functions do not. A default goes where its parameter
+  goes, so a readonly constant is a default only for a readonly parameter:
+  copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
+- `const { x, y } = p` and `const { x: left } = p` read fields of a record,
+  a class or a union narrowed to one kind into their own variables, one level
+  deep, as `const x = p.x` would. `let { x } = p` gives copies the code may
+  change. `const { x, y } = await load();` waits as `const p = await load();`
+  does.
 
 ```ts example
 const RATE: f64 = 0.1;
@@ -3023,8 +3027,10 @@ export function run(n: i64): i64 {
 
 - `class Name { field: T = init; private f: T; readonly g: T; constructor(...) { this.f = ...; } method(...): T { ... } }`
 - Every field gets a value: an initializer, or `this.f = ...` directly in the
-  constructor body.
-- A class has at most one constructor, and it has a body.
+  constructor body. The constructor reads a field only after it has its
+  value, see [`field-set-before-read`](#field-set-before-read).
+- A class has at most one constructor, and it has a body. Its parameters take
+  defaults as a function's do, and no `?` or `...rest`.
 - Objects are made with `new Name(...)`, and methods are called as
   `x.m(...)`.
 - Functions are exported, classes are not.
@@ -3368,6 +3374,40 @@ class Box {
 
 export function f(): i64 {
   return new Box().n;
+}
+```
+
+### `field-set-before-read`
+
+A field with no initializer holds nothing until the constructor's
+`this.f = ...` line, so the constructor reads it, or changes it with `+=`,
+only after that line.
+
+```ts reject field-set-before-read
+class Label {
+  text: string;
+
+  constructor(name: string) {
+    this.text += name;
+  }
+}
+
+export function f(): string {
+  return new Label("a").text;
+}
+```
+
+```ts fix field-set-before-read
+class Label {
+  text: string = "";
+
+  constructor(name: string) {
+    this.text += name;
+  }
+}
+
+export function f(): string {
+  return new Label("a").text;
 }
 ```
 
@@ -3762,6 +3802,8 @@ export function f(): i64 {
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
   of a host Promise is any value that can cross to the host (see
   [Values that cross to the host](#values-that-cross-to-the-host)).
+- A host function, and a function type on its parameter, takes every
+  argument: its parameters have no `?`, default, `...rest` or `this`.
 - A resource is given back with `drop(x)` once it is no longer needed. A
   resource kept in state or used by a function the host keeps stays valid
   until it is dropped (see
@@ -3790,8 +3832,9 @@ export function f(): i64 {
   namespace is its own wasm import module: `ui.scale` imports `scale` from
   module `ui`, an async one `[result]load` from it, and a generic one
   `same<i64>`. Functions outside a namespace stay in module `host`. Two
-  namespaces can hold functions of the same name. A namespace written twice
-  is one namespace, and a namespace exported from a file is imported by name,
+  namespaces can hold functions of the same name. A namespace's name is not
+  also the name of a function, type, interface or class. A namespace written
+  twice is one namespace, and a namespace exported from a file is imported by name,
   `import { ui } from "./ui.ts";`. In error messages and in the world a
   namespaced function is named `ui.scale`.
 

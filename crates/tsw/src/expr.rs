@@ -580,6 +580,7 @@ impl<'s> Cx<'s> {
         if let Some("Math") = ident_of(&m.object) {
             return err(m.span, "Math constants are not supported");
         }
+        self.set_before_read(m)?;
         let ot = self.expr(&m.object, None)?;
         let name = m.property.name.as_str();
         if name == "length" {

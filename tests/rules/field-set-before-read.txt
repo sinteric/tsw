@@ -1,0 +1,1 @@
+5:5: `this.text` is read before the constructor sets it: assign `this.text = ...` first, or give the field a value where it is declared [field-set-before-read]

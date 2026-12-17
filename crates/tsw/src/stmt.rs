@@ -55,7 +55,8 @@ impl<'s> Cx<'s> {
         }
         let ci = self.structs[st].cls.unwrap();
         let params = self.classes[ci].ctor_params.clone();
-        if x.arguments.len() != params.len() {
+        let ctor = self.classes[ci].ctor;
+        if !self.args_fit(Some(ctor), args.len(), params.len()) {
             return err(
                 x.span,
                 format!("`new {name}` takes {} argument(s)", params.len()),
@@ -64,7 +65,8 @@ impl<'s> Cx<'s> {
         for (e, p) in args.iter().zip(&params) {
             self.expr_as(e, p)?;
         }
-        self.e(I::Call(self.classes[ci].ctor));
+        self.fill_defaults(Some(ctor), args.len(), &params, x.span)?;
+        self.e(I::Call(ctor));
         Ok(Ty::Struct(st, Ro::Mut))
     }
 
@@ -948,6 +950,9 @@ impl<'s> Cx<'s> {
             t => t,
         };
         let fname = m.property.name.as_str();
+        if op.is_some() {
+            self.set_before_read(m)?;
+        }
         self.field_writable(m.object.span(), &ot, fname, m.span)?;
         self.class_field_writable(&ot, fname, m)?;
         let (off, ft) = self.field(&ot, fname, m.span)?;
@@ -963,6 +968,23 @@ impl<'s> Cx<'s> {
         }
         self.store(&ft, off);
         Ok(())
+    }
+
+    pub(crate) fn set_before_read(&self, m: &StaticMemberExpression<'_>) -> R<()> {
+        if !self.in_ctor || !matches!(m.object, Expression::ThisExpression(_)) {
+            return Ok(());
+        }
+        let name = m.property.name.as_str();
+        match self.unset_until.get(name) {
+            Some(until) if m.span.start < *until => err_rule(
+                m.span,
+                "field-set-before-read",
+                format!(
+                    "`this.{name}` is read before the constructor sets it: assign `this.{name} = ...` first, or give the field a value where it is declared"
+                ),
+            ),
+            _ => Ok(()),
+        }
     }
 
     fn rmw_index(

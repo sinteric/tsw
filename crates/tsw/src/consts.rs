@@ -89,12 +89,21 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn const_value(&mut self, init: &'s Expression<'s>, want: Option<&Ty>) -> R<Ty> {
+        self.apart(init, want, true)
+    }
+
+    pub(crate) fn apart(
+        &mut self,
+        init: &'s Expression<'s>,
+        want: Option<&Ty>,
+        in_const: bool,
+    ) -> R<Ty> {
         let code = std::mem::take(&mut self.code);
         let locals = std::mem::take(&mut self.locals);
         let ck = self.ck.take();
         let n_params = std::mem::replace(&mut self.n_params, 0);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
-        let outer = std::mem::replace(&mut self.in_const, true);
+        let outer = std::mem::replace(&mut self.in_const, in_const);
         let r = self.unit(|s| match want {
             Some(t) => s.expr_as(init, t).map(|()| t.clone()),
             None => s.expr(init, None),

@@ -24,13 +24,16 @@ impl<'s> Cx<'s> {
                 "`...rest` in a pattern is not supported: name each field, `const { a, b } = p`",
             );
         }
+        if let Expression::AwaitExpression(a) = init {
+            self.await_span = Some(a.span);
+        }
         let ot = match &d.type_annotation {
             Some(ta) => {
                 let t = self.resolve(&ta.type_annotation)?;
                 self.expr_as(init, &t)?;
                 t
             }
-            None => self.expr(init, None)?.value(),
+            None => self.expr(init, None)?,
         };
         if !matches!(ot, Ty::Struct(..) | Ty::Variant(..)) {
             return err(
@@ -65,9 +68,6 @@ impl<'s> Cx<'s> {
             let idx = self.new_local(&ty);
             self.e(I::LocalSet(idx));
             self.freeze_alias(init, idx, &ty);
-            if d.type_annotation.is_none() && ty.readonly() {
-                self.ro_init.insert(idx, init.span());
-            }
             self.var_types.insert(idx, ty.clone().value());
             self.scopes.last_mut().unwrap().insert(
                 b.name.to_string(),

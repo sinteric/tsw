@@ -249,6 +249,12 @@ call, so the budget covers the work between two awaits.
   conditionals and `??`, an array of union values joined after `map`), the
   element type of `T[] | null` and `reduce` starts, integers written in hex,
   octal and binary, the smallest `i64` as a literal, and the `decimal` fix.
+- `crates/tsw-host/tests/declarations.rs`: on wasmi and on wasmtime,
+  destructuring a narrowed union and an awaited record, the readonly error on
+  a destructured field, constructor defaults, the parameters a constructor,
+  a host function and a host function type refuse, a readonly default
+  refused where it is declared, a namespace name taken by a type, and a
+  constructor that reads a field before setting it.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps
