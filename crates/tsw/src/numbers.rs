@@ -5,7 +5,6 @@ use wasm_encoder::{Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::decops::MAX_SCALE;
 use crate::layout::{F_DFIX, F_PINT, F_PNUM, F_TOFIXED};
-use crate::numparse::MAX_FIXED;
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err, err_rule, err_rule_fix};
@@ -107,33 +106,11 @@ impl<'s> Cx<'s> {
                 edit,
             );
         }
-        if args.len() != 1 {
-            return err_rule(
-                span,
-                "to-fixed-digits",
-                "`toFixed` takes the number of digits after the point, from 0 to 19",
-            );
-        }
-        let range = "`toFixed` keeps 0 to 19 digits after the point, because more cannot be exact in an f64";
-        let digits = match literal_digits(args[0], MAX_FIXED, range) {
-            Some(d) => d?,
-            None => {
-                let t = self.expr_type_of_code(args[0])?;
-                let msg = if t == Ty::Places {
-                    "`toFixed` on an f64 needs its count of digits written as a number from 0 to 19, like `x.toFixed(2)`: a `Places` can be up to 28, more than an f64 holds exactly"
-                } else {
-                    "`toFixed` on an f64 needs its count of digits written as a number from 0 to 19, like `x.toFixed(2)`, so the compiler can check it"
-                };
-                return err_rule(args[0].span(), "to-fixed-literal", msg);
-            }
-        };
-        let Digits::Literal(digits) = digits else {
-            unreachable!("literal_digits gives only literals")
-        };
+        let digits = self.fixed_digits(args, span)?;
         self.uses_ftos = true;
         self.uses_numparse = true;
         self.expr_as(obj, &Ty::F64)?;
-        self.e(I::I32Const(digits));
+        self.fixed_count(args, digits)?;
         self.e(I::Call(self.fb + F_TOFIXED));
         Ok(Ty::Str)
     }
@@ -144,43 +121,50 @@ impl<'s> Cx<'s> {
         args: &[&'s Expression<'s>],
         span: Span,
     ) -> R<Ty> {
+        let digits = self.fixed_digits(args, span)?;
+        self.uses_dec = true;
+        self.expr_as(obj, &Ty::Dec)?;
+        self.fixed_count(args, digits)?;
+        self.e(I::I64ExtendI32U);
+        self.e(I::Call(self.fb + F_DFIX));
+        Ok(Ty::Str)
+    }
+
+    fn fixed_digits(&mut self, args: &[&'s Expression<'s>], span: Span) -> R<Digits> {
         if args.len() != 1 {
             return err_rule(
                 span,
                 "to-fixed-digits",
-                "`toFixed` on a decimal takes the number of digits after the point, from 0 to 28",
+                "`toFixed` takes the number of digits after the point, from 0 to 28",
             );
         }
-        let range = "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds";
-        let digits = match literal_digits(args[0], i64::from(MAX_SCALE), range) {
-            Some(d) => d?,
-            None => {
-                let t = self.expr_type_of_code(args[0])?;
-                if t != Ty::Places {
-                    let msg = if t == Ty::Null(Box::new(Ty::Places)) {
-                        format!(
-                            "{} may be null: check it with `=== null` first, then pass the `Places`",
-                            self.ty_name(&t)
-                        )
-                    } else {
-                        "`toFixed` on a decimal needs its count of digits as a number from 0 to 28, like `d.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null`".to_owned()
-                    };
-                    return err_rule(args[0].span(), "to-fixed-literal", msg);
-                }
-                Digits::Places
-            }
+        let range = "`toFixed` keeps 0 to 28 digits after the point";
+        if let Some(d) = literal_digits(args[0], i64::from(MAX_SCALE), range) {
+            return d;
+        }
+        let t = self.expr_type_of_code(args[0])?;
+        if t == Ty::Places {
+            return Ok(Digits::Places);
+        }
+        let msg = if t == Ty::Null(Box::new(Ty::Places)) {
+            format!(
+                "{} may be null: check it with `=== null` first, then pass the `Places`",
+                self.ty_name(&t)
+            )
+        } else {
+            "`toFixed` needs its count of digits as a number from 0 to 28, like `x.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null`".to_owned()
         };
-        self.uses_dec = true;
-        self.expr_as(obj, &Ty::Dec)?;
+        err_rule(args[0].span(), "to-fixed-literal", msg)
+    }
+
+    fn fixed_count(&mut self, args: &[&'s Expression<'s>], digits: Digits) -> R<()> {
         match digits {
-            Digits::Literal(n) => self.e(I::I64Const(i64::from(n))),
+            Digits::Literal(n) => self.e(I::I32Const(n)),
             Digits::Places => {
                 self.expr_as(args[0], &Ty::Places)?;
-                self.e(I::I64ExtendI32U);
             }
         }
-        self.e(I::Call(self.fb + F_DFIX));
-        Ok(Ty::Str)
+        Ok(())
     }
 
     pub(crate) fn places_call(

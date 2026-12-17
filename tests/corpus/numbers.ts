@@ -90,12 +90,20 @@ export function intText(n: i64): i64 {
 }
 
 export function fixed(x: f64): string {
-  return `${x.toFixed(1)} ${x.toFixed(4)} ${x.toFixed(7)} ${x.toFixed(12)} ${x.toFixed(17)}`;
+  return `${x.toFixed(1)} ${x.toFixed(4)} ${x.toFixed(7)} ${x.toFixed(12)} ${x.toFixed(17)} ${x.toFixed(25)}`;
+}
+
+export function fixedAt(x: f64, k: i64): string {
+  const p = places(k);
+  if (p === null) {
+    return `no ${k}`;
+  }
+  return `${p} ${x.toFixed(p)} ${(x / 7).toFixed(p)}`;
 }
 
 export function fixedSmall(x: f64): string {
   const y = x / 1000;
-  return `${y.toFixed(0)} ${y.toFixed(2)} ${(-y).toFixed(3)} ${(y * 1e-9).toFixed(19)}`;
+  return `${y.toFixed(0)} ${y.toFixed(2)} ${(-y).toFixed(3)} ${(y * 1e-9).toFixed(28)}`;
 }
 
 export function fixedEdges(k: i64): string {
@@ -124,7 +132,7 @@ export function fixedEdges(k: i64): string {
   ];
   const n = xs.length;
   const x = xs[((k % n) + n) % n] ?? 0;
-  return `${x.toFixed(0)}|${x.toFixed(2)}|${x.toFixed(3)}|${x.toFixed(6)}|${x.toFixed(19)}`;
+  return `${x.toFixed(0)}|${x.toFixed(2)}|${x.toFixed(3)}|${x.toFixed(6)}|${x.toFixed(19)}|${x.toFixed(28)}`;
 }
 
 export function price(k: i64): string {
@@ -175,7 +183,7 @@ const EDGES: readonly f64[] = [
 ];
 
 function everyDigits(x: f64): string {
-  return `${x.toFixed(0)} ${x.toFixed(1)} ${x.toFixed(2)} ${x.toFixed(3)} ${x.toFixed(4)} ${x.toFixed(5)} ${x.toFixed(6)} ${x.toFixed(7)} ${x.toFixed(8)} ${x.toFixed(9)} ${x.toFixed(10)} ${x.toFixed(11)} ${x.toFixed(12)} ${x.toFixed(13)} ${x.toFixed(14)} ${x.toFixed(15)} ${x.toFixed(16)} ${x.toFixed(17)} ${x.toFixed(18)} ${x.toFixed(19)}`;
+  return `${x.toFixed(0)} ${x.toFixed(1)} ${x.toFixed(2)} ${x.toFixed(3)} ${x.toFixed(4)} ${x.toFixed(5)} ${x.toFixed(6)} ${x.toFixed(7)} ${x.toFixed(8)} ${x.toFixed(9)} ${x.toFixed(10)} ${x.toFixed(11)} ${x.toFixed(12)} ${x.toFixed(13)} ${x.toFixed(14)} ${x.toFixed(15)} ${x.toFixed(16)} ${x.toFixed(17)} ${x.toFixed(18)} ${x.toFixed(19)} ${x.toFixed(20)} ${x.toFixed(21)} ${x.toFixed(22)} ${x.toFixed(23)} ${x.toFixed(24)} ${x.toFixed(25)} ${x.toFixed(26)} ${x.toFixed(27)} ${x.toFixed(28)}`;
 }
 
 export function allFixed(): string {

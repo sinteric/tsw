@@ -109,6 +109,8 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   exports that take and return a named union as a WIT `enum`, in records,
   lists and options, and checks that a case past the last one stops the
   program. Generated programs use a `Size` union too.
+- `crates/harness/tests/to_fixed.rs`: f64 `toFixed` from 0 to 28 digits on
+  wasmi and wasmtime, checked against the exact value that Rust prints.
 - `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
   deep recursion and in a program of several files, read back as source
   places on wasmi and wasmtime.

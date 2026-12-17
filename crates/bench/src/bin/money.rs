@@ -3,7 +3,7 @@ use std::time::Instant;
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/money.ts");
 const CALLS: i64 = 10_000;
 const RUNS: usize = 21;
-const VARIANTS: [(&str, &str); 7] = [
+const VARIANTS: [(&str, &str); 9] = [
     ("show", "1234.50 toString()"),
     ("rounded", "1234.5678 round(2).toString()"),
     ("fixedKept", "1234.50 toFixed(2)"),
@@ -11,6 +11,8 @@ const VARIANTS: [(&str, &str); 7] = [
     ("fixedPadded", "1234 toFixed(2)"),
     ("fixedPlaces", "1234.5678 places(2) + toFixed"),
     ("fixedF64", "f64 1234.5678 toFixed(2)"),
+    ("fixedF64Places", "f64 1234.5678 places(2) + toFixed"),
+    ("fixedF64Wide", "f64 1234.5678 toFixed(28)"),
 ];
 
 fn fastest(xs: Vec<f64>) -> f64 {

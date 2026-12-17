@@ -120,7 +120,7 @@ fn case(rng: &mut Rng) -> Option<Case> {
 }
 
 fn edges() -> Vec<Case> {
-    let fixed: [(&str, &str); 36] = [
+    let fixed: [(&str, &str); 38] = [
         (
             "decimal(\"1\").div(decimal(\"3\"))",
             "0.3333333333333333333333333333",
@@ -179,6 +179,8 @@ fn edges() -> Vec<Case> {
             "79228162514264337593543950335.0000000000000000000000000000",
         ),
         ("decimal(\"9.995\").toFixed(2)", "10.00"),
+        ("decimal(\"0.125\").toFixed(2)", "0.12"),
+        ("decimal(\"1.015\").toFixed(2)", "1.02"),
         (
             "decimal(\"2\").add((parseDecimal(\"0.00\") ?? decimal(\"1\")))",
             "2",
@@ -308,7 +310,7 @@ fn to_fixed_digits_are_checked_when_compiling() {
         ("decimal(\"1\")", "d", "to-fixed-literal"),
         ("decimal(\"1\")", "d + 1", "to-fixed-literal"),
         ("toF64(d)", "-1", "to-fixed-digits"),
-        ("toF64(d)", "20", "to-fixed-digits"),
+        ("toF64(d)", "29", "to-fixed-digits"),
         ("toF64(d)", "2.5", "to-fixed-digits"),
         ("toF64(d)", "d", "to-fixed-literal"),
         ("toF64(d)", "d % 20", "to-fixed-literal"),
@@ -329,7 +331,7 @@ fn to_fixed_digits_are_checked_when_compiling() {
 fn places_is_checked_when_compiling() {
     for (body, rule) in [
         (
-            "const p = places(d); if (p === null) { return 0; } return toF64(d).toFixed(p).length;",
+            "const p = places(d); return toF64(d).toFixed(p).length;",
             Some("to-fixed-literal"),
         ),
         (

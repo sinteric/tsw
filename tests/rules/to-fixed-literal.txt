@@ -1,1 +1,1 @@
-4:20: `toFixed` on a decimal needs its count of digits as a number from 0 to 28, like `d.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null` [to-fixed-literal]
+4:20: `toFixed` needs its count of digits as a number from 0 to 28, like `x.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null` [to-fixed-literal]

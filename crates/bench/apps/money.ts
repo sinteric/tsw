@@ -64,3 +64,25 @@ export function fixedPlaces(n: i64, k: i64): i64 {
   }
   return c;
 }
+
+export function fixedF64Wide(n: i64, k: i64): i64 {
+  const x = 1234.5678;
+  let c = k;
+  for (let i = 0; i < n; i++) {
+    c += x.toFixed(28).length;
+  }
+  return c;
+}
+
+export function fixedF64Places(n: i64, k: i64): i64 {
+  const x = 1234.5678;
+  let c = k;
+  for (let i = 0; i < n; i++) {
+    const p = places(2 + k);
+    if (p === null) {
+      return -1;
+    }
+    c += x.toFixed(p).length;
+  }
+  return c;
+}
