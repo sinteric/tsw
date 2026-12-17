@@ -1,0 +1,189 @@
+const INTS: string[] = [
+  "0",
+  "-0",
+  "+7",
+  "42",
+  "007",
+  "-9223372036854775808",
+  "9223372036854775807",
+  "9223372036854775808",
+  "-9223372036854775809",
+  "",
+  "-",
+  "+",
+  "1e3",
+  " 1",
+  "12abc",
+  "1.0",
+  "99999999999999999999",
+];
+
+const FLOATS: string[] = [
+  "0",
+  "-0",
+  "1.5",
+  "-2.25",
+  ".5",
+  "5.",
+  ".",
+  "",
+  "+3",
+  "1e3",
+  "1E-3",
+  "2.5e+10",
+  "1e22",
+  "1e23",
+  "123e21",
+  "1e-22",
+  "1e-23",
+  "0.1",
+  "0.30000000000000004",
+  "9007199254740992",
+  "9007199254740993",
+  "90071992547409920",
+  "100.50",
+  "0000.000",
+  "0e999",
+  "-0e-999",
+  "1e",
+  "1e+",
+  "e5",
+  "1.2.3",
+  " 1",
+  "Infinity",
+  "NaN",
+  "0x10",
+  "12345678901234567890",
+  "1.000000000000000000000001",
+  "3.14159265358979",
+];
+
+function pick(xs: readonly string[], k: i64): string {
+  const n = xs.length;
+  return xs[((k % n) + n) % n] ?? "";
+}
+
+export function readInt(k: i64): i64 {
+  const v = parseInt(pick(INTS, k));
+  return v === null ? -1 : v;
+}
+
+export function readIntBase(k: i64): i64 {
+  return (parseInt(pick(INTS, k), 10) ?? 77) % 1000;
+}
+
+export function readFloat(k: i64): f64 {
+  return parseFloat(pick(FLOATS, k)) ?? -1;
+}
+
+export function readNumber(k: i64): string {
+  const v = Number(pick(FLOATS, k));
+  return v === null ? "none" : `${v}`;
+}
+
+export function roundTrip(x: f64): f64 {
+  return Number(`${x}`) ?? -1;
+}
+
+export function intText(n: i64): i64 {
+  return parseInt(`${n}`) ?? 0;
+}
+
+export function fixed(x: f64, k: i64): string {
+  const d = ((k % 20) + 20) % 20;
+  return x.toFixed(d);
+}
+
+export function fixedSmall(x: f64): string {
+  const y = x / 1000;
+  return `${y.toFixed(0)} ${y.toFixed(2)} ${(-y).toFixed(3)} ${(y * 1e-9).toFixed(19)}`;
+}
+
+export function fixedEdges(k: i64): string {
+  const xs: f64[] = [
+    0.5,
+    1.5,
+    2.5,
+    -0.5,
+    -1.5,
+    1.005,
+    1.045,
+    0.000001,
+    -0.0001,
+    -0,
+    1e21,
+    1e20,
+    123456789012345680000,
+    9007199254740993,
+    0 / 0,
+    1 / 0,
+    -1 / 0,
+    0.1,
+    5e-324,
+    999.9999,
+    0.95,
+  ];
+  const n = xs.length;
+  const x = xs[((k % n) + n) % n] ?? 0;
+  const d = ((k % 7) + 7) % 7;
+  return `${x.toFixed(0)}|${x.toFixed(2)}|${x.toFixed(d)}|${x.toFixed(19)}`;
+}
+
+export function price(k: i64): string {
+  const v = parseFloat(`${k % 100000}.${(k % 100 + 100) % 100}`) ?? 0;
+  return (v * 1.1).toFixed(2);
+}
+
+export function allInts(): string {
+  let out = "";
+  for (const t of INTS) {
+    const v = parseInt(t);
+    out = `${out}${t}=${v === null ? "none" : `${v}`};`;
+  }
+  return out;
+}
+
+export function allFloats(): string {
+  let out = "";
+  for (const t of FLOATS) {
+    const v = Number(t);
+    const w = parseFloat(t);
+    out = `${out}${t}=${v === null ? "none" : `${v}`},${w ?? -1};`;
+  }
+  return out;
+}
+
+const EDGES: readonly f64[] = [
+  0.5,
+  1.5,
+  2.5,
+  -0.5,
+  -1.5,
+  1.005,
+  1.045,
+  0.000001,
+  -0.0001,
+  0.1,
+  0.95,
+  999.9999,
+  123.456,
+  5e-324,
+  1e-7,
+  4503599627370495.5,
+  9007199254740993,
+  1e20,
+  123456789012345680000,
+  1e21,
+];
+
+export function allFixed(): string {
+  let out = "";
+  for (const x of EDGES) {
+    let d = 0;
+    while (d <= 19) {
+      out = `${out}${x.toFixed(d)} ${(-x).toFixed(d)};`;
+      d = d + 1;
+    }
+  }
+  return out;
+}

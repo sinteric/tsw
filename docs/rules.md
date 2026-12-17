@@ -31,6 +31,22 @@ below the code's `###` heading, and their errors carry the code above.
   `Math.abs`, `Math.min` and `Math.max` work on `f64` and give `f64`.
   `Math.round` rounds as JavaScript does: a half goes up, so `-2.5` gives
   `-2`.
+- `parseInt(s)` reads a whole `i64` from a string and gives `i64 | null`;
+  `parseInt(s, 10)` is the same. `parseFloat(s)` and `Number(s)` read an
+  `f64` and give `f64 | null`. They are stricter than JavaScript: the whole
+  string must be the number, with no spaces, so `"12abc"`, `" 1"`, `""`,
+  `"Infinity"`, `"NaN"` and `"0x10"` give `null` where JavaScript gives a
+  number, `NaN` or `0`. A number is read only when it is exact: `parseInt`
+  gives `null` outside the `i64` range, and `parseFloat` gives `null` when
+  the digits do not fit in 53 bits or the power of ten is past 22 after
+  moving the point, as in `"1e23"` or `"0.30000000000000004"`. Read money
+  with `parseDecimal`, see [Decimals](#decimals).
+- `x.toFixed(n)` writes an `f64` with `n` digits after the point, as
+  JavaScript does: it rounds the exact value of `x` half up, so
+  `(1.005).toFixed(2)` gives `"1.00"`, because `1.005` is stored a little
+  below it.
+  `n` is 0 to 19, and a value past that range stops the program. A value of
+  `1e21` or more is written as `${x}` would write it.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
@@ -133,6 +149,57 @@ export function price(x: number): number {
 export function price(x: number): number {
   const rate: number = 2;
   return x * rate;
+}
+```
+
+### `parse-reads-text`
+
+`parseInt`, `parseFloat` and `Number` read a number from a string. A number
+needs no reading: convert it.
+
+```ts reject parse-reads-text
+export function whole(x: f64): i64 {
+  return parseInt(x) ?? 0;
+}
+```
+
+```ts fix parse-reads-text
+export function whole(x: f64): i64 {
+  return toI64(Math.trunc(x));
+}
+```
+
+### `to-fixed-f64`
+
+`toFixed` is for `f64`. Convert an `i64` with `toF64` first; round a
+`decimal` with `d.round(2)` and write it with `toString()`.
+
+```ts reject to-fixed-f64
+export function label(n: i64): string {
+  return n.toFixed(2);
+}
+```
+
+```ts fix to-fixed-f64
+export function label(n: i64): string {
+  return toF64(n).toFixed(2);
+}
+```
+
+### `to-fixed-digits`
+
+`toFixed` takes one count of digits, from 0 to 19. An `f64` holds about 17
+significant digits, so more cannot be exact.
+
+```ts reject to-fixed-digits
+export function long(x: f64): string {
+  return x.toFixed(30);
+}
+```
+
+```ts fix to-fixed-digits
+export function long(x: f64): string {
+  return x.toFixed(19);
 }
 ```
 

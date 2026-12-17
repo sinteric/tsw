@@ -864,6 +864,9 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
+        if method == "toFixed" && matches!(ot, Ty::F64 | Ty::I64 | Ty::Dec) {
+            return self.fixed_call(&m.object, &ot, args, c.span);
+        }
         if ot == Ty::Dec {
             return self.dec_method(&m.object, method, args, c.span);
         }
@@ -1164,6 +1167,7 @@ impl<'s> Cx<'s> {
             "decimal" | "parseDecimal" | "toDecimal" => {
                 return Some(self.dec_builtin(c, name, args));
             }
+            "parseInt" | "parseFloat" | "Number" => return Some(self.parse_call(c, name, args)),
             _ => return None,
         };
         Some(self.simple_call(c, name, args, ps, r, ins))

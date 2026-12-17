@@ -18,7 +18,7 @@ use crate::layout::{
 use crate::runtime::{self, helpers};
 use crate::sites::SITE_GLOBAL;
 use crate::types::Ty;
-use crate::{R, casemap, decops, err, strops, text};
+use crate::{R, casemap, decops, err, numparse, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
 
@@ -165,6 +165,9 @@ impl<'s> Cx<'s> {
         code.function(&runtime::units_fn());
         code.function(&runtime::thaw_fn(fb));
         for f in &decops::bodies(fb, scratch) {
+            code.function(f);
+        }
+        for f in &numparse::bodies(fb, self.uses_numparse) {
             code.function(f);
         }
         for b in bodies {
@@ -458,6 +461,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     ]
     .into_iter()
     .chain(decops::types())
+    .chain(numparse::types())
     .collect()
 }
 
