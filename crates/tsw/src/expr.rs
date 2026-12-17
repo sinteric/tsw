@@ -1085,8 +1085,17 @@ impl<'s> Cx<'s> {
         if c.type_arguments.is_some() {
             return err(c.span, format!("`{name}` takes no type arguments"));
         }
-        if let Some(k) = self.lookup(name).and_then(|l| l.lam) {
-            return self.call_local(k, args, c.span);
+        if let Some(l) = self.lookup(name) {
+            return match l.lam {
+                Some(k) => self.call_local(k, args, c.span),
+                None => err(
+                    c.callee.span(),
+                    format!(
+                        "`{name}` here is a value of type {}, not a function: rename it to call the function `{name}`",
+                        self.ty_name(&l.ty.clone())
+                    ),
+                ),
+            };
         }
         if let Some(r) = self.builtin_call(c, name, args) {
             return r;

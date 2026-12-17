@@ -335,6 +335,18 @@ impl<'s> Cx<'s> {
             _ => self.space_fn(callee),
         };
         if let Some(n) = named {
+            if let Some(l) = self.lookup(n) {
+                let what = match l.lam {
+                    Some(_) => "local function".to_owned(),
+                    None => format!("value of type {}", self.ty_name(&l.ty.clone())),
+                };
+                return err(
+                    callee.span(),
+                    format!(
+                        "`{n}` here is a {what}, not an async function: rename it to await the function `{n}`"
+                    ),
+                );
+            }
             if self.gfns.contains_key(n) {
                 let sig = self.generic_call(n, c.type_arguments.as_deref(), args, c.span)?;
                 return Ok((sig, None, n.to_owned()));
@@ -348,7 +360,18 @@ impl<'s> Cx<'s> {
             };
         }
         match callee {
-            Expression::StaticMemberExpression(m) => self.await_method(m),
+            Expression::StaticMemberExpression(m) => {
+                if c.type_arguments.is_some() {
+                    return err(
+                        c.span,
+                        format!(
+                            "`{}` takes no type arguments: methods are not generic",
+                            m.property.name
+                        ),
+                    );
+                }
+                self.await_method(m)
+            }
             _ => err(
                 c.span,
                 "await takes a direct call of an async function: `await f(...)`",
@@ -381,6 +404,15 @@ impl<'s> Cx<'s> {
                 m.span,
                 "private-stays-inside",
                 format!("`{mname}` is private to {}", self.ty_name(&ot)),
+            );
+        }
+        if ot.readonly() {
+            return err(
+                m.span,
+                format!(
+                    "{} is readonly, and a method may change it: call methods on a value that is not readonly",
+                    self.ty_name(&ot)
+                ),
             );
         }
         Ok((md.sig.clone(), Some((&m.object, ot)), mname.to_owned()))

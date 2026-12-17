@@ -644,8 +644,8 @@ export function count(k: i64): i64 {
   use the literal.
 - A union fits another union that has all its members: a value of
   `"left" | "right"` goes where `"left" | "right" | "up"` is wanted.
-- `switch` on a union value has a case for every member, or a `default`,
-  and no case twice. In an `async` function the value switched on is a
+- `switch` on a union value has a case for every member, or a `default`
+  after the last case, and no case twice. In an `async` function the value switched on is a
   variable.
 - `Size | null` is read with `??` and narrowed with `!== null`, like any
   `T | null`. A field cannot be a nullable union yet, as it cannot be a
@@ -1736,6 +1736,12 @@ if (late(open[0] ?? first)) { ... }
 - A function can read and change the variables around it, and `return` leaves
   the function, not the loop.
 - A top-level function's name works too: `xs.map(double)`.
+- A local value or parameter with the name of a top-level function hides
+  it: `load()` where `load` is an `i64` is an error, as in TypeScript, and
+  so is `await load()` where `load` is a local function.
+- A function the host keeps reads the variables it names where it is made:
+  an inner variable with the same name where it is handed over does not
+  change it.
 - `sort` and `toSorted` take a function that compares two elements, such as
   `(a, b) => a - b`: a negative number puts `a` first, a positive one puts
   `b` first, and `0` (or `NaN`, as in JavaScript) keeps their order. The sort
@@ -2834,6 +2840,39 @@ export function value(n: i64): i64 {
 }
 ```
 
+### `default-last`
+
+`default` is the last case of a `switch`. A case after it would be read as
+part of the `default`, so the switch would take the wrong branch.
+
+```ts reject default-last
+type Size = "small" | "large";
+
+export function weight(big: boolean): i64 {
+  const s: Size = big ? "large" : "small";
+  switch (s) {
+    default:
+      return 9;
+    case "small":
+      return 1;
+  }
+}
+```
+
+```ts fix default-last
+type Size = "small" | "large";
+
+export function weight(big: boolean): i64 {
+  const s: Size = big ? "large" : "small";
+  switch (s) {
+    case "small":
+      return 1;
+    default:
+      return 9;
+  }
+}
+```
+
 ### `known-kind`
 
 A `kind` that the union does not have is a typo.
@@ -3695,7 +3734,9 @@ export function f(): i64 {
 - Your own functions and methods can be `async` and return `Promise<T>`.
 - `await` is the whole value of a statement, on a direct call:
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,
-  `return await f();`. A Promise is never stored, passed or `.then`-ed.
+  `return await f();`. A declaration with an `await` declares that one
+  variable, and an `await` is not one part of a comma expression or of a
+  `for` header. A Promise is never stored, passed or `.then`-ed.
 - Awaits can be inside `if`, `for`, `while` and `switch`.
 - A resource and a host function can take type parameters,
   `declare class Signal<T> { get(): T; set(v: T): void; }` and
@@ -3933,7 +3974,8 @@ export function f(n: i64): i64 {
 
 ### `await-alone`
 
-`await` is the whole value of a statement.
+`await` is the whole value of a statement, and a declaration with an `await`
+declares one variable.
 
 ```ts reject await-alone
 declare function loadNum(k: i64): Promise<i64>;
