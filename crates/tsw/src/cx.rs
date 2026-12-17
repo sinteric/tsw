@@ -10,6 +10,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use crate::budget::Made;
 use crate::closures::{LamCx, LamDef};
 use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
@@ -101,6 +102,8 @@ pub(crate) struct Cx<'s> {
     pub(crate) narrow: HashMap<String, Narrow>,
     pub(crate) cur_span: Span,
     pub(crate) sites: Rc<RefCell<SiteTable>>,
+    pub(crate) body_span: Option<Span>,
+    pub(crate) made: Option<Made>,
 }
 
 #[derive(Clone)]
@@ -219,6 +222,8 @@ impl<'s> Cx<'s> {
             narrow: HashMap::new(),
             cur_span: Span::default(),
             sites: Rc::default(),
+            body_span: None,
+            made: None,
         }
     }
 

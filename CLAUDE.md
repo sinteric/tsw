@@ -15,7 +15,7 @@ module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number to i64, assertion, stopped
-inside a call). After a trap the host reads `__site` and passes it to
+inside a call, budget used up). After a trap the host reads `__site` and passes it to
 `tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
@@ -32,6 +32,19 @@ innermost first; the host then sets `__depth` back to that depth, since a trap
 leaves it high. Without the option the module is byte for byte the one
 `tsw::compile` gives, with no ring and no globals. `Options::world` is the
 world that `compile_for` takes.
+
+The host can stop a call that runs too long, the same way on every engine. The
+module exports a mutable i64 global `__budget` (`tsw::BUDGET_GLOBAL`). Each
+time round a `while`, `for` or `for ... of` loop, and on entry to a function
+that can call itself again, directly or through other functions, the code
+checks it: at 0 the call stops with a trap of kind `TrapKind::Budget` at that
+loop or function, and otherwise it takes one off. Loops inside the runtime and
+the array methods spend nothing, since their length is fixed when they start.
+The host sets the budget before each call and can read what is left after it;
+it starts at -1, which never reaches 0, so a host that never sets it gets no
+limit. The stop point depends only on the program, its input and the budget,
+so wasmi, wasmtime and a browser stop at the same place. An `await` ends the
+call, so the budget covers the work between two awaits.
 
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule

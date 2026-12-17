@@ -8,6 +8,7 @@ use crate::cx::Cx;
 mod abi;
 mod arrays;
 mod asyncs;
+mod budget;
 mod casedata;
 mod casemap;
 mod chains;
@@ -46,8 +47,8 @@ mod world;
 
 pub use abi::{Interface, Item, Wit};
 pub use sites::{
-    DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, TrapKind, TrapSite, call_stack,
-    strip_sites, trap_site, trap_sites,
+    BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, TrapKind, TrapSite,
+    call_stack, strip_sites, trap_site, trap_sites,
 };
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
 

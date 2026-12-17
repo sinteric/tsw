@@ -412,6 +412,7 @@ impl<'s> Cx<'s> {
                 self.e(I::Call(sig.idx));
             }
             LiftBody::Arrow(f) => {
+                self.body_span = Some(f.span);
                 for (p, (idx, t)) in f.params.items.iter().zip(&given) {
                     let BindingPattern::BindingIdentifier(b) = &p.pattern else {
                         unreachable!()

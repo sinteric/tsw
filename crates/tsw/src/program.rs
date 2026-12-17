@@ -12,6 +12,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::abi::{MAX_FLAT_PARAMS, is_compound};
+use crate::budget::Made;
 use crate::cx::{Cx, Job};
 use crate::files::EXPORT_FORM;
 use crate::generics::{GenDecl, GenFn, GenKind};
@@ -595,20 +596,26 @@ impl<'s> Cx<'s> {
         let mut bodies = vec![];
         let mut ltypes = vec![];
         let mut lbodies = vec![];
+        let mut made = vec![];
+        let mut lmade = vec![];
         let (mut ji, mut li) = (0, 0);
         loop {
             if ji < self.jobs.len() {
                 let job = Rc::clone(&self.jobs[ji]);
                 ji += 1;
+                self.made = None;
                 let (t, b) = self.unit(|s| s.job((*job).clone()))?;
                 types.push(t);
                 bodies.push(b);
+                made.push(self.made.take());
             } else if li < self.lifts.len() {
                 let g = self.lifts[li].gcx.clone();
+                self.made = None;
                 let (t, b) = self.unit(|s| s.in_gen(g.clone(), |s| s.lift_fn(li)))?;
                 li += 1;
                 ltypes.push(t);
                 lbodies.push(b);
+                lmade.push(self.made.take());
             } else {
                 break;
             }
@@ -619,6 +626,9 @@ impl<'s> Cx<'s> {
         let lift_base = base + self.jobs.len() as u32;
         types.extend(ltypes);
         bodies.extend(lbodies);
+        let lifts_from = made.len();
+        made.extend(lmade);
+        self.spend_on_entry(base, lifts_from, made, &mut bodies);
         let mut next = lift_base + self.lifts.len() as u32;
         for (name, k) in self.fn_exports.clone() {
             let mut made = vec![(name.clone(), self.call_export(k))];
@@ -1238,6 +1248,7 @@ impl<'s> Cx<'s> {
         self.guarded = false;
         self.frozen.clear();
         self.ro_init.clear();
+        self.body_span = None;
     }
 
     pub(crate) fn bind(&mut self, name: &str, ty: Ty, idx: u32, mutable: bool) {
@@ -1260,6 +1271,7 @@ impl<'s> Cx<'s> {
         for i in &self.code {
             func.instruction(i);
         }
+        self.made = Some(Made::of(&self.code, &self.locals, self.body_span.take()));
         self.cur_class = None;
         self.asy = None;
         func
@@ -1272,6 +1284,7 @@ impl<'s> Cx<'s> {
         this: Option<usize>,
     ) -> R<WFunction> {
         self.begin_fn(&sig.ret, this);
+        self.body_span = Some(f.span);
         let mut idx = 0u32;
         if let Some(ci) = this {
             self.bind("this", Ty::Struct(self.classes[ci].st, Ro::Mut), 0, false);
@@ -1300,6 +1313,7 @@ impl<'s> Cx<'s> {
         let st = self.classes[ci].st;
         let cty = Ty::Struct(st, Ro::Mut);
         self.begin_fn(&cty, Some(ci));
+        self.body_span = Some(c.span);
         self.in_ctor = true;
         let ctor = c.body.body.iter().find_map(|el| match el {
             ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => {
