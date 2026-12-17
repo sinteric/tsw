@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-mod abi;
+pub mod abi;
 mod engine;
 mod error;
 mod host;

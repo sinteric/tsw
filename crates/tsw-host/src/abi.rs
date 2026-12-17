@@ -2,11 +2,20 @@ use std::sync::Arc;
 
 use tsw::Wit;
 
-use crate::engine::{Guest, Raw, RawTy};
+pub use crate::engine::{Raw, RawTy};
 use crate::error::Error;
 use crate::val::{FuncRef, Val};
 
-pub(crate) const MAX_FLAT_PARAMS: usize = 16;
+pub const MAX_FLAT_PARAMS: usize = 16;
+
+pub trait Memory {
+    fn memory(&mut self) -> &mut [u8];
+    fn realloc(&mut self, align: i32, size: i32) -> Result<i32, Error>;
+
+    fn program(&mut self) -> Option<u64> {
+        None
+    }
+}
 
 fn align_to(n: u32, a: u32) -> u32 {
     n.checked_next_multiple_of(a).unwrap_or(u32::MAX)
@@ -21,7 +30,7 @@ fn tag_of(b: &[u8]) -> u32 {
     b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x))
 }
 
-pub(crate) fn flat(w: &Wit, out: &mut Vec<RawTy>) {
+pub fn flat(w: &Wit, out: &mut Vec<RawTy>) {
     flat_each(w, &mut |t| out.push(t));
 }
 
@@ -126,7 +135,7 @@ fn case_of(cs: &[Wit], i: u32) -> Result<&Wit, Error> {
         .ok_or_else(|| Error::ty(format!("variant case {i} past its last case")))
 }
 
-pub(crate) fn flat_len(w: &Wit) -> usize {
+pub fn flat_len(w: &Wit) -> usize {
     match w {
         Wit::String | Wit::List(_) => 2,
         Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
@@ -144,7 +153,7 @@ pub(crate) fn flat_len(w: &Wit) -> usize {
     }
 }
 
-pub(crate) fn size_align(w: &Wit) -> (u32, u32) {
+pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::F64 => (8, 8),
         Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
@@ -188,7 +197,7 @@ fn at(p: u32, n: u32) -> Result<std::ops::Range<usize>, Error> {
         .ok_or_else(|| Error::ty("address overflow"))?)
 }
 
-pub(crate) fn read<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(g: &mut dyn Memory, p: u32, n: u32) -> Result<Vec<u8>, Error> {
     let r = at(p, n)?;
     g.memory()
         .get(r)
@@ -196,7 +205,7 @@ pub(crate) fn read<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Vec<u8>, E
         .ok_or_else(|| Error::ty("read past the end of memory"))
 }
 
-pub(crate) fn write<T>(g: &mut dyn Guest<T>, p: u32, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn write(g: &mut dyn Memory, p: u32, bytes: &[u8]) -> Result<(), Error> {
     let n = u32::try_from(bytes.len()).map_err(|_| Error::ty("value over 4 GiB"))?;
     let r = at(p, n)?;
     g.memory()
@@ -206,19 +215,19 @@ pub(crate) fn write<T>(g: &mut dyn Guest<T>, p: u32, bytes: &[u8]) -> Result<(),
     Ok(())
 }
 
-fn word<T>(g: &mut dyn Guest<T>, p: u32) -> Result<u32, Error> {
+fn word(g: &mut dyn Memory, p: u32) -> Result<u32, Error> {
     let b = read(g, p, 4)?;
     let b: [u8; 4] = b.try_into().map_err(|_| Error::ty("short read"))?;
     Ok(u32::from_le_bytes(b))
 }
 
-pub(crate) fn read_i64<T>(g: &mut dyn Guest<T>, p: u32) -> Result<i64, Error> {
+pub(crate) fn read_i64(g: &mut dyn Memory, p: u32) -> Result<i64, Error> {
     let b = read(g, p, 8)?;
     let b: [u8; 8] = b.try_into().map_err(|_| Error::ty("short read"))?;
     Ok(i64::from_le_bytes(b))
 }
 
-pub(crate) fn realloc<T>(g: &mut dyn Guest<T>, align: u32, size: u32) -> Result<u32, Error> {
+pub(crate) fn realloc(g: &mut dyn Memory, align: u32, size: u32) -> Result<u32, Error> {
     let a = i32::try_from(align).map_err(|_| Error::ty("alignment out of range"))?;
     let s = i32::try_from(size).map_err(|_| Error::ty("value over 2 GiB"))?;
     Ok(g.realloc(a, s)?.cast_unsigned())
@@ -247,14 +256,14 @@ fn case(cs: &[String], i: u32) -> Result<Val, Error> {
         .ok_or_else(|| Error::ty(format!("enum position {i} past its last case")))
 }
 
-fn string<T>(g: &mut dyn Guest<T>, p: u32, n: u32) -> Result<Val, Error> {
+fn string(g: &mut dyn Memory, p: u32, n: u32) -> Result<Val, Error> {
     let b = read(g, p, n)?;
     String::from_utf8(b)
         .map(Val::String)
         .map_err(|e| Error::ty(format!("string is not UTF-8: {e}")))
 }
 
-fn list<T>(g: &mut dyn Guest<T>, el: &Wit, p: u32, n: u32) -> Result<Val, Error> {
+fn list(g: &mut dyn Memory, el: &Wit, p: u32, n: u32) -> Result<Val, Error> {
     let (s, _) = size_align(el);
     let span = n
         .checked_mul(s.max(1))
@@ -278,7 +287,7 @@ fn present(d: u32) -> Result<bool, Error> {
     }
 }
 
-pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Error> {
+pub fn load(g: &mut dyn Memory, w: &Wit, p: u32) -> Result<Val, Error> {
     Ok(match w {
         Wit::S32 => Val::S32(word(g, p)?.cast_signed()),
         Wit::U32 => Val::U32(word(g, p)?),
@@ -324,14 +333,14 @@ pub(crate) fn load<T>(g: &mut dyn Guest<T>, w: &Wit, p: u32) -> Result<Val, Erro
     })
 }
 
-fn put_str<T>(g: &mut dyn Guest<T>, s: &str) -> Result<(u32, u32), Error> {
+fn put_str(g: &mut dyn Memory, s: &str) -> Result<(u32, u32), Error> {
     let n = u32::try_from(s.len()).map_err(|_| Error::ty("string over 4 GiB"))?;
     let p = realloc(g, 1, n)?;
     write(g, p, s.as_bytes())?;
     Ok((p, n))
 }
 
-fn put_list<T>(g: &mut dyn Guest<T>, el: &Wit, xs: &[Val]) -> Result<(u32, u32), Error> {
+fn put_list(g: &mut dyn Memory, el: &Wit, xs: &[Val]) -> Result<(u32, u32), Error> {
     let (size, align) = size_align(el);
     let n = u32::try_from(xs.len()).map_err(|_| Error::ty("list too long"))?;
     let bytes = n
@@ -355,7 +364,7 @@ fn mismatch(w: &Wit, v: &Val) -> Error {
     Error::ty(format!("{v:?} does not fit {w:?}"))
 }
 
-pub(crate) fn store<T>(g: &mut dyn Guest<T>, w: &Wit, v: &Val, p: u32) -> Result<(), Error> {
+pub fn store(g: &mut dyn Memory, w: &Wit, v: &Val, p: u32) -> Result<(), Error> {
     match (w, v) {
         (Wit::S32, Val::S32(x)) => write(g, p, &x.to_le_bytes()),
         (Wit::U32, Val::U32(x)) => write(g, p, &x.to_le_bytes()),
@@ -412,12 +421,7 @@ fn zeros(w: &Wit, out: &mut Vec<Raw>) {
     out.extend(tys.into_iter().map(RawTy::zero));
 }
 
-pub(crate) fn to_flat<T>(
-    g: &mut dyn Guest<T>,
-    w: &Wit,
-    v: &Val,
-    out: &mut Vec<Raw>,
-) -> Result<(), Error> {
+pub fn to_flat(g: &mut dyn Memory, w: &Wit, v: &Val, out: &mut Vec<Raw>) -> Result<(), Error> {
     match (w, v) {
         (Wit::S32, Val::S32(x)) => out.push(Raw::I32(*x)),
         (Wit::U32, Val::U32(x)) => out.push(Raw::I32(x.cast_signed())),
@@ -450,7 +454,9 @@ pub(crate) fn to_flat<T>(
         }
         (Wit::Handle(_), Val::Handle(h)) => out.push(Raw::I32(h.cast_signed())),
         (Wit::Func, Val::Func(f)) => {
-            g.state().shape.own(f.prog, "a function value")?;
+            if g.program() != Some(f.prog) {
+                return Err(Error::ty("a function value belongs to another program"));
+            }
             out.push(Raw::I32(f.h));
         }
         (Wit::Variant(cs), Val::Variant(i, x)) => {
@@ -480,8 +486,8 @@ fn i32_of(r: Raw) -> Result<u32, Error> {
     u32_of(Some(&r))
 }
 
-pub(crate) fn from_flat<'a, T>(
-    g: &mut dyn Guest<T>,
+pub fn from_flat<'a>(
+    g: &mut dyn Memory,
     w: &Wit,
     func: Option<&Arc<str>>,
     it: &mut impl Iterator<Item = &'a Raw>,
@@ -534,7 +540,9 @@ pub(crate) fn from_flat<'a, T>(
                 .cloned()
                 .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
             Val::Func(FuncRef {
-                prog: g.state().shape.id,
+                prog: g
+                    .program()
+                    .ok_or_else(|| Error::ty("a function value needs a program to run it"))?,
                 export,
                 h: i32_of(next(it)?)?.cast_signed(),
             })
@@ -563,12 +571,12 @@ pub(crate) fn from_flat<'a, T>(
     })
 }
 
-pub(crate) fn spills(params: &[Wit]) -> bool {
+pub fn spills(params: &[Wit]) -> bool {
     params.iter().map(flat_len).sum::<usize>() > MAX_FLAT_PARAMS
 }
 
-pub(crate) fn lift_params<T>(
-    g: &mut dyn Guest<T>,
+pub fn lift_params(
+    g: &mut dyn Memory,
     params: &[Wit],
     spilled: bool,
     funcs: &[Option<Arc<str>>],
@@ -591,8 +599,8 @@ pub(crate) fn lift_params<T>(
         .collect()
 }
 
-pub(crate) fn lower_params<T>(
-    g: &mut dyn Guest<T>,
+pub fn lower_params(
+    g: &mut dyn Memory,
     params: &[Wit],
     vals: &[Val],
     out: &mut Vec<Raw>,
@@ -619,8 +627,8 @@ pub(crate) fn lower_params<T>(
     Ok(())
 }
 
-pub(crate) fn give_result<T>(
-    g: &mut dyn Guest<T>,
+pub fn give_result(
+    g: &mut dyn Memory,
     w: Option<&Wit>,
     v: Option<&Val>,
     args: &[Raw],
@@ -643,8 +651,8 @@ pub(crate) fn give_result<T>(
     Ok(())
 }
 
-pub(crate) fn take_result<T>(
-    g: &mut dyn Guest<T>,
+pub fn take_result(
+    g: &mut dyn Memory,
     w: Option<&Wit>,
     results: &[Raw],
 ) -> Result<Option<Val>, Error> {

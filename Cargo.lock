@@ -571,6 +571,7 @@ dependencies = [
  "rust_decimal",
  "serde_json",
  "tsw",
+ "tsw-host",
  "wasmi",
  "wasmparser 0.264.0",
  "wasmtime",

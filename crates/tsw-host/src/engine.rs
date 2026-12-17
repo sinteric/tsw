@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use tsw::{Interface, Item, TrapSite};
 
+use crate::abi::Memory;
 use crate::error::{Error, Trap};
 use crate::val::Val;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Raw {
+pub enum Raw {
     I32(i32),
     I64(i64),
     F32(u32),
@@ -17,7 +18,7 @@ pub(crate) enum Raw {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RawTy {
+pub enum RawTy {
     I32,
     I64,
     F32,
@@ -25,7 +26,7 @@ pub(crate) enum RawTy {
 }
 
 impl RawTy {
-    pub(crate) fn zero(self) -> Raw {
+    pub fn zero(self) -> Raw {
         match self {
             RawTy::I32 => Raw::I32(0),
             RawTy::I64 => Raw::I64(0),
@@ -70,15 +71,13 @@ impl Global {
     }
 }
 
-pub(crate) trait Guest<T> {
+pub(crate) trait Guest<T>: Memory {
     fn state(&mut self) -> &mut State<T>;
-    fn memory(&mut self) -> &mut [u8];
     fn global(&mut self, g: Global) -> Result<i32, Error>;
     fn global_i64(&mut self, g: Global) -> Result<i64, Error>;
     fn set_global_i64(&mut self, g: Global, v: i64) -> Result<(), Error>;
     fn call_raw(&mut self, f: usize, args: &[Raw], out: &mut [Raw]) -> Result<(), Error>;
     fn reset(&mut self) -> Result<(), Error>;
-    fn realloc(&mut self, align: i32, size: i32) -> Result<i32, Error>;
 
     fn invoke(&mut self, f: usize, args: &[Raw]) -> Result<Vec<Raw>, Error> {
         let shape = Arc::clone(&self.state().shape);

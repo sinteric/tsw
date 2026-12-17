@@ -135,7 +135,7 @@ fn an_async_export_takes_a_record_and_a_string() {
     let mut w = start();
     let p = Val::Record(vec![("a".into(), Val::S64(10)), ("b".into(), Val::S64(4))]);
     assert_eq!(
-        w.run("both", &[p, Val::Str("가".into())]),
-        Val::Str("가=18".into())
+        w.run("both", &[p, Val::String("가".into())]),
+        Val::String("가=18".into())
     );
 }

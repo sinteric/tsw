@@ -4,7 +4,7 @@ use tsw::{Interface, Item};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
 use super::{Host, Kind, Pending, fns_of, kept_fn, modulo, zero};
-use crate::canon::{self, Val};
+use crate::canon::{self, InCaller, Read, Val};
 
 type Out = wasmtime::Result<Option<Val>>;
 
@@ -65,7 +65,7 @@ pub(super) fn link(
         };
         let iface = Arc::clone(iface);
         l.func_new(space, name, ft, move |mut c, args, results| {
-            let vals = canon::lift_args(&mut c, &item.params, args)?;
+            let vals = canon::lift_args(&mut InCaller(&mut c), &item.params, args)?;
             if item.name == "loadRows" {
                 let n = vals.first().map_or(0, Val::s64);
                 results[0] = W::I32(c.data_mut().call(Pending::Rows(n)));
@@ -73,8 +73,7 @@ pub(super) fn link(
             }
             let out = behave(&mut c, &iface, &item, vals)?;
             if let (Some(w), Some(v)) = (item.result.as_ref(), out) {
-                let v = canon::fit(w, v)?;
-                canon::give_result(&mut c, Some(w), &v, args, results)?;
+                canon::give_result(&mut InCaller(&mut c), Some(w), &v, args, results)?;
             }
             Ok(())
         })?;
@@ -89,7 +88,7 @@ pub(super) fn rows(n: i64) -> Val {
                 let tail = if i % 2 == 1 { "가" } else { "" };
                 Val::Record(vec![
                     ("id".into(), Val::S64(i * 10 + 1)),
-                    ("name".into(), Val::Str(format!("r{i}{tail}"))),
+                    ("name".into(), Val::String(format!("r{i}{tail}"))),
                     ("done".into(), Val::Bool(i % 2 == 0)),
                 ])
             })
@@ -115,7 +114,7 @@ fn total(rs: &Val) -> i64 {
 
 fn handle(v: Option<&Val>) -> i32 {
     match v {
-        Some(Val::Handle(h)) => *h,
+        Some(Val::Handle(h)) => h.cast_signed(),
         _ => 0,
     }
 }
@@ -128,10 +127,10 @@ fn call_kept(c: &mut Caller<'_, Host>, iface: &Interface, name: &str, h: i32, ar
     let f = kept_fn(c, name)?;
     let fns = fns_of(c)?;
     let mut a = vec![W::I32(fns), W::I32(h)];
-    a.extend(canon::lower_args(c, &item.params, args)?);
+    a.extend(canon::lower_args(&mut InCaller(c), &item.params, args)?);
     let mut r: Vec<W> = f.ty(&*c).results().map(|t| zero(&t)).collect();
     f.call(&mut *c, &a, &mut r)?;
-    canon::take_result(c, item.result.as_ref(), &r)
+    canon::take_result(&mut InCaller(c), item.result.as_ref(), &r)
 }
 
 fn point(x: i64, y: i64) -> Val {
@@ -148,7 +147,7 @@ fn style_score(v: Option<&Val>) -> i64 {
         .map_or(0, |s| s.text().encode_utf16().count());
     let bold = matches!(st.field("bold"), Some(Val::Bool(true)));
     let tag = match st.field("tag") {
-        Some(Val::Opt(Some(t))) => {
+        Some(Val::Option(Some(t))) => {
             i64::try_from(t.text().encode_utf16().count()).unwrap_or(0) * 100
         }
         _ => 7,
@@ -163,13 +162,13 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         "point" => point(k, modulo(i128::from(k), 1000) * 2),
         "rows" => rows(k),
         "total" => Val::S64(vals.first().map_or(0, total)),
-        "half" => Val::Opt((k % 2 == 0).then(|| Box::new(Val::S64(k / 2)))),
+        "half" => Val::Option((k % 2 == 0).then(|| Box::new(Val::S64(k / 2)))),
         "snap" => match vals.first() {
             Some(Val::F32(v)) => Val::F32(((f64::from(*v) * 4.0).floor() / 4.0) as f32),
             _ => Val::F32(0.0),
         },
         "orZero" => match vals.first() {
-            Some(Val::Opt(Some(v))) => (**v).clone(),
+            Some(Val::Option(Some(v))) => (**v).clone(),
             _ => Val::S64(0),
         },
         "many" => Val::S64(
@@ -206,7 +205,9 @@ fn signal(c: &mut Caller<'_, Host>, name: &str, vals: Vec<Val>) -> Out {
         let at = i64::try_from(host.anys.len())?;
         host.anys
             .push(vals.into_iter().next().unwrap_or(Val::S64(0)));
-        return Ok(Some(Val::Handle(host.new_res(Kind::SignalAny, at))));
+        return Ok(Some(Val::Handle(
+            host.new_res(Kind::SignalAny, at).cast_unsigned(),
+        )));
     }
     if name.starts_with("[resource-drop]") {
         host.drop_res(Kind::SignalAny, h);
