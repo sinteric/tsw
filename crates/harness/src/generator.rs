@@ -695,7 +695,14 @@ impl Gen<'_> {
             3 => self.binary(Ty::I64, "%", d),
             4 => {
                 let op = ["&", "|", "^", "<<", ">>"][self.pick(5)];
-                self.binary(Ty::I64, op, d);
+                if op.len() == 2 && self.pick(4) > 0 {
+                    self.w("(");
+                    self.expr(Ty::I64, d + 1);
+                    let k = self.pick(9);
+                    let _ = write!(self.out, " {op} {k})");
+                } else {
+                    self.binary(Ty::I64, op, d);
+                }
             }
             5 => {
                 self.w("-(");

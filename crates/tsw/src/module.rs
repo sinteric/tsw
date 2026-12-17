@@ -17,7 +17,7 @@ use crate::layout::{
 };
 use crate::runtime::{self, helpers};
 use crate::types::Ty;
-use crate::{R, casemap, err, strops, text};
+use crate::{R, casemap, decops, err, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
 
@@ -75,6 +75,14 @@ impl<'s> Cx<'s> {
         }
         let words = self.text_data();
         let cases = self.uses_case.then(|| casemap::place(&mut self.data));
+        let scratch = self.uses_dec.then(|| {
+            while !self.data.len().is_multiple_of(16) {
+                self.data.push(0);
+            }
+            let at = self.data.len() as i32;
+            self.data.extend([0u8; decops::SCRATCH]);
+            at
+        });
         let inbox = ((self.data.len() + 15) & !15) as i32;
         let inbox_len = if self.uses_inbox { INBOX_LEN } else { 0 };
         let heap_base = inbox + inbox_len;
@@ -109,7 +117,7 @@ impl<'s> Cx<'s> {
             );
             module.section(&el);
         }
-        let code = self.code_section(words.as_ref(), cases.as_ref(), &bodies);
+        let code = self.code_section(words.as_ref(), cases.as_ref(), scratch, &bodies);
         module.section(&code);
         let mut data = DataSection::new();
         data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
@@ -122,6 +130,7 @@ impl<'s> Cx<'s> {
         &mut self,
         words: Option<&text::Words>,
         cases: Option<&casemap::Tables>,
+        scratch: Option<i32>,
         bodies: &[WFunction],
     ) -> CodeSection {
         let fb = self.fb;
@@ -154,6 +163,9 @@ impl<'s> Cx<'s> {
         code.function(&runtime::size_fn());
         code.function(&runtime::units_fn());
         code.function(&runtime::thaw_fn(fb));
+        for f in &decops::bodies(fb, scratch) {
+            code.function(f);
+        }
         for b in bodies {
             code.function(b);
         }
@@ -443,6 +455,9 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I64], vec![ValType::I32]),
         (vec![ValType::I32], vec![ValType::I32]),
     ]
+    .into_iter()
+    .chain(decops::types())
+    .collect()
 }
 
 fn globals(heap_base: i32, inbox: i32, inbox_len: i32) -> GlobalSection {

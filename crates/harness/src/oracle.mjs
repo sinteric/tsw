@@ -39,8 +39,9 @@ function __rem(a, b) {
   if (b === 0n) __trap("division by zero");
   return a % b;
 }
-function __shl(a, b) { __int(a, b, "<<"); return BigInt.asIntN(64, a << (b & 63n)); }
-function __shr(a, b) { __int(a, b, ">>"); return a >> (b & 63n); }
+function __count(b) { if (b < 0n || b > 63n) __trap("shift count out of range"); }
+function __shl(a, b) { __int(a, b, "<<"); __count(b); return __chk(a << b); }
+function __shr(a, b) { __int(a, b, ">>"); __count(b); return a >> b; }
 function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
@@ -100,12 +101,138 @@ function idiv(a, b) {
   if (a === __MIN && b === -1n) __trap("integer overflow");
   return a / b;
 }
+const __M96 = 2n ** 96n;
+const __P10 = (k) => 10n ** BigInt(k);
+class __Dec {
+  constructor(m, s) {
+    while ((m >= __M96 || m <= -__M96 || s > 28) && s > 0 && m % 10n === 0n) { m /= 10n; s -= 1; }
+    if (m >= __M96 || m <= -__M96 || s > 28) __trap("decimal overflow");
+    this.m = m;
+    this.s = s;
+  }
+  static __al(a, b) {
+    const s = Math.max(a.s, b.s);
+    return [a.m * __P10(s - a.s), b.m * __P10(s - b.s), s];
+  }
+  add(b) {
+    if (this.m === 0n) return b;
+    if (b.m === 0n) return this;
+    const [x, y, s] = __Dec.__al(this, b);
+    return new __Dec(x + y, s);
+  }
+  sub(b) {
+    if (this.m === 0n) return b.neg();
+    if (b.m === 0n) return this;
+    const [x, y, s] = __Dec.__al(this, b);
+    return new __Dec(x - y, s);
+  }
+  mul(b) {
+    if (this.m === 0n || b.m === 0n) return new __Dec(0n, 0);
+    return new __Dec(this.m * b.m, this.s + b.s);
+  }
+  div(b) {
+    if (b.m === 0n) __trap("decimal division by zero");
+    if (this.m === 0n) return new __Dec(0n, 0);
+    const neg = (this.m < 0n) !== (b.m < 0n);
+    const n = this.m < 0n ? -this.m : this.m;
+    const d = b.m < 0n ? -b.m : b.m;
+    let sc = this.s - b.s;
+    let q = n / d;
+    let r = n % d;
+    let flag = false;
+    const up = (sticky) => {
+      q += 1n;
+      if (q >= __M96) over(sticky);
+    };
+    const over = (sticky) => {
+      sc -= 1;
+      if (sc < 0) __trap("decimal overflow");
+      const x = q % 10n;
+      q /= 10n;
+      if (x > 5n || (x === 5n && (sticky || (q & 1n) === 1n))) q += 1n;
+    };
+    for (;;) {
+      let p;
+      if (r === 0n) {
+        if (sc >= 0) break;
+        p = Math.min(9, -sc);
+      } else {
+        flag = true;
+        p = 0;
+        if (sc !== 28) {
+          const cap = Math.min(9, 28 - sc);
+          while (p < cap && q * __P10(p + 1) < __M96) p += 1;
+          if (p < 9 && p + sc < 0) __trap("decimal overflow");
+        }
+        if (p === 0) {
+          if (2n * r > d || (2n * r === d && (q & 1n) === 1n)) up(true);
+          break;
+        }
+      }
+      sc += p;
+      q *= __P10(p);
+      if (q >= __M96) __trap("decimal overflow");
+      const rs = r * __P10(p);
+      q += rs / d;
+      r = rs % d;
+      if (q >= __M96) { over(r !== 0n); break; }
+    }
+    if (flag) {
+      while ((q & 0xffffffffn) === 0n && sc >= 8 && q % 100000000n === 0n) { q /= 100000000n; sc -= 8; }
+      if ((q & 15n) === 0n && sc >= 4 && q % 10000n === 0n) { q /= 10000n; sc -= 4; }
+      if ((q & 3n) === 0n && sc >= 2 && q % 100n === 0n) { q /= 100n; sc -= 2; }
+      if ((q & 1n) === 0n && sc >= 1 && q % 10n === 0n) { q /= 10n; sc -= 1; }
+    }
+    return new __Dec(neg ? -q : q, sc);
+  }
+  round(n) {
+    __int(n, 0n, "round");
+    if (n < 0n) __trap("round to a negative place");
+    if (n >= BigInt(this.s)) return this;
+    const k = __P10(this.s - Number(n));
+    const a = this.m < 0n ? -this.m : this.m;
+    let q = a / k;
+    const r = a % k;
+    if (2n * r > k || (2n * r === k && (q & 1n) === 1n)) q += 1n;
+    return new __Dec(this.m < 0n ? -q : q, Number(n));
+  }
+  cmp(b) {
+    const [x, y] = __Dec.__al(this, b);
+    return x > y ? 1n : x < y ? -1n : 0n;
+  }
+  eq(b) { return this.cmp(b) === 0n; }
+  lt(b) { return this.cmp(b) < 0n; }
+  le(b) { return this.cmp(b) <= 0n; }
+  gt(b) { return this.cmp(b) > 0n; }
+  ge(b) { return this.cmp(b) >= 0n; }
+  neg() { return new __Dec(-this.m, this.s); }
+  abs() { return new __Dec(this.m < 0n ? -this.m : this.m, this.s); }
+  toString() {
+    const a = String(this.m < 0n ? -this.m : this.m).padStart(this.s + 1, "0");
+    const t = this.s === 0 ? a : a.slice(0, a.length - this.s) + "." + a.slice(a.length - this.s);
+    return (this.m < 0n ? "-" : "") + t;
+  }
+}
+function parseDecimal(t) {
+  if (typeof t !== "string") throw new __Mixed("parseDecimal of " + typeof t);
+  const g = /^(-?)([0-9]+)(?:\.([0-9]+))?$/.exec(t);
+  if (g === null) return null;
+  const f = g[3] ?? "";
+  if (f.length > 28) return null;
+  const m = BigInt(g[2] + f);
+  if (m >= __M96) return null;
+  return new __Dec(g[1] === "-" ? -m : m, f.length);
+}
+function decimal(t) {
+  const d = parseDecimal(t);
+  if (d === null) throw new __Mixed("decimal literal " + t);
+  return d;
+}
+function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }
 function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
 function toI64(x) {
   if (typeof x !== "number") throw new __Mixed("toI64 of " + typeof x);
-  if (Number.isNaN(x)) return 0n;
-  if (x >= 9223372036854775807) return __MAX;
-  if (x <= -9223372036854775808) return __MIN;
+  if (Number.isNaN(x) || x >= 9223372036854775808 || x < -9223372036854775808) __trap("toI64 out of range");
   return BigInt(Math.trunc(x));
 }
 function assert(c) { if (c !== true) { if (c !== false) throw new __Mixed("assert of " + typeof c); __trap("assert"); } }

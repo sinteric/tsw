@@ -12,7 +12,7 @@ use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::syntax::{flexible, ident_of, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
-use crate::{CompileError, R, err, err_rule};
+use crate::{CompileError, R, err, err_rule, err_rule_fix};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
 
@@ -194,8 +194,8 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn checked(&mut self, op: BinaryOperator) {
-        let [a, b, r] = match self.ck {
+    fn ck_locals(&mut self) -> [u32; 3] {
+        match self.ck {
             Some(c) => c,
             None => {
                 let c = [
@@ -206,7 +206,11 @@ impl<'s> Cx<'s> {
                 self.ck = Some(c);
                 c
             }
-        };
+        }
+    }
+
+    pub(crate) fn checked(&mut self, op: BinaryOperator) {
+        let [a, b, r] = self.ck_locals();
         self.e(I::LocalSet(b));
         self.e(I::LocalTee(a));
         self.e(I::LocalGet(b));
@@ -255,6 +259,61 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(r));
     }
 
+    fn shift(&mut self, op: BinaryOperator) {
+        if let Some(&I::I64Const(k)) = self.code.last()
+            && (0..64).contains(&k)
+        {
+            self.shift_by(op, k);
+            return;
+        }
+        let [a, b, r] = self.ck_locals();
+        self.e(I::LocalSet(b));
+        self.e(I::LocalSet(a));
+        self.e(I::LocalGet(b));
+        self.e(I::I64Const(63));
+        self.e(I::I64GtU);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(a));
+        self.e(I::LocalGet(b));
+        if op == BinaryOperator::ShiftRight {
+            self.e(I::I64ShrS);
+            return;
+        }
+        self.e(I::I64Shl);
+        self.e(I::LocalTee(r));
+        self.e(I::LocalGet(b));
+        self.e(I::I64ShrS);
+        self.e(I::LocalGet(a));
+        self.e(I::I64Ne);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(r));
+    }
+
+    fn shift_by(&mut self, op: BinaryOperator, k: i64) {
+        if op == BinaryOperator::ShiftRight {
+            self.e(I::I64ShrS);
+            return;
+        }
+        self.code.pop();
+        let [a, _, r] = self.ck_locals();
+        self.e(I::LocalTee(a));
+        self.e(I::I64Const(k));
+        self.e(I::I64Shl);
+        self.e(I::LocalTee(r));
+        self.e(I::I64Const(k));
+        self.e(I::I64ShrS);
+        self.e(I::LocalGet(a));
+        self.e(I::I64Ne);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+        self.e(I::LocalGet(r));
+    }
+
     pub(crate) fn arith(&mut self, op: BinaryOperator, t: &Ty, span: Span) -> R<()> {
         use BinaryOperator as B;
         let i = match (op, t) {
@@ -266,8 +325,10 @@ impl<'s> Cx<'s> {
             (B::BitwiseAnd, Ty::I64) => I::I64And,
             (B::BitwiseOR, Ty::I64) => I::I64Or,
             (B::BitwiseXOR, Ty::I64) => I::I64Xor,
-            (B::ShiftLeft, Ty::I64) => I::I64Shl,
-            (B::ShiftRight, Ty::I64) => I::I64ShrS,
+            (B::ShiftLeft | B::ShiftRight, Ty::I64) => {
+                self.shift(op);
+                return Ok(());
+            }
             (B::Addition, Ty::Str) => {
                 self.concat();
                 return Ok(());
@@ -280,6 +341,16 @@ impl<'s> Cx<'s> {
                 return err(span, "`/` is for f64; for i64 use idiv(a, b)");
             }
             (B::Remainder, Ty::F64) => return err(span, "`%` is for i64 only"),
+            (_, Ty::Dec) => {
+                return err_rule(
+                    span,
+                    "decimal-methods",
+                    format!(
+                        "`{}` does not work on decimal: assign the result of a method, like `total = total.add(x)`",
+                        op.as_str()
+                    ),
+                );
+            }
             (_, t @ Ty::Null(_)) => {
                 return err(
                     span,
@@ -313,6 +384,9 @@ impl<'s> Cx<'s> {
     }
 
     fn num_lit(&mut self, n: &'s NumericLiteral<'s>, exp: Option<&Ty>) -> R<Ty> {
+        if matches!(exp, Some(Ty::Dec)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::Dec) {
+            return self.dec_number(n.span);
+        }
         let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
         let is_float = raw.contains(['.', 'e', 'E']);
         let want_f =
@@ -507,6 +581,11 @@ impl<'s> Cx<'s> {
         match u.operator {
             UnaryOperator::UnaryNegation => {
                 if let Expression::NumericLiteral(_) = unparen(&u.argument) {
+                    if matches!(exp, Some(Ty::Dec))
+                        || matches!(exp, Some(Ty::Null(t)) if **t == Ty::Dec)
+                    {
+                        return self.dec_number(u.span);
+                    }
                     let t = self.expr(&u.argument, exp)?;
                     match self.code.pop().unwrap() {
                         I::I64Const(v) => self.e(I::I64Const(-v)),
@@ -525,6 +604,16 @@ impl<'s> Cx<'s> {
                         self.checked(BinaryOperator::Subtraction);
                     }
                     Ty::F64 => self.e(I::F64Neg),
+                    Ty::Dec => {
+                        let a = self.text(u.argument.span());
+                        let fix = format!("({a}).neg()");
+                        return err_rule_fix(
+                            u.span,
+                            "decimal-methods",
+                            format!("unary `-` does not work on decimal: write `{fix}`"),
+                            Some((u.span, fix)),
+                        );
+                    }
                     t => return err(u.span, format!("cannot negate {}", self.ty_name(&t))),
                 }
                 Ok(t)
@@ -709,6 +798,9 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
+        if ot == Ty::Dec {
+            return self.dec_method(&m.object, method, args, c.span);
+        }
         if ot == Ty::Str || matches!(ot, Ty::Lits(_)) {
             return self.string_method(&m.object, method, args, c.span);
         }
@@ -972,7 +1064,7 @@ impl<'s> Cx<'s> {
     ) -> Option<R<Ty>> {
         let (ps, r, ins): (&[Ty], Ty, Vec<I<'static>>) = match name {
             "toF64" => (&[Ty::I64], Ty::F64, vec![I::F64ConvertI64S]),
-            "toI64" => (&[Ty::F64], Ty::I64, vec![I::I64TruncSatF64S]),
+            "toI64" => (&[Ty::F64], Ty::I64, vec![I::I64TruncF64S]),
             "idiv" => (&[Ty::I64, Ty::I64], Ty::I64, vec![I::I64DivS]),
             "assert" => (
                 &[Ty::Bool],
@@ -980,6 +1072,9 @@ impl<'s> Cx<'s> {
                 vec![I::I32Eqz, I::If(BlockType::Empty), I::Unreachable, I::End],
             ),
             "drop" => return Some(self.drop_call(c, args)),
+            "decimal" | "parseDecimal" | "toDecimal" => {
+                return Some(self.dec_builtin(c, name, args));
+            }
             _ => return None,
         };
         Some(self.simple_call(c, name, args, ps, r, ins))

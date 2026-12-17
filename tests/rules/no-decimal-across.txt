@@ -1,0 +1,1 @@
+1:34: a decimal cannot cross to the host yet: pass `d.toString()` and read it back with `parseDecimal(s)` [no-decimal-across]

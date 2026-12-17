@@ -11,13 +11,17 @@ is a program in several files, and its first file is the main file.
 
 ## Types
 
-- Numbers are `i64` (integer; money is `i64` in 1/10000 units) and `f64`.
-  `number` is `f64`, as in TypeScript. `boolean`. `string`, see
-  [Strings](#strings).
+- Numbers are `i64` (integer) and `f64`. `number` is `f64`, as in
+  TypeScript. Money is `decimal`, see [Decimals](#decimals). `boolean`.
+  `string`, see [Strings](#strings).
 - A number literal takes the type of its place: `let x: number = 0` and
   `x * 2` make `0` and `2` f64. With no place to say, `const k = 2` is
   `i64`, and `1.5` is always `f64`.
-- `+ - *` on `i64` stop the program on overflow. `%` is for `i64` only.
+- `+ - *`, unary `-` and `<<` on `i64` stop the program on overflow, and
+  so does `idiv` of the smallest `i64` by `-1`. `<<` and `>>` take a shift
+  count from 0 to 63 and stop the program on any other. `toI64` stops the
+  program when the `f64` is NaN or outside the `i64` range. `%` is for `i64`
+  only.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
@@ -92,6 +96,81 @@ export function scale(n: i64, x: f64): f64 {
 ```ts fix no-mixed-numbers
 export function scale(n: i64, x: f64): f64 {
   return toF64(n) * x;
+}
+```
+
+## Decimals
+
+`decimal` is an exact decimal number for money and other amounts that must
+not round on their own: a whole number below 2^96 with 0 to 28 digits after
+the point. It gives the same results as Rust's `rust_decimal`, except that
+`add`, `sub` and `mul` stop the program where `rust_decimal` would round.
+
+- Make one with `decimal("12.50")` from a string literal, which the compiler
+  checks; `parseDecimal(s)` from any string, which gives `decimal | null`;
+  or `toDecimal(n)` from an `i64`. A decimal string is an optional `-`,
+  digits, and optionally `.` and more digits: no `+`, no exponent, no
+  spaces.
+- Methods: `a.add(b)`, `a.sub(b)`, `a.mul(b)`, `a.div(b)`, `a.round(n)`,
+  `a.neg()`, `a.abs()`, `a.cmp(b)` (`-1`, `0` or `1` as `i64`), `a.eq(b)`,
+  `a.lt(b)`, `a.le(b)`, `a.gt(b)`, `a.ge(b)` and `a.toString()`. A template
+  prints a decimal as `toString` does: `${a}`.
+- `add`, `sub` and `mul` are exact. The result keeps the larger number of
+  digits after the point for `add` and `sub`, and the sum of both for `mul`:
+  `decimal("1.50").mul(decimal("2"))` is `3.00`. When the exact result does
+  not fit, trailing zeros after the point are dropped until it does, and if
+  it still does not fit, the program stops.
+- `div` is exact when it can be, and otherwise rounds half to even at the
+  28th digit, or earlier when the number is too large to keep 28:
+  `decimal("10").div(decimal("4"))` is `2.50` and
+  `decimal("1").div(decimal("3"))` is `0.3333333333333333333333333333`.
+  Division by zero, and a result too large to hold, stop the program.
+- `a.round(n)` rounds half to even to `n` digits after the point, so
+  `decimal("2.345").round(2)` is `2.34`. A negative `n` stops the program;
+  an `n` at or past the number's digits leaves it as it is.
+- A decimal never mixes with `i64` or `f64`: operators do not work on it,
+  numbers are not decimals, and only `toDecimal` converts, from `i64`. To
+  bring a decimal to the host, pass `d.toString()` (see
+  [`no-decimal-across`](#no-decimal-across)).
+
+### `decimal-methods`
+
+Operators do not work on a decimal, so that every step that can stop the
+program or round is a visible method call.
+
+```ts reject decimal-methods
+export function total(price: string, qty: i64): string {
+  const p = parseDecimal(price) ?? decimal("0");
+  const t = p * toDecimal(qty);
+  return t.toString();
+}
+```
+
+```ts fix decimal-methods
+export function total(price: string, qty: i64): string {
+  const p = parseDecimal(price) ?? decimal("0");
+  const t = p.mul(toDecimal(qty));
+  return t.toString();
+}
+```
+
+### `decimal-literal`
+
+A decimal is written as a string, `decimal("0.1")`, so that it is exact. A
+number in a decimal's place is an error, and `decimal` takes only a string
+literal it can check.
+
+```ts reject decimal-literal
+export function tax(amount: string): string {
+  const a = parseDecimal(amount) ?? decimal("0");
+  return a.mul(0.1).round(2).toString();
+}
+```
+
+```ts fix decimal-literal
+export function tax(amount: string): string {
+  const a = parseDecimal(amount) ?? decimal("0");
+  return a.mul(decimal("0.1")).round(2).toString();
 }
 ```
 
@@ -219,8 +298,8 @@ export function count(n: i64): string {
 
 ### `template-scalars`
 
-A template prints `string`, `i64`, `f64` and `boolean` values. Print the
-fields of an object one by one.
+A template prints `string`, `i64`, `f64`, `decimal` and `boolean` values.
+Print the fields of an object one by one.
 
 ```ts reject template-scalars
 type Point = { x: i64; y: i64 };
@@ -2117,6 +2196,23 @@ declare function total(rs: Row[]): i64;
 
 export function f(n: i64): i64 {
   return total([{ id: n, name: "row", done: false }]);
+}
+```
+
+### `no-decimal-across`
+
+A decimal does not cross to the host yet. Pass its text and read it back
+with `parseDecimal`.
+
+```ts reject no-decimal-across
+export function price(cents: i64): decimal {
+  return toDecimal(cents).div(decimal("100"));
+}
+```
+
+```ts fix no-decimal-across
+export function price(cents: i64): string {
+  return toDecimal(cents).div(decimal("100")).toString();
 }
 ```
 

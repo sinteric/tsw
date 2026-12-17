@@ -80,6 +80,9 @@ impl<'s> Cx<'s> {
         let lh = left_hint(n.operator, nexp.as_ref());
         let mut lt = if decides.is_some() {
             let (rt, rcode) = self.buffered(|s| s.expr(&n.right, lh.as_ref()))?;
+            if rt == Ty::Dec {
+                return self.dec_op(n);
+            }
             if n.operator == B::Addition && rt == Ty::Str {
                 self.mixed_add(&Ty::I64, &rt, n.span)?;
             }
@@ -112,12 +115,15 @@ impl<'s> Cx<'s> {
     }
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, lt: Ty) -> R<Ty> {
-        let rt = self.expr(&n.right, Some(&lt))?;
-        if is_eq(n.operator) && (matches!(lt, Ty::Lits(_)) || matches!(rt, Ty::Lits(_))) {
-            return self.lits_eq(n, &lt, &rt);
-        }
+        let rt = self.expr(&n.right, (lt != Ty::Dec).then_some(&lt))?;
         if n.operator == B::Addition {
             self.mixed_add(&lt, &rt, n.span)?;
+        }
+        if lt == Ty::Dec || rt == Ty::Dec {
+            return self.dec_op(n);
+        }
+        if is_eq(n.operator) && (matches!(lt, Ty::Lits(_)) || matches!(rt, Ty::Lits(_))) {
+            return self.lits_eq(n, &lt, &rt);
         }
         if matches!((&lt, &rt), (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)) {
             return err(

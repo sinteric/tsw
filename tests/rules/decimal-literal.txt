@@ -1,0 +1,2 @@
+3:16: a number is not a decimal: write `decimal("0.1")` [decimal-literal]
+fix 3:16: `0.1` -> `decimal("0.1")`

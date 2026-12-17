@@ -76,7 +76,7 @@ impl<'s> Cx<'s> {
             ),
             Ty::Res(i) => Wit::Handle(self.resources[*i].name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits_name(*i), self.lits[*i].members.clone()),
-            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) => Wit::Func,
+            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec => Wit::Func,
         })
     }
 
@@ -222,6 +222,11 @@ impl<'s> Cx<'s> {
                 "a function crosses to the host only as a parameter of a host function",
             ),
             Ty::NullLit => err(span, "`null` alone cannot cross to the host"),
+            Ty::Dec => err_rule(
+                span,
+                "no-decimal-across",
+                "a decimal cannot cross to the host yet: pass `d.toString()` and read it back with `parseDecimal(s)`",
+            ),
         }
     }
 
