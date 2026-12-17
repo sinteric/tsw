@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 use tsw::{CompileError, Output, World};
 
-const RULES_URL: &str = "https://github.com/sinteric/tsw/blob/main/docs/rules.md";
+mod lsp;
+
+pub(crate) const RULES_URL: &str = "https://github.com/sinteric/tsw/blob/main/docs/rules.md";
 const MAX_FIXES: usize = 100;
 
 const USAGE: &str = "usage:
@@ -12,7 +14,8 @@ const USAGE: &str = "usage:
   tsw build <entry.ts> -o <out.wasm> [--world <file.wit>] [--strip-sites] [--json]
   tsw fix <entry.ts> [--world <file.wit>] [--dry-run] [--json]
   tsw site <module.wasm> [<site>] [--json]
-  tsw dts <file.wit>";
+  tsw dts <file.wit>
+  tsw lsp";
 
 struct Args {
     cmd: String,
@@ -61,6 +64,7 @@ fn main() -> ExitCode {
         "fix" => fix(&a),
         "site" => site(&a),
         "dts" => dts(&a),
+        "lsp" => lsp(),
         _ => return usage(&format!("unknown command `{}`", a.cmd)),
     };
     match r {
@@ -252,7 +256,7 @@ fn fix(a: &Args) -> Result<ExitCode, String> {
     ))
 }
 
-fn compile_over(
+pub(crate) fn compile_over(
     entry: &str,
     w: Option<&World>,
     texts: &[(PathBuf, String)],
@@ -321,5 +325,13 @@ fn dts(a: &Args) -> Result<ExitCode, String> {
     let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
     let w = World::parse(&text).map_err(|e| format!("{p}: {e}"))?;
     print!("{}", w.declarations());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn lsp() -> Result<ExitCode, String> {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let mut output = std::io::stdout().lock();
+    lsp::serve(&mut input, &mut output)?;
     Ok(ExitCode::SUCCESS)
 }

@@ -34,7 +34,13 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
     source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
-    declarations of a world's imports. `--world <file.wit>` checks the
+    declarations of a world's imports; `tsw lsp` is a language server on
+    stdin and stdout. The server checks the file being edited as the main file
+    of its program, reading its imports from the editor or the disk, and
+    publishes the first error, with its code and its rule's link, on the file
+    it is in; a code action applies the error's fix. Positions are in UTF-16,
+    as LSP counts them. `initializationOptions.world` names a WIT file to
+    check against. `--world <file.wit>` checks the
     program against a world. With `--json` each command prints one JSON
     object: `ok`, and `errors`, each with `code` (the rule id, or null),
     `message`, `file`, `line` and `col` (1-based, columns in bytes), `fix`
@@ -81,6 +87,7 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   compiler gives must have a `###` heading there.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
 - `crates/cli/tests/cli.rs`: the `tsw` command, its JSON and its fixes.
+  `crates/cli/tests/lsp.rs`: the language server, spoken to over pipes.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
