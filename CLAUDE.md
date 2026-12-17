@@ -57,6 +57,9 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     (`cargo run --release -p bench --bin sorting`), and of rows crossing to
     and from the host as records and lists, from `crates/bench/apps/records.ts`
     (`cargo run --release -p bench --bin records`), each on wasmi and wasmtime.
+  - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
+    browser build would use it. Its export `compile_all` compiles the samples
+    and a program in two files and returns how many compiled.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
@@ -110,6 +113,12 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   places on wasmi and wasmtime.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
+- `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
+  `wasm32-unknown-unknown` on wasmtime and on wasmi, so the compiler keeps
+  running where `std` has no clock, threads or files. Build it with
+  `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
+  give the module's path in `TSW_WEB_PROBE`; without it the test does
+  nothing. CI's `web` job does both.
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text

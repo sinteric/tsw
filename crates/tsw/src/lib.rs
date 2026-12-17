@@ -92,9 +92,6 @@ impl std::error::Error for CompileError {}
 
 pub struct Output {
     pub wasm: Vec<u8>,
-    pub parse_us: f64,
-    pub check_emit_us: f64,
-    pub validate_us: f64,
     pub float_literals: Vec<u32>,
     pub interface: Interface,
     pub modules: Vec<Module>,
@@ -208,7 +205,6 @@ fn locate(src: &str, mut e: CompileError) -> CompileError {
 }
 
 fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output, CompileError> {
-    let t0 = std::time::Instant::now();
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
@@ -242,8 +238,6 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
             file: None,
         });
     }
-    let parse_us = t0.elapsed().as_secs_f64() * 1e6;
-    let t1 = std::time::Instant::now();
     let mut cx = Cx::new(src, handlers::free_names(&sem.semantic));
     cx.entry_from = from as u32;
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
@@ -263,8 +257,6 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
             });
         }
     }
-    let check_emit_us = t1.elapsed().as_secs_f64() * 1e6;
-    let t2 = std::time::Instant::now();
     wasmparser::Validator::new()
         .validate_all(&wasm)
         .map_err(|e| CompileError {
@@ -275,7 +267,6 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
             rule: None,
             file: None,
         })?;
-    let validate_us = t2.elapsed().as_secs_f64() * 1e6;
     let mut float_literals = std::mem::take(&mut cx.float_lits);
     float_literals.sort_unstable();
     float_literals.dedup();
@@ -294,9 +285,6 @@ fn compile_here(src: &str, from: usize, world: Option<&World>) -> Result<Output,
         modules,
         float_literals,
         wasm,
-        parse_us,
-        check_emit_us,
-        validate_us,
     })
 }
 
