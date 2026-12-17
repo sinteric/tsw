@@ -5,11 +5,10 @@ line and column. `tsw::compile_files(entry, &read)` compiles a program in
 several files: `read` gives a file's text by its path, the compiler follows
 the imports from `entry`, and the first error also names its file.
 
-The module's memory has a maximum: 4096 pages of 64 KiB (256 MiB) from
-`tsw::compile`, or `Options::max_memory_pages` (1 to 65536) from
-`tsw::compile_with(src, &Options)`. A program that needs more stops with a
-trap. The host can set a lower limit of its own, such as wasmtime's
-`StoreLimits`.
+The module's memory may grow to the 4 GiB a WebAssembly memory holds. The
+host sets each app's limit with the engine's store limits,
+`StoreLimitsBuilder::memory_size` in wasmtime and in wasmi, and a program that
+needs more stops with a trap.
 
 When a program stops with a trap, the host can say where in the source. The
 module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
