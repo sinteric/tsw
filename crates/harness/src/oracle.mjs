@@ -240,7 +240,15 @@ function __invoke(f, args) {
   __kept = [];
   try {
     const r = globalThis[f](...args);
-    if (r instanceof Promise) return r.then(__out, __fail);
+    if (r instanceof Promise) {
+      return r.then((v) => {
+        const o = __out(v);
+        const later = __later();
+        if (later instanceof Promise) return later.then((l) => { o.later = l; return o; });
+        o.later = later;
+        return o;
+      }, __fail);
+    }
     const o = __out(r);
     const later = __later();
     if (later instanceof Promise) return later.then((l) => { o.later = l; return o; });

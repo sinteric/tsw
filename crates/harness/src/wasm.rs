@@ -547,7 +547,6 @@ impl Program {
             self.call_sync(ex, args)
         };
         if r.is_ok()
-            && !ex.is_async
             && let Err(f) = self.run_later()
         {
             r = Err(f);

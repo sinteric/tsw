@@ -2,6 +2,7 @@ use oxc_ast::ast::{
     BinaryOperator, CallExpression, Expression, LogicalOperator, Statement, SwitchStatement,
     UnaryOperator,
 };
+use oxc_span::{GetSpan, Span};
 
 use crate::{R, err};
 
@@ -171,6 +172,64 @@ pub(crate) fn count_awaits(s: &Statement) -> i64 {
         Statement::SwitchStatement(sw) => count_awaits_switch(sw),
         Statement::LabeledStatement(l) => count_awaits(&l.body),
         _ => 0,
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Waits {
+    pub(crate) awaits: Vec<Span>,
+    pub(crate) loops: Vec<Span>,
+}
+
+impl Waits {
+    pub(crate) fn of(stmts: &[Statement]) -> Waits {
+        let mut w = Waits::default();
+        for s in stmts {
+            w.add(s);
+        }
+        w
+    }
+
+    pub(crate) fn follows(&self, at: Span) -> Option<Span> {
+        self.awaits
+            .iter()
+            .chain(&self.loops)
+            .find(|a| a.end > at.start)
+            .copied()
+    }
+
+    fn add(&mut self, s: &Statement) {
+        match s {
+            Statement::BlockStatement(b) => b.body.iter().for_each(|s| self.add(s)),
+            Statement::IfStatement(i) => {
+                self.add(&i.consequent);
+                if let Some(a) = &i.alternate {
+                    self.add(a);
+                }
+            }
+            Statement::WhileStatement(l) => self.add_loop(s, &l.body),
+            Statement::ForStatement(l) => self.add_loop(s, &l.body),
+            Statement::ForOfStatement(l) => self.add_loop(s, &l.body),
+            Statement::SwitchStatement(sw) => sw
+                .cases
+                .iter()
+                .flat_map(|c| c.consequent.iter())
+                .for_each(|s| self.add(s)),
+            Statement::LabeledStatement(l) => self.add(&l.body),
+            _ => {
+                if is_await_stmt(s) {
+                    self.awaits.push(s.span());
+                }
+            }
+        }
+    }
+
+    fn add_loop(&mut self, s: &Statement, body: &Statement) {
+        let before = self.awaits.len();
+        self.add(body);
+        if self.awaits.len() > before {
+            self.loops.push(s.span());
+        }
     }
 }
 

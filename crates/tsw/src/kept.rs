@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, Expression};
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::{Cx, Job};
 use crate::handlers::{KeptAsync, LiftBody, kept_in_env};
 use crate::layout::{F_ALLOC, F_THAW, N_HELPERS, ma};
-use crate::syntax::{always_returns, unparen};
+use crate::syntax::{Waits, always_returns, unparen};
 use crate::types::{AsyncCx, AsyncSig, FnSig, Ro, StructDef, Ty};
 use crate::{R, err, err_rule, err_rule_fix};
 
@@ -193,6 +193,7 @@ impl<'s> Cx<'s> {
             rs,
             next: 1,
             slots: HashMap::new(),
+            waits: Rc::new(arrow_waits(f)),
         });
         let mut plist = vec![];
         for (n, t) in caps {
@@ -317,5 +318,20 @@ impl<'s> Cx<'s> {
             }
         };
         self.entry(&[ValType::I32], &[], &ret, &[], (&|_| {}, &post))
+    }
+}
+
+fn arrow_waits(f: &ArrowFunctionExpression<'_>) -> Waits {
+    match &f.body {
+        ArrowFunctionBody::FunctionBody(b) => Waits::of(&b.statements),
+        e => {
+            let mut w = Waits::default();
+            if let Some(e) = e.as_expression()
+                && matches!(unparen(e), Expression::AwaitExpression(_))
+            {
+                w.awaits.push(e.span());
+            }
+            w
+        }
     }
 }

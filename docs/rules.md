@@ -1530,10 +1530,12 @@ button(k).label("Add").onClick(() => add(item));
   any other `async` function. A function type that does not return a Promise
   takes a function without `async`, which the host runs to the end without
   waiting (see [`async-matches-host`](#async-matches-host)).
-- An `async` function does not hand functions to the host itself. If a
-  function it calls hands one over and an `await` then waits, the program
-  stops, because the list of handed functions does not survive the wait: hand
-  them over after the last `await`, or from a call without `await`.
+- An `async` function hands functions to the host after its last `await`.
+  The list of handed functions does not survive a wait, so a hand-off that an
+  `await` can follow, later in the function or in a loop around it, is an
+  error (see [`no-handler-in-async`](#no-handler-in-async)). If a function
+  it calls hands one over and an `await` then waits, the program stops, for
+  the same reason.
 
 For the host: a function arrives as an `i32` handle into the module's `__fns`
 list. The export `[fn]<host function>.<parameter>` runs one given to a host
@@ -1900,16 +1902,17 @@ export function arm(k: i64): void {
 
 ### `no-handler-in-async`
 
-An `async` function does not hand functions to the host yet. Hand them over
-from a function without `await`.
+An `async` function hands functions to the host after its last `await`: the
+list of handed functions does not survive a wait. A hand-off that an `await`
+can follow, later in the function or in a loop around it, is an error.
 
 ```ts reject no-handler-in-async
 declare function later(f: () => i64): void;
 declare function loadNum(k: i64): Promise<i64>;
 
 export async function arm(k: i64): Promise<i64> {
+  later(() => k);
   const n = await loadNum(k);
-  later(() => n);
   return n;
 }
 ```
@@ -1918,13 +1921,9 @@ export async function arm(k: i64): Promise<i64> {
 declare function later(f: () => i64): void;
 declare function loadNum(k: i64): Promise<i64>;
 
-function keep(n: i64): void {
-  later(() => n);
-}
-
 export async function arm(k: i64): Promise<i64> {
   const n = await loadNum(k);
-  keep(n);
+  later(() => n + k);
   return n;
 }
 ```

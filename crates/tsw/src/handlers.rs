@@ -128,10 +128,16 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn escape(&mut self, e: &'s Expression<'s>, k: usize) -> R<Ty> {
-        if self.asy.is_some() {
-            return err(
+        if let Some(a) = &self.asy
+            && let Some(w) = a.waits.follows(e.span())
+        {
+            let (line, _) = crate::line_col(self.src, w);
+            return err_rule(
                 e.span(),
-                "an async function does not hand functions to the host yet: hand it over from a function without `await`, like `function keep(n: i64): void { later(() => n); }`",
+                "no-handler-in-async",
+                format!(
+                    "a function handed to the host here is lost at the `await` on line {line}, because the list of handed functions does not survive a wait: hand it over after the last `await`"
+                ),
             );
         }
         let ft = self.fn_types[k].clone();
