@@ -281,7 +281,9 @@ call, so the budget covers the work between two awaits.
   both shapes, records and lists by shape, only the entry file checked, and
   the printed declarations compiled as a prelude.
 - `crates/tsw/tests/parser_limits.rs`: nested angle brackets and parentheses
-  rejected quickly. `crates/tsw/tests/type_pass.rs`: when the type pass tries
+  rejected quickly, the fuzz input of issue 57 and more than 16 open `<(`
+  stopped before parsing in `compile` and `compile_files`, while comparisons
+  and generic calls stay uncounted. `crates/tsw/tests/type_pass.rs`: when the type pass tries
   a step again, no generic instance or kept function is left behind, so the
   wasm is the same as with the types written out.
 - `crates/web-probe/tests/native.rs`: the probe's programs compile natively.

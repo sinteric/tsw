@@ -8,6 +8,8 @@ pub(crate) const STACK_BYTES: [usize; 2] = [256 << 20, 64 << 20];
 
 pub(crate) const INLINE_OPEN: u32 = 64;
 
+pub(crate) const MAX_ANGLE_OPEN: u32 = 16;
+
 pub(crate) const INLINE_BYTES: usize = 16 << 10;
 
 pub(crate) const WIT_DEPTH: usize = 64;
@@ -26,6 +28,7 @@ struct Frame {
     run: u32,
     elses: u32,
     header: bool,
+    angle: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -138,6 +141,8 @@ struct Scan<'a> {
     prev: Prev,
     after_stmt: bool,
     last_word_heads: bool,
+    angle_next: bool,
+    angles: u32,
 }
 
 pub(crate) fn check(src: &str) -> R<u32> {
@@ -149,12 +154,15 @@ pub(crate) fn check(src: &str) -> R<u32> {
             run: 0,
             elses: 0,
             header: false,
+            angle: false,
         }],
         total: 0,
         peak: 0,
         prev: Prev::Op,
         after_stmt: true,
         last_word_heads: false,
+        angle_next: false,
+        angles: 0,
     };
     while s.at < s.src.len() {
         if s.top().kind == Kind::Text {
@@ -219,6 +227,7 @@ impl Scan<'_> {
             run: 0,
             elses: 0,
             header,
+            angle: false,
         });
         self.prev = Prev::Op;
         self.after_stmt = kind != Kind::Text;
@@ -230,6 +239,9 @@ impl Scan<'_> {
         if self.frames.len() > 1 && kinds.contains(&self.top().kind) {
             let f = self.frames.pop().unwrap();
             self.total -= f.run + f.elses;
+            if f.angle {
+                self.angles -= 1;
+            }
             if f.header {
                 self.prev = Prev::Op;
             }
@@ -267,6 +279,21 @@ impl Scan<'_> {
         }
         self.after_stmt = false;
         self.last_word_heads = false;
+        self.angle_next = false;
+    }
+
+    fn open_after_angle(&mut self, start: usize) -> R<()> {
+        self.top().angle = true;
+        self.angles += 1;
+        if self.angles > MAX_ANGLE_OPEN {
+            return err(
+                Span::new(start as u32, start as u32 + 1),
+                format!(
+                    "this code opens more than {MAX_ANGLE_OPEN} `<(` at once, which tsw cannot parse in reasonable time; take the nested parts apart with `const`"
+                ),
+            );
+        }
+        Ok(())
     }
 
     fn code(&mut self) -> R<()> {
@@ -309,6 +336,7 @@ impl Scan<'_> {
             }
             b'(' | b'[' | b'{' => {
                 let heads = self.last_word_heads;
+                let angle = c == b'(' && self.angle_next;
                 self.token_start(None);
                 self.last_word_heads = heads;
                 self.at += 1;
@@ -318,6 +346,9 @@ impl Scan<'_> {
                     _ => Kind::Brace,
                 };
                 self.open(kind, start)?;
+                if angle {
+                    self.open_after_angle(start)?;
+                }
             }
             b')' => {
                 self.at += 1;
@@ -429,11 +460,14 @@ impl Scan<'_> {
         let len = if dot { 1 } else { len };
         self.at += len;
         if &rest[..len] == b"?." {
+            self.angle_next = false;
             self.prev = Prev::Op;
             return Ok(());
         }
+        let prefix_angle = &rest[..len] == b"<" && self.prev != Prev::End;
         self.token_start(None);
         self.count(start)?;
+        self.angle_next = prefix_angle;
         self.prev = Prev::Op;
         Ok(())
     }

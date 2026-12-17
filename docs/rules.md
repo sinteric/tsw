@@ -84,6 +84,11 @@ below the code's `###` heading, and their errors carry the code above.
   a long array literal do not count, but one expression with more than 10,000
   operators does. Past that, the compiler says where and asks to split the
   code with `const` or a function.
+  A `<` that starts an expression and is followed by `(`, as in `<(`, may be
+  open at most 16 times at once: past that the parser would try too many
+  readings, so the compiler stops first and asks to take the nested parts
+  apart with `const`. A comparison such as `a < (b)` and a generic call such
+  as `id<i64>(x)` do not count.
 - Array types nest at most 64 levels (`i64[][]`). Keep deeper levels in a
   class with a field. A `type` name may stand for another type name, which may
   stand for another, at most 64 levels in a row, and never for itself.
