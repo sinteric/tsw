@@ -1089,6 +1089,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn arm_arg(&mut self, e: &'s oxc_ast::ast::Expression<'s>, k: usize) -> R<()> {
         use oxc_span::GetSpan;
         let arms = self.arms[k].clone();
+        let snap = self.snapshot();
         let first = self.buffered(|cx| cx.expr(e, None));
         if let Ok((got, code)) = &first {
             let fits: Vec<usize> = (0..arms.len())
@@ -1111,30 +1112,29 @@ impl<'s> Cx<'s> {
                 );
             }
         }
+        let first = first.map(|(got, _)| self.ty_name(&got));
         let mut hits = vec![];
         for (i, arm) in arms.iter().enumerate() {
-            if let Ok((got, code)) = self.buffered(|cx| cx.expr(e, Some(arm)))
+            self.restore(snap.clone());
+            if let Ok((got, _)) = self.buffered(|cx| cx.expr(e, Some(arm)))
                 && self.assignable(&got, arm)
             {
-                hits.push((i, got, code));
+                hits.push(i);
             }
         }
-        match hits.len() {
-            1 => {
-                let (i, got, code) = hits.remove(0);
+        self.restore(snap);
+        match hits[..] {
+            [i] => {
+                let (got, code) = self.buffered(|cx| cx.expr(e, Some(&arms[i])))?;
                 self.code.extend(code);
                 self.fit(&got, &arms[i], e.span())?;
                 self.build_arm(k, i, &arms[i]);
                 Ok(())
             }
-            0 => match first {
-                Ok((got, _)) => err(
+            [] => match first {
+                Ok(got) => err(
                     e.span(),
-                    format!(
-                        "expected {}, got {}",
-                        self.ty_name(&Ty::Arms(k)),
-                        self.ty_name(&got)
-                    ),
+                    format!("expected {}, got {got}", self.ty_name(&Ty::Arms(k))),
                 ),
                 Err(x) => Err(x),
             },

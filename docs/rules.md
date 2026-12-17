@@ -78,7 +78,7 @@ below the code's `###` heading, and their errors carry the code above.
 - Long code compiles. A long chain such as `a + b + c` or `x && y && z`
   compiles as a loop, and a long `+` chain of strings is joined in one step.
   The compiler takes code that has at most 10,000 operators, brackets and
-  nested statements open at once. `;` and `,` end a run, so many statements or
+  nested statements open at once, in each file of a program. `;` and `,` end a run, so many statements or
   a long array literal do not count, but one expression with more than 10,000
   operators does. Past that, the compiler says where and asks to split the
   code with `const` or a function.
@@ -2990,6 +2990,7 @@ export function run(n: i64): i64 {
 - `class Name { field: T = init; private f: T; readonly g: T; constructor(...) { this.f = ...; } method(...): T { ... } }`
 - Every field gets a value: an initializer, or `this.f = ...` directly in the
   constructor body.
+- A class has at most one constructor, and it has a body.
 - Objects are made with `new Name(...)`, and methods are called as
   `x.m(...)`.
 - Functions are exported, classes are not.

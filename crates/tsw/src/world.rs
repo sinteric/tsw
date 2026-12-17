@@ -5,6 +5,7 @@ use oxc_ast::ast::{
 use oxc_span::Span;
 
 use crate::abi::{Interface, Wit};
+use crate::limits::WIT_DEPTH;
 use crate::{R, err_rule, err_rule_fix};
 
 const RULE: &str = "export-matches-world";
@@ -56,6 +57,7 @@ impl World {
             types: vec![],
             generics: vec![],
             locals: vec![],
+            depth: 0,
         };
         p.world()
     }
@@ -221,6 +223,7 @@ struct WitText {
     types: Vec<(String, Wit)>,
     generics: Vec<(String, usize)>,
     locals: Vec<String>,
+    depth: usize,
 }
 
 impl WitText {
@@ -494,6 +497,18 @@ impl WitText {
     }
 
     fn ty(&mut self) -> Result<Wit, String> {
+        if self.depth == WIT_DEPTH {
+            return Err(format!(
+                "the world nests a type more than {WIT_DEPTH} deep: name the inner types"
+            ));
+        }
+        self.depth += 1;
+        let t = self.ty_here();
+        self.depth -= 1;
+        t
+    }
+
+    fn ty_here(&mut self) -> Result<Wit, String> {
         let t = self.next()?;
         Ok(match t.as_str() {
             "s64" => Wit::S64,

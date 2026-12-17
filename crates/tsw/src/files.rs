@@ -242,6 +242,16 @@ fn free_uses(
 }
 
 fn scan(path: &str, src: String) -> Result<File, CompileError> {
+    let peak = crate::limits::check(&src).map_err(|e| {
+        let mut e = crate::locate(&src, e);
+        e.file = Some(path.to_owned());
+        e
+    })?;
+    let small = peak <= crate::limits::INLINE_OPEN && src.len() <= crate::limits::INLINE_BYTES;
+    crate::deep_stack(small, &|| scan_here(path, src.clone()))
+}
+
+fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, &src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {

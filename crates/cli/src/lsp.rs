@@ -13,7 +13,10 @@ struct Server {
     shown: BTreeSet<PathBuf>,
     errors: BTreeMap<PathBuf, CompileError>,
     world: Option<World>,
+    world_error: Option<String>,
 }
+
+const MAX_MESSAGE: usize = 64 << 20;
 
 pub(crate) fn serve(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<(), String> {
     let mut s = Server {
@@ -21,6 +24,7 @@ pub(crate) fn serve(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<(
         shown: BTreeSet::new(),
         errors: BTreeMap::new(),
         world: None,
+        world_error: None,
     };
     let mut down = false;
     while let Some(msg) = read(input)? {
@@ -29,7 +33,7 @@ pub(crate) fn serve(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<(
         let params = &msg["params"];
         let mut out = vec![];
         let result = match method {
-            "initialize" => Some(s.initialize(params)),
+            "initialize" => Some(s.initialize(params, &mut out)),
             "shutdown" => {
                 down = true;
                 Some(Value::Null)
@@ -74,11 +78,23 @@ pub(crate) fn serve(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<(
 }
 
 impl Server {
-    fn initialize(&mut self, params: &Value) -> Value {
+    fn initialize(&mut self, params: &Value, out: &mut Vec<Value>) -> Value {
         if let Some(p) = params["initializationOptions"]["world"].as_str() {
-            self.world = std::fs::read_to_string(p)
-                .ok()
-                .and_then(|t| World::parse(&t).ok());
+            match std::fs::read_to_string(p)
+                .map_err(|e| e.to_string())
+                .and_then(|t| World::parse(&t))
+            {
+                Ok(w) => self.world = Some(w),
+                Err(e) => {
+                    let msg = format!("the world {p} does not load: {e}");
+                    out.push(json!({
+                        "jsonrpc": "2.0",
+                        "method": "window/showMessage",
+                        "params": { "type": 1, "message": msg },
+                    }));
+                    self.world_error = Some(msg);
+                }
+            }
         }
         json!({
             "capabilities": {
@@ -109,7 +125,17 @@ impl Server {
             world: self.world.as_ref(),
             ..Options::default()
         };
-        let r = compile_over(&entry.to_string_lossy(), &opts, &texts);
+        let r = match &self.world_error {
+            Some(msg) => Err(CompileError {
+                msg: msg.clone(),
+                file: None,
+                line: 1,
+                col: 1,
+                fix: None,
+                rule: None,
+            }),
+            None => compile_over(&entry.to_string_lossy(), &opts, &texts),
+        };
         self.errors.clear();
         let mut now = BTreeMap::new();
         if let Err(e) = r {
@@ -298,6 +324,11 @@ fn read(input: &mut dyn BufRead) -> Result<Option<Value>, String> {
         }
     }
     let n = len.ok_or("a message without Content-Length")?;
+    if n > MAX_MESSAGE {
+        return Err(format!(
+            "a message of {n} bytes is over the {MAX_MESSAGE} byte limit"
+        ));
+    }
     let mut body = vec![0; n];
     input.read_exact(&mut body).map_err(|e| e.to_string())?;
     serde_json::from_slice(&body)

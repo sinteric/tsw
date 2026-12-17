@@ -70,7 +70,10 @@ call, so the budget covers the work between two awaits.
     publishes the first error, with its code and its rule's link, on the file
     it is in; a code action applies the error's fix. Positions are in UTF-16,
     as LSP counts them. `initializationOptions.world` names a WIT file to
-    check against. `--world <file.wit>` checks the
+    check against; when it does not load, the server says so with
+    `window/showMessage` and shows that error on every file it checks. A
+    message over 64 MiB ends the server with exit code 2. A WIT type nests at
+    most 64 deep. `--world <file.wit>` checks the
     program against a world. With `--json` each command prints one JSON
     object: `ok`, and `errors`, each with `code` (the rule id, or null),
     `message`, `file`, `line` and `col` (1-based, columns in bytes), `fix`
@@ -166,6 +169,11 @@ call, so the budget covers the work between two awaits.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
 - `crates/cli/tests/cli.rs`: the `tsw` command, its JSON and its fixes.
   `crates/cli/tests/lsp.rs`: the language server, spoken to over pipes.
+- `crates/tsw/tests/front_end.rs`: errors that the front end reports instead
+  of panicking or overflowing its stack (a constructor without a body,
+  nesting in a program of several files), the place of a name declared
+  twice, literal sets and trap sites when the type pass tries a step again,
+  and `Fix::apply` on a span outside the text, which gives `None`.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to

@@ -197,3 +197,17 @@ fn bad_use_exits_with_two() {
     assert_eq!(code, 1, "{v}");
     assert_eq!(v["ok"], false, "{v}");
 }
+
+#[test]
+fn a_world_too_deep_is_an_error() {
+    let n = 200_000;
+    let wit = format!(
+        "world app {{ export f: func(a: {}s64{}); }}",
+        "list<".repeat(n),
+        ">".repeat(n)
+    );
+    let d = folder(&[("deep.wit", &wit)]);
+    let (code, out, err) = run(&["dts", &path(&d, "deep.wit")]);
+    assert_eq!(code, 2, "{out} {err}");
+    assert!(err.contains("more than 64 deep"), "{err}");
+}
