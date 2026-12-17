@@ -1,0 +1,1 @@
+6:18: the host gives no function `runAsync`: an app calls only the functions its host's world gives, so call one of those or write this step in the app. It gives `laterAsync`, `loadNum`. [host-from-world]

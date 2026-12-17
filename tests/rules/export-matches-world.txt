@@ -1,1 +1,1 @@
-6:23: `total` is async, but the host calls it as (a0: i64) => i64, which returns at once: drop `async` and `await` here; to wait on the host from it, hand an `async` arrow to a host function that takes a function returning `Promise` [export-matches-world]
+7:23: `total` is async, but the host calls it as (a0: i64) => i64, which returns at once: drop `async` and `await` here; to wait on the host from it, hand an `async` arrow to a host function that takes a function returning `Promise` [export-matches-world]

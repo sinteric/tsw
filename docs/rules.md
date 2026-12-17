@@ -1505,6 +1505,11 @@ declare function button(key: i64): Button;
 button(k).label("Add").onClick(() => add(item));
 ```
 
+The host functions in this section's examples, such as `later`, `laterAsync`
+and `paintNow`, are the test host's and exist only for the examples. An app
+calls only the functions its own host gives (see
+[`host-from-world`](#host-from-world)).
+
 - Pass an arrow, a local function or a top-level function's name. The
   parameter types come from the declaration, so `(x) => ...` needs no type.
 - The host may run the function while the call is still running, as a painter
@@ -3108,6 +3113,12 @@ export function f(): i64 {
 
 ## Host resources and async
 
+- The host functions and resources in this document, such as `later`,
+  `laterAsync`, `paintNow`, `loadNum`, `getItem` and `Item`, are the test
+  host's, named only for the examples. An app's host gives its own, in its
+  world (see [`export-matches-world`](#export-matches-world)), and an app
+  declares and calls only those, as the world writes them (see
+  [`host-from-world`](#host-from-world)). Do not copy these names into an app.
 - The host gives resources, `declare class Item { price(): i64; }` (methods
   only), plain functions, `declare function getNum(k: i64): i64;`, and async
   functions, `declare function loadItem(id: i64): Promise<Item>;`. The result
@@ -3141,10 +3152,17 @@ text. The compiler then checks the program's exports against it: every export
 the world names is there, with the same parameters and result, `async` exactly
 when the world's function is an `async func`, and the program exports nothing
 else. The reader takes `export name: func(...) -> T;` and
-`export name: async func(...) -> T;`, the types `s64`, `f64`, `bool`,
-`string`, `list<T>` and `option<T>`, and `record`, `enum`, `resource` and
-`type` definitions; it skips `import` lines. In this document's examples the
-world is written in `// world:` comments.
+`export name: async func(...) -> T;`, the same with `import`, the types
+`s64`, `f64`, `bool`, `string`, `list<T>` and `option<T>`, and `record`,
+`enum`, `resource` and `type` definitions. A resource lists its methods,
+`resource Item { price: func() -> s64; }`. WIT has no function types and no
+generics, so tsw reads two additions: a parameter of an import can be
+`func(...) -> T` or `async func(...) -> T`, a function the host takes, and an
+import or a resource can have type parameters, `resource Signal<T> { get:
+func() -> T; }` and `import signal<T>: func(v: T) -> Signal<T>;`.
+`World::declarations` writes the world's imports as the `declare` lines an app
+starts with. In this document's examples the world is written in `// world:`
+comments.
 
 A function the world calls without `async` returns at once. To wait on the host
 from it, hand an `async` arrow to a host function that takes a function
@@ -3152,6 +3170,7 @@ returning `Promise`.
 
 ```ts reject export-matches-world
 // world: world app {
+// world:   import loadNum: async func(k: s64) -> s64;
 // world:   export total: func(n: s64) -> s64;
 // world: }
 declare function loadNum(k: i64): Promise<i64>;
@@ -3164,6 +3183,8 @@ export async function total(n: i64): Promise<i64> {
 
 ```ts fix export-matches-world
 // world: world app {
+// world:   import laterAsync: func(f: async func() -> s64);
+// world:   import loadNum: async func(k: s64) -> s64;
 // world:   export total: func(n: s64) -> s64;
 // world: }
 declare function laterAsync(f: () => Promise<i64>): void;
@@ -3175,6 +3196,53 @@ export function total(n: i64): i64 {
     return v;
   });
   return n;
+}
+```
+
+### `host-from-world`
+
+With a world, every `declare function` and `declare class` is checked
+against the world's imports: the host gives that function or resource, with
+the same parameters and result, and the resource has each method declared.
+A function the world does not give does not exist when the app runs, so the
+compiler stops at its declaration and names what the world gives, nearest
+name first. Call one of those, or write the step in the app. When the
+declaration differs from the world's, the fix is the declaration as the world
+writes it; if another import takes the shape that was declared, the message
+names it. A type parameter of a generic import or resource is checked by
+count only.
+
+```ts reject host-from-world
+// world: world app {
+// world:   import laterAsync: func(f: async func() -> s64);
+// world:   import loadNum: async func(k: s64) -> s64;
+// world:   export arm: func(k: s64);
+// world: }
+declare function runAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export function arm(k: i64): void {
+  runAsync(async () => {
+    const n = await loadNum(k);
+    return n;
+  });
+}
+```
+
+```ts fix host-from-world
+// world: world app {
+// world:   import laterAsync: func(f: async func() -> s64);
+// world:   import loadNum: async func(k: s64) -> s64;
+// world:   export arm: func(k: s64);
+// world: }
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export function arm(k: i64): void {
+  laterAsync(async () => {
+    const n = await loadNum(k);
+    return n;
+  });
 }
 ```
 
