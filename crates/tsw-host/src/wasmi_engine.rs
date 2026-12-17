@@ -101,6 +101,31 @@ macro_rules! guest {
                 }
             }
 
+            fn global_i64(&mut self, g: Global) -> Result<i64, Error> {
+                let h = handles(self.data())?;
+                let gl = h
+                    .globals
+                    .get(g as usize)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| Error::Link(format!("the program exports no `{}`", g.name())))?;
+                match gl.get(&*self) {
+                    WVal::I64(x) => Ok(x),
+                    v => Err(Error::Link(format!("`{}` is {v:?}, not i64", g.name()))),
+                }
+            }
+
+            fn set_global_i64(&mut self, g: Global, v: i64) -> Result<(), Error> {
+                let h = handles(self.data())?;
+                let gl = h
+                    .globals
+                    .get(g as usize)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| Error::Link(format!("the program exports no `{}`", g.name())))?;
+                gl.set(&mut *self, WVal::I64(v)).map_err(Error::engine)
+            }
+
             fn reset(&mut self) -> Result<(), Error> {
                 let f = handles(self.data())?
                     .reset

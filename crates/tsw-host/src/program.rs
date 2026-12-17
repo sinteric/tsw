@@ -148,6 +148,7 @@ fn segment<T, X>(
         compact(g)?;
         reset(g)?;
     }
+    set_budget(g)?;
     let out = body(g).and_then(|x| {
         if let Some(b) = g.state().rt.current.take() {
             let fns = g.global(Global::Fns)?;
@@ -163,6 +164,17 @@ fn segment<T, X>(
         rt.answer = None;
     }
     out
+}
+
+fn set_budget<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
+    let rt = &mut g.state().rt;
+    let n = match rt.budget {
+        Some(n) => n,
+        None if rt.budget_set => -1,
+        None => return Ok(()),
+    };
+    rt.budget_set = n >= 0;
+    g.set_global_i64(Global::Budget, n)
 }
 
 fn result_wit<T>(g: &mut dyn Guest<T>, export: &str) -> Result<Option<tsw::Wit>, Error> {
@@ -250,6 +262,22 @@ impl<T: 'static> Program<T> {
         let g = self.g();
         reset(g)?;
         compact(g)
+    }
+
+    pub fn set_budget(&mut self, budget: Option<u64>) {
+        self.g().state().rt.budget = budget.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+    }
+
+    pub fn budget(&mut self) -> Option<u64> {
+        self.g()
+            .state()
+            .rt
+            .budget
+            .and_then(|n| u64::try_from(n).ok())
+    }
+
+    pub fn budget_left(&mut self) -> Result<Option<u64>, Error> {
+        Ok(u64::try_from(self.g().global_i64(Global::Budget)?).ok())
     }
 
     pub fn func<A: Args, R: Ret>(&mut self, name: &str) -> Result<Export<A, R>, Error> {

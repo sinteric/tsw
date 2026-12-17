@@ -41,10 +41,17 @@ pub(crate) enum Global {
     Site,
     LiveLo,
     LiveHi,
+    Budget,
 }
 
 impl Global {
-    pub(crate) const ALL: [Global; 4] = [Global::Fns, Global::Site, Global::LiveLo, Global::LiveHi];
+    pub(crate) const ALL: [Global; 5] = [
+        Global::Fns,
+        Global::Site,
+        Global::LiveLo,
+        Global::LiveHi,
+        Global::Budget,
+    ];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -52,6 +59,7 @@ impl Global {
             Global::Site => tsw::SITE_GLOBAL,
             Global::LiveLo => "__live_lo",
             Global::LiveHi => "__live_hi",
+            Global::Budget => tsw::BUDGET_GLOBAL,
         }
     }
 }
@@ -60,6 +68,8 @@ pub(crate) trait Guest<T> {
     fn state(&mut self) -> &mut State<T>;
     fn memory(&mut self) -> &mut [u8];
     fn global(&mut self, g: Global) -> Result<i32, Error>;
+    fn global_i64(&mut self, g: Global) -> Result<i64, Error>;
+    fn set_global_i64(&mut self, g: Global, v: i64) -> Result<(), Error>;
     fn call_raw(&mut self, f: usize, args: &[Raw], out: &mut [Raw]) -> Result<(), Error>;
     fn reset(&mut self) -> Result<(), Error>;
     fn realloc(&mut self, align: i32, size: i32) -> Result<i32, Error>;
@@ -187,6 +197,8 @@ pub(crate) struct Rt {
     pub(crate) current: Option<Arc<Block>>,
     pub(crate) blocks: Vec<Arc<Block>>,
     pub(crate) resources: Resources,
+    pub(crate) budget: Option<i64>,
+    pub(crate) budget_set: bool,
 }
 
 impl Rt {
@@ -201,6 +213,8 @@ impl Rt {
                 next: 0,
                 table: HashMap::new(),
             },
+            budget: None,
+            budget_set: false,
         }
     }
 }

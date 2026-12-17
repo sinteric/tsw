@@ -33,6 +33,7 @@ struct Row {
     direct_reset: f64,
     invoke: f64,
     call: f64,
+    budget: f64,
     str_direct: f64,
     str_crate: f64,
     import_direct: f64,
@@ -110,7 +111,7 @@ macro_rules! direct {
 direct!(wasmi_direct, wasmi);
 direct!(wasmtime_direct, wasmtime);
 
-fn through_crate(e: Engine, out: &tsw::Output) -> (f64, f64, f64, f64) {
+fn through_crate(e: Engine, out: &tsw::Output) -> (f64, f64, f64, f64, f64) {
     let mut h = Host::<()>::new(e);
     h.func("inc", |_: &mut Cx<'_, ()>, x: i64| -> Result<i64, Error> {
         Ok(x + 1)
@@ -123,6 +124,11 @@ fn through_crate(e: Engine, out: &tsw::Output) -> (f64, f64, f64, f64) {
     let call = per_call(CALLS, || {
         black_box(p.call::<(i64, i64), i64>("add", (black_box(2), 3)).unwrap());
     });
+    p.set_budget(Some(1_000_000));
+    let budget = per_call(CALLS, || {
+        black_box(p.invoke(&add, (black_box(2), 3)).unwrap());
+    });
+    p.set_budget(None);
     let greet = p.func::<(String,), String>("greet").unwrap();
     let string = per_call(CALLS, || {
         black_box(p.invoke(&greet, ("world".to_owned(),)).unwrap());
@@ -131,7 +137,7 @@ fn through_crate(e: Engine, out: &tsw::Output) -> (f64, f64, f64, f64) {
     let import = per_call(1, || {
         assert_eq!(p.invoke(&ping, (PINGS,)).unwrap(), PINGS, "ping");
     }) / f64::from(u32::try_from(PINGS).unwrap());
-    (invoke, call, string, import)
+    (invoke, call, budget, string, import)
 }
 
 fn main() {
@@ -149,13 +155,14 @@ fn main() {
                 ("wasmtime", (d.plain, d.reset, d.string, d.import))
             }
         };
-        let (invoke, call, string, import) = through_crate(*e, &out);
+        let (invoke, call, budget, string, import) = through_crate(*e, &out);
         rows.push(Row {
             engine: name,
             direct: d.0,
             direct_reset: d.1,
             invoke,
             call,
+            budget,
             str_direct: d.2,
             str_crate: string,
             import_direct: d.3,
@@ -164,12 +171,13 @@ fn main() {
     }
     println!("ns per call, median of {ROUNDS} rounds");
     println!(
-        "{:<9} {:>10} {:>13} {:>13} {:>13} {:>11} {:>10} {:>12} {:>11}",
+        "{:<9} {:>10} {:>13} {:>13} {:>13} {:>13} {:>11} {:>10} {:>12} {:>11}",
         "engine",
         "add direct",
         "add +__reset",
         "add invoke",
         "add call",
+        "add budget",
         "str direct",
         "str crate",
         "host direct",
@@ -177,12 +185,13 @@ fn main() {
     );
     for r in rows {
         println!(
-            "{:<9} {:>10.0} {:>13.0} {:>13.0} {:>13.0} {:>11.0} {:>10.0} {:>12.1} {:>11.1}",
+            "{:<9} {:>10.0} {:>13.0} {:>13.0} {:>13.0} {:>13.0} {:>11.0} {:>10.0} {:>12.1} {:>11.1}",
             r.engine,
             r.direct,
             r.direct_reset,
             r.invoke,
             r.call,
+            r.budget,
             r.str_direct,
             r.str_crate,
             r.import_direct,

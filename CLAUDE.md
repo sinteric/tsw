@@ -81,7 +81,11 @@ call, so the budget covers the work between two awaits.
     and instantiates a `Program<T>`, which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`,
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
-    names a trap's source site. Values are the WIT types of the boundary
+    names a trap's source site. `Program::set_budget(Some(n))` gives every
+    later call, and every stretch of an async call between two awaits, a
+    budget of `n` (written to `__budget` before the call; host functions
+    called inside it share it); `budget_left` reads what the last call left,
+    `None` when no budget was set, and `set_budget(None)` lifts the limit. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
     `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
@@ -188,15 +192,16 @@ call, so the budget covers the work between two awaits.
   `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both.
-- `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs` and
-  `crates/tsw-host/tests/unions.rs`:
+- `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
+  `crates/tsw-host/tests/unions.rs` and `crates/tsw-host/tests/budget.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
   memory past 16 flat parameters, refused types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports and kept async functions completed by the host, resources,
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and
-  union parameters that cross as WIT variants.
+  union parameters that cross as WIT variants, and the run budget (per call,
+  per stretch between awaits, shared with host calls, lifted again).
 - Fuzzing, from `fuzz/` with a nightly toolchain:
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text
