@@ -1,1 +1,1 @@
-8:10: Item has no method `cost`
+8:10: Item has no method `cost` [known-method]

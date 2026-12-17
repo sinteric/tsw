@@ -41,7 +41,11 @@ impl<'s> Cx<'s> {
                 .position(|s| s.name == name && s.cls.is_some()),
         };
         let Some(st) = found else {
-            return err(x.span, format!("`{name}` is not a class"));
+            return err_rule(
+                x.span,
+                "no-new-resource",
+                format!("`{name}` is not a class"),
+            );
         };
         if generic.is_none() && x.type_arguments.is_some() {
             return err(
@@ -232,15 +236,16 @@ impl<'s> Cx<'s> {
                 Ok(())
             }
             Statement::SwitchStatement(sw) => self.switch(sw),
-            Statement::LabeledStatement(ls) => err(
+            Statement::LabeledStatement(ls) => err_rule(
                 ls.span,
+                "no-labels",
                 "labels are not supported: `break` and `continue` act on the nearest loop; to leave an outer loop, move the inner loop into a function and return",
             ),
             Statement::FunctionDeclaration(f) => {
                 err(f.span, "nested functions are not supported yet")
             }
-            Statement::ThrowStatement(t) => err(t.span, "throw is not supported"),
-            Statement::TryStatement(t) => err(t.span, "try is not supported"),
+            Statement::ThrowStatement(t) => err_rule(t.span, "no-throw", "throw is not supported"),
+            Statement::TryStatement(t) => err_rule(t.span, "no-try", "try is not supported"),
             Statement::ForOfStatement(f) => self.for_of(f, nawait),
             Statement::ForInStatement(f) => err(f.span, "for-in is not allowed"),
             Statement::DoWhileStatement(d) => err(d.span, "do-while is not supported yet"),
@@ -418,8 +423,9 @@ impl<'s> Cx<'s> {
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> R<(Ty, bool)> {
         match self.expr(e, None)? {
             Ty::Array(el, ro) => Ok((*el, ro)),
-            Ty::Str => err(
+            Ty::Str => err_rule(
                 e.span(),
+                "for-of-arrays",
                 "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
             ),
             t => err(
@@ -546,8 +552,9 @@ impl<'s> Cx<'s> {
         };
         let k = s.value.as_str().unwrap_or("");
         let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == k) else {
-            return err(
+            return err_rule(
                 t.span(),
+                "known-kind",
                 format!("\"{k}\" is not a kind of {}", self.unions[u].name),
             );
         };
@@ -789,8 +796,9 @@ impl<'s> Cx<'s> {
                 }
                 let t = self.expr(e, None)?;
                 if let Some(n) = self.must_use(&t) {
-                    return err(
+                    return err_rule(
                         e.span(),
+                        "no-ignored-result",
                         format!(
                             "this {n} may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === \"err\")`)"
                         ),
@@ -830,8 +838,9 @@ impl<'s> Cx<'s> {
         };
         if let Expression::AwaitExpression(w) = &a.right {
             if !matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_)) || op.is_some() {
-                return err(
+                return err_rule(
                     w.span,
+                    "await-into-locals",
                     "await can only be assigned to a plain variable: `x = await f(...)`",
                 );
             }
@@ -973,14 +982,16 @@ impl<'s> Cx<'s> {
         let on_this = matches!(m.object, Expression::ThisExpression(_));
         if self.classes[ci].readonly[p] && !(self.in_ctor && on_this && self.cur_class == Some(ci))
         {
-            return err(
+            return err_rule(
                 m.span,
+                "readonly-set-once",
                 format!("`{fname}` is readonly: it is set only in the constructor"),
             );
         }
         if self.classes[ci].private[p] && self.cur_class != Some(ci) {
-            return err(
+            return err_rule(
                 m.span,
+                "private-stays-inside",
                 format!("`{fname}` is private to {}", self.ty_name(ot)),
             );
         }

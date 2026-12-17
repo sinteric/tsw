@@ -1,1 +1,1 @@
-2:3: drop takes a resource, got i64
+2:3: drop takes a resource, got i64 [drop-resources-only]

@@ -293,7 +293,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
             ),
             ("state.ts", "export let total: i64 = 0;\n"),
         ],
-        "state.ts:1:8: a variable outside functions does not survive the call: pass the value in and return the new one, or make it a `const`",
+        "state.ts:1:8: a variable outside functions does not survive the call: pass the value in and return the new one, or make it a `const` [no-module-variables]",
     ),
     (
         "compile error inside a library",

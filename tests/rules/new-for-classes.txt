@@ -1,1 +1,1 @@
-6:20: Point is a class: make it with `new Point(...)`, not an object literal
+6:20: Point is a class: make it with `new Point(...)`, not an object literal [new-for-classes]

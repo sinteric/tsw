@@ -1,1 +1,1 @@
-3:17: type parameter constraints (`T extends ...`) are not supported: write `<T>`; each use is checked with its own type
+3:17: type parameter constraints (`T extends ...`) are not supported: write `<T>`; each use is checked with its own type [no-type-constraints]

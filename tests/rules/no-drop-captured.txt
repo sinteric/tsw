@@ -1,1 +1,1 @@
-11:10: `it` is a resource the host keeps for this function, and every later run uses it again: do not drop it here; drop it in the code that handed the function over, once no run needs it
+11:10: `it` is a resource the host keeps for this function, and every later run uses it again: do not drop it here; drop it in the code that handed the function over, once no run needs it [no-drop-captured]

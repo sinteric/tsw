@@ -1,1 +1,1 @@
-3:13: `double` is a local function: call it, `double(...)`, or pass it to an array method like `xs.map(double)`; a function cannot leave the call it is made in
+3:13: `double` is a local function: call it, `double(...)`, or pass it to an array method like `xs.map(double)`; a function cannot leave the call it is made in [local-function-stays]

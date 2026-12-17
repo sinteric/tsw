@@ -1,1 +1,1 @@
-11:13: methods cannot be taken as values: call it, `x.get(...)`; there are no detached methods or closures
+11:13: methods cannot be taken as values: call it, `x.get(...)`; there are no detached methods or closures [no-detached-method]

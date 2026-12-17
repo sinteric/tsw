@@ -1,1 +1,1 @@
-5:15: a module constant is built from literals and the constants above it: compute other values inside a function
+5:15: a module constant is built from literals and the constants above it: compute other values inside a function [constants-from-literals]

@@ -1,1 +1,1 @@
-1:1: abstract classes are not supported (there is no inheritance)
+1:1: abstract classes are not supported (there is no inheritance) [no-abstract]

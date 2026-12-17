@@ -1,1 +1,1 @@
-2:10: `this` is only allowed inside a class method or constructor
+2:10: `this` is only allowed inside a class method or constructor [this-in-methods]

@@ -1,1 +1,1 @@
-6:14: cannot tell `T` from the arguments of `empty`: write the type arguments, `empty<T>(...)`
+6:14: cannot tell `T` from the arguments of `empty`: write the type arguments, `empty<T>(...)` [write-type-arguments]

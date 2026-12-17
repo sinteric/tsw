@@ -7,7 +7,7 @@ use crate::layout::{
     F_ALLOC, F_CONCAT, F_DTOS, F_FTOS, F_ITOS, F_SLEN, F_STREQ, F_ULIM, STR_HEAD, TID_RAW, ma,
 };
 use crate::types::Ty;
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 enum Piece {
     Text(i32, u32),
@@ -49,8 +49,9 @@ impl<'s> Cx<'s> {
             return Ok(());
         }
         let other = if *lt == Ty::Str { rt } else { lt };
-        err(
+        err_rule(
             span,
+            "string-plus-string",
             format!(
                 "cannot add string and {}: `+` joins two strings only; put the value in a template, `text ${{value}}`",
                 self.ty_name(other)
@@ -82,8 +83,9 @@ impl<'s> Cx<'s> {
                 self.e(I::Select);
             }
             Ty::Null(_) | Ty::NullLit => {
-                return err(
+                return err_rule(
                     e.span(),
+                    "template-not-null",
                     format!(
                         "{} may be null, and a template does not print null: check `!== null` or use `??` first",
                         self.ty_name(&t)
@@ -91,8 +93,9 @@ impl<'s> Cx<'s> {
                 );
             }
             t => {
-                return err(
+                return err_rule(
                     e.span(),
+                    "template-scalars",
                     format!(
                         "a template takes string, i64, f64, decimal or boolean, not {}: put a field of it in the template",
                         self.ty_name(&t)

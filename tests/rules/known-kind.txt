@@ -1,1 +1,1 @@
-12:21: "error" is not a kind of R
+12:21: "error" is not a kind of R [known-kind]

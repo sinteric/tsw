@@ -23,8 +23,9 @@ impl<'s> Cx<'s> {
             Ty::Struct(i, _) => &self.structs[*i].fields,
             Ty::Variant(u, v, _) => &self.unions[*u].variants[*v].fields,
             Ty::Union(u, _) => {
-                return err(
+                return err_rule(
                     span,
+                    "check-kind-first",
                     format!(
                         "{} may be any kind: switch on `.kind` before reading `.{name}`",
                         self.unions[*u].name
@@ -339,9 +340,15 @@ impl<'s> Cx<'s> {
             (B::Multiplication, Ty::F64) => I::F64Mul,
             (B::Division, Ty::F64) => I::F64Div,
             (B::Division, Ty::I64) => {
-                return err(span, "`/` is for f64; for i64 use idiv(a, b)");
+                return err_rule(
+                    span,
+                    "int-division",
+                    "`/` is for f64; for i64 use idiv(a, b)",
+                );
             }
-            (B::Remainder, Ty::F64) => return err(span, "`%` is for i64 only"),
+            (B::Remainder, Ty::F64) => {
+                return err_rule(span, "f64-remainder", "`%` is for i64 only");
+            }
             (_, Ty::Dec) => {
                 return err_rule(
                     span,
@@ -353,8 +360,9 @@ impl<'s> Cx<'s> {
                 );
             }
             (_, t @ Ty::Null(_)) => {
-                return err(
+                return err_rule(
                     span,
+                    "index-is-nullable",
                     format!(
                         "{} may be null: check `!== null` or use `??`",
                         self.ty_name(t)
@@ -425,12 +433,17 @@ impl<'s> Cx<'s> {
     fn ident_value(&mut self, id: &'s IdentifierReference<'s>) -> R<Ty> {
         let n = id.name.as_str();
         if n == "undefined" {
-            return err(id.span, "`undefined` does not exist here: use `null`");
+            return err_rule(
+                id.span,
+                "no-undefined",
+                "`undefined` does not exist here: use `null`",
+            );
         }
         let Some(l) = self.lookup(n).cloned() else {
             if self.gcx.get(n).is_some() {
-                return err(
+                return err_rule(
                     id.span,
+                    "type-parameter-not-value",
                     format!(
                         "`{n}` is a type parameter, not a value: take a value of type `{n}` as a parameter"
                     ),
@@ -514,8 +527,9 @@ impl<'s> Cx<'s> {
         if let Some(ci) = self.class_of(&ot) {
             let st = self.classes[ci].st;
             if self.classes[ci].methods.iter().any(|x| x.name == name) {
-                return err(
+                return err_rule(
                     m.span,
+                    "no-detached-method",
                     format!(
                         "methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"
                     ),
@@ -525,8 +539,9 @@ impl<'s> Cx<'s> {
                 && self.classes[ci].private[p]
                 && self.cur_class != Some(ci)
             {
-                return err(
+                return err_rule(
                     m.span,
+                    "private-stays-inside",
                     format!("`{name}` is private to {}", self.ty_name(&ot)),
                 );
             }
@@ -534,8 +549,9 @@ impl<'s> Cx<'s> {
         if name == "kind"
             && let Ty::Union(u, _) | Ty::Variant(u, _, _) = ot
         {
-            return err(
+            return err_rule(
                 m.span,
+                "kind-is-not-a-value",
                 format!(
                     "compare `.kind` with a string literal (`x.kind === \"...\"`) or switch on it; {} kinds are not values",
                     self.unions[u].name
@@ -700,8 +716,9 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(l.idx));
                     Ok(l.ty)
                 }
-                None => err(
+                None => err_rule(
                     x.span,
+                    "this-in-methods",
                     "`this` is only allowed inside a class method or constructor",
                 ),
             },
@@ -904,14 +921,16 @@ impl<'s> Cx<'s> {
     ) -> R<Ty> {
         let method = m.property.name.as_str();
         let Some(md) = self.classes[ci].methods.iter().find(|x| x.name == method) else {
-            return err(
+            return err_rule(
                 m.span,
+                "known-method",
                 format!("{} has no method `{method}`", self.ty_name(ot)),
             );
         };
         if md.private && self.cur_class != Some(ci) {
-            return err(
+            return err_rule(
                 m.span,
+                "private-stays-inside",
                 format!("`{method}` is private to {}", self.ty_name(ot)),
             );
         }
@@ -957,8 +976,9 @@ impl<'s> Cx<'s> {
             .find(|x| x.0 == method)
             .cloned()
         else {
-            return err(
+            return err_rule(
                 m.span,
+                "known-method",
                 format!("{} has no method `{method}`", self.resources[ri].name),
             );
         };
@@ -1100,8 +1120,9 @@ impl<'s> Cx<'s> {
         self.check_drop(args[0])?;
         let t = self.expr(args[0], None)?;
         let Ty::Res(ri) = t else {
-            return err(
+            return err_rule(
                 c.span,
+                "drop-resources-only",
                 format!("drop takes a resource, got {}", self.ty_name(&t)),
             );
         };
@@ -1123,8 +1144,9 @@ impl<'s> Cx<'s> {
         };
         if let Some(i) = cls_t {
             let n = self.structs[i].name.clone();
-            return err(
+            return err_rule(
                 o.span,
+                "new-for-classes",
                 format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
             );
         }
@@ -1161,8 +1183,9 @@ impl<'s> Cx<'s> {
                     );
                 };
                 let Some(v) = self.unions[u].variants.iter().position(|x| x.kind == kind) else {
-                    return err(
+                    return err_rule(
                         o.span,
+                        "known-kind",
                         format!("\"{kind}\" is not a kind of {}", self.unions[u].name),
                     );
                 };

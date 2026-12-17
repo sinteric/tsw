@@ -1,1 +1,1 @@
-12:13: compare `.kind` with a string literal (`x.kind === "..."`) or switch on it; R kinds are not values
+12:13: compare `.kind` with a string literal (`x.kind === "..."`) or switch on it; R kinds are not values [kind-is-not-a-value]

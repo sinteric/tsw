@@ -96,8 +96,9 @@ impl<'s> Cx<'s> {
                 Declaration::ClassDeclaration(c) if c.declare => d.classes.push(c),
                 Declaration::ClassDeclaration(c) => {
                     if exported {
-                        return err(
+                        return err_rule(
                             c.span,
+                            "no-export-class",
                             "classes are not exported: export a function that uses the class",
                         );
                     }
@@ -172,20 +173,23 @@ impl<'s> Cx<'s> {
             return err(c.span, "class needs a name");
         };
         if c.heritage.is_some() {
-            return err(
+            return err_rule(
                 c.span,
+                "no-extends",
                 "class inheritance (`extends`) is not supported: keep the other object in a field, or use a union with `kind`",
             );
         }
         if !c.implements.is_empty() {
-            return err(
+            return err_rule(
                 c.span,
+                "no-implements",
                 "`implements` is not supported: a class is checked by its own fields and methods",
             );
         }
         if c.r#abstract {
-            return err(
+            return err_rule(
                 c.span,
+                "no-abstract",
                 "abstract classes are not supported (there is no inheritance)",
             );
         }
@@ -326,8 +330,9 @@ impl<'s> Cx<'s> {
                 return err(m.span, "method names must be identifiers");
             };
             if m.value.type_parameters.is_some() {
-                return err(
+                return err_rule(
                     m.span,
+                    "no-generic-methods",
                     "generic methods are not supported yet: give the resource the type parameter, `declare class R<T>`",
                 );
             }
@@ -458,8 +463,9 @@ impl<'s> Cx<'s> {
             }
             if f.type_parameters.is_some() {
                 if *exported {
-                    return err(
+                    return err_rule(
                         id.span,
+                        "no-generic-export",
                         format!(
                             "an exported function cannot be generic, because the host calls it with fixed types: export a function that calls `{name}<...>` with the types it needs"
                         ),
@@ -664,8 +670,9 @@ impl<'s> Cx<'s> {
             self.method_checks(m)?;
             match m.kind {
                 MethodDefinitionKind::Get | MethodDefinitionKind::Set => {
-                    return err(
+                    return err_rule(
                         m.span,
+                        "no-accessors",
                         "getters and setters are not supported: write a method",
                     );
                 }
@@ -761,8 +768,9 @@ impl<'s> Cx<'s> {
             );
         }
         if m.value.type_parameters.is_some() {
-            return err(
+            return err_rule(
                 m.span,
+                "no-generic-methods",
                 "generic methods are not supported yet: give the class the type parameter, `class C<T>`, or write a top-level generic function",
             );
         }
@@ -861,14 +869,16 @@ impl<'s> Cx<'s> {
             match el {
                 ClassElement::PropertyDefinition(p) => {
                     let PropertyKey::StaticIdentifier(k) = &p.key else {
-                        return err(
+                        return err_rule(
                             p.span,
+                            "no-hash-private",
                             "field names must be plain identifiers (no `#private`, no computed names)",
                         );
                     };
                     if p.r#static {
-                        return err(
+                        return err_rule(
                             p.span,
+                            "no-static",
                             "static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls",
                         );
                     }
@@ -902,8 +912,9 @@ impl<'s> Cx<'s> {
                         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_),
                     ) = &p.value
                     {
-                        return err(
+                        return err_rule(
                             p.span,
+                            "no-function-fields",
                             "function-valued fields are closures, which are not supported: write a method",
                         );
                     }
@@ -1204,8 +1215,9 @@ impl<'s> Cx<'s> {
         }
         for (n, _) in self.structs[st].fields.clone() {
             if !assigned.contains(&n) {
-                return err(
+                return err_rule(
                     c.span,
+                    "field-needs-value",
                     format!(
                         "field `{n}` of {} is never set: give it a value or assign `this.{n} = ...` in the constructor",
                         self.structs[st].name

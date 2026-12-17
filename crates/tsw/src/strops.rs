@@ -9,7 +9,7 @@ use crate::layout::{
     STR_HEAD, TID_RAW, ma,
 };
 use crate::types::Ty;
-use crate::{R, err};
+use crate::{R, err, err_rule};
 
 #[derive(Default)]
 pub(crate) struct B {
@@ -718,12 +718,14 @@ fn string_known(method: &str, span: Span) -> R<()> {
         "includes" | "startsWith" | "endsWith" | "indexOf" | "slice" | "trim" | "trimStart"
         | "trimEnd" | "split" | "padStart" | "padEnd" | "repeat" | "toLowerCase"
         | "toUpperCase" => Ok(()),
-        "localeCompare" => err(
+        "localeCompare" => err_rule(
             span,
+            "compare-strings-with-operators",
             "localeCompare orders text by the language settings of the machine it runs on, so two machines can disagree: compare with `<`, `a < b ? -1 : a > b ? 1 : 0`",
         ),
-        "toLocaleLowerCase" | "toLocaleUpperCase" => err(
+        "toLocaleLowerCase" | "toLocaleUpperCase" => err_rule(
             span,
+            "change-case-without-locale",
             format!(
                 "{method} changes case by the language settings of the machine it runs on, so two machines can disagree: use `{}`",
                 if method == "toLocaleLowerCase" {
@@ -733,8 +735,9 @@ fn string_known(method: &str, span: Span) -> R<()> {
                 }
             ),
         ),
-        _ => err(
+        _ => err_rule(
             span,
+            "known-method",
             format!("string has no method `{method}`; strings have {STRING_METHODS}"),
         ),
     }
@@ -899,8 +902,9 @@ impl<'s> Cx<'s> {
             unreachable!()
         };
         if *el != Ty::Str {
-            return err(
+            return err_rule(
                 span,
+                "join-strings",
                 format!(
                     "join puts strings together, and these elements are {}: make them text first with `map`, turning each into a template string, then join",
                     self.ty_name(&el)

@@ -1,1 +1,1 @@
-6:14: `Item` is not a class
+6:14: `Item` is not a class [no-new-resource]

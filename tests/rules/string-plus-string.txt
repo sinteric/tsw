@@ -1,1 +1,1 @@
-2:10: cannot add string and i64: `+` joins two strings only; put the value in a template, `text ${value}`
+2:10: cannot add string and i64: `+` joins two strings only; put the value in a template, `text ${value}` [string-plus-string]

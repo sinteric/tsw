@@ -27,6 +27,20 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
 - **The code**:
   - `crates/tsw`: the compiler (parse with oxc, check and emit in one pass,
     wasm-encoder).
+  - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
+    `tsw check <entry.ts>` compiles a program and reports the first error;
+    `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
+    drops the trap table); `tsw fix <entry.ts>` applies the error's fix and
+    compiles again until no error has a fix left, then writes the files
+    (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
+    source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
+    declarations of a world's imports. `--world <file.wit>` checks the
+    program against a world. With `--json` each command prints one JSON
+    object: `ok`, and `errors`, each with `code` (the rule id, or null),
+    `message`, `file`, `line` and `col` (1-based, columns in bytes), `fix`
+    (`start` and `end` byte offsets in that file, `line`, `col`, `text`) and
+    `docs` (the rule's link in `docs/rules.md`). Exit code 0 is success, 1 a
+    compile error, 2 a bad command or an unreadable file.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs.
@@ -44,7 +58,7 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
   tool can check. `crates/tsw` and `crates/harness` are library code;
-  `crates/bench` and `fuzz/` are application code.
+  `crates/cli`, `crates/bench` and `fuzz/` are application code.
 - **Comments in code** — none, in every language, except `// SAFETY:` above an
   `unsafe` block.
 - **Formatting** — `python3 scripts/fmt.py` (`--check` reports only) runs the
@@ -62,8 +76,11 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
   the heap overwritten and the frame copied back.
 - `crates/harness/tests/generated.rs`: the same comparison over random
   programs; `TSW_GEN_CASES` sets how many (300 by default).
-- `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`.
+- `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
+  rejected example's error must carry its rule's code, and every code the
+  compiler gives must have a `###` heading there.
   `TSW_BLESS=1` rewrites `tests/rules/` from the compiler's messages.
+- `crates/cli/tests/cli.rs`: the `tsw` command, its JSON and its fixes.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to

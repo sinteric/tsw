@@ -1,2 +1,2 @@
-6:5: `xs` is readonly i64[], because it holds `BASE` itself: copy it where it is made, `[...BASE]`, and change the copy
+6:5: `xs` is readonly i64[], because it holds `BASE` itself: copy it where it is made, `[...BASE]`, and change the copy [readonly-no-change]
 fix 4:14: `BASE` -> `[...BASE]`

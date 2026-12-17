@@ -1,1 +1,1 @@
-2:10: cannot mix i64 and f64: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64
+2:10: cannot mix i64 and f64: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64 [no-mixed-numbers]

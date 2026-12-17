@@ -1,1 +1,1 @@
-2:17: mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out
+2:17: mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out [no-mapped-types]
