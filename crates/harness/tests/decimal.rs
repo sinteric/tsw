@@ -56,13 +56,40 @@ fn lit(s: &str) -> String {
     format!("decimal(\"{s}\")")
 }
 
+fn read(s: &str) -> String {
+    if d(s).is_zero() && s.contains('.') {
+        format!("(parseDecimal(\"{s}\") ?? decimal(\"1\"))")
+    } else {
+        lit(s)
+    }
+}
+
+fn fixed(x: Decimal, n: u32) -> String {
+    let r = x
+        .round_dp_with_strategy(n, RoundingStrategy::MidpointNearestEven)
+        .to_string();
+    let have = r.split_once('.').map_or(0, |(_, f)| f.len());
+    let pad = n as usize - have;
+    match (have, pad) {
+        (_, 0) => r,
+        (0, _) => format!("{r}.{}", "0".repeat(pad)),
+        _ => format!("{r}{}", "0".repeat(pad)),
+    }
+}
+
 fn case(rng: &mut Rng) -> Option<Case> {
     let (a, b) = (rng.operand(), rng.operand());
     let (x, y) = (d(&a), d(&b));
     let (la, lb) = (lit(&a), lit(&b));
-    let (expr, want) = match rng.below(7) {
-        0 => (format!("{la}.add({lb})"), x.checked_add(y)?.to_string()),
-        1 => (format!("{la}.sub({lb})"), x.checked_sub(y)?.to_string()),
+    let (expr, want) = match rng.below(8) {
+        0 => (
+            format!("{la}.add({})", read(&b)),
+            x.checked_add(y)?.to_string(),
+        ),
+        1 => (
+            format!("{la}.sub({})", read(&b)),
+            x.checked_sub(y)?.to_string(),
+        ),
         2 => (format!("{la}.mul({lb})"), x.checked_mul(y)?.to_string()),
         3 => (format!("{la}.div({lb})"), x.checked_div(y)?.to_string()),
         4 => {
@@ -75,6 +102,10 @@ fn case(rng: &mut Rng) -> Option<Case> {
             let q = x.checked_div(y)?;
             let r = q.round_dp_with_strategy(n as u32, RoundingStrategy::MidpointNearestEven);
             (format!("{la}.div({lb}).round({n})"), r.to_string())
+        }
+        6 => {
+            let n = rng.below(29) as u32;
+            (format!("{la}.toFixed({n})"), fixed(x, n))
         }
         _ => {
             let c = match x.cmp(&y) {
@@ -89,7 +120,7 @@ fn case(rng: &mut Rng) -> Option<Case> {
 }
 
 fn edges() -> Vec<Case> {
-    let fixed: [(&str, &str); 22] = [
+    let fixed: [(&str, &str); 36] = [
         (
             "decimal(\"1\").div(decimal(\"3\"))",
             "0.3333333333333333333333333333",
@@ -130,6 +161,29 @@ fn edges() -> Vec<Case> {
             "decimal(\"0.0000000000000000000000000001\").mul(decimal(\"1\"))",
             "0.0000000000000000000000000001",
         ),
+        ("decimal(\"2\").toFixed(2)", "2.00"),
+        ("decimal(\"31\").toFixed(2)", "31.00"),
+        ("decimal(\"2.005\").toFixed(2)", "2.00"),
+        ("decimal(\"2.015\").toFixed(2)", "2.02"),
+        ("decimal(\"2.5\").toFixed(0)", "2"),
+        ("decimal(\"3.5\").toFixed(0)", "4"),
+        ("decimal(\"-0.001\").toFixed(2)", "0.00"),
+        ("decimal(\"-1.239\").toFixed(2)", "-1.24"),
+        ("decimal(\"0\").toFixed(3)", "0.000"),
+        (
+            "decimal(\"12.3456\").toFixed(28)",
+            "12.3456000000000000000000000000",
+        ),
+        (
+            "decimal(\"79228162514264337593543950335\").toFixed(28)",
+            "79228162514264337593543950335.0000000000000000000000000000",
+        ),
+        ("decimal(\"9.995\").toFixed(2)", "10.00"),
+        (
+            "decimal(\"2\").add((parseDecimal(\"0.00\") ?? decimal(\"1\")))",
+            "2",
+        ),
+        ("decimal(\"2\").mul(decimal(\"1.00\"))", "2.00"),
     ];
     fixed
         .iter()
@@ -234,11 +288,12 @@ fn decimal_stops_where_it_cannot_be_exact() {
 export function big(): i64 { return decimal(\"79228162514264337593543950335\").add(decimal(\"1\")).cmp(decimal(\"0\")); }
 export function inexact(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.000000000000001\")).cmp(decimal(\"0\")); }
 export function places(): i64 { return decimal(\"1\").round(-1).cmp(decimal(\"0\")); }
+export function shown(): i64 { return decimal(\"1\").toFixed(-1).length; }
 export function fine(): i64 { return decimal(\"0.00000000000001\").mul(decimal(\"0.00000000000001\")).cmp(decimal(\"0\")); }
 ";
     let wasm = tsw::compile(src).expect("compiles").wasm;
     for (engine, call) in ENGINES {
-        for name in ["zero", "big", "inexact", "places"] {
+        for name in ["zero", "big", "inexact", "places", "shown"] {
             assert!(call(&wasm, name).is_err(), "{engine}: {name} should stop");
         }
         assert_eq!(call(&wasm, "fine"), Ok(1), "{engine}: fine");

@@ -57,7 +57,10 @@ wasmi and wasmtime alike, since it needs no trap offset from the engine.
     `crates/bench/apps/sorting.ts` with `sort` and by hand
     (`cargo run --release -p bench --bin sorting`), and of rows crossing to
     and from the host as records and lists, from `crates/bench/apps/records.ts`
-    (`cargo run --release -p bench --bin records`), each on wasmi and wasmtime.
+    (`cargo run --release -p bench --bin records`), and of writing amounts as
+    text from `crates/bench/apps/money.ts`, decimal `toString` and `toFixed`
+    next to f64 `toFixed` (`cargo run --release -p bench --bin money`), each on
+    wasmi and wasmtime.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.

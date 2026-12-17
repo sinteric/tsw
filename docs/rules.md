@@ -171,8 +171,7 @@ export function whole(x: f64): i64 {
 
 ### `to-fixed-f64`
 
-`toFixed` is for `f64`. Convert an `i64` with `toF64` first; round a
-`decimal` with `d.round(2)` and write it with `toString()`.
+`toFixed` is for `f64` and `decimal`. Convert an `i64` with `toF64` first.
 
 ```ts reject to-fixed-f64
 export function label(n: i64): string {
@@ -188,8 +187,10 @@ export function label(n: i64): string {
 
 ### `to-fixed-digits`
 
-`toFixed` takes one count of digits, from 0 to 19. An `f64` holds about 17
-significant digits, so more cannot be exact.
+`toFixed` takes one count of digits: from 0 to 19 on an `f64`, which holds
+about 17 significant digits, so more cannot be exact; from 0 to 28 on a
+`decimal`, as many as a decimal holds. A count that is not a literal and is
+out of range stops the program.
 
 ```ts reject to-fixed-digits
 export function long(x: f64): string {
@@ -217,13 +218,16 @@ the point. It gives the same results as Rust's `rust_decimal`, except that
   spaces.
 - Methods: `a.add(b)`, `a.sub(b)`, `a.mul(b)`, `a.div(b)`, `a.round(n)`,
   `a.neg()`, `a.abs()`, `a.cmp(b)` (`-1`, `0` or `1` as `i64`), `a.eq(b)`,
-  `a.lt(b)`, `a.le(b)`, `a.gt(b)`, `a.ge(b)` and `a.toString()`. A template
-  prints a decimal as `toString` does: `${a}`.
+  `a.lt(b)`, `a.le(b)`, `a.gt(b)`, `a.ge(b)`, `a.toString()` and
+  `a.toFixed(n)`. A template prints a decimal as `toString` does: `${a}`.
 - `add`, `sub` and `mul` are exact. The result keeps the larger number of
   digits after the point for `add` and `sub`, and the sum of both for `mul`:
-  `decimal("1.50").mul(decimal("2"))` is `3.00`. When the exact result does
-  not fit, trailing zeros after the point are dropped until it does, and if
-  it still does not fit, the program stops.
+  `decimal("1.50").mul(decimal("2"))` is `3.00`. When one side of `add` or
+  `sub` is zero, the result is the other side as it is, with its own digits:
+  `decimal("2").add(decimal("0.00"))` is `2`, not `2.00`, and
+  `decimal("0").sub(a)` is `a.neg()`. A zero result of `mul` is `0`. When the
+  exact result does not fit, trailing zeros after the point are dropped until
+  it does, and if it still does not fit, the program stops.
 - `div` is exact when it can be, and otherwise rounds half to even at the
   28th digit, or earlier when the number is too large to keep 28:
   `decimal("10").div(decimal("4"))` is `2.50` and
@@ -231,7 +235,15 @@ the point. It gives the same results as Rust's `rust_decimal`, except that
   Division by zero, and a result too large to hold, stop the program.
 - `a.round(n)` rounds half to even to `n` digits after the point, so
   `decimal("2.345").round(2)` is `2.34`. A negative `n` stops the program;
-  an `n` at or past the number's digits leaves it as it is.
+  an `n` at or past the number's digits leaves it as it is, so
+  `decimal("2").round(2)` is `2`. `round` never adds digits.
+- `a.toFixed(n)` writes the decimal as a string with exactly `n` digits after
+  the point: it rounds half to even as `round(n)` does, then adds zeros.
+  `decimal("2").toFixed(2)` is `"2.00"`, `decimal("2.345").toFixed(2)` is
+  `"2.34"` and `decimal("-0.001").toFixed(2)` is `"0.00"`. `n` is 0 to 28.
+  Show money with `toFixed(2)`; `toString` shows the digits the number has.
+  In `rust_decimal` the same text is `round_dp(n)` followed by `rescale(n)`;
+  `format!("{:.2}", d)` cuts digits instead of rounding them.
 - A decimal never mixes with `i64` or `f64`: operators do not work on it,
   numbers are not decimals, and only `toDecimal` converts, from `i64`. To
   bring a decimal to the host, pass `d.toString()` (see
@@ -275,6 +287,27 @@ export function tax(amount: string): string {
 export function tax(amount: string): string {
   const a = parseDecimal(amount) ?? decimal("0");
   return a.mul(decimal("0.1")).round(2).toString();
+}
+```
+
+### `show-digits-with-to-fixed`
+
+Adding or subtracting a zero gives back the other decimal as it is, so
+`.add(decimal("0.00"))` does not give `2` two digits after the point. A zero
+literal with digits after the point in `add` or `sub` is an error; write the
+digits with `toFixed`.
+
+```ts reject show-digits-with-to-fixed
+export function price(amount: string): string {
+  const a = parseDecimal(amount) ?? decimal("0");
+  return a.round(2).add(decimal("0.00")).toString();
+}
+```
+
+```ts fix show-digits-with-to-fixed
+export function price(amount: string): string {
+  const a = parseDecimal(amount) ?? decimal("0");
+  return a.toFixed(2);
 }
 ```
 

@@ -1,0 +1,1 @@
+3:25: `add` with a zero gives back the other decimal as it is, without digits after the point; to show 2 digits, write `d.toFixed(2)`, which gives a string [show-digits-with-to-fixed]

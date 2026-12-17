@@ -1,8 +1,8 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_DPACK, F_DSIGN, F_WADD, F_WADDK, F_WCMP, F_WDIV, F_WMUL, F_WPOW, F_WSET, F_WSUB,
-    F_WTOP, STR_HEAD, TID_RAW, ma,
+    F_ALLOC, F_DPACK, F_DROUND, F_DSIGN, F_WADD, F_WADDK, F_WCMP, F_WDIV, F_WMUL, F_WPOW, F_WSET,
+    F_WSUB, F_WTOP, STR_HEAD, TID_RAW, ma,
 };
 use crate::strops::B;
 
@@ -652,16 +652,39 @@ fn dround(fb: u32, s: i32) -> WFunction {
     f.done(&[(5, ValType::I32), (1, ValType::I64)])
 }
 
+type Text = (u32, u32, u32, u32, u32, u32, u32);
+
 fn dtos(fb: u32, s: i32) -> WFunction {
     let (a, k, sc, total, neg, len, p, o) = (0, 1, 2, 3, 4, 5, 6, 7);
-    let w = buf(s, 0);
-    let dig = buf(s, 8);
     let mut f = B::default();
-    f.k(w).g(a).call(fb, F_WSET);
+    f.k(buf(s, 0)).g(a).call(fb, F_WSET);
     scale_of(&mut f, a);
     f.s(sc);
     sign_of(&mut f, a);
     f.s(neg);
+    text(&mut f, fb, s, (k, sc, total, neg, len, p, o));
+    f.done(&[(7, ValType::I32)])
+}
+
+fn dfix(fb: u32, s: i32) -> WFunction {
+    let (a, n, r) = (0, 1, 2);
+    let (k, sc, total, neg, len, p, o) = (3, 4, 5, 6, 7, 8, 9);
+    let mut f = B::default();
+    f.g(a).g(n).call(fb, F_DROUND).s(r);
+    f.k(buf(s, 0)).g(r).call(fb, F_WSET);
+    f.g(n).i(I::I32WrapI64).s(sc);
+    f.k(buf(s, 0)).g(sc);
+    scale_of(&mut f, r);
+    f.i(I::I32Sub).call(fb, F_WPOW);
+    sign_of(&mut f, r);
+    f.s(neg);
+    text(&mut f, fb, s, (k, sc, total, neg, len, p, o));
+    f.done(&[(8, ValType::I32)])
+}
+
+fn text(f: &mut B, fb: u32, s: i32, (k, sc, total, neg, len, p, o): Text) {
+    let w = buf(s, 0);
+    let dig = buf(s, 8);
     f.k(dig).k(i32::from(b'0')).k(64).i(I::MemoryFill(0));
     f.open();
     f.k(dig + 63).g(k).i(I::I32Sub);
@@ -719,7 +742,6 @@ fn dtos(fb: u32, s: i32) -> WFunction {
     });
     f.end();
     f.g(p);
-    f.done(&[(7, ValType::I32)])
 }
 
 fn is_digit(f: &mut B, c: u32) {
@@ -866,7 +888,7 @@ fn stub() -> WFunction {
 
 pub(crate) fn bodies(fb: u32, scratch: Option<i32>) -> Vec<WFunction> {
     let Some(s) = scratch else {
-        return (0..19).map(|_| stub()).collect();
+        return (0..20).map(|_| stub()).collect();
     };
     vec![
         wmul(),
@@ -888,6 +910,7 @@ pub(crate) fn bodies(fb: u32, scratch: Option<i32>) -> Vec<WFunction> {
         dparse(fb, s),
         dfrom(fb),
         dsign(fb),
+        dfix(fb, s),
     ]
 }
 
@@ -913,6 +936,7 @@ pub(crate) fn types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![I32], vec![I32]),
         (vec![I64], vec![I32]),
         (vec![I32, I32], vec![I32]),
+        (vec![I32, I64], vec![I32]),
     ]
 }
 

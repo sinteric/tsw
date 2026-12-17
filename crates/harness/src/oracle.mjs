@@ -220,10 +220,17 @@ class __Dec {
   ge(b) { return this.cmp(b) >= 0n; }
   neg() { return new __Dec(-this.m, this.s); }
   abs() { return new __Dec(this.m < 0n ? -this.m : this.m, this.s); }
-  toString() {
-    const a = String(this.m < 0n ? -this.m : this.m).padStart(this.s + 1, "0");
-    const t = this.s === 0 ? a : a.slice(0, a.length - this.s) + "." + a.slice(a.length - this.s);
-    return (this.m < 0n ? "-" : "") + t;
+  toString() { return __Dec.__text(this.m, this.s); }
+  toFixed(n) {
+    __int(n, 0n, "toFixed");
+    if (n < 0n || n > 28n) __trap("decimal toFixed digits out of range");
+    const r = this.round(n);
+    return __Dec.__text(r.m * __P10(Number(n) - r.s), Number(n));
+  }
+  static __text(m, s) {
+    const a = String(m < 0n ? -m : m).padStart(s + 1, "0");
+    const t = s === 0 ? a : a.slice(0, a.length - s) + "." + a.slice(a.length - s);
+    return (m < 0n ? "-" : "") + t;
   }
 }
 function parseDecimal(t) {

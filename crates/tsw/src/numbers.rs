@@ -3,7 +3,8 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_PINT, F_PNUM, F_TOFIXED};
+use crate::decops::MAX_SCALE;
+use crate::layout::{F_DFIX, F_PINT, F_PNUM, F_TOFIXED};
 use crate::numparse::MAX_FIXED;
 use crate::sites::TrapKind;
 use crate::syntax::unparen;
@@ -64,21 +65,22 @@ impl<'s> Cx<'s> {
         args: &[&'s Expression<'s>],
         span: Span,
     ) -> R<Ty> {
+        if *ot == Ty::Dec {
+            return self.dec_fixed(obj, args, span);
+        }
         if *ot != Ty::F64 {
-            let fix = match ot {
-                Ty::I64 => "convert it first, `toF64(n).toFixed(2)`",
-                _ => "round a decimal with `d.round(2).toString()`",
-            };
             let tn = self.ty_name(ot);
             let at = obj.span();
-            let edit = (*ot == Ty::I64)
-                .then(|| self.src.get(at.start as usize..at.end as usize))
-                .flatten()
+            let edit = self
+                .src
+                .get(at.start as usize..at.end as usize)
                 .map(|text| (at, format!("toF64({text})")));
             return err_rule_fix(
                 span,
                 "to-fixed-f64",
-                format!("`toFixed` is for f64, not {tn}: {fix}"),
+                format!(
+                    "`toFixed` is for f64 and decimal, not {tn}: convert it first, `toF64(n).toFixed(2)`"
+                ),
                 edit,
             );
         }
@@ -114,6 +116,45 @@ impl<'s> Cx<'s> {
         }
         self.e(I::I32WrapI64);
         self.e(I::Call(self.fb + F_TOFIXED));
+        Ok(Ty::Str)
+    }
+
+    fn dec_fixed(
+        &mut self,
+        obj: &'s Expression<'s>,
+        args: &[&'s Expression<'s>],
+        span: Span,
+    ) -> R<Ty> {
+        if args.len() != 1 {
+            return err_rule(
+                span,
+                "to-fixed-digits",
+                "`toFixed` on a decimal takes the number of digits after the point, from 0 to 28",
+            );
+        }
+        if let Some(v) = int_literal(args[0])
+            && !(0.0..=f64::from(MAX_SCALE)).contains(&v)
+        {
+            return err_rule(
+                args[0].span(),
+                "to-fixed-digits",
+                "`toFixed` on a decimal keeps 0 to 28 digits after the point, as many as a decimal holds",
+            );
+        }
+        self.uses_dec = true;
+        self.expr_as(obj, &Ty::Dec)?;
+        self.expr_as(args[0], &Ty::I64)?;
+        if int_literal(args[0]).is_none() {
+            let d = self.tmp(ValType::I64);
+            self.e(I::LocalTee(d));
+            self.e(I::I64Const(i64::from(MAX_SCALE)));
+            self.e(I::I64GtU);
+            self.e(I::If(BlockType::Empty));
+            self.trap(TrapKind::DecDigits);
+            self.e(I::End);
+            self.e(I::LocalGet(d));
+        }
+        self.e(I::Call(self.fb + F_DFIX));
         Ok(Ty::Str)
     }
 }
