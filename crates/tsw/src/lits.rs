@@ -1,4 +1,4 @@
-use oxc_ast::ast::{TSLiteral, TSLiteralType, TSType, TSUnionType};
+use oxc_ast::ast::{Expression, TSLiteral, TSLiteralType, TSType, TSUnionType};
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Instruction as I, ValType};
 
@@ -37,7 +37,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-impl Cx<'_> {
+impl<'s> Cx<'s> {
     pub(crate) fn lit_set(&mut self, members: Vec<String>) -> usize {
         if let Some(i) = self.lits.iter().position(|s| s.members == members) {
             return i;
@@ -216,6 +216,23 @@ impl Cx<'_> {
             .map(|m| self.lit_index(to, m).map_or(-1, |k| k as i32))
             .collect();
         self.pick(&values);
+    }
+
+    pub(crate) fn leaves_set(&mut self, e: &'s Expression<'s>, set: usize) -> R<bool> {
+        Ok(match crate::syntax::unparen(e) {
+            Expression::StringLiteral(s) => self
+                .lit_index(set, s.value.as_str().unwrap_or(""))
+                .is_none(),
+            Expression::NullLiteral(_) => false,
+            e => match self.expr_type_of_code(e)?.value() {
+                Ty::Lits(b) => !self.lits_fit(b, set),
+                Ty::Null(t) => match *t {
+                    Ty::Lits(b) => !self.lits_fit(b, set),
+                    t => t == Ty::Str,
+                },
+                t => t == Ty::Str,
+            },
+        })
     }
 
     pub(crate) fn widen(&mut self, set: usize) {

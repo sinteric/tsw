@@ -44,6 +44,18 @@ fn method_for(op: BinaryOperator) -> Option<(&'static str, bool)> {
     })
 }
 
+fn dec_digits(text: &str) -> String {
+    let t: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '(' | ')'))
+        .collect();
+    let (sign, body) = t.strip_prefix('-').map_or(("", t.as_str()), |b| ("-", b));
+    match crate::syntax::int_text(body) {
+        Some(v) => format!("{sign}{v}"),
+        None => format!("{sign}{}", body.replace('_', "")),
+    }
+}
+
 pub(crate) fn number(e: &Expression) -> bool {
     match unparen(e) {
         Expression::NumericLiteral(_) => true,
@@ -93,8 +105,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn dec_number<T>(&self, at: Span) -> R<T> {
-        let raw = self.text(at).replace(['_', ' '], "");
-        let fix = format!("decimal(\"{raw}\")");
+        let fix = format!("decimal(\"{}\")", dec_digits(self.text(at)));
         err_rule_fix(
             at,
             "decimal-literal",
@@ -106,7 +117,7 @@ impl<'s> Cx<'s> {
     fn side(&self, e: &Expression<'s>) -> String {
         let t = self.text(e.span());
         if number(e) {
-            format!("decimal(\"{}\")", t.replace(['_', ' ', '(', ')'], ""))
+            format!("decimal(\"{}\")", dec_digits(t))
         } else if tight(e) {
             t.to_owned()
         } else {

@@ -741,6 +741,12 @@ impl<'s> Cx<'s> {
         exp: Option<&Ty>,
         span: Span,
     ) -> R<Ty> {
+        let exp = match exp {
+            Some(Ty::Null(t)) if !matches!(unparen(start), Expression::NullLiteral(_)) => {
+                Some(&**t)
+            }
+            e => e,
+        };
         if let Some(t) = exp {
             return self.reduce_as(object, cb, start, t, span);
         }

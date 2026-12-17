@@ -13,11 +13,34 @@ pub(crate) fn unparen<'a, 'b>(e: &'b Expression<'a>) -> &'b Expression<'a> {
     }
 }
 
+fn radix(raw: &str) -> Option<(u32, &str)> {
+    let digits = raw.get(2..)?;
+    match raw.get(..2)? {
+        "0x" | "0X" => Some((16, digits)),
+        "0o" | "0O" => Some((8, digits)),
+        "0b" | "0B" => Some((2, digits)),
+        _ => None,
+    }
+}
+
+pub(crate) fn float_text(raw: &str) -> bool {
+    radix(raw).is_none() && raw.contains(['.', 'e', 'E'])
+}
+
+pub(crate) fn int_text(raw: &str) -> Option<u64> {
+    let raw = raw.replace('_', "");
+    match radix(&raw) {
+        Some((r, digits)) => u64::from_str_radix(digits, r).ok(),
+        None if float_text(&raw) => None,
+        None => raw.parse().ok(),
+    }
+}
+
 pub(crate) fn float_lit(src: &str, e: &Expression<'_>) -> bool {
     match unparen(e) {
         Expression::NumericLiteral(n) => src
             .get(n.span.start as usize..n.span.end as usize)
-            .is_some_and(|r| r.contains(['.', 'e', 'E'])),
+            .is_some_and(float_text),
         Expression::UnaryExpression(u) => {
             u.operator == UnaryOperator::UnaryNegation && float_lit(src, &u.argument)
         }

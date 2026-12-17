@@ -16,7 +16,7 @@ use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::sites::TrapKind;
 use crate::syntax::{and_nonnull, flexible, ident_of, or_isnull, plain_args, unparen};
 use crate::types::{Label, Ro, Ty};
-use crate::{CompileError, R, err, err_rule, err_rule_fix};
+use crate::{R, err, err_rule, err_rule_fix};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
 
@@ -429,7 +429,7 @@ impl<'s> Cx<'s> {
             return self.dec_number(n.span);
         }
         let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
-        let is_float = raw.contains(['.', 'e', 'E']);
+        let is_float = crate::syntax::float_text(raw);
         let want_f =
             matches!(exp, Some(Ty::F64)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64);
         if is_float || want_f {
@@ -442,14 +442,14 @@ impl<'s> Cx<'s> {
             self.e(I::F64Const(n.value.into()));
             Ok(Ty::F64)
         } else {
-            let v: i64 = raw.replace('_', "").parse().map_err(|_| CompileError {
-                msg: format!("bad integer {raw}"),
-                line: 0,
-                col: n.span.start as usize + 1,
-                fix: None,
-                rule: None,
-                file: None,
-            })?;
+            let Some(v) = crate::syntax::int_text(raw).and_then(|v| i64::try_from(v).ok()) else {
+                return err(
+                    n.span,
+                    format!(
+                        "{raw} does not fit in an i64, whose largest value is 9223372036854775807"
+                    ),
+                );
+            };
             self.e(I::I64Const(v));
             Ok(Ty::I64)
         }
@@ -515,6 +515,18 @@ impl<'s> Cx<'s> {
                         Ok(o) if self.assignable(&t, &o) && !self.assignable(&o, &t) => o,
                         _ => t,
                     },
+                    Ty::Lits(set) => {
+                        let arm = if then_first {
+                            &c.alternate
+                        } else {
+                            &c.consequent
+                        };
+                        if self.in_arm(&c.test, !then_first, |me| me.leaves_set(arm, set))? {
+                            Ty::Str
+                        } else {
+                            Ty::Lits(set)
+                        }
+                    }
                     t => t,
                 }
             }
@@ -672,6 +684,15 @@ impl<'s> Cx<'s> {
                     {
                         return self.dec_number(u.span);
                     }
+                    if let Expression::NumericLiteral(n) = unparen(&u.argument)
+                        && let Some(raw) = n.raw.as_ref().map(oxc_ast::ast::Str::as_str)
+                        && crate::syntax::int_text(raw) == Some(i64::MIN.unsigned_abs())
+                        && !matches!(exp, Some(Ty::F64))
+                        && !matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64)
+                    {
+                        self.e(I::I64Const(i64::MIN));
+                        return Ok(Ty::I64);
+                    }
                     let t = self.expr(&u.argument, exp)?;
                     match self.code.pop().unwrap() {
                         I::I64Const(v) => self.e(I::I64Const(-v)),
@@ -803,7 +824,20 @@ impl<'s> Cx<'s> {
                     );
                 };
                 let inner = *inner;
-                let bt = self.block_type(&inner);
+                let wide = match &inner {
+                    Ty::Lits(set)
+                        if exp == Some(&Ty::Str) || self.leaves_set(&l.right, *set)? =>
+                    {
+                        Some(*set)
+                    }
+                    _ => None,
+                };
+                let out = if wide.is_some() {
+                    Ty::Str
+                } else {
+                    inner.clone()
+                };
+                let bt = self.block_type(&out);
                 if inner.is_ptr() {
                     let p = self.tmp(ValType::I32);
                     self.e(I::LocalTee(p));
@@ -817,13 +851,16 @@ impl<'s> Cx<'s> {
                     self.e(I::LocalGet(tag));
                     self.e(I::If(bt));
                     self.e(I::LocalGet(val));
+                    if let Some(set) = wide {
+                        self.widen(set);
+                    }
                 }
                 self.labels.push(Label::Other);
                 self.e(I::Else);
-                self.expr_as(&l.right, &inner)?;
+                self.expr_as(&l.right, &out)?;
                 self.labels.pop();
                 self.e(I::End);
-                Ok(inner)
+                Ok(out)
             }
         }
     }
@@ -1440,6 +1477,10 @@ impl<'s> Cx<'s> {
                 x => elems.push((x.to_expression(), None)),
             }
         }
+        let exp = match exp {
+            Some(Ty::Null(t)) => Some(&**t),
+            e => e,
+        };
         let el_ty = match exp {
             Some(Ty::Array(t, _)) => (**t).clone(),
             _ => match elems.first() {

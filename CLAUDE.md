@@ -243,6 +243,12 @@ call, so the budget covers the work between two awaits.
   and places inside callbacks and after calls, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
+- `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
+  unions (one name per set of members, a union written in place taking the
+  named union's type, union values meeting strings in `+`, orderings,
+  conditionals and `??`, an array of union values joined after `map`), the
+  element type of `T[] | null` and `reduce` starts, integers written in hex,
+  octal and binary, the smallest `i64` as a literal, and the `decimal` fix.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps
