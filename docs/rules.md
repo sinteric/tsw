@@ -2380,6 +2380,23 @@ a host Promise.
   sign and `u32` as unsigned. They are not part of a record, a list, an
   export or a function handed to the host, and a function that takes one
   cannot have parameters that go through memory.
+- A host function or resource method can take a union of types that cross,
+  like `string | Signal<string>`, as a whole parameter: WIT `variant` with
+  one case per type in the order written, so the world's
+  `variant textSource { value(string), signal(Signal<string>) }` is
+  `string | Signal<string>`. The program never holds such a value: the
+  argument's own type picks the case, and the compiler passes that case's
+  position and its value, so a `string` goes as case 0 and a
+  `Signal<string>` as case 1. An argument that fits no case or more than one
+  is a compile error. The union is not a result, a field of a record, an
+  element of a list, `| null`, an export parameter or a parameter of a
+  function handed to the host, and a type can be in
+  it once. Flat, it is an `i32` case position followed by the case's flat
+  values; each place holds the widest of what the cases put there (`i32`
+  with `f32` is `i32`, any other two different types are `i64`) and the
+  places a case does not fill are zero. In memory it is the case position
+  in one byte (two past 256 cases) and the case's value after it, aligned
+  to the largest case.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
   host, and the program's value does not change. One the host passes in is a
@@ -2492,8 +2509,10 @@ export function f(n: i64): i64 {
 
 ### `no-unions-across`
 
-A tagged union does not cross to the host yet. Pass a record that has the
-kind as a field.
+A tagged union of records does not cross to the host yet. Pass a record that
+has the kind as a field. A union of other types, like
+`string | Signal<string>`, can be a whole parameter of a host function, and
+nothing else.
 
 ```ts reject no-unions-across
 type Pick = { kind: "row"; id: i64 } | { kind: "none" };

@@ -20,6 +20,7 @@ pub enum Val {
     Enum(String),
     Handle(u32),
     Func(FuncRef),
+    Variant(u32, Box<Val>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,6 +296,9 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
         }
         (Wit::Enum(_, xs), Wit::Enum(_, ys)) => {
             xs.len() == ys.len() && xs.iter().all(|x| ys.contains(x))
+        }
+        (Wit::Variant(xs), Wit::Variant(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
         }
         _ => a == b,
     }

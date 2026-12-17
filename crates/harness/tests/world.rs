@@ -79,7 +79,7 @@ fn parse_reports_what_it_cannot_read() {
         ),
         (
             "world a { variant v { x } }",
-            "the world has `variant`, which tsw does not read",
+            "case `x` of variant `v` has no type, which tsw does not read yet",
         ),
         (
             "world a { export f: func() }",
@@ -419,4 +419,32 @@ fn parse_reports_bad_imports() {
     ] {
         assert_eq!(World::parse(text).expect_err(text), want, "{text}");
     }
+}
+
+#[test]
+fn a_variant_in_the_world_is_a_union_parameter() {
+    let w = World::parse(
+        "world app {
+  resource Signal<T> { get: func() -> T; }
+  variant textSource { value(string), signal(Signal<string>) }
+  import label: func(v: textSource) -> s64;
+  export arm: func(k: s64);
+}",
+    )
+    .expect("parses");
+    let label = w.import("label").expect("has label");
+    assert_eq!(
+        label.params[0].ty,
+        Wit::Variant(vec![Wit::String, Wit::Handle("Signal<string>".to_owned())])
+    );
+    let d = w.declarations();
+    assert!(
+        d.contains("declare function label(v: string | Signal<string>): i64;"),
+        "{d}"
+    );
+    let src = format!("{d}export function arm(k: i64): void {{\n  label(\"x\");\n  return;\n}}\n");
+    tsw::compile_for(&src, &w).expect("compiles");
+    let flipped = "declare class Signal<T> {\n  get(): T;\n}\ndeclare function label(v: Signal<string> | string): i64;\nexport function arm(k: i64): void {\n  label(\"x\");\n  return;\n}\n";
+    let e = fails(flipped, &w);
+    assert!(e.msg.contains("label"), "{}", e.msg);
 }
