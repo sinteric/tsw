@@ -16,7 +16,9 @@ every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number to i64, assertion, stopped
 inside a call, budget used up). After a trap the host reads `__site` and passes it to
-`tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table.
+`tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table. The
+exported `__reset` sets `__site` back to 0, so a call that stops reports a
+site of its own.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
 
@@ -35,11 +37,14 @@ world that `compile_for` takes.
 
 The host can stop a call that runs too long, the same way on every engine. The
 module exports a mutable i64 global `__budget` (`tsw::BUDGET_GLOBAL`). Each
-time round a `while`, `for` or `for ... of` loop, and on entry to a function
-that can call itself again, directly or through other functions, the code
-checks it: at 0 the call stops with a trap of kind `TrapKind::Budget` at that
-loop or function, and otherwise it takes one off. Loops inside the runtime and
-the array methods spend nothing, since their length is fixed when they start.
+time round a `while`, `for` or `for ... of` loop, each time an array method
+(`forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `reduce`,
+`sort`, `toSorted`) calls its function, and on entry to a function that can
+be called again before it returns, directly, through other functions or
+through a host function that calls back into the program, the code checks it:
+at 0 the call stops with a trap of kind `TrapKind::Budget` at that loop,
+method or function, and otherwise it takes one off. Other loops inside the
+runtime spend nothing.
 The host sets the budget before each call and can read what is left after it;
 it starts at -1, which never reaches 0, so a host that never sets it gets no
 limit. The stop point depends only on the program, its input and the budget,
@@ -85,7 +90,9 @@ call, so the budget covers the work between two awaits.
     later call, and every stretch of an async call between two awaits, a
     budget of `n` (written to `__budget` before the call; host functions
     called inside it share it); `budget_left` reads what the last call left,
-    `None` when no budget was set, and `set_budget(None)` lifts the limit. Values are the WIT types of the boundary
+    `None` when no budget was set, and `set_budget(None)` lifts the limit.
+    A host function may call back into the program at most `MAX_NESTED` (64)
+    levels deep; a deeper call is an error, with or without a budget. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
     `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
@@ -210,8 +217,9 @@ call, so the budget covers the work between two awaits.
   nothing. CI's `web` job does both.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
   `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
-  `crates/tsw-host/tests/guest_input.rs` and
-  `crates/tsw-host/tests/wide_calls.rs`:
+  `crates/tsw-host/tests/guest_input.rs`,
+  `crates/tsw-host/tests/wide_calls.rs` and
+  `crates/tsw-host/tests/trap_reports.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
   memory past 16 flat parameters (host functions, narrowed host functions
@@ -221,7 +229,9 @@ call, so the budget covers the work between two awaits.
   async exports and kept async functions completed by the host, resources,
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
-  per stretch between awaits, shared with host calls, lifted again).
+  per stretch between awaits, shared with host calls, lifted again, spent by
+  array-method callbacks and by calls back through the host), and trap kinds
+  and places inside callbacks and after calls.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps

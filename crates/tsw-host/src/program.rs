@@ -150,6 +150,7 @@ fn segment<T, X>(
     body: impl FnOnce(&mut dyn Guest<T>) -> Result<X, Error>,
 ) -> Result<X, Error> {
     reset(g)?;
+    g.state().rt.nested = 0;
     if dead(g) >= COMPACT_AFTER {
         compact(g)?;
         reset(g)?;

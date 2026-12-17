@@ -44,7 +44,11 @@ impl Made {
 
 impl Cx<'_> {
     pub(crate) fn spend(&mut self) {
-        let check = self.spend_code(self.cur_span);
+        self.spend_at(self.cur_span);
+    }
+
+    pub(crate) fn spend_at(&mut self, span: Span) {
+        let check = self.spend_code(span);
         self.code.extend(check);
     }
 
@@ -90,7 +94,7 @@ impl Cx<'_> {
                     .map(|k| k as usize)
                     .filter(|&k| k < n)
                     .collect();
-                if m.indirect {
+                if m.indirect || m.calls.iter().any(|&f| f < self.fb) {
                     out.extend(lifts_from..n);
                 }
                 out

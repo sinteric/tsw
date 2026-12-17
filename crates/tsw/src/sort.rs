@@ -20,6 +20,7 @@ struct Run {
     xs: (u32, u32),
     call: Vec<I<'static>>,
     gt: [I<'static>; 2],
+    span: Span,
 }
 
 impl<'s> Cx<'s> {
@@ -76,6 +77,7 @@ impl<'s> Cx<'s> {
             xs,
             call,
             gt,
+            span,
         };
         self.merge_sort(&r, arr, n);
         self.e(I::LocalGet(arr));
@@ -271,9 +273,8 @@ impl<'s> Cx<'s> {
         self.slot_of(r.src, r.b, r.shift);
         self.load(&r.el, 0);
         self.set_vals(r.xs.1, &r.el);
-        for c in r.call.iter().chain(&r.gt) {
-            self.e(c.clone());
-        }
+        self.spend_at(r.span);
+        self.splice(r.call.iter().chain(&r.gt).cloned());
         self.e(I::I32Eqz);
         self.e(I::End);
         self.e(I::Else);

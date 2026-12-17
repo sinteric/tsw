@@ -164,13 +164,28 @@ fn recursion_that_ends_spends_one_unit_a_call() {
 }
 
 #[test]
-fn calls_that_do_not_recur_and_array_methods_spend_nothing() {
-    let src = "export function run(n: i64): i64 {\n  const xs: i64[] = [n, n + 1, n + 2];\n  return twice(xs.map(x => x + 1).reduce((a, x) => a + x, 0));\n}\n\nfunction twice(n: i64): i64 {\n  return n * 2;\n}\n";
-    assert_eq!(both(src, Some(0), 1), Ran::Returned(18, 0));
+fn calls_that_do_not_recur_spend_nothing() {
+    let src = "export function run(n: i64): i64 {\n  return twice(n + 1);\n}\n\nfunction twice(n: i64): i64 {\n  return n * 2;\n}\n";
+    assert_eq!(both(src, Some(0), 1), Ran::Returned(4, 0));
     let wasm = tsw::compile(src).expect("compiles").wasm;
     assert!(
         tsw::trap_sites(&wasm)
             .iter()
             .all(|s| s.kind != TrapKind::Budget)
+    );
+}
+
+#[test]
+fn array_methods_spend_one_unit_a_callback() {
+    let src = "export function run(n: i64): i64 {\n  const xs: i64[] = [n, n + 1, n + 2];\n  return xs.map(x => x + 1).reduce((a, x) => a + x, 0);\n}\n";
+    assert_eq!(both(src, Some(10), 1), Ran::Returned(9, 4));
+    assert_eq!(both(src, Some(6), 1), Ran::Returned(9, 0));
+    assert_eq!(
+        both(src, Some(5), 1),
+        Ran::Stopped(
+            Some(TrapKind::Budget),
+            "xs.map(x => x + 1).reduce((a, x) => a + x, 0)".to_owned(),
+            0
+        )
     );
 }
