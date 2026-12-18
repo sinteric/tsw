@@ -97,3 +97,46 @@ fn a_string_past_the_longest_length_traps() {
         assert!(run(None, "big", 268_435_445).is_err(), "{engine}");
     }
 }
+
+#[test]
+fn aligning_heap_near_4_gib_traps_instead_of_wrapping_to_zero() {
+    let bytes = wasm();
+    let engine = Engine::default();
+    let module = Module::new(&engine, &bytes).expect("valid module");
+    let mut store = wasmtime::Store::new(&engine, ());
+    let inst = wasmtime::Linker::new(&engine)
+        .instantiate(&mut store, &module)
+        .expect("instantiates");
+    let heap = inst.get_global(&mut store, "__heap").expect("heap global");
+    let site = inst
+        .get_global(&mut store, tsw::SITE_GLOBAL)
+        .expect("site global");
+    let f = inst
+        .get_typed_func::<i64, i64>(&mut store, "fill")
+        .expect("fill");
+    heap.set(&mut store, wasmtime::Val::I32(0xffff_fff9u32.cast_signed()))
+        .expect("sets heap");
+    assert!(f.call(&mut store, 1).is_err(), "wasmtime traps on wrap");
+    let s = site.get(&mut store).unwrap_i32().cast_unsigned();
+    assert_eq!(tsw::site_kind(s), Some(tsw::TrapKind::Memory));
+
+    let w_engine = wasmi::Engine::default();
+    let w_mod = wasmi::Module::new(&w_engine, &bytes[..]).expect("valid module");
+    let mut w_store = wasmi::Store::new(&w_engine, ());
+    let w_inst = wasmi::Linker::new(&w_engine)
+        .instantiate_and_start(&mut w_store, &w_mod)
+        .expect("instantiates");
+    let w_heap = w_inst.get_global(&w_store, "__heap").expect("heap global");
+    let w_site = w_inst
+        .get_global(&w_store, tsw::SITE_GLOBAL)
+        .expect("site global");
+    let w_f = w_inst
+        .get_typed_func::<i64, i64>(&w_store, "fill")
+        .expect("fill");
+    w_heap
+        .set(&mut w_store, wasmi::Val::I32(0xffff_fff9u32.cast_signed()))
+        .expect("sets heap");
+    assert!(w_f.call(&mut w_store, 1).is_err(), "wasmi traps on wrap");
+    let ws = w_site.get(&w_store).i32().expect("i32").cast_unsigned();
+    assert_eq!(tsw::site_kind(ws), Some(tsw::TrapKind::Memory));
+}

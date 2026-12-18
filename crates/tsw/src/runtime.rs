@@ -8,15 +8,21 @@ use crate::layout::{
 };
 use crate::sites::TrapKind;
 
-pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
-    let mut b = end.to_vec();
+fn guard_u32(mut b: Vec<I<'static>>) -> Vec<I<'static>> {
     b.extend([
         I::I64Const(1 << 32),
         I::I64GeU,
         I::If(BlockType::Empty),
+        I::I32Const(crate::sites::site_value(0, TrapKind::Memory)),
+        I::GlobalSet(G_SITE),
         I::Unreachable,
         I::End,
     ]);
+    b
+}
+
+pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
+    let mut b = guard_u32(end.to_vec());
     let here = [
         I::MemorySize(0),
         I::I64ExtendI32U,
@@ -272,7 +278,8 @@ fn reset_fn(call_stack: bool) -> WFunction {
 }
 
 fn alloc_fn() -> WFunction {
-    let mut b = vec![
+    let mut b = guard_u32(sum(&[I::GlobalGet(G_HEAP)], 7));
+    b.extend([
         I::GlobalGet(G_HEAP),
         I::I32Const(7),
         I::I32Add,
@@ -284,7 +291,7 @@ fn alloc_fn() -> WFunction {
         I::LocalGet(0),
         I::I32Add,
         I::LocalSet(3),
-    ];
+    ]);
     b.extend(reach(&sum(&[I::LocalGet(2), I::LocalGet(0)], 8)));
     b.extend([
         I::LocalGet(2),
@@ -440,6 +447,9 @@ fn gc_fn(fb: u32) -> WFunction {
         I::If(BlockType::Result(ValType::I32)),
         I::GlobalGet(G_HEAP_BASE),
         I::Else,
+    ];
+    b.extend(guard_u32(sum(&[I::LocalGet(2)], 7)));
+    b.extend([
         I::LocalGet(2),
         I::I32Const(7),
         I::I32Add,
@@ -452,7 +462,7 @@ fn gc_fn(fb: u32) -> WFunction {
         I::I32Const(16),
         I::I32Add,
         I::LocalSet(5),
-    ];
+    ]);
     b.extend(reach(&sum(&[I::LocalGet(4), I::LocalGet(3)], 16)));
     b.extend([
         I::LocalGet(1),
@@ -963,6 +973,10 @@ pub(crate) fn hold_fns(fb: u32) -> Vec<WFunction> {
         I::Call(fb + F_UNPACK),
         I::LocalSet(3),
     ];
+    b.extend(guard_u32(sum(
+        &[I::GlobalGet(G_HEAP_BASE), I::LocalGet(2)],
+        7,
+    )));
     b.extend(align8(vec![
         I::GlobalGet(G_HEAP_BASE),
         I::LocalGet(2),
@@ -1053,6 +1067,10 @@ fn compact_fn(fb: u32) -> WFunction {
         I::I32Const(0),
         I::GlobalSet(G_FROM_HI),
     ]);
+    b.extend(guard_u32(sum(
+        &[I::GlobalGet(G_HELD_LO), I::LocalGet(len)],
+        7,
+    )));
     b.extend(align8(vec![
         I::GlobalGet(G_HELD_LO),
         I::LocalGet(len),
@@ -1114,6 +1132,7 @@ fn from_held(start: u32, end: u32) -> Vec<I<'static>> {
         I::GlobalGet(G_HEAP_BASE),
         I::GlobalSet(G_FROM_HI),
     ];
+    b.extend(guard_u32(sum(&[I::GlobalGet(G_HEAP)], 7)));
     b.extend(align8(vec![I::GlobalGet(G_HEAP)]));
     b.extend([
         I::LocalTee(start),
