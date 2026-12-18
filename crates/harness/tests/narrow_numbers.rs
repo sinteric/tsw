@@ -320,10 +320,11 @@ fn methods_and_async_results_narrow_too() {
 }",
     )
     .expect("parses");
-    tsw::compile_for(ASYNC_SRC, &w).expect("fits the world");
+    let body = &ASYNC_SRC[ASYNC_SRC.find("export ").expect("an export")..];
+    tsw::compile_for(body, &w).expect("fits the world");
     assert_eq!(
         w.declarations(),
-        "declare class Node {\n  setOpacity(v: f32): void;\n  width(): f32;\n}\ndeclare function node(k: u32): Node;\ndeclare function loadAlpha(k: u32): Promise<f32>;\n"
+        "declare class Node {\n  setOpacity(v: f32): void;\n  width(): f32;\n}\ndeclare function node(k: u32): Node;\ndeclare function loadAlpha(k: u32): Promise<f32>;\nexport declare function fade(a: i64): Promise<f64>;\n"
     );
 }
 

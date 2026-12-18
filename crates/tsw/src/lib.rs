@@ -1,3 +1,4 @@
+mod decls;
 mod iface;
 mod sites;
 mod version;
@@ -102,5 +103,5 @@ pub use compiler::{
 };
 #[cfg(feature = "compile")]
 pub(crate) use compiler::{
-    R, deep_stack, err, err_rule, err_rule_fix, line_col, locate, syntax_message,
+    R, deep_stack, err, err_rule, err_rule_fix, in_prelude, line_col, locate, syntax_message,
 };

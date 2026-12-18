@@ -150,7 +150,8 @@ fn a_world_interface_is_a_namespace() {
     let w = World::parse(WORLD).expect("parses");
     assert!(w.import("ui.scale").is_some());
     assert!(w.import("app.scale").is_some());
-    tsw::compile_for(SRC, &w).unwrap_or_else(|e| panic!("fits the world: {e}"));
+    let body = &SRC[SRC.find("export ").expect("an export")..];
+    tsw::compile_for(body, &w).unwrap_or_else(|e| panic!("fits the world: {e}"));
     assert_eq!(
         w.declarations(),
         "declare function scale(k: i64): i64;\n\
@@ -161,41 +162,30 @@ fn a_world_interface_is_a_namespace() {
          }\n\
          declare namespace app {\n  \
          function scale(k: i64): i64;\n\
-         }\n"
+         }\n\
+         export declare function f(a: i64): i64;\n\
+         export declare function g(a: i64): Promise<i64>;\n"
     );
-    let decls = format!(
-        "{}\nexport function f(k: i64): i64 {{\n  return ui.scale(k) + app.scale(k);\n}}\n\nexport async function g(k: i64): Promise<i64> {{\n  return await ui.load(k);\n}}\n",
-        w.declarations()
-    );
-    tsw::compile_for(&decls, &w).unwrap_or_else(|e| panic!("printed declarations: {e}"));
+    let again = World::from_declarations(&w.declarations()).expect("reads back");
+    assert_eq!(again.declarations(), w.declarations());
 }
 
 #[test]
 fn the_world_checks_namespaced_functions() {
     let w = World::parse(WORLD).expect("parses");
-    let missing = SRC
-        .replace(
-            "function scale(k: i64): i64;\n  function same",
-            "function scal(k: i64): i64;\n  function same",
-        )
-        .replace("ui.scale(k)", "ui.scal(k)");
-    let e = fails(
-        tsw::compile_for(&missing, &w),
-        "ui.scal is not in the world",
-    );
+    let missing = "declare namespace ui {\n  function scal(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return ui.scal(k);\n}\n";
+    let e = fails(tsw::compile_for(missing, &w), "ui.scal is not in the world");
     assert_eq!(e.rule, Some("host-from-world"), "{e}");
     assert!(e.msg.contains("`ui.scal`"), "{e}");
-    let wrong = SRC
-        .replace(
-            "declare namespace app {\n  function scale(k: i64): i64;",
-            "declare namespace app {\n  function scale(k: i64): f64;",
-        )
-        .replace("app.scale(k) * 10", "toI64(app.scale(k)) * 10")
-        .replace("v + app.scale(1)", "v + toI64(app.scale(1))");
-    let e = fails(tsw::compile_for(&wrong, &w), "app.scale has another shape");
+    let again = "declare namespace app {\n  function scale(k: i64): f64;\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n";
+    let e = fails(tsw::compile_for(again, &w), "app.scale is the world's");
     assert_eq!(e.rule, Some("host-from-world"), "{e}");
+    assert!(
+        e.msg.contains("already declares function `app.scale`"),
+        "{e}"
+    );
     let fix = e.fix.expect("a fix");
-    assert_eq!(fix.text, "function scale(k: i64): i64;");
+    assert_eq!(fix.text, "");
 }
 
 #[test]

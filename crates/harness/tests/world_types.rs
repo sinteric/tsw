@@ -12,13 +12,6 @@ fn fits(src: &str, w: &World) {
     }
 }
 
-fn fails(src: &str, w: &World) -> tsw::CompileError {
-    match tsw::compile_for(src, w) {
-        Ok(_) => panic!("compiled:\n{src}"),
-        Err(e) => e,
-    }
-}
-
 #[test]
 fn a_record_is_declared_by_its_name() {
     let w = parse(
@@ -27,24 +20,15 @@ fn a_record_is_declared_by_its_name() {
     let d = w.declarations();
     assert_eq!(
         d,
-        "type row = { a: i64; b: string };\ndeclare function show(r: row): void;\n"
+        "type row = { a: i64; b: string };\ndeclare function show(r: row): void;\nexport declare function run(): void;\n"
     );
-    fits(&format!("{d}{RUN}"), &w);
-}
-
-#[test]
-fn the_fix_for_a_wrong_declaration_names_the_record() {
-    let w = parse(
-        "world app { record row { a: s64, b: string } import show: func(r: row); export run: func(); }",
+    fits(RUN, &w);
+    assert_eq!(
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
     );
-    let wrong = format!(
-        "type row = {{ a: i64; b: string }};\ndeclare function show(r: row, k: i64): void;\n{RUN}"
-    );
-    let e = fails(&wrong, &w);
-    assert_eq!(e.rule, Some("host-from-world"));
-    let fix = e.fix.expect("a fix");
-    assert_eq!(fix.text, "declare function show(r: row): void;");
-    fits(&fix.apply(&wrong).expect("the fix applies"), &w);
 }
 
 #[test]
@@ -55,9 +39,15 @@ fn a_nested_record_is_declared_after_the_one_it_holds() {
     let d = w.declarations();
     assert_eq!(
         d,
-        "type pt = { x: i64 };\ntype seg = { a: pt; b: pt[] };\ndeclare function draw(s: seg): pt | null;\n"
+        "type pt = { x: i64 };\ntype seg = { a: pt; b: pt[] };\ndeclare function draw(s: seg): pt | null;\nexport declare function run(): void;\n"
     );
-    fits(&format!("{d}{RUN}"), &w);
+    fits(RUN, &w);
+    assert_eq!(
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
+    );
 }
 
 #[test]
@@ -68,12 +58,9 @@ fn an_enum_is_declared_as_a_string_union() {
     let d = w.declarations();
     assert_eq!(
         d,
-        "type color = \"red\" | \"green\";\ndeclare function paint(c: color): color[];\n"
+        "type color = \"red\" | \"green\";\ndeclare function paint(c: color): color[];\nexport declare function run(): void;\n"
     );
-    fits(
-        &format!("{d}export function run(): void {{\n  paint(\"red\");\n}}\n"),
-        &w,
-    );
+    fits("export function run(): void {\n  paint(\"red\");\n}\n", &w);
 }
 
 #[test]
@@ -94,7 +81,13 @@ fn a_generic_handle_names_its_record() {
         d.contains("declare function useRow(s: Signal<row>): void;"),
         "{d}"
     );
-    fits(&format!("{d}{RUN}"), &w);
+    fits(RUN, &w);
+    assert_eq!(
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
+    );
 }
 
 #[test]
@@ -106,35 +99,36 @@ fn a_list_of_unions_is_written_in_parentheses() {
     assert!(d.contains("srcs(): (string | null)[]"), "{d}");
     assert!(d.contains("one(x: string | i64)"), "{d}");
     assert!(d.contains("many(xs: (string | i64)[])"), "{d}");
+    assert_eq!(
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
+    );
 }
 
 #[test]
-fn a_generic_import_is_checked_by_its_signature() {
+fn a_generic_import_serves_the_script() {
     let w = parse(
         "world app { resource Signal<T> { get: func() -> T; set: func(v: T); } import signal<T>: func(key: string, v: T) -> Signal<T>; import later: func(f: func(n: s64) -> s64); export run: func(); }",
     );
     let d = w.declarations();
-    fits(&format!("{d}{RUN}"), &w);
-    let renamed = "declare class Signal<U> {\n  get(): U;\n  set(value: U): void;\n}\ndeclare function signal<V>(name: string, init: V): Signal<V>;\ndeclare function later(g: (k: i64) => i64): void;\nexport function run(): void {}\n";
-    fits(renamed, &w);
-    let wrong = format!(
-        "declare class Signal<T> {{\n  get(): T;\n  set(v: T): void;\n}}\ndeclare function signal<T>(a: string, b: f64): i64;\n{RUN}"
-    );
-    let e = fails(&wrong, &w);
-    assert_eq!(e.rule, Some("host-from-world"));
+    fits(RUN, &w);
     assert_eq!(
-        e.msg,
-        "the host gives `signal` as `declare function signal<T>(key: string, v: T): Signal<T>;`: declare it that way"
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
     );
-    let method = "declare class Signal<T> {\n  get(x: string, y: i64): boolean;\n}\nexport function run(): void {}\n";
-    let e = fails(method, &w);
-    assert_eq!(e.rule, Some("host-from-world"));
-    assert!(
-        e.msg
-            .starts_with("the host gives `Signal` as `declare class Signal<T>"),
-        "{}",
-        e.msg
-    );
+    let uses = "export function run(): void {\n  const s = signal<row>(\"k\", { a: 1 });\n  s.set({ a: s.get().a + 1 });\n  later((n) => n + 1);\n}\n";
+    let w = World {
+        types: vec![(
+            "row".to_owned(),
+            Wit::Record(vec![("a".to_owned(), Wit::S64)]),
+        )],
+        ..w
+    };
+    fits(uses, &w);
 }
 
 #[test]
@@ -148,5 +142,11 @@ fn nullable_numbers_fit_as_fields_and_elements() {
         "{d}"
     );
     assert!(d.contains("ws(xs: (f64 | null)[]): (i64 | null)[]"), "{d}");
-    fits(&format!("{d}{RUN}"), &w);
+    fits(RUN, &w);
+    assert_eq!(
+        World::from_declarations(&d)
+            .expect("reads back")
+            .declarations(),
+        d
+    );
 }

@@ -126,6 +126,8 @@ declare namespace app {
   function loadDoc(id: i64): Promise<Doc>;
   function saveDoc(doc: Doc, mode: Mode): boolean;
 }
+export declare function run(a: i64): i64;
+export declare function fetch(a: i64): Promise<string>;
 ";
 
 const APP: &str = r#"
@@ -152,6 +154,9 @@ export async function fetch(id: i64): Promise<string> {
 fn the_host_gives_its_world_from_its_registrations() {
     let w = host(Engine::Wasmi).world().expect("world");
     assert_eq!(w.declarations(), DECLS);
+    let again = tsw::World::from_declarations(DECLS).expect("reads back");
+    assert_eq!(again.declarations(), DECLS);
+    assert_eq!(again.exports, w.exports);
 }
 
 #[test]
@@ -159,8 +164,7 @@ fn a_script_written_to_the_world_compiles_against_it_and_runs() {
     for e in Engine::ALL {
         let h = host(*e);
         let w = h.world().expect("world");
-        let src = format!("{}{APP}", w.declarations());
-        let out = tsw::compile_for(&src, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
+        let out = tsw::compile_for(APP, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
         let mut p = h
             .instantiate(&out, St::default())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
@@ -200,26 +204,14 @@ fn a_script_written_to_the_world_compiles_against_it_and_runs() {
 #[test]
 fn a_script_that_strays_from_the_world_is_refused() {
     let w = host(Engine::Wasmi).world().expect("world");
-    let decls = w
-        .declarations()
-        .replace("counter(start: i64)", "counter(start: string)");
-    let src = format!(
-        "{decls}export function run(n: i64): i64 {{ return n; }}\nexport async function fetch(id: i64): Promise<string> {{ return \"\"; }}\n"
-    );
-    let err = refused(&src, &w);
+    let src = "declare function counter(start: string): Counter;\nexport function run(n: i64): i64 { return n; }\nexport async function fetch(id: i64): Promise<string> { return \"\"; }\n";
+    let err = refused(src, &w);
     assert_eq!(err.rule, Some("host-from-world"), "{err:?}");
     assert!(
-        err.msg
-            .contains("declare function counter(start: i64): Counter;"),
+        err.msg.contains("already declares function `counter`"),
         "{err:?}"
     );
-    let err = refused(
-        &format!(
-            "{}export function other(): i64 {{ return 1; }}\n",
-            w.declarations()
-        ),
-        &w,
-    );
+    let err = refused("export function other(): i64 { return 1; }\n", &w);
     assert_eq!(err.rule, Some("export-matches-world"), "{err:?}");
 }
 

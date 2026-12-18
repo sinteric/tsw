@@ -53,6 +53,10 @@ impl World {
         p.world()
     }
 
+    pub fn from_declarations(text: &str) -> Result<World, String> {
+        crate::decls::read(text)
+    }
+
     pub fn import(&self, name: &str) -> Option<&WorldFunc> {
         self.imports.iter().find(|f| f.name == name)
     }
@@ -76,6 +80,15 @@ impl World {
     }
 
     pub fn declarations(&self) -> String {
+        let mut out = self.prelude();
+        for e in &self.exports {
+            out.push_str(&declare_export(e, &self.types));
+            out.push('\n');
+        }
+        out
+    }
+
+    pub(crate) fn prelude(&self) -> String {
         let mut out = String::new();
         for (n, w) in &self.types {
             let body = match w {
@@ -198,6 +211,36 @@ pub(crate) fn declare_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
 
 pub(crate) fn space_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
     format!("function {};", sig_ts(f, named))
+}
+
+fn declare_export(e: &WorldExport, named: &[(String, Wit)]) -> String {
+    let ps: Vec<String> = e
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("{}: {}", export_param(i), wit_ts(t, named)))
+        .collect();
+    let r = e
+        .result
+        .as_ref()
+        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
+    let r = if e.is_async {
+        format!("Promise<{r}>")
+    } else {
+        r
+    };
+    format!(
+        "export declare function {}({}): {r};",
+        e.name,
+        ps.join(", ")
+    )
+}
+
+fn export_param(i: usize) -> String {
+    match u8::try_from(i) {
+        Ok(k) if k < 26 => char::from(b'a' + k).to_string(),
+        _ => format!("p{i}"),
+    }
 }
 
 pub(crate) fn declare_class(r: &WorldResource, named: &[(String, Wit)]) -> String {
@@ -411,7 +454,7 @@ impl WitText {
             let pname = self.next()?;
             self.expect(":")?;
             if matches!(self.peek(), Some("func" | "async")) {
-                let inner = self.func(pname.clone(), vec![])?;
+                let inner = self.func(String::new(), vec![])?;
                 params.push(WorldParam {
                     name: pname,
                     ty: Wit::Func,

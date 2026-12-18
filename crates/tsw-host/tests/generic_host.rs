@@ -95,6 +95,8 @@ declare function apply<T>(v: T, f: (a: T) => T): T;
 declare function later<T>(v: T): Promise<T>;
 declare function pair<T, U>(a: T, b: U): U;
 declare function signal<T>(v: T): Signal<T>;
+export declare function run(): i64;
+export declare function wait(): Promise<i64>;
 ";
 
 const APP: &str = r#"
@@ -122,8 +124,7 @@ export async function wait(): Promise<i64> {
 fn program(e: Engine) -> tsw_host::Program<St> {
     let h = host(e);
     let w = h.world().expect("world");
-    let src = format!("{}{APP}", w.declarations());
-    let out = tsw::compile_for(&src, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
+    let out = tsw::compile_for(APP, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
     h.instantiate(&out, St::default())
         .unwrap_or_else(|err| panic!("{e:?}: {err}"))
 }
