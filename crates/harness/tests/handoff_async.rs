@@ -167,6 +167,19 @@ export function arm(k: i64): void {
 ",
         "6:11: a function handed to the host here is lost at the `await` on line 7, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
     ),
+    (
+        "an if test before a wait in its branch",
+        "declare function handed(f: () => i64): boolean;
+export async function arm(k: i64): Promise<i64> {
+  if (handed(() => k)) {
+    const n = await loadNum(k);
+    return n;
+  }
+  return k;
+}
+",
+        "5:14: a function handed to the host here is lost at the `await` on line 6, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
+    ),
 ];
 
 #[test]

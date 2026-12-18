@@ -317,10 +317,12 @@ impl WaitNode {
             }
             WaitKind::Await => Follow::Wait(self.span),
             WaitKind::Seq(items) => follow_seq(items, at),
-            WaitKind::Branch(arms) => arms
-                .iter()
-                .find(|a| contains(a.span, at))
-                .map_or(Follow::FallsThrough, |a| a.follow(at)),
+            WaitKind::Branch(arms) => match arms.iter().find(|a| contains(a.span, at)) {
+                Some(a) => a.follow(at),
+                None => self
+                    .first_await()
+                    .map_or(Follow::FallsThrough, Follow::Wait),
+            },
             WaitKind::Loop(body) => match body.follow(at) {
                 Follow::Wait(w) => Follow::Wait(w),
                 Follow::Returns => Follow::Returns,
