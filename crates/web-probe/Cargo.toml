@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tsw = { path = "../tsw" }
+tsw-host = { path = "../tsw-host", default-features = false, features = ["wasmi"] }
 
 [lints]
 workspace = true
