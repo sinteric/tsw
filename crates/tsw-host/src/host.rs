@@ -12,7 +12,7 @@ use crate::engine::{
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::scope::{self, Lent, Scope, Slot};
-use crate::val::{Args, FuncRef, Ret, Value, same_all, same_ret};
+use crate::val::{Args, FuncRef, Ret, Value, arity, fit_all, subst, type_args, type_param};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);
@@ -34,6 +34,7 @@ pub(crate) struct Site {
     funcs: Vec<Option<Arc<str>>>,
     name: String,
     is_async: bool,
+    targs: Vec<String>,
 }
 
 type ErasedFn<T> =
@@ -87,7 +88,7 @@ macro_rules! into_func {
                 HostFn {
                     f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], results: &mut [Raw]| {
                         let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
-                        let r = self(&mut Cx { g: &mut *g }, $($v),*)?;
+                        let r = self(&mut Cx { g: &mut *g, targs: &site.targs }, $($v),*)?;
                         abi::give(g, site.result.as_ref(), &r, args, results)?;
                         Ok(Reply::Given)
                     }),
@@ -109,7 +110,7 @@ macro_rules! into_func {
                 HostFn {
                     f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], _: &mut [Raw]| {
                         let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
-                        Ok(match self(&mut Cx { g: &mut *g }, $($v),*)? {
+                        Ok(match self(&mut Cx { g: &mut *g, targs: &site.targs }, $($v),*)? {
                             Answer::Now(r) => {
                                 let s = abi::stash(g, site.result.as_ref(), &r)?;
                                 g.state().rt.answer = Some(s);
@@ -199,28 +200,32 @@ impl<R: Resource> Value for Res<R> {
     }
 }
 
-pub(crate) fn new_res<T, R: Resource>(g: &mut dyn Guest<T>, r: R) -> Result<Res<R>, Error> {
-    let h = g.state().rt.resources.insert(R::name(), Box::new(r))?;
+pub(crate) fn new_res<T, R: Resource>(
+    g: &mut dyn Guest<T>,
+    name: String,
+    r: R,
+) -> Result<Res<R>, Error> {
+    let h = g.state().rt.resources.insert(name, Box::new(r))?;
     Ok(Res { h, _r: PhantomData })
 }
 
-pub(crate) fn res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Result<&mut R, Error> {
+pub(crate) fn res<'g, T, R: Resource>(
+    g: &'g mut dyn Guest<T>,
+    name: &str,
+    r: Res<R>,
+) -> Result<&'g mut R, Error> {
     g.state()
         .rt
         .resources
-        .get_mut(r.h, &R::name())?
+        .get_mut(r.h, name)?
         .downcast_mut::<R>()
         .ok_or_else(|| Error::ty(format!("handle {} holds another type", r.h)))
 }
 
-pub(crate) fn take_res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Option<R> {
+pub(crate) fn take_res<T, R: Resource>(g: &mut dyn Guest<T>, name: &str, r: Res<R>) -> Option<R> {
     let rs = &mut g.state().rt.resources;
-    rs.get_mut(r.h, &R::name()).ok()?.downcast_mut::<R>()?;
-    rs.remove(r.h, &R::name())
-        .ok()?
-        .downcast::<R>()
-        .ok()
-        .map(|b| *b)
+    rs.get_mut(r.h, name).ok()?.downcast_mut::<R>()?;
+    rs.remove(r.h, name).ok()?.downcast::<R>().ok().map(|b| *b)
 }
 
 pub(crate) fn freed<T>(g: &mut dyn Guest<T>, name: &str, h: u32) -> Error {
@@ -330,7 +335,7 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     } else {
         item.result.as_ref()
     };
-    if !same_all(&A::wits(), &item.params) || !same_ret(R::wit().as_ref(), result) {
+    if !fit_all(&A::wits(), R::wit().as_ref(), &item.params, result, &[]) {
         return Err(Error::ty(format!(
             "`{export}` takes {:?} and gives {result:?}, not {:?} and {:?}",
             item.params,
@@ -356,6 +361,7 @@ pub const MAX_NESTED: u32 = 16;
 
 pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
+    pub(crate) targs: &'a [String],
 }
 
 fn no_scope<S>() -> Error {
@@ -452,23 +458,34 @@ impl<T> Cx<'_, T> {
         Ticket(rt.next_ticket)
     }
 
+    pub fn type_args(&self) -> &[String] {
+        self.targs
+    }
+
+    pub fn res_name<R: Resource>(&self) -> String {
+        subst(&R::name(), self.targs)
+    }
+
     pub fn new_res<R: Resource>(&mut self, r: R) -> Result<Res<R>, Error> {
-        new_res(self.g, r)
+        let name = self.res_name::<R>();
+        new_res(self.g, name, r)
     }
 
     pub fn res<R: Resource>(&mut self, r: Res<R>) -> Result<&mut R, Error> {
+        let name = self.res_name::<R>();
         if !self.g.state().rt.resources.is_live(r.h) {
-            return Err(freed(self.g, &R::name(), r.h));
+            return Err(freed(self.g, &name, r.h));
         }
-        res(self.g, r)
+        res(self.g, &name, r)
     }
 
     pub fn take_res<R: Resource>(&mut self, r: Res<R>) -> Option<R> {
-        take_res(self.g, r)
+        let name = self.res_name::<R>();
+        take_res(self.g, &name, r)
     }
 
     pub fn drop_res<R: Resource>(&mut self, r: Res<R>) -> bool {
-        take_res(self.g, r).is_some()
+        self.take_res(r).is_some()
     }
 }
 
@@ -594,13 +611,21 @@ impl<T: 'static> Host<T> {
         for w in wanted {
             let name = interface_name(&w.module, &w.name);
             let f = match self.fns.get(&name) {
-                Some(hf) => adapter(shape, &name, hf.clone())?,
+                Some(hf) => adapter(
+                    shape,
+                    &name,
+                    hf.clone(),
+                    instance(&name).map_or_default(|(_, a)| a),
+                )?,
                 None => match builtin::<T>(shape, &name)? {
                     Some(f) => f,
-                    None => {
-                        missing.push(format!("`{name}`"));
-                        continue;
-                    }
+                    None => match self.generic(&name) {
+                        Some((hf, targs)) => adapter(shape, &name, hf.clone(), targs)?,
+                        None => {
+                            missing.push(format!("`{name}`"));
+                            continue;
+                        }
+                    },
                 },
             };
             out.push(Import {
@@ -617,6 +642,37 @@ impl<T: 'static> Host<T> {
         }
         Ok(out)
     }
+}
+
+impl<T> Host<T> {
+    fn generic(&self, name: &str) -> Option<(&HostFn<T>, Vec<String>)> {
+        let (key, targs) = instance(name)?;
+        let hf = self.fns.get(&key)?;
+        let mut ws: Vec<&Wit> = hf.params.iter().collect();
+        ws.extend(hf.result.as_ref());
+        (arity(&ws) == targs.len()).then_some((hf, targs))
+    }
+}
+
+fn instance(name: &str) -> Option<(String, Vec<String>)> {
+    match name.strip_prefix("[method]") {
+        Some(rest) => {
+            let (res, m) = rest.rsplit_once('.')?;
+            let (base, targs) = type_args(res)?;
+            Some((
+                format!("[method]{base}<{}>.{m}", params_of(targs.len())),
+                targs,
+            ))
+        }
+        None => {
+            let (base, targs) = type_args(name)?;
+            Some((base.to_owned(), targs))
+        }
+    }
+}
+
+fn params_of(n: usize) -> String {
+    (0..n).map(type_param).collect::<Vec<_>>().join(", ")
 }
 
 struct Wanted {
@@ -843,7 +899,12 @@ fn check_sigs(shape: &Shape, wanted: &[Wanted]) -> Result<(), Error> {
     Ok(())
 }
 
-fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn<T>, Error> {
+fn adapter<T: 'static>(
+    shape: &Shape,
+    name: &str,
+    hf: HostFn<T>,
+    targs: Vec<String>,
+) -> Result<RawFn<T>, Error> {
     let item = shape.import(name)?.clone();
     let done = shape.iface.import(&format!("[result]{name}"));
     if hf.is_async != done.is_some() {
@@ -857,7 +918,7 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
         Some(d) => d.result.as_ref(),
         None => item.result.as_ref(),
     };
-    if !same_all(&hf.params, &item.params) || !same_ret(hf.result.as_ref(), result) {
+    if !fit_all(&hf.params, hf.result.as_ref(), &item.params, result, &targs) {
         return Err(Error::Link(format!(
             "the program imports `{name}` taking {:?} and giving {result:?}; the host gives {:?} and {:?}",
             item.params, hf.params, hf.result
@@ -870,6 +931,7 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
         params: item.params,
         name: name.to_owned(),
         is_async: hf.is_async,
+        targs,
     };
     let method =
         site.name.starts_with("[method]") && matches!(site.params.first(), Some(Wit::Handle(_)));
