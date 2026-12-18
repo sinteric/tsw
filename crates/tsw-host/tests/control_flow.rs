@@ -257,3 +257,72 @@ export async function run(): Promise<i64> {{
     );
     assert!(refused(&generic).contains("methods are not generic"));
 }
+
+#[test]
+fn early_return_narrowing_keeps_prior_local_functions_working() {
+    let out = build(
+        r#"type Res = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
+
+function make(k: i64): Res {
+  if (k < 0) {
+    return { kind: "err", code: -k };
+  }
+  return { kind: "ok", v: k };
+}
+
+export function runNull(x: i64 | null): i64 {
+  const read = (): i64 => (x === null ? -1 : x);
+  const wrap = (): (i64 | null)[] => [x];
+  const a = read() + (wrap()[0] ?? 0);
+  if (x === null) {
+    return a;
+  }
+  const after = (): i64 => x + 10;
+  return a + read() + (wrap()[0] ?? 0) + after();
+}
+
+export function runKind(k: i64): i64 {
+  const r = make(k);
+  const score = (): i64 => {
+    if (r.kind === "err") {
+      return -r.code;
+    }
+    return r.v;
+  };
+  const first = score();
+  if (r.kind === "err") {
+    return first;
+  }
+  const doubled = (): i64 => r.v * 2;
+  return first + score() + doubled();
+}
+"#,
+    );
+    for e in Engine::ALL {
+        let mut p = Host::<()>::new(*e)
+            .instantiate(&out, ())
+            .expect("instantiates");
+        assert_eq!(
+            p.call::<(Option<i64>,), i64>("runNull", (None,))
+                .expect("null"),
+            -1,
+            "{e:?}"
+        );
+        assert_eq!(
+            p.call::<(Option<i64>,), i64>("runNull", (Some(5),))
+                .expect("some"),
+            5 + 5 + 5 + 5 + 15,
+            "{e:?}"
+        );
+        assert_eq!(
+            p.call::<(i64,), i64>("runKind", (-3,)).expect("err"),
+            -3,
+            "{e:?}"
+        );
+        assert_eq!(
+            p.call::<(i64,), i64>("runKind", (4,)).expect("ok"),
+            4 + 4 + 8,
+            "{e:?}"
+        );
+    }
+}

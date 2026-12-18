@@ -90,6 +90,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn stmts(&mut self, ss: &'s [Statement<'s>]) -> R<()> {
+        let base = self.scopes.len();
         self.scopes.push(HashMap::new());
         let group = self.asy.is_some() && !self.guarded;
         let mut open = false;
@@ -109,20 +110,33 @@ impl<'s> Cx<'s> {
                 && i.alternate.is_none()
                 && jumps_out(&i.consequent)
             {
-                let mut names = vec![];
-                if or_isnull(&i.test, &mut names) {
-                    self.narrow_null(&names);
-                }
-                if let Some((n, k, eq)) = kind_test(&i.test) {
-                    self.narrow_kind(n, &k, !eq);
-                }
+                self.narrow_after(i);
             }
         }
         if open {
             self.guard_close();
         }
-        self.scopes.pop();
+        self.scopes.truncate(base);
         Ok(())
+    }
+
+    fn narrow_after(&mut self, i: &IfStatement<'_>) {
+        let mut names = vec![];
+        let null_hit = or_isnull(&i.test, &mut names) && !names.is_empty();
+        let kind_hit = kind_test(&i.test);
+        if !null_hit && kind_hit.is_none() {
+            return;
+        }
+        self.scopes.push(HashMap::new());
+        if null_hit {
+            self.narrow_null(&names);
+        }
+        if let Some((n, k, eq)) = kind_hit {
+            self.narrow_kind(n, &k, !eq);
+        }
+        if self.scopes.last().is_some_and(HashMap::is_empty) {
+            self.scopes.pop();
+        }
     }
 
     pub(crate) fn narrow_kind(&mut self, name: &str, kind: &str, to_it: bool) {
