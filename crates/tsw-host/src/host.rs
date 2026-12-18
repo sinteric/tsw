@@ -314,13 +314,50 @@ impl<T> Cx<'_, T> {
         let mut raw = vec![Raw::I32(fns), Raw::I32(f.func.h)];
         abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
         let func = shape.func(name)?;
+        let out = self.enter(func, &raw)?;
+        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+    }
+
+    pub fn run<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<R, Error> {
+        let shape = Arc::clone(&self.g.state().shape);
+        shape.own(k.func.prog, "this kept function")?;
+        let name = &*k.func.export;
+        check_fn::<A, R>(&shape, name, false)?;
+        let ptr = k
+            .block
+            .get()
+            .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
+        let item = shape.export(name)?;
+        let mut raw = vec![Raw::I32(ptr.cast_signed()), Raw::I32(k.func.h)];
+        abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
+        let func = shape.func(name)?;
+        let out = self.enter(func, &raw)?;
+        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+    }
+
+    pub fn scope<S: 'static>(&mut self) -> Result<&mut S, Error> {
+        self.g
+            .state()
+            .rt
+            .scope
+            .as_mut()
+            .and_then(|b| b.downcast_mut::<S>())
+            .ok_or_else(|| {
+                Error::host(format!(
+                    "this host function needs a `{}` scope, and the call has none",
+                    std::any::type_name::<S>()
+                ))
+            })
+    }
+
+    fn enter(&mut self, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, Error> {
         if self.g.state().rt.nested >= MAX_NESTED {
             return Err(stopped(self.g, Stop::Nested, Stop::Nested.message()));
         }
         self.g.state().rt.nested += 1;
-        let out = self.g.invoke(func, &raw);
+        let out = self.g.invoke(func, raw);
         self.g.state().rt.nested -= 1;
-        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out?)?)
+        out
     }
 
     pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Kept<A, R> {

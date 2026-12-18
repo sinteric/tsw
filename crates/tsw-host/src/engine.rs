@@ -286,6 +286,7 @@ pub(crate) struct Rt {
     pub(crate) budget: Option<i64>,
     pub(crate) budget_set: bool,
     pub(crate) nested: u32,
+    pub(crate) scope: Option<Box<dyn Any + Send>>,
 }
 
 impl Rt {
@@ -305,6 +306,7 @@ impl Rt {
             budget: None,
             budget_set: false,
             nested: 0,
+            scope: None,
         }
     }
 }
