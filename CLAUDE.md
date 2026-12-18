@@ -101,6 +101,17 @@ call, so the budget covers the work between two awaits.
     budget of `n` (written to `__budget` before the call; host functions
     called inside it share it); `budget_left` reads what the last call left,
     `None` when no budget was set, and `set_budget(None)` lifts the limit.
+    Resources live in the program's handle table until the program calls
+    `drop(x)` or the host frees them: `Program::take_res` and `Cx::take_res`
+    take the value out (`None` when the handle is not a live resource of that
+    type), `drop_res` and `Program::drop_handle` free it. A program that uses a
+    freed handle, in a method call or a `drop`, stops with a trap at that use.
+    tsw-host never frees a handle by itself: `Kept::holds` and `Task::holds`
+    list the handles a kept function's block or a waiting task holds, as the
+    program reported them with `__keep`, and after a compaction
+    `Program::unheld` gives, once, the live handles that a block or task the
+    host let go of held and that no block or task still holding them reports,
+    for the host to free those it does not keep itself.
     A host function may call back into the program at most `MAX_NESTED` (16)
     levels deep; a deeper call is an error, with or without a budget, and it
     comes before either engine runs out of stack in a debug or a release
@@ -316,7 +327,10 @@ call, so the budget covers the work between two awaits.
   and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
-  async exports and kept async functions completed by the host, resources,
+  async exports and kept async functions completed by the host, resources
+  (taken and freed by the host, a freed handle stopping the program at its
+  use, and the handles kept functions and waiting tasks hold and let go of,
+  in `crates/tsw-host/tests/resources.rs`),
   host functions in namespaces, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
