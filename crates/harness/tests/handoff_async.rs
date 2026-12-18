@@ -81,6 +81,35 @@ export function arm(k: i64): void {
   });
 }",
     ),
+    (
+        "in a branch disjoint from an await",
+        "declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function arm(k: i64): Promise<i64> {
+  if (k > 2) {
+    later(() => k * 3);
+    return k;
+  } else {
+    const n = await loadNum(k);
+    return n;
+  }
+}",
+    ),
+    (
+        "before an early return preceding an await",
+        "declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function arm(k: i64): Promise<i64> {
+  if (k > 2) {
+    later(() => k * 5);
+    return k;
+  }
+  const n = await loadNum(k);
+  return n;
+}",
+    ),
 ];
 
 #[test]

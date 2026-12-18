@@ -270,6 +270,15 @@ impl<'s> Cx<'s> {
         }
         self.e(I::Call(sig.idx));
         if discard {
+            if let Some(n) = self.must_use(&sig.ret) {
+                return err_rule(
+                    span,
+                    "no-ignored-result",
+                    format!(
+                        "this {n} may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === \"err\")`)"
+                    ),
+                );
+            }
             for _ in sig.ret.vals() {
                 self.e(I::Drop);
             }
