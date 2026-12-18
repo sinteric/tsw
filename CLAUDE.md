@@ -109,7 +109,11 @@ call, so the budget covers the work between two awaits.
     and instantiates a `Program<T>` from an `Output` or from the module's
     bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
-    checked `Export`, starts async exports and resumes them with `complete`,
+    checked `Export`, starts async exports and resumes them with `complete`
+    (an async resource method's task names its resource, `Task::this`, and
+    `complete` on a task whose resource was freed while it waited is a
+    `Stop::Freed` trap and does not resume; a task the host drops never
+    resumes),
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
     names a trap's source site. `Program::set_budget(Some(n))` gives every
     later call, and every stretch of an async call between two awaits, a
@@ -366,7 +370,8 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/prebuilt.rs`,
   `crates/tsw-host/tests/trap_reports.rs`,
   `crates/tsw-host/tests/stops.rs`,
-  `crates/tsw-host/tests/scope.rs` and
+  `crates/tsw-host/tests/scope.rs`,
+  `crates/tsw-host/tests/async_methods.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
@@ -374,7 +379,8 @@ call, so the budget covers the work between two awaits.
   and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
-  async exports and kept async functions completed by the host, resources
+  async exports, kept async functions and async resource methods completed
+  by the host (and refused once their resource is freed), resources
   (taken and freed by the host, a freed handle stopping the program at its
   use, and the handles kept functions and waiting tasks hold and let go of,
   in `crates/tsw-host/tests/resources.rs`),

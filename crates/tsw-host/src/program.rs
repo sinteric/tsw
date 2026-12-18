@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::abi;
 use crate::engine::{Global, Guest, Raw, State};
-use crate::error::Error;
+use crate::error::{Error, Stop, Trap};
 use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res, take_res};
 use crate::val::{Args, Ret, same_ret};
 use tsw::Wit;
@@ -74,12 +74,17 @@ pub struct Task<R> {
     import: String,
     ticket: Ticket,
     holds: Arc<[u32]>,
+    this: Option<u32>,
     _r: PhantomData<fn() -> R>,
 }
 
 impl<R> Task<R> {
     pub fn ticket(&self) -> Ticket {
         self.ticket
+    }
+
+    pub fn this(&self) -> Option<u32> {
+        self.this
     }
 
     pub fn waiting_on(&self) -> &str {
@@ -251,7 +256,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         let out = call(g, &format!("{export}$result"), &[Raw::I32(fp)])?;
         return R::from_ret(abi::take_result(g, w.as_ref(), &out)?).map(Run::Done);
     }
-    let Some((import, ticket)) = g.state().rt.waiting.take() else {
+    let Some((import, ticket, this)) = g.state().rt.waiting.take() else {
         return Err(Error::engine(
             "the program waited without a pending host call",
         ));
@@ -270,6 +275,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         import,
         ticket: Ticket(ticket),
         holds,
+        this,
         _r: PhantomData,
     }))
 }
@@ -441,6 +447,19 @@ impl<T: 'static> Program<T> {
                 task.import,
                 V::wit()
             )));
+        }
+        if let Some(h) = task.this
+            && !g.state().rt.resources.is_live(h)
+        {
+            return Err(Error::Trap(Box::new(Trap {
+                stop: Stop::Freed,
+                message: format!(
+                    "the program waited on `{}` for handle {h}, which was freed before the answer came",
+                    task.import
+                ),
+                site: None,
+                stack: Vec::new(),
+            })));
         }
         segment(g, |g| {
             let len =

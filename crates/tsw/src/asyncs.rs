@@ -381,6 +381,36 @@ impl<'s> Cx<'s> {
 
     fn await_method(&mut self, m: &'s StaticMemberExpression<'s>) -> R<Target<'s>> {
         let ot = self.expr_type_of_code(&m.object)?;
+        if let Ty::Res(ri) = ot {
+            let mname = m.property.name.as_str();
+            let Some((_, sig)) = self.resources[ri]
+                .asy_methods
+                .iter()
+                .find(|x| x.0 == mname)
+                .cloned()
+            else {
+                let Some((_, idx, params, ret)) = self.resources[ri]
+                    .methods
+                    .iter()
+                    .find(|x| x.0 == mname)
+                    .cloned()
+                else {
+                    return err_rule(
+                        m.span,
+                        "known-method",
+                        format!("{} has no method `{mname}`", self.resources[ri].name),
+                    );
+                };
+                let sig = FnSig {
+                    idx,
+                    params,
+                    ret,
+                    asy: None,
+                };
+                return Ok((sig, Some((&m.object, ot)), mname.to_owned()));
+            };
+            return Ok((sig, Some((&m.object, ot)), mname.to_owned()));
+        }
         let Some(ci) = self.class_of(&ot) else {
             return err(
                 m.span,
@@ -507,7 +537,9 @@ impl<'s> Cx<'s> {
             self.expr_as(x, p)?;
         }
         if let AsyncSig::Host { .. } = asig {
-            self.lower_import_args(sig.idx, &sig.params);
+            let mut all: Vec<Ty> = this_obj.iter().map(|(_, t)| t.clone()).collect();
+            all.extend(sig.params.iter().cloned());
+            self.lower_import_args(sig.idx, &all);
         }
         self.e(I::Call(sig.idx));
         match &asig {

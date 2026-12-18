@@ -275,7 +275,7 @@ impl Resources {
 
 pub(crate) struct Rt {
     pub(crate) answer: Option<Val>,
-    pub(crate) waiting: Option<(String, u64)>,
+    pub(crate) waiting: Option<(String, u64, Option<u32>)>,
     pub(crate) next_ticket: u64,
     pub(crate) current: Option<Arc<Block>>,
     pub(crate) blocks: Vec<Arc<Block>>,

@@ -285,6 +285,7 @@ impl<'s> Cx<'s> {
                 name: id.name.to_string(),
                 methods: vec![],
                 drop_idx: 0,
+                asy_methods: vec![],
             });
             self.aliases
                 .insert(id.name.as_str(), Alias::Res(self.resources.len() - 1));
@@ -411,18 +412,19 @@ impl<'s> Cx<'s> {
                 );
             }
             let (params, ret, promise, mut narrow) = self.decl_sig(&m.value, true)?;
-            if promise {
-                return err(
-                    m.span,
-                    "async resource methods are not supported yet: declare an async host function",
-                );
-            }
             let iname = format!("[method]{rname}.{}", k.name);
-            self.host_fn_params(&m.value, &iname, &params, &ret, false)?;
+            self.host_fn_params(&m.value, &iname, &params, &ret, promise)?;
             let mut all = vec![Ty::Res(ri)];
             all.extend(params.iter().cloned());
-            let (mut pv, mut rv) = self.host_sig(&all, &ret);
             narrow.params.insert(0, None);
+            if promise {
+                let sig = self.async_import(m.span, &iname, &all, &ret, narrow)?;
+                self.resources[ri]
+                    .asy_methods
+                    .push((k.name.to_string(), FnSig { params, ..sig }));
+                continue;
+            }
+            let (mut pv, mut rv) = self.host_sig(&all, &ret);
             self.narrow_sig(m.span, &iname, &all, narrow, &mut pv, &mut rv)?;
             self.wit_imports.push((iname.clone(), all, ret.clone()));
             let idx = self.add_import(Import {
@@ -468,7 +470,18 @@ impl<'s> Cx<'s> {
                 asy: None,
             });
         }
-        let (mut pv, mut none) = self.host_sig(&params, &Ty::Void);
+        self.async_import(f.span, name, &params, &ret, narrow)
+    }
+
+    fn async_import(
+        &mut self,
+        span: Span,
+        name: &str,
+        params: &[Ty],
+        ret: &Ty,
+        narrow: Narrow,
+    ) -> R<FnSig> {
+        let (mut pv, mut none) = self.host_sig(params, &Ty::Void);
         let at_result = Narrow {
             params: vec![],
             ret: narrow.ret,
@@ -477,14 +490,14 @@ impl<'s> Cx<'s> {
             params: narrow.params,
             ret: None,
         };
-        self.narrow_sig(f.span, name, &params, at_call, &mut pv, &mut none)?;
+        self.narrow_sig(span, name, params, at_call, &mut pv, &mut none)?;
         self.wit_imports
-            .push((name.to_owned(), params.clone(), Ty::Void));
+            .push((name.to_owned(), params.to_vec(), Ty::Void));
         self.wit_imports
             .push((format!("[result]{name}"), vec![], ret.clone()));
-        let (rp, mut rv) = self.host_sig(&[], &ret);
+        let (rp, mut rv) = self.host_sig(&[], ret);
         let rname = format!("[result]{name}");
-        self.narrow_sig(f.span, &rname, &[], at_result, &mut [], &mut rv)?;
+        self.narrow_sig(span, &rname, &[], at_result, &mut [], &mut rv)?;
         let idx = self.add_import(Import {
             name: name.to_owned(),
             params: pv,
@@ -497,8 +510,8 @@ impl<'s> Cx<'s> {
         });
         Ok(FnSig {
             idx,
-            params,
-            ret,
+            params: params.to_vec(),
+            ret: ret.clone(),
             asy: Some(AsyncSig::Host { result: ridx }),
         })
     }

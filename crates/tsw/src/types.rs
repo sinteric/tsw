@@ -239,6 +239,7 @@ pub(crate) enum Alias<'s> {
 pub(crate) struct ResDef {
     pub(crate) name: String,
     pub(crate) methods: Vec<(String, u32, Vec<Ty>, Ty)>,
+    pub(crate) asy_methods: Vec<(String, FnSig)>,
     pub(crate) drop_idx: u32,
 }
 

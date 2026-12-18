@@ -3810,6 +3810,14 @@ export function f(): i64 {
   [Values that cross to the host](#values-that-cross-to-the-host)).
 - A host function, and a function type on its parameter, takes every
   argument: its parameters have no `?`, default, `...rest` or `this`.
+- A resource method can be async, `declare class Win { pick(kind: string):
+  Promise<i64>; }`, and is awaited like an async host function,
+  `const n = await w.pick("file");`. It imports `[method]Win.pick`, which
+  takes the resource first, and `[result][method]Win.pick`, and in the world
+  it is `pick: async func(kind: string) -> s64;`. When the resource is freed
+  while the call waits, by the host or by `drop(w)` in the program, the call
+  does not go on: the host's answer to it stops the program as a use of a
+  freed handle.
 - A resource is given back with `drop(x)` once it is no longer needed. A
   resource kept in state or used by a function the host keeps stays valid
   until it is dropped (see
