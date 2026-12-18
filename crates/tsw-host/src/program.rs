@@ -6,6 +6,7 @@ use crate::abi;
 use crate::engine::{Global, Guest, Raw, State};
 use crate::error::{Error, Stop, Trap};
 use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res, take_res};
+use crate::scope::{self, Lent, Own, Scope, Slot};
 use crate::val::{Args, Ret, same_ret};
 use tsw::Wit;
 
@@ -287,6 +288,12 @@ fn first_i32(out: &[Raw]) -> Result<i32, Error> {
     }
 }
 
+impl<T: 'static> Slot for Program<T> {
+    fn slot(&mut self) -> &mut Option<Lent> {
+        &mut self.g().state().rt.lent
+    }
+}
+
 impl<T: 'static> Program<T> {
     pub(crate) fn new(store: Store<T>) -> Program<T> {
         Program { store }
@@ -490,39 +497,99 @@ impl<T: 'static> Program<T> {
         })
     }
 
-    pub fn call_with<S: Send + 'static, A: Args, R: Ret>(
+    fn scoped<S: 'static, X>(&mut self, mut scope: S, body: impl FnOnce(&mut Self) -> X) -> (X, S) {
+        let x = scope::lend::<_, Own<S>, _>(self, &mut scope, body);
+        (x, scope)
+    }
+
+    pub fn call_with<S: 'static, A: Args, R: Ret>(
         &mut self,
         scope: S,
         name: &str,
         args: A,
     ) -> (Result<R, Error>, S) {
-        self.with_scope(scope, |p| p.call(name, args))
+        self.scoped(scope, |p| p.call(name, args))
     }
 
-    pub fn run_with<S: Send + 'static, A: Args, R: Ret>(
+    pub fn run_with<S: 'static, A: Args, R: Ret>(
         &mut self,
         scope: S,
         k: &Kept<A, R>,
         args: A,
     ) -> (Result<R, Error>, S) {
-        self.with_scope(scope, |p| p.run(k, args))
+        self.scoped(scope, |p| p.run(k, args))
     }
 
-    fn with_scope<S: Send + 'static, X>(
+    pub fn call_async_with<S: 'static, A: Args, R: Ret>(
         &mut self,
         scope: S,
-        body: impl FnOnce(&mut Self) -> Result<X, Error>,
-    ) -> (Result<X, Error>, S) {
-        let before = self.g().state().rt.scope.replace(Box::new(scope));
-        let out = body(self);
-        let after = std::mem::replace(&mut self.g().state().rt.scope, before);
-        let Some(after) = after else {
-            unreachable!("only the call that set a scope takes it back");
-        };
-        match after.downcast::<S>() {
-            Ok(s) => (out, *s),
-            Err(_) => unreachable!("only the call that set a scope takes it back"),
-        }
+        name: &str,
+        args: A,
+    ) -> (Result<Run<R>, Error>, S) {
+        self.scoped(scope, |p| p.call_async(name, args))
+    }
+
+    pub fn start_with<S: 'static, A: Args, R: Ret>(
+        &mut self,
+        scope: S,
+        k: &Kept<A, R>,
+        args: A,
+    ) -> (Result<Run<R>, Error>, S) {
+        self.scoped(scope, |p| p.start(k, args))
+    }
+
+    pub fn complete_with<S: 'static, R: Ret, V: Ret>(
+        &mut self,
+        scope: S,
+        task: Task<R>,
+        value: V,
+    ) -> (Result<Run<R>, Error>, S) {
+        self.scoped(scope, |p| p.complete(task, value))
+    }
+
+    pub fn call_in<S: Scope, A: Args, R: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        name: &str,
+        args: A,
+    ) -> Result<R, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.call(name, args))
+    }
+
+    pub fn run_in<S: Scope, A: Args, R: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        k: &Kept<A, R>,
+        args: A,
+    ) -> Result<R, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.run(k, args))
+    }
+
+    pub fn call_async_in<S: Scope, A: Args, R: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        name: &str,
+        args: A,
+    ) -> Result<Run<R>, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.call_async(name, args))
+    }
+
+    pub fn start_in<S: Scope, A: Args, R: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        k: &Kept<A, R>,
+        args: A,
+    ) -> Result<Run<R>, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.start(k, args))
+    }
+
+    pub fn complete_in<S: Scope, R: Ret, V: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        task: Task<R>,
+        value: V,
+    ) -> Result<Run<R>, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.complete(task, value))
     }
 
     pub fn start<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<Run<R>, Error> {

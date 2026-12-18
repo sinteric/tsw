@@ -7,6 +7,7 @@ use tsw::{Interface, Item, TrapKind, TrapSite};
 
 use crate::abi::Memory;
 use crate::error::{Error, Stop, Trap};
+use crate::scope::Lent;
 use crate::val::Val;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -286,7 +287,7 @@ pub(crate) struct Rt {
     pub(crate) budget: Option<i64>,
     pub(crate) budget_set: bool,
     pub(crate) nested: u32,
-    pub(crate) scope: Option<Box<dyn Any + Send>>,
+    pub(crate) lent: Option<Lent>,
 }
 
 impl Rt {
@@ -306,7 +307,7 @@ impl Rt {
             budget: None,
             budget_set: false,
             nested: 0,
-            scope: None,
+            lent: None,
         }
     }
 }

@@ -10,6 +10,7 @@ use crate::engine::{
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
+use crate::scope::{self, Lent, Scope, Slot};
 use crate::val::{Args, FuncRef, Ret, Val, Value, same_all, same_ret};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -295,6 +296,19 @@ pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
 }
 
+fn no_scope<S>() -> Error {
+    Error::host(format!(
+        "this host function needs a `{}` scope, and the call has none",
+        std::any::type_name::<S>()
+    ))
+}
+
+impl<T> Slot for Cx<'_, T> {
+    fn slot(&mut self) -> &mut Option<Lent> {
+        &mut self.g.state().rt.lent
+    }
+}
+
 impl<T> Cx<'_, T> {
     pub fn data(&mut self) -> &T {
         &self.g.state().data
@@ -336,18 +350,18 @@ impl<T> Cx<'_, T> {
     }
 
     pub fn scope<S: 'static>(&mut self) -> Result<&mut S, Error> {
-        self.g
-            .state()
-            .rt
-            .scope
-            .as_mut()
-            .and_then(|b| b.downcast_mut::<S>())
-            .ok_or_else(|| {
-                Error::host(format!(
-                    "this host function needs a `{}` scope, and the call has none",
-                    std::any::type_name::<S>()
-                ))
-            })
+        scope::owned::<_, S>(self).ok_or_else(|| no_scope::<S>())
+    }
+
+    pub fn lent<S: Scope, R>(
+        &mut self,
+        f: impl FnOnce(&mut S::Cx<'_>, &mut Self) -> R,
+    ) -> Result<R, Error> {
+        scope::lent::<_, S, _>(self, f).ok_or_else(|| no_scope::<S>())
+    }
+
+    pub fn lend<S: Scope, X>(&mut self, v: &mut S::Cx<'_>, body: impl FnOnce(&mut Self) -> X) -> X {
+        scope::lend::<_, S, _>(self, v, body)
     }
 
     fn enter(&mut self, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, Error> {
