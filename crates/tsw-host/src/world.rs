@@ -1,8 +1,8 @@
 use tsw::{Wit, World, WorldExport, WorldFunc, WorldResource, camel};
 
 use crate::error::Error;
-use crate::host::{Host, IntoAsyncFunc, IntoFunc, Resource};
-use crate::val::{Args, Ret, is_type_param};
+use crate::host::{Host, HostFn, IntoAsyncFunc, IntoFunc, Resource};
+use crate::val::{Args, Ret, arity, is_type_param, type_args, type_param};
 
 pub struct Space<'h, T> {
     host: &'h mut Host<T>,
@@ -135,7 +135,7 @@ impl<T: 'static> Host<T> {
             }
             let func = WorldFunc {
                 name: name.clone(),
-                type_params: vec![],
+                type_params: (0..fn_arity(f)).map(type_param).collect(),
                 params: f.sig.clone(),
                 result: f.result.clone(),
                 is_async: f.is_async,
@@ -144,6 +144,7 @@ impl<T: 'static> Host<T> {
                 let (res, m) = method_of(name, rest, f.sig.first().map(|p| &p.ty))?;
                 let func = WorldFunc {
                     name: m.to_owned(),
+                    type_params: vec![],
                     params: func.params[1..].to_vec(),
                     ..func
                 };
@@ -155,6 +156,12 @@ impl<T: 'static> Host<T> {
                 return Err(Error::World(format!(
                     "`{name}` is not a name a world gives: register a function by its name, one in a namespace with `namespace`, and a method with `resource`"
                 )));
+            } else if let Some((base, _)) = type_args(name) {
+                if !self.fns.contains_key(base) {
+                    return Err(Error::World(format!(
+                        "the host gives `{name}`, but no `{base}` with type parameters: register `{base}` with `Generic` too, so the world declares it"
+                    )));
+                }
             } else {
                 w.imports.push(func);
             }
@@ -163,6 +170,22 @@ impl<T: 'static> Host<T> {
         w.exports.clone_from(&self.exports);
         Ok(w)
     }
+}
+
+fn fn_arity<T>(f: &HostFn<T>) -> usize {
+    fn walk<'w>(ps: &'w [tsw::WorldParam], out: &mut Vec<&'w Wit>) {
+        for p in ps {
+            out.push(&p.ty);
+            if let Some(cb) = &p.func {
+                walk(&cb.params, out);
+                out.extend(cb.result.as_ref());
+            }
+        }
+    }
+    let mut ws = Vec::new();
+    walk(&f.sig, &mut ws);
+    ws.extend(f.result.as_ref());
+    arity(&ws)
 }
 
 fn method_of<'a>(
@@ -216,28 +239,6 @@ fn handles_in(w: &Wit, func: Option<&WorldFunc>, out: &mut Vec<String>) {
     }
 }
 
-fn split_args(name: &str) -> Option<(&str, Vec<String>)> {
-    let (base, rest) = name.split_once('<')?;
-    let inner = rest.strip_suffix('>')?;
-    let mut args = vec![];
-    let mut depth = 0usize;
-    let mut cur = String::new();
-    for c in inner.chars() {
-        match c {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(std::mem::take(&mut cur).trim().to_owned());
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(c);
-    }
-    args.push(cur.trim().to_owned());
-    Some((base, args))
-}
-
 fn resources(
     mut handles: Vec<String>,
     methods: &[(String, Vec<WorldFunc>)],
@@ -253,7 +254,7 @@ fn resources(
             .iter()
             .find(|(r, _)| *r == h)
             .map_or_default(|(_, m)| m.clone());
-        let r = match split_args(&h) {
+        let r = match type_args(&h) {
             None => WorldResource {
                 name: h,
                 type_params: vec![],

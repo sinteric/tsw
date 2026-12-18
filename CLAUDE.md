@@ -116,12 +116,24 @@ call, so the budget covers the work between two awaits.
     (every resource a signature names, too), callbacks (`GuestFn`), and the
     records and enums the derives name, so `world.declarations()` (the
     `.d.ts`), `tsw::compile_for(src, &world)` and the linked closures come
-    from one source. A generic resource is declared once with its methods
-    registered for `Signal<Generic<0>>` (`Generic<N>` is type parameter `T`,
-    `U`, ..; `ts_name::<V>()` names a type the way the compiler does, for
-    `Resource::name`), and each `Signal<string>` it is used as is its own
-    registration; `world()` refuses, with `Error::World`, an instantiation
-    with no generic declaration, a method whose first parameter is not its
+    from one source. A generic function or resource is registered once with
+    `Generic<N>` (type parameter `T`, `U`, .., holding the value as a `Val`)
+    where its type parameters go: `signal` taking `Generic<0>` and giving
+    `Res<Signal<Generic<0>>>`, and the methods of `Signal<Generic<0>>`
+    (`ts_name::<V>()` names a type the way the compiler does, for
+    `Resource::name`). It declares `signal<T>` and `Signal<T>` in the world
+    and serves every instance the program imports, `signal<Pt>` and
+    `[method]Signal<Pt[]>.get` for a record the script declares too: at link
+    the registration is fitted to the import, each type parameter standing
+    for one type and a handle's name filled in with the type arguments, and
+    while the call runs `Cx::type_args` gives them (`["Pt"]`) and
+    `Cx::res_name`, `new_res`, `res` and `take_res` fill them into the
+    resource's name, so a handle is checked against `Signal<Pt>`. A value the
+    host gives back is checked against the type the program imports. An
+    exact registration (`signal<i64>`, `[method]Signal<i64>.get`) wins over
+    the generic one, and the world declares only the generic one;
+    `world()` refuses, with `Error::World`, an instance with no generic
+    registration, a method whose first parameter is not its
     handle, a `params` count that does not fit, a name in brackets, and two
     types that share a name. The `Host<T>` instantiates a `Program<T>`
     from an `Output` or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
@@ -421,6 +433,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/async_methods.rs`,
   `crates/tsw-host/tests/async_answers.rs`,
   `crates/tsw-host/tests/host_world.rs`,
+  `crates/tsw-host/tests/generic_host.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
@@ -440,7 +453,11 @@ call, so the budget covers the work between two awaits.
   host functions in namespaces, the world a host builds from its
   registrations (its declarations, a script written to them compiled against
   it and run, a script that strays refused, and wrong registrations
-  refused), a prebuilt module run from its bytes alone,
+  refused), generic host functions and resources (one registration serving
+  `i64`, a record the script declares, a list of it, two type arguments, a
+  generic callback and a generic async answer, an exact registration
+  winning, their generic declarations, and a registration or a value that
+  does not fit refused), a prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
   read or does not match the host, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,

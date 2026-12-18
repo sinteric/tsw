@@ -71,31 +71,88 @@ pub(crate) fn type_param(n: usize) -> String {
 }
 
 pub(crate) fn is_type_param(s: &str) -> bool {
-    matches!(s, "T" | "U" | "V" | "W")
-        || s.strip_prefix('T')
-            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    param_index(s).is_some()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Generic<const N: usize>;
+pub(crate) fn param_index(s: &str) -> Option<usize> {
+    match s {
+        "T" => Some(0),
+        "U" => Some(1),
+        "V" => Some(2),
+        "W" => Some(3),
+        s => s
+            .strip_prefix('T')
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|d| d.parse().ok())
+            .filter(|n| *n > 3),
+    }
+}
+
+pub(crate) fn subst(name: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        return name.to_owned();
+    }
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(c) = rest.chars().next() {
+        if !ident(c) {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let end = rest.find(|c| !ident(c)).unwrap_or(rest.len());
+        let (word, tail) = rest.split_at(end);
+        match param_index(word).and_then(|i| args.get(i)) {
+            Some(a) if tail.starts_with("[]") && a.contains(" | ") => {
+                out.push('(');
+                out.push_str(a);
+                out.push(')');
+            }
+            Some(a) => out.push_str(a),
+            None => out.push_str(word),
+        }
+        rest = tail;
+    }
+    out
+}
+
+pub(crate) fn type_args(name: &str) -> Option<(&str, Vec<String>)> {
+    let (base, rest) = name.split_once('<')?;
+    let inner = rest.strip_suffix('>')?;
+    let mut args = vec![];
+    let mut depth = 0usize;
+    let mut cur = String::new();
+    for c in inner.chars() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(std::mem::take(&mut cur).trim().to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    args.push(cur.trim().to_owned());
+    Some((base, args))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Generic<const N: usize>(pub Val);
 
 impl<const N: usize> Value for Generic<N> {
     fn wit() -> Wit {
         Wit::Handle(type_param(N))
     }
 
-    fn lift(_: &mut Reader<'_, '_>, _: &Wit) -> Result<Self, Error> {
-        Err(Error::ty(format!(
-            "type parameter {} stands for a type and carries no value",
-            type_param(N)
-        )))
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        Val::lift(r, w).map(Generic)
     }
 
-    fn lower(&self, _: &Wit, _: &mut Writer<'_>) -> Result<(), Error> {
-        Err(Error::ty(format!(
-            "type parameter {} stands for a type and carries no value",
-            type_param(N)
-        )))
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        self.0.lower(w, wr)
     }
 }
 
@@ -404,14 +461,77 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
     }
 }
 
-pub(crate) fn same_ret(rust: Option<&Wit>, iface: Option<&Wit>) -> bool {
-    match (rust, iface) {
-        (None, None) => true,
-        (Some(a), Some(b)) => same(a, b),
-        _ => false,
+pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Option<Wit>>) -> bool {
+    match (host, prog) {
+        (Wit::Handle(p), _) if let Some(i) = param_index(p) => {
+            if bound.len() <= i {
+                bound.resize(i + 1, None);
+            }
+            match &bound[i] {
+                Some(b) => same(b, prog),
+                None => {
+                    bound[i] = Some(prog.clone());
+                    true
+                }
+            }
+        }
+        (Wit::Handle(n), Wit::Handle(m)) => subst(n, args) == *m,
+        (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => fit(x, y, args, bound),
+        (Wit::Record(xs), Wit::Record(ys)) => {
+            names(xs.iter().map(|(n, _)| n)).is_some()
+                && xs.len() == ys.len()
+                && xs.iter().all(|(n, x)| {
+                    ys.iter()
+                        .find(|(m, _)| m == n)
+                        .is_some_and(|(_, y)| fit(x, y, args, bound))
+                })
+        }
+        (Wit::Variant(xs), Wit::Variant(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fit(x, y, args, bound))
+        }
+        _ => same(host, prog),
     }
 }
 
-pub(crate) fn same_all(rust: &[Wit], iface: &[Wit]) -> bool {
-    rust.len() == iface.len() && rust.iter().zip(iface).all(|(a, b)| same(a, b))
+pub(crate) fn fit_all(
+    host: &[Wit],
+    host_ret: Option<&Wit>,
+    prog: &[Wit],
+    prog_ret: Option<&Wit>,
+    args: &[String],
+) -> bool {
+    let mut bound = Vec::new();
+    host.len() == prog.len()
+        && host
+            .iter()
+            .zip(prog)
+            .all(|(a, b)| fit(a, b, args, &mut bound))
+        && match (host_ret, prog_ret) {
+            (None, None) => true,
+            (Some(a), Some(b)) => fit(a, b, args, &mut bound),
+            _ => false,
+        }
+}
+
+pub(crate) fn arity(ws: &[&Wit]) -> usize {
+    fn walk(w: &Wit, n: &mut usize) {
+        match w {
+            Wit::Handle(h) => {
+                for word in h.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+                    if let Some(i) = param_index(word) {
+                        *n = (*n).max(i + 1);
+                    }
+                }
+            }
+            Wit::List(t) | Wit::Option(t) => walk(t, n),
+            Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, n)),
+            Wit::Variant(cs) => cs.iter().for_each(|t| walk(t, n)),
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    for w in ws {
+        walk(w, &mut n);
+    }
+    n
 }
