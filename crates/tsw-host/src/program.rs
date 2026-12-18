@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::abi;
 use crate::engine::{Global, Guest, Raw, State};
-use crate::error::{Error, Stop, Trap};
+use crate::error::Error;
 use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res, take_res};
 use crate::scope::{self, Lent, Own, Scope, Slot};
 use crate::val::{Args, Ret, same_ret};
@@ -56,13 +56,14 @@ impl<A, R> Export<A, R> {
 pub enum Run<R> {
     Done(R),
     Waiting(Task<R>),
+    Cancelled,
 }
 
 impl<R> Run<R> {
     pub fn done(self) -> Option<R> {
         match self {
             Run::Done(r) => Some(r),
-            Run::Waiting(_) => None,
+            Run::Waiting(_) | Run::Cancelled => None,
         }
     }
 }
@@ -458,15 +459,7 @@ impl<T: 'static> Program<T> {
         if let Some(h) = task.this
             && !g.state().rt.resources.is_live(h)
         {
-            return Err(Error::Trap(Box::new(Trap {
-                stop: Stop::Freed,
-                message: format!(
-                    "the program waited on `{}` for handle {h}, which was freed before the answer came",
-                    task.import
-                ),
-                site: None,
-                stack: Vec::new(),
-            })));
+            return Ok(Run::Cancelled);
         }
         segment(g, |g| {
             let len =

@@ -135,6 +135,7 @@ fn resumes_async(p: &mut Program<St>) -> bool {
     loop {
         match run {
             Run::Done(v) => return v == (0..4).map(|i| i * 7).sum::<i64>(),
+            Run::Cancelled => return false,
             Run::Waiting(task) => {
                 let Some((_, k)) = p.data_mut().tickets.pop() else {
                     return false;

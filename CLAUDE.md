@@ -111,9 +111,10 @@ call, so the budget covers the work between two awaits.
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`
     (an async resource method's task names its resource, `Task::this`, and
-    `complete` on a task whose resource was freed while it waited is a
-    `Stop::Freed` trap and does not resume; a task the host drops never
-    resumes),
+    `complete` on a task whose resource was freed while it waited gives
+    `Run::Cancelled` and does not resume, so the code after the `await`,
+    and after every `await` on the async functions that led to it, never
+    runs; a task the host drops never resumes),
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
     names a trap's source site. `Program::set_budget(Some(n))` gives every
     later call, and every stretch of an async call between two awaits, a
@@ -397,7 +398,7 @@ call, so the budget covers the work between two awaits.
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports, kept async functions and async resource methods completed
-  by the host (and refused once their resource is freed), resources
+  by the host (and cancelled once their resource is freed), resources
   (taken and freed by the host, a freed handle stopping the program at its
   use, and the handles kept functions and waiting tasks hold and let go of,
   in `crates/tsw-host/tests/resources.rs`),
