@@ -327,14 +327,11 @@ impl<'s> Cx<'s> {
 fn arrow_waits(f: &ArrowFunctionExpression<'_>) -> Waits {
     match &f.body {
         ArrowFunctionBody::FunctionBody(b) => Waits::of(&b.statements),
-        e => {
-            let mut w = Waits::default();
-            if let Some(e) = e.as_expression()
-                && matches!(unparen(e), Expression::AwaitExpression(_))
-            {
-                w.awaits.push(e.span());
+        e => match e.as_expression() {
+            Some(e) if matches!(unparen(e), Expression::AwaitExpression(_)) => {
+                Waits::single_await(e.span())
             }
-            w
-        }
+            _ => Waits::empty(),
+        },
     }
 }

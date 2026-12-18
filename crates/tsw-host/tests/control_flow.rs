@@ -257,3 +257,17 @@ export async function run(): Promise<i64> {{
     );
     assert!(refused(&generic).contains("methods are not generic"));
 }
+
+#[test]
+fn foreach_does_not_ignore_a_result_union_from_a_top_level_function() {
+    let src = r#"type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
+function save(n: i64): R {
+  return n > 0 ? { kind: "ok", v: n } : { kind: "err", code: 1 };
+}
+export function run(): void {
+  const xs: i64[] = [1, -1];
+  xs.forEach(save);
+}
+"#;
+    assert!(refused(src).contains("[no-ignored-result]"));
+}
