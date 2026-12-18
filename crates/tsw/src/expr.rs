@@ -1033,7 +1033,11 @@ impl<'s> Cx<'s> {
         };
         let el = *el;
         let arr = self.tmp(ValType::I32);
-        self.e(I::LocalTee(arr));
+        self.e(I::LocalSet(arr));
+        self.expr_as(args[0], &el)?;
+        let val = self.new_local(&el);
+        self.set_vals(val, &el);
+        self.e(I::LocalGet(arr));
         self.e(I::I32Const(1 << el.elem_shift()));
         self.e(I::Call(self.fb + F_RESERVE));
         self.e(I::LocalGet(arr));
@@ -1043,9 +1047,9 @@ impl<'s> Cx<'s> {
         self.e(I::I32Const(el.elem_shift() as i32));
         self.e(I::I32Shl);
         self.e(I::I32Add);
-        let slot = self.tmp(ValType::I32);
-        self.e(I::LocalTee(slot));
-        self.expr_as(args[0], &el)?;
+        for k in 0..el.vals().len() as u32 {
+            self.e(I::LocalGet(val + k));
+        }
         self.store(&el, 0);
         self.e(I::LocalGet(arr));
         self.e(I::LocalGet(arr));
