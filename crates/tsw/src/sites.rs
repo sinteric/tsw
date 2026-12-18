@@ -22,10 +22,11 @@ pub enum TrapKind {
     Stop,
     Narrow,
     Budget,
+    Memory,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 9] = [
+    const ALL: [TrapKind; 10] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -35,6 +36,7 @@ impl TrapKind {
         TrapKind::Stop,
         TrapKind::Narrow,
         TrapKind::Budget,
+        TrapKind::Memory,
     ];
 
     pub fn message(self) -> &'static str {
@@ -48,12 +50,33 @@ impl TrapKind {
             TrapKind::Stop => "stopped here",
             TrapKind::Narrow => "integer outside the range of the host's i32 or u32",
             TrapKind::Budget => "the call used up the budget the host set",
+            TrapKind::Memory => "the program used up the memory the host allows",
         }
     }
 
     fn code(self) -> u8 {
         Self::ALL.iter().position(|&k| k == self).unwrap() as u8
     }
+}
+
+const KIND_BITS: u32 = 4;
+
+pub(crate) fn site_value(index: usize, kind: TrapKind) -> i32 {
+    ((index as i32) << KIND_BITS) | (i32::from(kind.code()) + 1)
+}
+
+pub fn site_kind(site: u32) -> Option<TrapKind> {
+    let code = (site & ((1 << KIND_BITS) - 1)).checked_sub(1)?;
+    TrapKind::ALL.get(code as usize).copied()
+}
+
+pub fn site_number(index: usize, kind: TrapKind) -> u32 {
+    site_value(index + 1, kind).cast_unsigned()
+}
+
+pub fn lookup_site(table: &[TrapSite], site: u32) -> Option<TrapSite> {
+    let i = ((site >> KIND_BITS) as usize).checked_sub(1)?;
+    table.get(i).cloned()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +112,7 @@ impl SiteTable {
             return i;
         }
         self.list.push((span, kind));
-        let i = self.list.len() as i32;
+        let i = site_value(self.list.len(), kind);
         self.ids.insert((span, kind), i);
         i
     }
@@ -183,8 +206,7 @@ pub fn trap_sites(wasm: &[u8]) -> Vec<TrapSite> {
 }
 
 pub fn trap_site(wasm: &[u8], site: u32) -> Option<TrapSite> {
-    let i = (site as usize).checked_sub(1)?;
-    trap_sites(wasm).into_iter().nth(i)
+    lookup_site(&trap_sites(wasm), site)
 }
 
 pub fn call_stack(wasm: &[u8], memory: &[u8], stack: u32, from: u32, depth: u32) -> Vec<TrapSite> {
@@ -204,8 +226,7 @@ pub fn stack_sites(
         .filter_map(|d| {
             let at = stack as usize + (d % STACK_SLOTS) as usize * 4;
             let bytes = memory.get(at..at + 4)?;
-            let id = u32::from_le_bytes(bytes.try_into().ok()?) as usize;
-            table.get(id.checked_sub(1)?).cloned()
+            lookup_site(table, u32::from_le_bytes(bytes.try_into().ok()?))
         })
         .collect()
 }

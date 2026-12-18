@@ -326,7 +326,7 @@ fn site(a: &Args) -> Result<ExitCode, String> {
         None => tsw::trap_sites(&wasm)
             .into_iter()
             .enumerate()
-            .map(|(i, s)| (i + 1, s))
+            .map(|(i, s)| (tsw::site_number(i, s.kind) as usize, s))
             .collect(),
     };
     if a.json {

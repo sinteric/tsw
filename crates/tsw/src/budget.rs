@@ -54,7 +54,7 @@ impl Cx<'_> {
 
     fn spend_code(&self, span: Span) -> Vec<I<'static>> {
         let site = if span.is_empty() {
-            0
+            crate::sites::site_value(0, TrapKind::Budget)
         } else {
             self.sites.borrow_mut().id(span, TrapKind::Budget)
         };

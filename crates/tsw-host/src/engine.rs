@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use tsw::{Interface, Item, TrapSite};
+use tsw::{Interface, Item, TrapKind, TrapSite};
 
 use crate::abi::Memory;
-use crate::error::{Error, Trap};
+use crate::error::{Error, Stop, Trap};
 use crate::val::Val;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,18 +146,34 @@ impl Shape {
         }
     }
 
-    fn site(&self, site: i32) -> Option<TrapSite> {
-        usize::try_from(site)
-            .ok()
-            .and_then(|s| s.checked_sub(1))
-            .and_then(|s| self.sites.get(s))
-            .cloned()
+    fn site(&self, site: u32) -> Option<TrapSite> {
+        tsw::lookup_site(&self.sites, site)
     }
 }
 
-pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, message: String) -> Error {
+pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> Error {
+    let site = g.global(Global::Site).unwrap_or(0).cast_unsigned();
+    let stop = if overflow {
+        Stop::Stack
+    } else {
+        match tsw::site_kind(site) {
+            Some(TrapKind::Budget) => Stop::Budget,
+            Some(TrapKind::Memory) => Stop::Memory,
+            Some(k) => Stop::Guest(k),
+            None => Stop::Engine,
+        }
+    };
+    let message = if stop == Stop::Engine {
+        text
+    } else {
+        stop.message()
+    };
+    stopped(g, stop, message)
+}
+
+pub(crate) fn stopped<T>(g: &mut dyn Guest<T>, stop: Stop, message: String) -> Error {
     let shape = Arc::clone(&g.state().shape);
-    let site = shape.site(g.global(Global::Site).unwrap_or(0));
+    let site = shape.site(g.global(Global::Site).unwrap_or(0).cast_unsigned());
     let stack = match (g.global(Global::Stack), g.global(Global::Depth)) {
         (Ok(at), Ok(depth)) => tsw::stack_sites(
             &shape.sites,
@@ -169,6 +185,7 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, message: String) -> Error {
         _ => Vec::new(),
     };
     Error::Trap(Box::new(Trap {
+        stop,
         message,
         site,
         stack,

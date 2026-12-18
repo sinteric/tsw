@@ -1,7 +1,7 @@
 use wasm_encoder::{CustomSection, Section};
 use wasmparser::{Parser, Payload};
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 pub(crate) const SECTION: &str = "tsw.abi";
 

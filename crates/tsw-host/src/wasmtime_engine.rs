@@ -121,8 +121,8 @@ fn convert<T: 'static>(g: &mut dyn Guest<T>, e: wasmtime::Error) -> Error {
         Ok(Fail(e)) => return e,
         Err(e) => e,
     };
-    if e.downcast_ref::<wasmtime::Trap>().is_some() {
-        return trapped(g, format!("{e:#}"));
+    if let Some(&code) = e.downcast_ref::<wasmtime::Trap>() {
+        return trapped(g, code == wasmtime::Trap::StackOverflow, format!("{e:#}"));
     }
     Error::engine(format!("{e:#}"))
 }

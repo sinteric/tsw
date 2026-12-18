@@ -6,9 +6,9 @@ use tsw::{Interface, TrapSite, Wit};
 
 use crate::abi;
 use crate::engine::{
-    Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape, trapped,
+    Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape, stopped,
 };
-use crate::error::Error;
+use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::val::{Args, FuncRef, Ret, Val, Value, same_all, same_ret};
 
@@ -184,8 +184,9 @@ pub(crate) fn take_res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Optio
 }
 
 pub(crate) fn freed<T>(g: &mut dyn Guest<T>, name: &str, h: u32) -> Error {
-    trapped(
+    stopped(
         g,
+        Stop::Freed,
         format!("the program used {name} handle {h}, which was freed or never given to it"),
     )
 }
@@ -314,9 +315,7 @@ impl<T> Cx<'_, T> {
         abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
         let func = shape.func(name)?;
         if self.g.state().rt.nested >= MAX_NESTED {
-            return Err(Error::host(format!(
-                "the host called back into the program more than {MAX_NESTED} levels deep"
-            )));
+            return Err(stopped(self.g, Stop::Nested, Stop::Nested.message()));
         }
         self.g.state().rt.nested += 1;
         let out = self.g.invoke(func, &raw);

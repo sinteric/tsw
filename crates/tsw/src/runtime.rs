@@ -6,6 +6,7 @@ use crate::layout::{
     G_LIVE_LO, G_RBASE, G_RHI, G_RLO, G_RMODE, G_SITE, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT,
     RET_AREA, STR_HEAD, TID_FWD, TID_RAW, ma,
 };
+use crate::sites::TrapKind;
 
 pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
     let mut b = end.to_vec();
@@ -38,6 +39,8 @@ pub(crate) fn reach(end: &[I<'static>]) -> Vec<I<'static>> {
         I::I32Const(-1),
         I::I32Eq,
         I::If(BlockType::Empty),
+        I::I32Const(crate::sites::site_value(0, TrapKind::Memory)),
+        I::GlobalSet(G_SITE),
         I::Unreachable,
         I::End,
         I::End,
