@@ -278,6 +278,11 @@ call, so the budget covers the work between two awaits.
   files that import each other; `generated.rs` and the differential fuzz
   target run some programs that way, and a split program must compile to the
   same wasm as the program in one file.
+- `crates/harness/tests/nullable_parts.rs`: `T | null` fields of object
+  types, tagged-union variants and classes, and arrays of `T | null` for
+  numbers, booleans, string unions, strings and records (indexing past the
+  end, array methods, sort, spread, constants, async and a collection),
+  compared with Node.
 - `crates/harness/tests/string_unions.rs`: string literal unions compared
   with Node, and their errors. `crates/harness/tests/enum_abi.rs` calls
   exports that take and return a named union as a WIT `enum`, in records,
@@ -312,7 +317,8 @@ call, so the budget covers the work between two awaits.
   printed declarations, by their world names, and those declarations compiled
   against the world; a generic handle named with a record's name; a list of a
   union in parentheses; generic imports and methods of generic resources
-  checked as written.
+  checked as written; `option<T>` record fields and list elements of
+  numbers and booleans.
 - `crates/harness/tests/async_errors.rs`: the errors and fixes for `await`
   where it may not stand, a Promise passed along, a field or a method, and
   `async` inserted where it may. `crates/harness/tests/async_params.rs`:
@@ -371,10 +377,12 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/trap_reports.rs`,
   `crates/tsw-host/tests/stops.rs`,
   `crates/tsw-host/tests/scope.rs`,
-  `crates/tsw-host/tests/async_methods.rs` and
+  `crates/tsw-host/tests/async_methods.rs`,
+  `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
-  functions with records, enums, options, lists and strings, values spilled to
+  functions with records, enums, options, lists and strings (records with
+  `T | null` fields and lists of `T | null` both ways), values spilled to
   memory past 16 flat parameters (host functions, narrowed host functions
   and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version

@@ -73,6 +73,12 @@ below the code's `###` heading, and their errors carry the code above.
   read with `x ?? fallback`. `p !== null ? p.n : null` is narrowed too, and
   gives `T | null` when one side is `null`. `?.` is not part of tsw, see
   [`no-optional-chaining`](#no-optional-chaining).
+- `T | null` is a type like any other: a field of an object type or a class,
+  `type Item = { count: i64 | null; done: boolean | null }`, and an element
+  of an array, `(i64 | null)[]`, for every `T`. `a[i]` of an
+  `(i64 | null)[]` is `i64 | null`, `null` past the end as for any array.
+  A field is narrowed by reading it into a local first:
+  `const c = it.count; if (c !== null) { ... }`.
 - Every variable starts with a value: `let n: i64 = 0`.
 - A program's memory can grow to the 4 GiB a WebAssembly memory holds. The
   host sets each app's limit when it starts the app, and a program that needs
@@ -665,8 +671,7 @@ export function count(k: i64): i64 {
   after the last case, and no case twice. In an `async` function the value switched on is a
   variable.
 - `Size | null` is read with `??` and narrowed with `!== null`, like any
-  `T | null`. A field cannot be a nullable union yet, as it cannot be a
-  nullable number.
+  `T | null`, and can be a field or an array element.
 - Inside the program a union value is the position of its member, so `===`
   and `switch` do not read text. To the host a named union is a WIT `enum`,
   see [Values that cross to the host](#values-that-cross-to-the-host).
