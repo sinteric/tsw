@@ -1007,6 +1007,27 @@ impl<'s> Cx<'s> {
         self.expr_as(&c.expression, &Ty::I64)?;
         let ix = self.tmp(ValType::I64);
         self.e(I::LocalSet(ix));
+        let val = self.new_local(&el);
+        if let Some(o) = op {
+            self.check_index(arr, ix);
+            self.index_addr(arr, ix, &el);
+            self.load(&el, 0);
+            self.arith_rhs(o, &el, rhs, span)?;
+            self.set_vals(val, &el);
+        } else {
+            self.expr_as(rhs.unwrap(), &el)?;
+            self.set_vals(val, &el);
+            self.check_index(arr, ix);
+        }
+        self.index_addr(arr, ix, &el);
+        for k in 0..el.vals().len() as u32 {
+            self.e(I::LocalGet(val + k));
+        }
+        self.store(&el, 0);
+        Ok(())
+    }
+
+    fn check_index(&mut self, arr: u32, ix: u32) {
         self.e(I::LocalGet(ix));
         self.e(I::LocalGet(arr));
         self.e(I::I32Load(ma(0, 2)));
@@ -1015,6 +1036,9 @@ impl<'s> Cx<'s> {
         self.e(I::If(BlockType::Empty));
         self.e(I::Unreachable);
         self.e(I::End);
+    }
+
+    fn index_addr(&mut self, arr: u32, ix: u32, el: &Ty) {
         self.e(I::LocalGet(arr));
         self.e(I::I32Load(ma(8, 2)));
         self.e(I::LocalGet(ix));
@@ -1022,17 +1046,6 @@ impl<'s> Cx<'s> {
         self.e(I::I32Const(el.elem_shift() as i32));
         self.e(I::I32Shl);
         self.e(I::I32Add);
-        let addr = self.tmp(ValType::I32);
-        self.e(I::LocalTee(addr));
-        if let Some(o) = op {
-            self.e(I::LocalGet(addr));
-            self.load(&el, 0);
-            self.arith_rhs(o, &el, rhs, span)?;
-        } else {
-            self.expr_as(rhs.unwrap(), &el)?;
-        }
-        self.store(&el, 0);
-        Ok(())
     }
 
     fn class_field_writable(
