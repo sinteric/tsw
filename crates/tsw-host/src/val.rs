@@ -28,6 +28,7 @@ pub enum Val {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuncRef {
     pub(crate) prog: u64,
+    pub(crate) call_gen: u64,
     pub(crate) export: Arc<str>,
     pub(crate) h: i32,
 }

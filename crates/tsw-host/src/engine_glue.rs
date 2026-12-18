@@ -76,6 +76,10 @@ macro_rules! engine_glue {
                     fn program(&mut self) -> Option<u64> {
                         Some(self.data().shape.id)
                     }
+
+                    fn call_gen(&mut self) -> u64 {
+                        self.data().rt.call_gen
+                    }
                 }
 
                 impl<T: 'static> Guest<T> for $t {

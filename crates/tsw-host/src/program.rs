@@ -194,12 +194,15 @@ fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
 }
 
 fn dead<T>(g: &mut dyn Guest<T>) -> usize {
-    g.state()
-        .rt
-        .blocks
+    let rt = &g.state().rt;
+    rt.blocks
         .iter()
         .filter(|b| Arc::strong_count(b) == 1)
         .count()
+        + rt.tasks
+            .iter()
+            .filter(|t| Arc::strong_count(t) == 1)
+            .count()
 }
 
 fn segment<T, X>(
@@ -208,6 +211,7 @@ fn segment<T, X>(
 ) -> Result<X, Error> {
     reset(g)?;
     g.state().rt.nested = 0;
+    g.state().rt.call_gen += 1;
     if dead(g) >= COMPACT_AFTER {
         compact(g)?;
         reset(g)?;

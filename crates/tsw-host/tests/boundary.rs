@@ -655,3 +655,45 @@ export function f(k: i64): i64 { return ui.scale(k); }
         }
     }
 }
+
+#[test]
+fn a_guest_fn_from_an_earlier_call_is_refused() {
+    let out = build(
+        r#"
+declare function stash(f: () => i64): void;
+declare function runStashed(f: () => i64): i64;
+export function first(): void {
+  stash(() => 11);
+}
+export function second(): i64 {
+  return runStashed(() => 99);
+}
+"#,
+    );
+    for e in Engine::ALL {
+        let mut h = Host::<Option<GuestFn<(), i64>>>::new(*e);
+        h.func(
+            "stash",
+            |cx: &mut Cx<'_, Option<GuestFn<(), i64>>>, f: GuestFn<(), i64>| -> Result<(), Error> {
+                *cx.data_mut() = Some(f);
+                Ok(())
+            },
+        )
+        .func(
+            "runStashed",
+            |cx: &mut Cx<'_, Option<GuestFn<(), i64>>>,
+             _: GuestFn<(), i64>|
+             -> Result<i64, Error> {
+                let old = cx.data().clone().expect("stashed");
+                cx.call(&old, ())
+            },
+        );
+        let mut p = h.instantiate(&out, None).expect("instantiate");
+        p.call::<(), ()>("first", ()).expect("first");
+        let err = p.call::<(), i64>("second", ()).expect_err("stale GuestFn");
+        assert!(
+            matches!(err, Error::Type(ref m) if m.contains("earlier call")),
+            "{e:?}: {err}"
+        );
+    }
+}
