@@ -127,7 +127,7 @@ fn an_option_discriminant_past_one_is_an_error() {
             |_: &mut Cx<'_, ()>, x: Option<i64>| -> Result<i64, Error> { Ok(x.unwrap_or(-1)) },
         );
         let mut p = h
-            .instantiate_wasm(&out.wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&out.wasm, &iface), ())
             .expect("instantiate");
         assert_eq!(p.call::<(i64, i64), i64>("go", (0, 7)).expect("none"), -1);
         assert_eq!(p.call::<(i64, i64), i64>("go", (1, 7)).expect("some"), 7);
@@ -178,7 +178,7 @@ fn a_list_of_empty_records_stays_inside_memory() {
             Ok(())
         });
         let mut p = h
-            .instantiate_wasm(&out.wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&out.wasm, &iface), ())
             .expect("instantiate");
         assert_eq!(p.call::<(i64, i64), i64>("go", (0, 10)).expect("small"), 10);
         let r: Result<i64, Error> = p.call("go", (0xdead_beef_i64, 5_000_000_i64));
@@ -239,7 +239,7 @@ fn with_full_memory(wasm: &[u8]) -> Vec<u8> {
 fn addresses_near_4_gib_do_not_wrap() {
     let out = build(RAW_PN);
     let wasm = with_full_memory(&out.wasm);
-    let mut iface = out.interface.clone();
+    let mut iface = out.interface;
     import_mut(&mut iface, "take").params = vec![Wit::List(Box::new(Wit::String))];
     let sink = import_mut(&mut iface, "sink");
     sink.params = vec![];
@@ -262,7 +262,7 @@ fn addresses_near_4_gib_do_not_wrap() {
             Ok("hi".to_owned())
         });
         let mut p = h
-            .instantiate_wasm(&wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&wasm, &iface), ())
             .expect("instantiate");
         let r: Result<i64, Error> = p.call("go", (0xffff_fff8_i64, 2_i64));
         assert!(matches!(r, Err(Error::Type(_))), "{e:?} load: {r:?}");
@@ -413,7 +413,7 @@ fn an_interface_that_does_not_fit_the_wasm_fails_to_link() {
             Ok(i64::try_from(s.len()).unwrap_or(-1))
         });
         for iface in [&wrong_export, &wrong_import] {
-            let r = h.instantiate_wasm(&out.wasm, iface, &out.sites, ());
+            let r = h.instantiate_wasm(&tsw::write_interface(&out.wasm, iface), ());
             assert!(matches!(r, Err(Error::Link(_))), "{e:?}");
         }
     }
