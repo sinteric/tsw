@@ -101,8 +101,12 @@ call, so the budget covers the work between two awaits.
     budget of `n` (written to `__budget` before the call; host functions
     called inside it share it); `budget_left` reads what the last call left,
     `None` when no budget was set, and `set_budget(None)` lifts the limit.
-    A host function may call back into the program at most `MAX_NESTED` (64)
-    levels deep; a deeper call is an error, with or without a budget. Values are the WIT types of the boundary
+    A host function may call back into the program at most `MAX_NESTED` (16)
+    levels deep; a deeper call is an error, with or without a budget, and it
+    comes before either engine runs out of stack in a debug or a release
+    build. Each level uses the calling thread's native stack, about 18 KiB in
+    a debug build and 5 KiB in release, and wasmtime counts it against its
+    512 KiB wasm stack. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
     `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
