@@ -2498,7 +2498,8 @@ a host Promise.
   object type is a `record` with the same fields in the same order, `T | null`
   is `option<T>`, a named string union is an `enum` whose cases are its
   members in order, and a resource is its handle. `Output::interface` lists
-  every import and export of the module with these types.
+  every import and export of the module with these types, and the module
+  carries the same list in its `tsw.interface` section.
 - A host function or resource method can also take or give `f32`, `i32` or
   `u32`, which are WIT `f32`, `s32` and `u32`, each one wasm `f32` or `i32`
   in the import. Only there: a parameter or the result of a host function,

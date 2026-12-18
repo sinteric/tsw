@@ -416,16 +416,10 @@ impl<T: 'static> Host<T> {
     }
 
     pub fn instantiate(&self, out: &tsw::Output, data: T) -> Result<Program<T>, Error> {
-        self.instantiate_wasm(&out.wasm, &out.interface, &out.sites, data)
+        self.instantiate_wasm(&out.wasm, data)
     }
 
-    pub fn instantiate_wasm(
-        &self,
-        wasm: &[u8],
-        iface: &Interface,
-        sites: &[TrapSite],
-        data: T,
-    ) -> Result<Program<T>, Error> {
+    pub fn instantiate_wasm(&self, wasm: &[u8], data: T) -> Result<Program<T>, Error> {
         let got = tsw::abi_version(wasm);
         if got != Some(tsw::ABI_VERSION) {
             return Err(Error::Abi {
@@ -433,7 +427,13 @@ impl<T: 'static> Host<T> {
                 got,
             });
         }
-        let (shape, wanted) = read_module(wasm, iface, sites)?;
+        let iface = tsw::read_interface(wasm).ok_or_else(|| {
+            Error::Link(format!(
+                "the wasm has no `tsw.interface` section in format {}",
+                tsw::INTERFACE_FORMAT
+            ))
+        })?;
+        let (shape, wanted) = read_module(wasm, &iface, &tsw::trap_sites(wasm))?;
         check_sigs(&shape, &wanted)?;
         let shape = Arc::new(shape);
         let imports = self.link(&shape, wanted)?;

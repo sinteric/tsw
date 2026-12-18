@@ -1,0 +1,225 @@
+use tsw::{FnParam, Interface, Item, Wit};
+use wasm_encoder::{CustomSection, Encode, Section};
+
+const SRC: &str = r#"
+type Point = { x: i64; y: f64 };
+type Color = "red" | "green" | "blue";
+declare class Counter {
+  bump(n: i64): i64;
+}
+declare function load(k: i64): Promise<string>;
+declare function make(): Counter;
+declare function pick(c: Color, p: Point, xs: i64[], o: string | null): boolean;
+export function total(ps: Point[]): f64 {
+  let t = 0.0;
+  for (const p of ps) {
+    t += p.y;
+  }
+  return t;
+}
+export async function fetch(k: i64): Promise<string> {
+  return await load(k);
+}
+export function useAll(c: Color, n: i64, flag: boolean): i64 {
+  const ctr = make();
+  if (pick(c, { x: n, y: 1.5 }, [n], null) && flag) {
+    return ctr.bump(n);
+  }
+  return 0;
+}
+"#;
+
+fn build(src: &str) -> tsw::Output {
+    tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
+}
+
+fn every_wit() -> Interface {
+    let rec = Wit::Record(vec![
+        ("a".to_owned(), Wit::S32),
+        ("b".to_owned(), Wit::List(Box::new(Wit::U32))),
+    ]);
+    Interface {
+        imports: vec![Item {
+            name: "[method]Counter.bump".to_owned(),
+            params: vec![
+                Wit::Handle("Counter".to_owned()),
+                Wit::F32,
+                Wit::Option(Box::new(rec.clone())),
+                Wit::Func,
+            ],
+            result: None,
+        }],
+        exports: vec![
+            Item {
+                name: "go".to_owned(),
+                params: vec![
+                    Wit::Enum(
+                        "Color".to_owned(),
+                        vec!["red".to_owned(), "blue".to_owned()],
+                    ),
+                    Wit::Variant(vec![Wit::String, Wit::Bool, rec]),
+                ],
+                result: Some(Wit::F64),
+            },
+            Item {
+                name: "n".to_owned(),
+                params: vec![],
+                result: Some(Wit::S64),
+            },
+        ],
+        fn_params: vec![FnParam {
+            import: "each".to_owned(),
+            index: 2,
+            export: "__fn0".to_owned(),
+        }],
+    }
+}
+
+fn without_section(wasm: &[u8]) -> Vec<u8> {
+    let mut bare = wasm[..8].to_vec();
+    for p in wasmparser::Parser::new(0).parse_all(wasm) {
+        let p = p.expect("parse");
+        if let wasmparser::Payload::CustomSection(c) = &p
+            && c.name() == "tsw.interface"
+        {
+            continue;
+        }
+        if let Some((id, r)) = p.as_section() {
+            let s = usize::try_from(r.start).expect("start");
+            let e = usize::try_from(r.end).expect("end");
+            bare.push(id);
+            u32::try_from(e - s)
+                .expect("section size")
+                .encode(&mut bare);
+            bare.extend_from_slice(&wasm[s..e]);
+        }
+    }
+    bare
+}
+
+fn with_section(wasm: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = without_section(wasm);
+    CustomSection {
+        name: "tsw.interface".into(),
+        data: data.into(),
+    }
+    .append_to(&mut out);
+    out
+}
+
+fn section_data(wasm: &[u8]) -> Vec<u8> {
+    for p in wasmparser::Parser::new(0).parse_all(wasm) {
+        if let Ok(wasmparser::Payload::CustomSection(c)) = p
+            && c.name() == "tsw.interface"
+        {
+            return c.data().to_vec();
+        }
+    }
+    panic!("no tsw.interface section")
+}
+
+#[test]
+fn the_compiler_writes_the_interface_into_the_module() {
+    let out = build(SRC);
+    assert_eq!(
+        tsw::read_interface(&out.wasm).as_ref(),
+        Some(&out.interface),
+        "the section holds Output::interface"
+    );
+    for name in ["total", "fetch", "useAll"] {
+        assert!(out.interface.export(name).is_some(), "export {name}");
+    }
+    for name in ["load", "make", "pick", "[method]Counter.bump"] {
+        assert!(out.interface.import(name).is_some(), "import {name}");
+    }
+}
+
+#[test]
+fn stripping_the_sites_keeps_the_interface() {
+    let out = build(SRC);
+    let bare = tsw::strip_sites(&out.wasm);
+    assert!(tsw::trap_sites(&bare).is_empty(), "the sites are gone");
+    assert_eq!(
+        tsw::read_interface(&bare).as_ref(),
+        Some(&out.interface),
+        "the interface stays"
+    );
+    assert_eq!(
+        tsw::abi_version(&bare),
+        Some(tsw::ABI_VERSION),
+        "the version stays"
+    );
+}
+
+#[test]
+fn every_wit_type_reads_back_as_written() {
+    let out = build("export function n(): i64 { return 1; }");
+    let iface = every_wit();
+    let wasm = tsw::write_interface(&out.wasm, &iface);
+    assert_eq!(
+        tsw::read_interface(&wasm),
+        Some(iface),
+        "the same interface"
+    );
+    let again = tsw::write_interface(&wasm, &out.interface);
+    assert_eq!(
+        tsw::read_interface(&again).as_ref(),
+        Some(&out.interface),
+        "writing replaces the section"
+    );
+    assert_eq!(
+        tsw::trap_sites(&again),
+        out.sites,
+        "writing keeps the other sections"
+    );
+}
+
+#[test]
+fn a_broken_section_reads_as_none() {
+    let out = build("export function n(): i64 { return 1; }");
+    let good = section_data(&tsw::write_interface(&out.wasm, &every_wit()));
+    let mut cut = good.clone();
+    cut.pop();
+    let mut extra = good.clone();
+    extra.push(0);
+    let mut later = good.clone();
+    later[0] = u8::try_from(tsw::INTERFACE_FORMAT + 1).expect("format");
+    let mut huge = vec![1];
+    u32::MAX.encode(&mut huge);
+    let nested = |n: usize| {
+        let mut d = vec![1, 1];
+        "f".encode(&mut d);
+        d.push(1);
+        d.extend(std::iter::repeat_n(7, n));
+        d.extend([0, 0, 0, 0]);
+        d
+    };
+    let deep = nested(10_000);
+    for (what, data) in [
+        ("cut short", cut),
+        ("a byte after the end", extra),
+        ("a later format", later),
+        ("a count past the data", huge),
+        ("lists nested past the limit", deep),
+        ("no bytes", vec![]),
+    ] {
+        let wasm = with_section(&out.wasm, &data);
+        assert_eq!(tsw::read_interface(&wasm), None, "{what}");
+    }
+    let shallow = tsw::read_interface(&with_section(&out.wasm, &nested(10)));
+    assert!(shallow.is_some(), "lists nested within the limit read");
+    let wasm = with_section(&out.wasm, &good);
+    assert_eq!(
+        tsw::read_interface(&wasm),
+        Some(every_wit()),
+        "the helper keeps a good section"
+    );
+}
+
+#[test]
+fn a_module_without_the_section_reads_as_none() {
+    let out = build("export function n(): i64 { return 1; }");
+    let bare = without_section(&out.wasm);
+    assert_eq!(tsw::read_interface(&bare), None, "no section");
+    assert_eq!(tsw::read_interface(b"not wasm"), None, "not a module");
+}

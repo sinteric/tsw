@@ -118,7 +118,7 @@ fn an_import_with_17_numbers_passes_them_through_memory() {
             Ok(w.sum())
         });
         let mut p = h
-            .instantiate_wasm(&out.wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&out.wasm, &iface), ())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         let r: i64 = p.call("f", ()).unwrap_or_else(|err| panic!("{e:?}: {err}"));
         assert_eq!(r, weighted(), "{e:?}");
@@ -134,7 +134,7 @@ fn a_narrowed_import_with_17_numbers_passes_them_through_memory() {
             i32::try_from(w.sum()).map_err(|_| Error::host("too big"))
         });
         let mut p = h
-            .instantiate_wasm(&out.wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&out.wasm, &iface), ())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         let r: i64 = p.call("f", ()).unwrap_or_else(|err| panic!("{e:?}: {err}"));
         assert_eq!(r, weighted(), "{e:?}");
@@ -240,7 +240,7 @@ fn a_boolean_from_the_host_is_true_or_false() {
             Ok(Bn { b: 2, n: 5 })
         });
         let mut p = h
-            .instantiate_wasm(&out.wasm, &iface, &out.sites, ())
+            .instantiate_wasm(&tsw::write_interface(&out.wasm, &iface), ())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         for (arg, want) in [(0u32, 0i64), (1, 1), (2, 1)] {
             let r: i64 = p
