@@ -293,10 +293,4 @@ impl<'s> Cx<'s> {
         self.e(I::End);
         self.e(I::End);
     }
-
-    fn set_vals(&mut self, idx: u32, t: &Ty) {
-        for k in (0..t.vals().len() as u32).rev() {
-            self.e(I::LocalSet(idx + k));
-        }
-    }
 }

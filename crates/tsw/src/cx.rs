@@ -424,6 +424,26 @@ impl<'s> Cx<'s> {
         }
     }
 
+    pub(crate) fn zero(&mut self, v: ValType) {
+        self.e(match v {
+            ValType::I64 => I::I64Const(0),
+            ValType::F64 => I::F64Const(0.0.into()),
+            _ => I::I32Const(0),
+        });
+    }
+
+    pub(crate) fn get_vals(&mut self, idx: u32, t: &Ty) {
+        for k in 0..t.vals().len() as u32 {
+            self.e(I::LocalGet(idx + k));
+        }
+    }
+
+    pub(crate) fn set_vals(&mut self, idx: u32, t: &Ty) {
+        for k in (0..t.vals().len() as u32).rev() {
+            self.e(I::LocalSet(idx + k));
+        }
+    }
+
     pub(crate) fn tmp(&mut self, v: ValType) -> u32 {
         let idx = self.n_params + self.locals.len() as u32;
         self.locals.push(v);
@@ -674,8 +694,8 @@ impl<'s> Cx<'s> {
     }
 
     fn resolve_array(&self, el: Ty, span: Span) -> R<Ty> {
-        if matches!(el, Ty::Null(_) | Ty::Void) {
-            return err(span, "arrays of nullable values are not supported yet");
+        if matches!(el, Ty::NullLit | Ty::Void) {
+            return err(span, "an array needs an element type that holds a value");
         }
         let t = Ty::arr(el);
         if t.too_deep() {
@@ -758,14 +778,6 @@ impl<'s> Cx<'s> {
                 continue;
             }
             let t = self.resolve(&ta.type_annotation)?;
-            if let Ty::Null(inner) = &t
-                && !inner.is_ptr()
-            {
-                return err(
-                    p.span,
-                    "nullable number, boolean and string-union fields are not supported yet",
-                );
-            }
             if out.iter().any(|(n, _)| n == name) {
                 return err(p.span, format!("duplicate field `{name}`"));
             }

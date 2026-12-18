@@ -4,7 +4,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::sites::TrapKind;
-use crate::types::{Narrow, Num, Ty};
+use crate::types::{Narrow, Num, Ty, slot_off, slots_size};
 use crate::{R, err, err_rule};
 
 pub(crate) const MAX_FLAT_PARAMS: usize = 16;
@@ -293,15 +293,7 @@ impl<'s> Cx<'s> {
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<usize>) -> R<()> {
         match t {
             Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void => Ok(()),
-            Ty::Array(el, _) => {
-                if matches!(&**el, Ty::Null(x) if !x.is_ptr()) {
-                    return err(
-                        span,
-                        "a list of nullable numbers cannot cross to the host yet",
-                    );
-                }
-                self.crossing_in(el, span, seen)
-            }
+            Ty::Array(el, _) => self.crossing_in(el, span, seen),
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
@@ -499,8 +491,8 @@ impl<'s> Cx<'s> {
         for (k, ((_, ft), fo)) in fields.iter().zip(offs).enumerate() {
             let x = self.new_local(ft);
             self.get(v);
-            self.load(ft, 8 * k as u32);
-            self.e(I::LocalSet(x));
+            self.load(ft, slot_off(&fields, k));
+            self.set_vals(x, ft);
             self.lower_mem(ft, x, addr, off + fo);
         }
     }
@@ -543,7 +535,7 @@ impl<'s> Cx<'s> {
         self.e(I::I32Shl);
         self.e(I::I32Add);
         self.load(el, 0);
-        self.e(I::LocalSet(x));
+        self.set_vals(x, el);
         self.get(blk);
         self.get(i);
         self.e(I::I32Const(size as i32));
@@ -634,7 +626,7 @@ impl<'s> Cx<'s> {
         let fields = self.structs[i].fields.clone();
         let offs = self.field_offsets(i);
         let tid = self.tid_of(&t.plain());
-        self.e(I::I32Const(8 * fields.len() as i32));
+        self.e(I::I32Const(slots_size(&fields).max(8) as i32));
         self.e(I::I32Const(tid));
         self.e(I::Call(self.fb + F_ALLOC));
         let obj = self.tmp(ValType::I32);
@@ -642,7 +634,7 @@ impl<'s> Cx<'s> {
         for (k, ((_, ft), fo)) in fields.iter().zip(offs).enumerate() {
             self.get(obj);
             self.lift_mem(ft, addr, off + fo);
-            self.store(ft, 8 * k as u32);
+            self.store(ft, slot_off(&fields, k));
         }
         self.get(obj);
     }

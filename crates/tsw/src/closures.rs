@@ -552,7 +552,7 @@ impl<'s> Cx<'s> {
         self.e(I::BrIf(1));
         self.slot_addr(arr, i, el);
         self.load(el, 0);
-        self.e(I::LocalSet(x));
+        self.set_vals(x, el);
         self.e(I::LocalGet(i));
         self.e(I::I64ExtendI32U);
         self.e(I::LocalSet(ii));
@@ -566,18 +566,6 @@ impl<'s> Cx<'s> {
         self.e(I::Br(0));
         self.e(I::End);
         self.e(I::End);
-    }
-
-    fn get_all(&mut self, idx: u32, t: &Ty) {
-        for k in 0..t.vals().len() as u32 {
-            self.e(I::LocalGet(idx + k));
-        }
-    }
-
-    fn set_all(&mut self, idx: u32, t: &Ty) {
-        for k in (0..t.vals().len() as u32).rev() {
-            self.e(I::LocalSet(idx + k));
-        }
     }
 
     fn slot_addr(&mut self, arr: u32, i: u32, el: &Ty) {
@@ -641,11 +629,11 @@ impl<'s> Cx<'s> {
         let (rt, call) = self.buffered(|s| s.invoke(cb, &given, want.as_ref(), discard, span))?;
         let out_ty = match method {
             "map" => {
-                if matches!(rt, Ty::Void | Ty::NullLit | Ty::Null(_)) {
+                if matches!(rt, Ty::Void | Ty::NullLit) {
                     return err(
                         args[0].span(),
                         format!(
-                            "map needs a value for each element, got {} (arrays of nullable values are not supported yet)",
+                            "map needs a value for each element, got {}",
                             self.ty_name(&rt)
                         ),
                     );
@@ -655,7 +643,7 @@ impl<'s> Cx<'s> {
             "filter" => Ty::arr(el.clone()),
             "forEach" => Ty::Void,
             "some" | "every" => Ty::Bool,
-            "find" => Ty::Null(Box::new(el.clone())),
+            "find" => el.clone().or_null(),
             _ => Ty::I64,
         };
         let acc = self.new_local(&out_ty);
@@ -675,7 +663,7 @@ impl<'s> Cx<'s> {
             "find" => self.coerce(&Ty::NullLit, &out_ty),
             _ => {}
         }
-        self.set_all(acc, &out_ty);
+        self.set_vals(acc, &out_ty);
         self.loop_open(arr, &el, lp);
         self.spend_at(span);
         match method {
@@ -685,7 +673,7 @@ impl<'s> Cx<'s> {
             _ => self.stop_at(method, acc, &out_ty, (x, ii), &el, call),
         }
         self.loop_close(i);
-        self.get_all(acc, &out_ty);
+        self.get_vals(acc, &out_ty);
         Ok(out_ty)
     }
 
@@ -696,7 +684,10 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(acc));
         self.e(I::I32Load(ma(0, 2)));
         self.e(I::LocalSet(len));
-        self.put(acc, len, el, &[I::LocalGet(x)]);
+        let value: Vec<I<'static>> = (0..el.vals().len() as u32)
+            .map(|k| I::LocalGet(x + k))
+            .collect();
+        self.put(acc, len, el, &value);
         self.e(I::LocalGet(acc));
         self.e(I::LocalGet(len));
         self.e(I::I32Const(1));
@@ -723,12 +714,12 @@ impl<'s> Cx<'s> {
             "some" => self.e(I::I32Const(1)),
             "every" => self.e(I::I32Const(0)),
             "find" => {
-                self.e(I::LocalGet(x));
+                self.get_vals(x, el);
                 self.coerce(el, out_ty);
             }
             _ => self.e(I::LocalGet(ii)),
         }
-        self.set_all(acc, out_ty);
+        self.set_vals(acc, out_ty);
         self.e(I::Br(2));
         self.e(I::End);
     }
@@ -778,7 +769,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalSet(arr));
         let acc = self.new_local(acc_ty);
         self.expr_as(start, acc_ty)?;
-        self.set_all(acc, acc_ty);
+        self.set_vals(acc, acc_ty);
         let lp = self.loop_head(arr, &el);
         let (_, i, x, ii) = lp;
         let given = [(acc, acc_ty.clone()), (x, el.clone()), (ii, Ty::I64)];
@@ -786,9 +777,9 @@ impl<'s> Cx<'s> {
         self.spend_at(span);
         let got = self.invoke(cb, &given, Some(acc_ty), false, span)?;
         self.fit(&got, acc_ty, span)?;
-        self.set_all(acc, acc_ty);
+        self.set_vals(acc, acc_ty);
         self.loop_close(i);
-        self.get_all(acc, acc_ty);
+        self.get_vals(acc, acc_ty);
         Ok(acc_ty.clone())
     }
 }

@@ -496,7 +496,7 @@ impl<'s> Cx<'s> {
         self.e(I::I32Shl);
         self.e(I::I32Add);
         self.load(&el, 0);
-        self.e(I::LocalSet(x));
+        self.set_vals(x, &el);
         if nawait > 0 {
             self.guard_close();
         }
