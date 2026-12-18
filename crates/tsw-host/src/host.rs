@@ -779,6 +779,10 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
     Ok(Arc::new(
         move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
             let vals = abi::lift_params(g, &item.params, spilled, &funcs, args)?;
+            let this = match vals.first() {
+                Some(Val::Handle(h)) if name.starts_with("[method]") => Some(*h),
+                _ => None,
+            };
             let reply = (hf.f)(&mut Cx { g: &mut *g }, vals)?;
             match (reply, hf.is_async) {
                 (Reply::Now(v), false) => {
@@ -789,7 +793,7 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
                     set_ready(results, 1)
                 }
                 (Reply::Later(t), true) => {
-                    g.state().rt.waiting = Some((name.clone(), t.0));
+                    g.state().rt.waiting = Some((name.clone(), t.0, this));
                     set_ready(results, 0)
                 }
                 (Reply::Later(_), false) => {

@@ -1086,6 +1086,10 @@ impl<'s> Cx<'s> {
         args: &[&'s Expression<'s>],
     ) -> R<Ty> {
         let method = m.property.name.as_str();
+        if self.resources[ri].asy_methods.iter().any(|x| x.0 == method) {
+            let obj = self.ty_name(&Ty::Res(ri));
+            return self.unawaited(c.span, &format!("{obj}.{method}"), true);
+        }
         let Some((_, idx, ps, r)) = self.resources[ri]
             .methods
             .iter()

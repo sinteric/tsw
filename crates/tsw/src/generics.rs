@@ -257,6 +257,7 @@ impl<'s> Cx<'s> {
                     name: iname,
                     methods: vec![],
                     drop_idx: 0,
+                    asy_methods: vec![],
                 });
                 Ty::Res(self.resources.len() - 1)
             }
