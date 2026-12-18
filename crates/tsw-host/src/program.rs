@@ -7,7 +7,7 @@ use crate::engine::{Global, Guest, Raw, State};
 use crate::error::Error;
 use crate::host::{Kept, Res, Resource, Ticket, check_fn, lower_args, new_res, res, take_res};
 use crate::scope::{self, Lent, Own, Scope, Slot};
-use crate::val::{Args, Ret, same_ret};
+use crate::val::{Args, Ret, fit_all};
 use tsw::Wit;
 
 const COMPACT_AFTER: usize = 8;
@@ -318,19 +318,19 @@ impl<T: 'static> Program<T> {
     }
 
     pub fn new_res<R: Resource>(&mut self, r: R) -> Result<Res<R>, Error> {
-        new_res(self.g(), r)
+        new_res(self.g(), R::name(), r)
     }
 
     pub fn res<R: Resource>(&mut self, r: Res<R>) -> Result<&mut R, Error> {
-        res(self.g(), r)
+        res(self.g(), &R::name(), r)
     }
 
     pub fn take_res<R: Resource>(&mut self, r: Res<R>) -> Option<R> {
-        take_res(self.g(), r)
+        take_res(self.g(), &R::name(), r)
     }
 
     pub fn drop_res<R: Resource>(&mut self, r: Res<R>) -> bool {
-        take_res(self.g(), r).is_some()
+        take_res(self.g(), &R::name(), r).is_some()
     }
 
     pub fn drop_handle(&mut self, h: u32) -> bool {
@@ -449,7 +449,7 @@ impl<T: 'static> Program<T> {
             .import(&format!("[result]{}", task.import))?
             .result
             .clone();
-        if !same_ret(V::wit().as_ref(), want.as_ref()) {
+        if !fit_all(&[], V::wit().as_ref(), &[], want.as_ref(), &[]) {
             return Err(Error::ty(format!(
                 "`{}` answers with {want:?}, not {:?}",
                 task.import,
