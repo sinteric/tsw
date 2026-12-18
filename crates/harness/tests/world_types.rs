@@ -136,3 +136,17 @@ fn a_generic_import_is_checked_by_its_signature() {
         e.msg
     );
 }
+
+#[test]
+fn nullable_numbers_fit_as_fields_and_elements() {
+    let w = parse(
+        "world app { record item { count: option<s64>, done: option<bool> } import items: func() -> list<item>; import ws: func(xs: list<option<f64>>) -> list<option<s64>>; export run: func(); }",
+    );
+    let d = w.declarations();
+    assert!(
+        d.contains("type item = { count: i64 | null; done: boolean | null };"),
+        "{d}"
+    );
+    assert!(d.contains("ws(xs: (f64 | null)[]): (i64 | null)[]"), "{d}");
+    fits(&format!("{d}{RUN}"), &w);
+}

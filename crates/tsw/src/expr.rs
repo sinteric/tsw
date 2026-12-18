@@ -15,7 +15,7 @@ use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::sites::TrapKind;
 use crate::syntax::{and_nonnull, flexible, ident_of, or_isnull, plain_args, unparen};
-use crate::types::{Label, Ro, Ty};
+use crate::types::{Label, Ro, Ty, slot_off, slots_size};
 use crate::{R, err, err_rule, err_rule_fix};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
@@ -45,14 +45,21 @@ impl<'s> Cx<'s> {
         };
         let base = if matches!(ot, Ty::Variant(..)) { 8 } else { 0 };
         match fs.iter().position(|(n, _)| n == name) {
-            Some(p) if ot.parts_readonly() => Ok((base + 8 * p as u32, fs[p].1.deep())),
-            Some(p) => Ok((base + 8 * p as u32, fs[p].1.clone())),
+            Some(p) if ot.parts_readonly() => Ok((base + slot_off(fs, p), fs[p].1.deep())),
+            Some(p) => Ok((base + slot_off(fs, p), fs[p].1.clone())),
             None => err(span, format!("{} has no field `{name}`", self.ty_name(ot))),
         }
     }
 
     pub(crate) fn load(&mut self, t: &Ty, off: u32) {
         match t {
+            Ty::Null(x) if !x.is_ptr() => {
+                let a = self.tmp(ValType::I32);
+                self.e(I::LocalTee(a));
+                self.load(x, off);
+                self.e(I::LocalGet(a));
+                self.e(I::I32Load(ma(off + 8, 2)));
+            }
             Ty::I64 => self.e(I::I64Load(ma(off, 3))),
             Ty::F64 => self.e(I::F64Load(ma(off, 3))),
             _ => self.e(I::I32Load(ma(off, 2))),
@@ -61,6 +68,19 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn store(&mut self, t: &Ty, off: u32) {
         match t {
+            Ty::Null(x) if !x.is_ptr() => {
+                let f = self.tmp(ValType::I32);
+                let v = self.tmp(x.scalar_vt().unwrap());
+                let a = self.tmp(ValType::I32);
+                self.e(I::LocalSet(f));
+                self.e(I::LocalSet(v));
+                self.e(I::LocalTee(a));
+                self.e(I::LocalGet(v));
+                self.store(x, off);
+                self.e(I::LocalGet(a));
+                self.e(I::LocalGet(f));
+                self.e(I::I32Store(ma(off + 8, 2)));
+            }
             Ty::I64 => self.e(I::I64Store(ma(off, 3))),
             Ty::F64 => self.e(I::F64Store(ma(off, 3))),
             _ => self.e(I::I32Store(ma(off, 2))),
@@ -142,12 +162,8 @@ impl<'s> Cx<'s> {
                 }
             }
             (Ty::NullLit, Ty::Null(t)) => {
-                if !t.is_ptr() {
-                    match t.scalar_vt().unwrap() {
-                        ValType::I64 => self.e(I::I64Const(0)),
-                        ValType::F64 => self.e(I::F64Const(0.0.into())),
-                        _ => self.e(I::I32Const(0)),
-                    }
+                if let Some(v) = t.scalar_vt() {
+                    self.zero(v);
                 }
                 self.e(I::I32Const(0));
             }
@@ -670,10 +686,24 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(inb));
         self.e(I::Select);
         self.load(&el, 0);
-        if !el.is_ptr() {
+        if let Ty::Null(x) = &el
+            && !x.is_ptr()
+        {
+            let f = self.tmp(ValType::I32);
+            let v = self.tmp(x.scalar_vt().unwrap());
+            self.e(I::LocalSet(f));
+            self.e(I::LocalSet(v));
+            self.e(I::LocalGet(v));
+            self.zero(x.scalar_vt().unwrap());
+            self.e(I::LocalGet(inb));
+            self.e(I::Select);
+            self.e(I::LocalGet(f));
+            self.e(I::LocalGet(inb));
+            self.e(I::I32And);
+        } else if el.scalar_vt().is_some() {
             self.e(I::LocalGet(inb));
         }
-        Ok(Ty::Null(Box::new(el)))
+        Ok(el.or_null())
     }
 
     fn unary_expr(&mut self, u: &'s UnaryExpression<'s>, exp: Option<&Ty>) -> R<Ty> {
@@ -1394,7 +1424,7 @@ impl<'s> Cx<'s> {
             None => None,
         };
         let (fields, base, rty, tag) = self.object_shape(o, want, from.as_ref())?;
-        let size = base + 8 * fields.len() as u32;
+        let size = base + slots_size(&fields);
         let src = self.spread_source(spread, from.as_ref(), &rty)?;
         let tid = self.tid_of(&rty);
         self.e(I::I32Const(size.max(8) as i32));
@@ -1450,7 +1480,7 @@ impl<'s> Cx<'s> {
             self.e(I::LocalGet(p));
             let ft = fields[fi].1.clone();
             self.expr_as(&prop.value, &ft)?;
-            self.store(&ft, base + 8 * fi as u32);
+            self.store(&ft, base + slot_off(&fields, fi));
         }
         if let Some(fi) = given.iter().position(|s| !s) {
             return err(o.span, format!("missing field `{}`", fields[fi].0));

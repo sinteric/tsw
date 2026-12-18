@@ -48,6 +48,13 @@ impl Ty {
         true
     }
 
+    pub(crate) fn or_null(self) -> Ty {
+        match self {
+            Ty::Null(_) => self,
+            t => Ty::Null(Box::new(t)),
+        }
+    }
+
     pub(crate) fn arr(el: Ty) -> Ty {
         Ty::Array(Box::new(el), false)
     }
@@ -136,10 +143,26 @@ impl Ty {
 
     pub(crate) fn elem_shift(&self) -> u32 {
         match self {
+            Ty::Null(t) if !t.is_ptr() => 4,
             Ty::I64 | Ty::F64 => 3,
             _ => 2,
         }
     }
+
+    pub(crate) fn slots(&self) -> u32 {
+        match self {
+            Ty::Null(t) if !t.is_ptr() => 2,
+            _ => 1,
+        }
+    }
+}
+
+pub(crate) fn slot_off(fields: &[(String, Ty)], p: usize) -> u32 {
+    8 * fields[..p].iter().map(|(_, t)| t.slots()).sum::<u32>()
+}
+
+pub(crate) fn slots_size(fields: &[(String, Ty)]) -> u32 {
+    slot_off(fields, fields.len())
 }
 
 #[derive(Clone)]

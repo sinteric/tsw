@@ -20,7 +20,7 @@ use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
 use crate::types::{
     Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, Narrow, Num, ResDef, Ro, StructDef,
-    Ty, Variant,
+    Ty, Variant, slots_size,
 };
 use crate::{R, err, err_rule};
 
@@ -1068,14 +1068,6 @@ impl<'s> Cx<'s> {
                         return err(p.span, "a class field needs a type: `name: T`");
                     };
                     let t = self.resolve(&ta.type_annotation)?;
-                    if let Ty::Null(inner) = &t
-                        && !inner.is_ptr()
-                    {
-                        return err(
-                            p.span,
-                            "nullable number, boolean and string-union fields are not supported yet",
-                        );
-                    }
                     let n = k.name.to_string();
                     if fields.iter().any(|(f, _): &(String, Ty)| *f == n) {
                         return err(p.span, format!("duplicate field `{n}`"));
@@ -1412,7 +1404,7 @@ impl<'s> Cx<'s> {
             }
         }
         self.n_params = idx;
-        let size = (8 * self.structs[st].fields.len() as u32).max(8);
+        let size = slots_size(&self.structs[st].fields).max(8);
         let tid = self.tid_of(&cty);
         let me = self.tmp(ValType::I32);
         self.e(I::I32Const(size as i32));
