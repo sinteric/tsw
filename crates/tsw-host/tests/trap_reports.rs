@@ -241,8 +241,46 @@ fn calling_back_through_the_host_spends_the_budget() {
 fn calling_back_through_the_host_without_end_is_an_error() {
     for e in Engine::ALL {
         let (r, n) = reenter(*e, None);
-        assert!(r.is_err(), "{e:?}");
-        assert!(n <= MAX_NESTED + 1, "{e:?}: {n} host entries");
+        let err = r.expect_err("nesting");
+        assert!(matches!(err, Error::Host(_)), "{e:?}: {err}");
+        assert!(
+            err.to_string()
+                .contains(&format!("more than {MAX_NESTED} levels deep")),
+            "{e:?}: {err}"
+        );
+        assert_eq!(n, MAX_NESTED + 1, "{e:?}: {n} host entries");
+    }
+}
+
+#[test]
+fn calling_back_to_the_limit_fits_a_small_thread() {
+    for e in Engine::ALL {
+        let e = *e;
+        let got = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let out = build(REENTER);
+                let mut h = Host::<u32>::new(e);
+                h.func(
+                    "paintNow",
+                    |cx: &mut Cx<'_, u32>, g: GuestFn<(), i64>| -> Result<i64, Error> {
+                        *cx.data_mut() += 1;
+                        if *cx.data() > MAX_NESTED {
+                            return Ok(i64::from(*cx.data()));
+                        }
+                        cx.call(&g, ())
+                    },
+                );
+                let mut p = h
+                    .instantiate(&out, 0)
+                    .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+                p.call::<(), i64>("run", ())
+                    .unwrap_or_else(|err| panic!("{e:?}: {err}"))
+            })
+            .unwrap_or_else(|err| panic!("{e:?}: {err}"))
+            .join()
+            .unwrap_or_else(|_| panic!("{e:?}: the thread panicked"));
+        assert_eq!(got, i64::from(MAX_NESTED + 1), "{e:?}");
     }
 }
 

@@ -263,7 +263,7 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     Ok(())
 }
 
-pub const MAX_NESTED: u32 = 64;
+pub const MAX_NESTED: u32 = 16;
 
 pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
