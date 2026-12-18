@@ -983,6 +983,10 @@ impl<'g, 's> Params<'g, 's> {
         }
     }
 
+    pub fn left(&self) -> usize {
+        self.params.len().saturating_sub(self.i)
+    }
+
     pub fn finish(self) -> Result<(), Error> {
         if self.i == self.params.len() {
             return Ok(());

@@ -128,7 +128,23 @@ call, so the budget covers the work between two awaits.
     fields, `tsw::camel`; `func` keeps the exact name), `.params(&[..])`
     names the parameters of the function just registered (`a`, `b`, .. by
     default), and `export::<A, R>(name)` and `export_async` declare what the
-    host calls. `Host::world()` builds the `tsw::World` from those
+    host calls. A function whose types are known only at run time, from
+    data, is registered with `func_dyn(name, params, result, f)` and
+    `func_dyn_async` (and `Space::func_dyn`, `Methods::method_dyn`): its
+    parameters are `tsw::WorldParam`s, each with its name and, for a
+    function, the function's signature, its result an `Option<Wit>`, and `f`
+    takes a `Vec<Val>` and gives an `Option<Val>` (async: an
+    `Answer<Option<Val>>`); such a registration goes in the same table as a
+    typed one. `Vec<Val>` is an `Args` and `Option<Val>` a `Ret` whose types
+    are checked when the call runs, so every entry point takes them, `call`,
+    `run`, `start`, `complete` and their `_with` and `_in` forms, and
+    `Cx::call` and `Cx::run` with a `GuestFn::from(func_ref)` or a `Kept` of
+    them; a value count or a `Val` that does not fit the function's types is
+    `Error::Type`, before anything is written to the program.
+    `name_type(name, wit)` names a record (or an enum), so the world declares
+    `type Name = { ... }` and every signature with that record writes its name, since a
+    script uses an object type only by its name. `Res::from(handle)` reaches
+    a resource that came in as a `Val::Handle`. `Host::world()` builds the `tsw::World` from those
     registrations: functions, namespaces, resources with their methods
     (every resource a signature names, too), callbacks (`GuestFn`), and the
     records and enums the derives name, so `world.declarations()` (the
@@ -151,8 +167,10 @@ call, so the budget covers the work between two awaits.
     the generic one, and the world declares only the generic one;
     `world()` refuses, with `Error::World`, an instance with no generic
     registration, a method whose first parameter is not its
-    handle, a `params` count that does not fit, a name in brackets, and two
-    types that share a name. The `Host<T>` instantiates a `Program<T>`
+    handle, a `params` count that does not fit, a name in brackets, two
+    types that share a name, an `export` of `Vec<Val>` or `Option<Val>`, a
+    typed function taking a `GuestFn` of them, whose signature it cannot
+    write, and a `name_type` of anything but a record or an enum. The `Host<T>` instantiates a `Program<T>`
     from an `Output` (`instantiate`, with the `compile` feature) or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`
@@ -464,6 +482,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/async_methods.rs`,
   `crates/tsw-host/tests/async_answers.rs`,
   `crates/tsw-host/tests/host_world.rs`,
+  `crates/tsw-host/tests/dyn_host.rs`,
   `crates/tsw-host/tests/generic_host.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
@@ -484,7 +503,11 @@ call, so the budget covers the work between two awaits.
   host functions in namespaces, the world a host builds from its
   registrations (its declarations and their reading back, a script compiled
   against it and run, a script that declares a host function itself refused, and wrong registrations
-  refused), generic host functions and resources (one registration serving
+  refused), functions registered from data (a method taking a union, a
+  named record and an enum, a callback called and one kept, an async answer
+  now and later, in the world's declarations, run with `Val` lists through
+  calls, kept functions, async calls and `complete`, and a count or a value
+  that does not fit refused as a type error, from the host and to it), generic host functions and resources (one registration serving
   `i64`, a record the script declares, a list of it, two type arguments, a
   generic callback and a generic async answer, an exact registration
   winning, their generic declarations, and a registration or a value that

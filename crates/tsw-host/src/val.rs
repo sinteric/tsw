@@ -158,11 +158,17 @@ impl<const N: usize> Value for Generic<N> {
 }
 
 pub trait Ret: Sized {
+    const AT_RUN_TIME: bool = false;
+
     fn wit() -> Option<Wit>;
     fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error>;
     fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error>;
 
     fn named(_out: &mut Vec<(String, Wit)>) {}
+
+    fn fits(&self, _w: Option<&Wit>) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 impl<T: Value> Ret for T {
@@ -210,6 +216,8 @@ impl Ret for () {
 }
 
 pub trait Args: Sized {
+    const AT_RUN_TIME: bool = false;
+
     fn wits() -> Vec<Wit>;
     fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error>;
     fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error>;
@@ -227,6 +235,10 @@ pub trait Args: Sized {
     }
 
     fn named(_out: &mut Vec<(String, Wit)>) {}
+
+    fn fits(&self, _ws: &[Wit]) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 pub(crate) fn param_name(i: usize) -> String {
@@ -255,6 +267,103 @@ impl Args for () {
 
     fn lower(&self, _: &mut ParamsOut<'_>) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+impl Args for Vec<Val> {
+    const AT_RUN_TIME: bool = true;
+
+    fn wits() -> Vec<Wit> {
+        vec![]
+    }
+
+    fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error> {
+        let mut out = Vec::with_capacity(p.left());
+        while p.left() > 0 {
+            out.push(p.next(Val::lift)?);
+        }
+        Ok(out)
+    }
+
+    fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error> {
+        for v in self {
+            p.put(|w, wr| v.lower(w, wr))?;
+        }
+        Ok(())
+    }
+
+    fn fits(&self, ws: &[Wit]) -> Result<(), Error> {
+        if self.len() != ws.len() {
+            return Err(Error::ty(format!(
+                "{} values where {} go",
+                self.len(),
+                ws.len()
+            )));
+        }
+        match self.iter().zip(ws).find(|(v, w)| !conforms(v, w)) {
+            Some((v, w)) => Err(Error::ty(format!("{v:?} does not fit {w:?}"))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Ret for Option<Val> {
+    const AT_RUN_TIME: bool = true;
+
+    fn wit() -> Option<Wit> {
+        None
+    }
+
+    fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error> {
+        w.map(|w| Val::lift(r, w)).transpose()
+    }
+
+    fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error> {
+        self.fits(w)?;
+        match (self, w) {
+            (Some(v), Some(w)) => v.lower(w, wr),
+            _ => Ok(()),
+        }
+    }
+
+    fn fits(&self, w: Option<&Wit>) -> Result<(), Error> {
+        match (self, w) {
+            (None, None) => Ok(()),
+            (Some(v), Some(w)) if conforms(v, w) => Ok(()),
+            (None, Some(w)) => Err(Error::ty(format!("nothing where {w:?} goes"))),
+            (Some(v), Some(w)) => Err(Error::ty(format!("{v:?} does not fit {w:?}"))),
+            (Some(v), None) => Err(Error::ty(format!("{v:?} where nothing goes"))),
+        }
+    }
+}
+
+pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
+    match (w, v) {
+        (Wit::S32, Val::S32(_))
+        | (Wit::U32, Val::U32(_))
+        | (Wit::F32, Val::F32(_))
+        | (Wit::S64, Val::S64(_))
+        | (Wit::F64, Val::F64(_))
+        | (Wit::Bool, Val::Bool(_))
+        | (Wit::String, Val::String(_))
+        | (Wit::Handle(_), Val::Handle(_))
+        | (Wit::Func, Val::Func(_)) => true,
+        (Wit::Enum(_, cases), Val::Enum(c)) => cases.contains(c),
+        (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
+        (Wit::Option(t), Val::Option(o)) => o.as_deref().is_none_or(|x| conforms(x, t)),
+        (Wit::Record(fs), Val::Record(vs)) => {
+            fs.len() == vs.len()
+                && fs.iter().all(|(n, t)| {
+                    vs.iter()
+                        .find(|(m, _)| m == n)
+                        .is_some_and(|(_, x)| conforms(x, t))
+                })
+        }
+        (Wit::Variant(cs), Val::Variant(i, x)) => usize::try_from(*i)
+            .ok()
+            .and_then(|i| cs.get(i))
+            .is_some_and(|t| conforms(x, t)),
+        _ => false,
     }
 }
 
