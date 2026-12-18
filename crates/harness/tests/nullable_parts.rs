@@ -268,6 +268,37 @@ export async function f(n: i64): Promise<string> {
   return `${a.best ?? -1} ${a.seen.length} ${sum} ${add(1)}`;
 }",
     ),
+    (
+        "destructuring nullable scalar and string-union fields",
+        "type Size = \"s\" | \"m\" | \"l\";
+type Row = {
+  count: i64 | null;
+  price: f64 | null;
+  done: boolean | null;
+  size: Size | null;
+  note: string | null;
+};
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(n: i64): Promise<string> {
+  const r: Row = {
+    count: n % 2 === 0 ? n : null,
+    price: n > 2 ? 1.5 : null,
+    done: n % 3 === 0 ? null : n % 2 === 0,
+    size: n > 1 ? \"l\" : null,
+    note: n > 0 ? `n${n}` : null,
+  };
+  const { count, price, done, size, note } = r;
+  let { count: c, done: d } = r;
+  const extra = await loadNum(n);
+  if (c === null) {
+    c = extra;
+  }
+  const flag = d ?? false;
+  const df = done === null ? \"none\" : done ? \"yes\" : \"no\";
+  return `${count ?? -1} ${price ?? -1.0} ${df} ${size ?? \"-\"} ${note ?? \"_\"} ${c ?? -1} ${flag}`;
+}",
+    ),
 ];
 
 #[test]
