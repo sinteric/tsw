@@ -471,6 +471,41 @@ impl<T: 'static> Program<T> {
         })
     }
 
+    pub fn call_with<S: Send + 'static, A: Args, R: Ret>(
+        &mut self,
+        scope: S,
+        name: &str,
+        args: A,
+    ) -> (Result<R, Error>, S) {
+        self.with_scope(scope, |p| p.call(name, args))
+    }
+
+    pub fn run_with<S: Send + 'static, A: Args, R: Ret>(
+        &mut self,
+        scope: S,
+        k: &Kept<A, R>,
+        args: A,
+    ) -> (Result<R, Error>, S) {
+        self.with_scope(scope, |p| p.run(k, args))
+    }
+
+    fn with_scope<S: Send + 'static, X>(
+        &mut self,
+        scope: S,
+        body: impl FnOnce(&mut Self) -> Result<X, Error>,
+    ) -> (Result<X, Error>, S) {
+        let before = self.g().state().rt.scope.replace(Box::new(scope));
+        let out = body(self);
+        let after = std::mem::replace(&mut self.g().state().rt.scope, before);
+        let Some(after) = after else {
+            unreachable!("only the call that set a scope takes it back");
+        };
+        match after.downcast::<S>() {
+            Ok(s) => (out, *s),
+            Err(_) => unreachable!("only the call that set a scope takes it back"),
+        }
+    }
+
     pub fn start<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<Run<R>, Error> {
         let name = Arc::clone(&k.func.export);
         let ptr = self.kept_ptr(k, true)?;

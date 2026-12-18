@@ -116,6 +116,17 @@ call, so the budget covers the work between two awaits.
     budget of `n` (written to `__budget` before the call; host functions
     called inside it share it); `budget_left` reads what the last call left,
     `None` when no budget was set, and `set_budget(None)` lifts the limit.
+    `Program::call_with(scope, name, args)` and `run_with(scope, &kept,
+    args)` move a value of the embedder's (`Send + 'static`) into the
+    program for one call and give it back with the result, `(result,
+    scope)`, also when the call fails; a host function reaches it with
+    `Cx::scope::<S>()`, which is a host error when the call has no scope of
+    type `S`. An embedder whose builder borrows its state moves the state
+    in with `call_with` and takes it back after, with no `unsafe`. Inside a
+    host function, `Cx::run(&kept, args)` runs a function the program kept
+    in an earlier call, under the same `MAX_NESTED` limit as `Cx::call`; one
+    kept in the call still running is refused, since its block is held
+    only when that call ends.
     Resources live in the program's handle table until the program calls
     `drop(x)` or the host frees them: `Program::take_res` and `Cx::take_res`
     take the value out (`None` when the handle is not a live resource of that
@@ -354,7 +365,8 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/wide_calls.rs`,
   `crates/tsw-host/tests/prebuilt.rs`,
   `crates/tsw-host/tests/trap_reports.rs`,
-  `crates/tsw-host/tests/stops.rs` and
+  `crates/tsw-host/tests/stops.rs`,
+  `crates/tsw-host/tests/scope.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
@@ -374,7 +386,9 @@ call, so the budget covers the work between two awaits.
   array-method callbacks and by calls back through the host), trap kinds
   and places inside callbacks and after calls, why a program stopped
   (budget, memory, stack, nesting, freed handle, program check) with and
-  without sites, with the same message on both engines, `switch` with a `default`,
+  without sites, with the same message on both engines, a scope moved in
+  for one call and back (also when the call stops), host functions running
+  kept functions under the nesting limit, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
 - `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
