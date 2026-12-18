@@ -369,7 +369,7 @@ fn handles_stay_with_their_program() {
         h.func(
             "later",
             |cx: &mut Cx<'_, Keeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().kept = Some(k);
                 Ok(())
             },

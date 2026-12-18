@@ -174,7 +174,7 @@ fn keeper(e: Engine) -> Host<Keeper> {
     h.func(
         "later",
         |cx: &mut Cx<'_, Keeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.data_mut().kept.push(k);
             Ok(())
         },

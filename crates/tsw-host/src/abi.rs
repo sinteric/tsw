@@ -795,6 +795,9 @@ impl<'a> Writer<'a> {
         if self.g.program() != Some(f.prog) {
             return Err(Error::ty("a function value belongs to another program"));
         }
+        if self.g.call_gen() != f.call_gen {
+            return Err(Error::ty("a function value belonged to an earlier call"));
+        }
         self.word(f.h.cast_unsigned())
     }
 
