@@ -389,6 +389,11 @@ impl<T> Cx<'_, T> {
     pub fn call<A: Args, R: Ret>(&mut self, f: &GuestFn<A, R>, args: A) -> Result<R, Error> {
         let shape = Arc::clone(&self.g.state().shape);
         shape.own(f.func.prog, "this function")?;
+        if f.func.call_gen != self.g.state().rt.call_gen {
+            return Err(Error::ty(
+                "this function belonged to an earlier call: keep it with `cx.keep` to run it later",
+            ));
+        }
         let name = &*f.func.export;
         check_fn::<A, R>(&shape, name, false)?;
         let item = shape.export(name)?;
