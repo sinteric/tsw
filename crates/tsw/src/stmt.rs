@@ -379,6 +379,13 @@ impl<'s> Cx<'s> {
             }
             self.e(I::I32Eqz);
             self.e(I::BrIf(1));
+        } else if nawait > 0 {
+            self.rewind_cond(lo, nawait, |me| {
+                me.e(I::I32Const(1));
+                Ok(())
+            })?;
+            self.e(I::I32Eqz);
+            self.e(I::BrIf(1));
         }
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Continue);
@@ -387,7 +394,13 @@ impl<'s> Cx<'s> {
         self.e(I::End);
         if let Some(u) = &f.update {
             self.no_await_here(u)?;
+            if nawait > 0 {
+                self.guard_open();
+            }
             self.expr_stmt(u)?;
+            if nawait > 0 {
+                self.guard_close();
+            }
         }
         self.e(I::Br(0));
         self.labels.pop();
