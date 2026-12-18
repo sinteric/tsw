@@ -655,3 +655,88 @@ export function f(k: i64): i64 { return ui.scale(k); }
         }
     }
 }
+
+#[test]
+fn running_or_starting_a_kept_function_uses_its_compacted_address() {
+    let out = build(
+        r#"
+declare function keepSync(f: (s: string) => string): void;
+declare function keepAsync(f: (s: string) => Promise<string>): void;
+declare function load(s: string): Promise<string>;
+export function armSync(tag: string): void {
+  const saved = `sync:${tag}`;
+  keepSync((s) => `${saved}:${s}`);
+}
+export function armAsync(tag: string): void {
+  const saved = `async:${tag}`;
+  keepAsync(async (s) => {
+    const got = await load(`${saved}:${s}`);
+    return `${saved}:${got}`;
+  });
+}
+"#,
+    );
+    #[derive(Default)]
+    struct St {
+        syncs: Vec<Kept<(String,), String>>,
+        asyncs: Vec<Kept<(String,), String>>,
+        tickets: Vec<Ticket>,
+    }
+    for e in Engine::ALL {
+        let mut h = Host::<St>::new(*e);
+        h.func(
+            "keepSync",
+            |cx: &mut Cx<'_, St>, f: GuestFn<(String,), String>| -> Result<(), Error> {
+                let k = cx.keep(&f);
+                cx.data_mut().syncs.push(k);
+                Ok(())
+            },
+        )
+        .func(
+            "keepAsync",
+            |cx: &mut Cx<'_, St>, f: GuestFn<(String,), String>| -> Result<(), Error> {
+                let k = cx.keep(&f);
+                cx.data_mut().asyncs.push(k);
+                Ok(())
+            },
+        )
+        .func_async(
+            "load",
+            |cx: &mut Cx<'_, St>, _: String| -> Result<Answer<String>, Error> {
+                let t = cx.defer();
+                cx.data_mut().tickets.push(t);
+                Ok(Answer::Later(t))
+            },
+        );
+        let mut p = h.instantiate(&out, St::default()).expect("instantiate");
+        for i in 0..8 {
+            p.call::<(String,), ()>("armSync", (format!("drop-{i}-{}", "x".repeat(64)),))
+                .expect("armSync");
+        }
+        p.call::<(String,), ()>("armSync", ("live".to_owned(),))
+            .expect("armSync live");
+        let live_sync = p.data_mut().syncs.pop().expect("live sync");
+        p.data_mut().syncs.clear();
+        let got = p
+            .run(&live_sync, ("a".repeat(20_000),))
+            .unwrap_or_else(|err| panic!("{e:?}: run after auto-compact: {err}"));
+        assert_eq!(got, format!("sync:live:{}", "a".repeat(20_000)), "{e:?}");
+
+        for i in 0..8 {
+            p.call::<(String,), ()>("armAsync", (format!("drop-{i}-{}", "y".repeat(64)),))
+                .expect("armAsync");
+        }
+        p.call::<(String,), ()>("armAsync", ("live".to_owned(),))
+            .expect("armAsync live");
+        let live_async = p.data_mut().asyncs.pop().expect("live async");
+        p.data_mut().asyncs.clear();
+        let Run::Waiting(task) = p
+            .start(&live_async, ("b".repeat(20_000),))
+            .unwrap_or_else(|err| panic!("{e:?}: start after auto-compact: {err}"))
+        else {
+            panic!("{e:?}: async kept did not wait");
+        };
+        let done = p.complete(task, "ok".to_owned()).expect("complete").done();
+        assert_eq!(done.as_deref(), Some("async:live:ok"), "{e:?}");
+    }
+}

@@ -480,8 +480,9 @@ impl<T: 'static> Program<T> {
 
     pub fn run<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<R, Error> {
         let name = Arc::clone(&k.func.export);
-        let ptr = self.kept_ptr(k, false)?;
+        self.check_kept(k, false)?;
         segment(self.g(), |g| {
+            let ptr = kept_block(k)?;
             let item = g.state().shape.export(&name)?.clone();
             let f = g.state().shape.func(&name)?;
             let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
@@ -588,8 +589,9 @@ impl<T: 'static> Program<T> {
 
     pub fn start<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<Run<R>, Error> {
         let name = Arc::clone(&k.func.export);
-        let ptr = self.kept_ptr(k, true)?;
+        self.check_kept(k, true)?;
         segment(self.g(), |g| {
+            let ptr = kept_block(k)?;
             let item = g.state().shape.export(&name)?.clone();
             let f = g.state().shape.func(&name)?;
             let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
@@ -599,14 +601,19 @@ impl<T: 'static> Program<T> {
         })
     }
 
-    fn kept_ptr<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, is_async: bool) -> Result<i32, Error> {
+    fn check_kept<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, is_async: bool) -> Result<(), Error> {
         let shape = Arc::clone(&self.g().state().shape);
         shape.own(k.func.prog, "this kept function")?;
         check_fn::<A, R>(&shape, &k.func.export, is_async)?;
-        let ptr = k
-            .block
-            .get()
-            .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
-        Ok(ptr.cast_signed())
+        kept_block(k)?;
+        Ok(())
     }
+}
+
+fn kept_block<A, R>(k: &Kept<A, R>) -> Result<i32, Error> {
+    let ptr = k
+        .block
+        .get()
+        .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
+    Ok(ptr.cast_signed())
 }
