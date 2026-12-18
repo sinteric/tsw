@@ -1294,7 +1294,7 @@ impl<'s> Cx<'s> {
                 return err(prm.span, "destructuring is not supported");
             };
             let export = format!("[fn]{name}.{}", b.name);
-            self.fn_params.push(crate::abi::FnParam {
+            self.fn_params.push(crate::wit::FnParam {
                 import: name.to_owned(),
                 index: lead + i,
                 export: export.clone(),

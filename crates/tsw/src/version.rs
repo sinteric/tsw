@@ -1,12 +1,13 @@
-use wasm_encoder::{CustomSection, Section};
 use wasmparser::{Parser, Payload};
 
 pub const ABI_VERSION: u32 = 2;
 
 pub(crate) const SECTION: &str = "tsw.abi";
 
+#[cfg(feature = "compile")]
 pub(crate) fn append_section(wasm: &mut Vec<u8>) {
-    CustomSection {
+    use wasm_encoder::Section;
+    wasm_encoder::CustomSection {
         name: SECTION.into(),
         data: ABI_VERSION.to_le_bytes().to_vec().into(),
     }

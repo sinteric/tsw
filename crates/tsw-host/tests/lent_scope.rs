@@ -123,7 +123,7 @@ fn lent_program(e: Engine) -> Program<St> {
     h.func("boom", |cx: &mut Cx<'_, St>| -> Result<(), Error> {
         cx.lent::<Build, _>(|_, _| panic!("a host function panics while it holds the scope"))
     });
-    h.instantiate(&compiled(), St::default())
+    h.instantiate_wasm(&compiled().wasm, St::default())
         .unwrap_or_else(|err| panic!("{e:?}: {err}"))
 }
 
@@ -153,7 +153,7 @@ fn owned_program(e: Engine) -> Program<St> {
         );
     }
     h.func("boom", |_: &mut Cx<'_, St>| -> Result<(), Error> { Ok(()) });
-    h.instantiate(&compiled(), St::default())
+    h.instantiate_wasm(&compiled().wasm, St::default())
         .unwrap_or_else(|err| panic!("{e:?}: {err}"))
 }
 

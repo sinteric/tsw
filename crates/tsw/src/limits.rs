@@ -12,8 +12,6 @@ pub(crate) const MAX_ANGLE_OPEN: u32 = 16;
 
 pub(crate) const INLINE_BYTES: usize = 16 << 10;
 
-pub(crate) const WIT_DEPTH: usize = 64;
-
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Paren,

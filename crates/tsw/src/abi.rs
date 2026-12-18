@@ -5,6 +5,7 @@ use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::sites::TrapKind;
 use crate::types::{Narrow, Num, Ty, slot_off, slots_size};
+use crate::wit::{Interface, Item, Wit};
 use crate::{R, err, err_rule};
 
 pub(crate) const MAX_FLAT_PARAMS: usize = 16;
@@ -12,55 +13,6 @@ pub(crate) const MAX_FLAT_PARAMS: usize = 16;
 pub(crate) type Sig = (Vec<ValType>, Vec<ValType>);
 
 pub(crate) type Emit<'a, 'c> = &'a dyn Fn(&mut Cx<'c>);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Wit {
-    S64,
-    F64,
-    S32,
-    U32,
-    F32,
-    Bool,
-    String,
-    List(Box<Wit>),
-    Record(Vec<(String, Wit)>),
-    Option(Box<Wit>),
-    Handle(String),
-    Func,
-    Enum(String, Vec<String>),
-    Variant(Vec<Wit>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
-    pub name: String,
-    pub params: Vec<Wit>,
-    pub result: Option<Wit>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FnParam {
-    pub import: String,
-    pub index: usize,
-    pub export: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Interface {
-    pub imports: Vec<Item>,
-    pub exports: Vec<Item>,
-    pub fn_params: Vec<FnParam>,
-}
-
-impl Interface {
-    pub fn import(&self, name: &str) -> Option<&Item> {
-        self.imports.iter().find(|i| i.name == name)
-    }
-
-    pub fn export(&self, name: &str) -> Option<&Item> {
-        self.exports.iter().find(|i| i.name == name)
-    }
-}
 
 fn align_to(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a

@@ -557,6 +557,7 @@ impl<T: 'static> Host<T> {
         self.last = Some(name);
     }
 
+    #[cfg(feature = "compile")]
     pub fn instantiate(&self, out: &tsw::Output, data: T) -> Result<Program<T>, Error> {
         self.instantiate_wasm(&out.wasm, data)
     }

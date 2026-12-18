@@ -1,8 +1,7 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::abi::{FnParam, Interface, Item, Wit};
-use crate::limits::WIT_DEPTH;
+use crate::wit::{FnParam, Interface, Item, WIT_DEPTH, Wit};
 
 pub const INTERFACE_FORMAT: u32 = 1;
 
