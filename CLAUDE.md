@@ -166,7 +166,13 @@ call, so the budget covers the work between two awaits.
     a debug build and 5 KiB in release, and wasmtime counts it against its
     512 KiB wasm stack. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
-    `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
+    `#[derive(Variant)]` from `crates/tsw-host-derive`). Every typed value
+    reads and writes itself straight from the flat values or guest memory
+    through `abi::Reader` and `abi::Writer` (`abi::Params` and
+    `abi::ParamsOut` for a call's parameters, flat or spilled), the crate's
+    one copy of the layout; `Val`, for a type known only at run time, is one
+    more user of it. An async answer is written out when it is given, and
+    copied to the program when it asks for it. A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
     (`Val::Variant(case, value)`): the compiler picks the case from the
     argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
@@ -396,6 +402,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/scope.rs`,
   `crates/tsw-host/tests/lent_scope.rs`,
   `crates/tsw-host/tests/async_methods.rs`,
+  `crates/tsw-host/tests/async_answers.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
@@ -405,7 +412,9 @@ call, so the budget covers the work between two awaits.
   and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
-  async exports, kept async functions and async resource methods completed
+  async exports, async host answers of strings, records, options and
+  nothing given at once or later, kept async functions and async resource
+  methods completed
   by the host (and cancelled once their resource is freed), resources
   (taken and freed by the host, a freed handle stopping the program at its
   use, and the handles kept functions and waiting tasks hold and let go of,

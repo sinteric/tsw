@@ -5,13 +5,14 @@ use std::sync::Arc;
 use tsw::{Interface, TrapSite, Wit};
 
 use crate::abi;
+use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
     Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape, stopped,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::scope::{self, Lent, Scope, Slot};
-use crate::val::{Args, FuncRef, Ret, Val, Value, same_all, same_ret};
+use crate::val::{Args, FuncRef, Ret, Value, same_all, same_ret};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);
@@ -22,11 +23,21 @@ pub enum Answer<R> {
 }
 
 pub(crate) enum Reply {
-    Now(Option<Val>),
+    Given,
     Later(Ticket),
 }
 
-type ErasedFn<T> = Arc<dyn Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Reply, Error> + Send + Sync>;
+pub(crate) struct Site {
+    params: Vec<Wit>,
+    result: Option<Wit>,
+    spilled: bool,
+    funcs: Vec<Option<Arc<str>>>,
+    name: String,
+    is_async: bool,
+}
+
+type ErasedFn<T> =
+    Arc<dyn Fn(&mut dyn Guest<T>, &Site, &[Raw], &mut [Raw]) -> Result<Reply, Error> + Send + Sync>;
 
 pub struct HostFn<T> {
     f: ErasedFn<T>,
@@ -63,9 +74,11 @@ macro_rules! into_func {
         {
             fn into_host_fn(self) -> HostFn<T> {
                 HostFn {
-                    f: Arc::new(move |cx: &mut Cx<'_, T>, v: Vec<Val>| {
-                        let ($($v,)*) = <($($t,)*) as Args>::from_vals(v)?;
-                        Ok(Reply::Now(self(cx, $($v),*)?.into_ret()))
+                    f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], results: &mut [Raw]| {
+                        let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
+                        let r = self(&mut Cx { g: &mut *g }, $($v),*)?;
+                        abi::give(g, site.result.as_ref(), &r, args, results)?;
+                        Ok(Reply::Given)
                     }),
                     params: <($($t,)*) as Args>::wits(),
                     result: R::wit(),
@@ -81,10 +94,14 @@ macro_rules! into_func {
         {
             fn into_host_fn(self) -> HostFn<T> {
                 HostFn {
-                    f: Arc::new(move |cx: &mut Cx<'_, T>, v: Vec<Val>| {
-                        let ($($v,)*) = <($($t,)*) as Args>::from_vals(v)?;
-                        Ok(match self(cx, $($v),*)? {
-                            Answer::Now(r) => Reply::Now(r.into_ret()),
+                    f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], _: &mut [Raw]| {
+                        let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
+                        Ok(match self(&mut Cx { g: &mut *g }, $($v),*)? {
+                            Answer::Now(r) => {
+                                let s = abi::stash(g, site.result.as_ref(), &r)?;
+                                g.state().rt.answer = Some(s);
+                                Reply::Given
+                            }
                             Answer::Later(t) => Reply::Later(t),
                         })
                     }),
@@ -95,6 +112,13 @@ macro_rules! into_func {
             }
         }
     };
+}
+
+fn lift_args<T, A: Args>(g: &mut dyn Guest<T>, site: &Site, args: &[Raw]) -> Result<A, Error> {
+    let mut p = Params::new(g, &site.params, site.spilled, &site.funcs, args)?;
+    let a = A::lift(&mut p)?;
+    p.finish()?;
+    Ok(a)
 }
 
 into_func!();
@@ -148,15 +172,15 @@ impl<R: Resource> Value for Res<R> {
         Wit::Handle(R::name())
     }
 
-    fn into_val(self) -> Val {
-        Val::Handle(self.h)
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        Ok(Res {
+            h: r.handle(w)?,
+            _r: PhantomData,
+        })
     }
 
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::Handle(h) => Ok(Res { h, _r: PhantomData }),
-            v => Err(Error::ty(format!("want a {} handle, got {v:?}", R::name()))),
-        }
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.handle(w, self.h)
     }
 }
 
@@ -217,18 +241,15 @@ impl<A: Args, R: Ret> Value for GuestFn<A, R> {
         Wit::Func
     }
 
-    fn into_val(self) -> Val {
-        Val::Func(self.func)
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        Ok(GuestFn {
+            func: r.func(w)?,
+            _f: PhantomData,
+        })
     }
 
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::Func(func) => Ok(GuestFn {
-                func,
-                _f: PhantomData,
-            }),
-            v => Err(Error::ty(format!("want a function, got {v:?}"))),
-        }
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.func(w, &self.func)
     }
 }
 
@@ -290,6 +311,17 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     Ok(())
 }
 
+pub(crate) fn lower_args<A: Args>(
+    g: &mut dyn abi::Memory,
+    params: &[Wit],
+    args: &A,
+    out: &mut Vec<Raw>,
+) -> Result<(), Error> {
+    let mut p = ParamsOut::new(g, params, out)?;
+    args.lower(&mut p)?;
+    p.finish()
+}
+
 pub const MAX_NESTED: u32 = 16;
 
 pub struct Cx<'a, T> {
@@ -326,10 +358,10 @@ impl<T> Cx<'_, T> {
         let item = shape.export(name)?;
         let fns = self.g.global(Global::Fns)?;
         let mut raw = vec![Raw::I32(fns), Raw::I32(f.func.h)];
-        abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
+        lower_args(self.g, &item.params, &args, &mut raw)?;
         let func = shape.func(name)?;
         let out = self.enter(func, &raw)?;
-        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+        abi::take::<R>(self.g, item.result.as_ref(), &out)
     }
 
     pub fn run<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<R, Error> {
@@ -343,10 +375,10 @@ impl<T> Cx<'_, T> {
             .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
         let item = shape.export(name)?;
         let mut raw = vec![Raw::I32(ptr.cast_signed()), Raw::I32(k.func.h)];
-        abi::lower_params(self.g, &item.params, &args.into_vals(), &mut raw)?;
+        lower_args(self.g, &item.params, &args, &mut raw)?;
         let func = shape.func(name)?;
         let out = self.enter(func, &raw)?;
-        R::from_ret(abi::take_result(self.g, item.result.as_ref(), &out)?)
+        abi::take::<R>(self.g, item.result.as_ref(), &out)
     }
 
     pub fn scope<S: 'static>(&mut self) -> Result<&mut S, Error> {
@@ -787,35 +819,42 @@ fn adapter<T: 'static>(shape: &Shape, name: &str, hf: HostFn<T>) -> Result<RawFn
             item.params, hf.params, hf.result
         )));
     }
-    let funcs = shape.fn_params.get(name).cloned().unwrap_or_default();
-    let spilled = abi::spills(&item.params);
-    let name = name.to_owned();
+    let site = Site {
+        funcs: shape.fn_params.get(name).cloned().unwrap_or_default(),
+        spilled: abi::spills(&item.params),
+        result: result.cloned(),
+        params: item.params,
+        name: name.to_owned(),
+        is_async: hf.is_async,
+    };
+    let method =
+        site.name.starts_with("[method]") && matches!(site.params.first(), Some(Wit::Handle(_)));
     Ok(Arc::new(
-        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
-            let vals = abi::lift_params(g, &item.params, spilled, &funcs, args)?;
-            let this = match vals.first() {
-                Some(Val::Handle(h)) if name.starts_with("[method]") => Some(*h),
-                _ => None,
-            };
-            let reply = (hf.f)(&mut Cx { g: &mut *g }, vals)?;
-            match (reply, hf.is_async) {
-                (Reply::Now(v), false) => {
-                    abi::give_result(g, item.result.as_ref(), v.as_ref(), args, results)
-                }
-                (Reply::Now(v), true) => {
-                    g.state().rt.answer = v;
-                    set_ready(results, 1)
-                }
-                (Reply::Later(t), true) => {
-                    g.state().rt.waiting = Some((name.clone(), t.0, this));
-                    set_ready(results, 0)
-                }
-                (Reply::Later(_), false) => {
-                    Err(Error::ty("a function that is not async answered later"))
-                }
+        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match (
+            (hf.f)(g, &site, args, results)?,
+            site.is_async,
+        ) {
+            (Reply::Given, false) => Ok(()),
+            (Reply::Given, true) => set_ready(results, 1),
+            (Reply::Later(t), true) => {
+                let this = if method {
+                    let mut p = Params::new(g, &site.params, site.spilled, &site.funcs, args)?;
+                    Some(p.next(handle_of)?)
+                } else {
+                    None
+                };
+                g.state().rt.waiting = Some((site.name.clone(), t.0, this));
+                set_ready(results, 0)
+            }
+            (Reply::Later(_), false) => {
+                Err(Error::ty("a function that is not async answered later"))
             }
         },
     ))
+}
+
+fn handle_of(r: &mut Reader<'_, '_>, w: &Wit) -> Result<u32, Error> {
+    r.handle(w)
 }
 
 fn set_ready(results: &mut [Raw], v: i32) -> Result<(), Error> {
@@ -855,12 +894,15 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
     if name.strip_prefix("[result]").is_some() {
         let item = shape.import(name)?.clone();
         return Ok(Some(Arc::new(
-            move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
-                let v = g.state().rt.answer.take();
-                if v.is_none() && item.result.is_some() {
-                    return Err(Error::ty(format!("`{}` has no answer yet", item.name)));
-                }
-                abi::give_result(g, item.result.as_ref(), v.as_ref(), args, results)
+            move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match g
+                .state()
+                .rt
+                .answer
+                .take()
+            {
+                Some(s) => abi::unstash(g, s, args, results),
+                None if item.result.is_none() => Ok(()),
+                None => Err(Error::ty(format!("`{}` has no answer yet", item.name))),
             },
         )));
     }

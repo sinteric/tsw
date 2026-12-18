@@ -1,4 +1,5 @@
-use tsw_host::{Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Resource, Val, Value, Wit};
+use tsw_host::abi::{Reader, Writer};
+use tsw_host::{Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Resource, Value, Wit};
 
 fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
@@ -145,12 +146,13 @@ impl Value for Empty {
         Wit::Record(vec![])
     }
 
-    fn into_val(self) -> Val {
-        Val::Record(vec![])
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.record(w, |_, _, _| Ok(()))?;
+        Ok(Empty)
     }
 
-    fn from_val(_: Val) -> Result<Self, Error> {
-        Ok(Empty)
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.record(w, |_, _, _| Ok(()))
     }
 }
 
@@ -426,12 +428,13 @@ impl Value for Dup {
         Wit::Record(vec![("a".to_owned(), Wit::S64), ("a".to_owned(), Wit::S64)])
     }
 
-    fn into_val(self) -> Val {
-        Val::Record(vec![])
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.record(w, |_, _, _| Ok(()))?;
+        Ok(Dup)
     }
 
-    fn from_val(_: Val) -> Result<Self, Error> {
-        Ok(Dup)
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.record(w, |_, _, _| Ok(()))
     }
 }
 

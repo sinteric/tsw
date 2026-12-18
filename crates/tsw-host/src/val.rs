@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tsw::Wit;
 
+use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::error::Error;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,14 +34,14 @@ pub struct FuncRef {
 
 pub trait Value: Sized {
     fn wit() -> Wit;
-    fn into_val(self) -> Val;
-    fn from_val(v: Val) -> Result<Self, Error>;
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error>;
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error>;
 }
 
 pub trait Ret: Sized {
     fn wit() -> Option<Wit>;
-    fn into_ret(self) -> Option<Val>;
-    fn from_ret(v: Option<Val>) -> Result<Self, Error>;
+    fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error>;
+    fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error>;
 }
 
 impl<T: Value> Ret for T {
@@ -48,12 +49,18 @@ impl<T: Value> Ret for T {
         Some(T::wit())
     }
 
-    fn into_ret(self) -> Option<Val> {
-        Some(self.into_val())
+    fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error> {
+        T::lift(
+            r,
+            w.ok_or_else(|| Error::ty("the function returned nothing"))?,
+        )
     }
 
-    fn from_ret(v: Option<Val>) -> Result<Self, Error> {
-        T::from_val(v.ok_or_else(|| Error::ty("the function returned nothing"))?)
+    fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error> {
+        self.lower(
+            w.ok_or_else(|| Error::ty("a value where nothing goes"))?,
+            wr,
+        )
     }
 }
 
@@ -62,22 +69,25 @@ impl Ret for () {
         None
     }
 
-    fn into_ret(self) -> Option<Val> {
-        None
+    fn lift_ret(_: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error> {
+        match w {
+            None => Ok(()),
+            Some(w) => Err(Error::ty(format!("the function returned {w:?}"))),
+        }
     }
 
-    fn from_ret(v: Option<Val>) -> Result<Self, Error> {
-        match v {
+    fn lower_ret(&self, _: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error> {
+        match w {
             None => Ok(()),
-            Some(v) => Err(Error::ty(format!("the function returned {v:?}"))),
+            Some(w) => Err(Error::ty(format!("nothing where {w:?} goes"))),
         }
     }
 }
 
 pub trait Args: Sized {
     fn wits() -> Vec<Wit>;
-    fn into_vals(self) -> Vec<Val>;
-    fn from_vals(v: Vec<Val>) -> Result<Self, Error>;
+    fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error>;
+    fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error>;
 }
 
 impl Args for () {
@@ -85,15 +95,12 @@ impl Args for () {
         vec![]
     }
 
-    fn into_vals(self) -> Vec<Val> {
-        vec![]
+    fn lift(_: &mut Params<'_, '_>) -> Result<Self, Error> {
+        Ok(())
     }
 
-    fn from_vals(v: Vec<Val>) -> Result<Self, Error> {
-        match v.len() {
-            0 => Ok(()),
-            n => Err(Error::ty(format!("{n} values where none go"))),
-        }
+    fn lower(&self, _: &mut ParamsOut<'_>) -> Result<(), Error> {
+        Ok(())
     }
 }
 
@@ -104,18 +111,14 @@ macro_rules! args {
                 vec![$($t::wit()),*]
             }
 
-            fn into_vals(self) -> Vec<Val> {
-                let ($($v,)*) = self;
-                vec![$($v.into_val()),*]
+            fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error> {
+                Ok(($(p.next(|r, w| $t::lift(r, w))?,)*))
             }
 
-            fn from_vals(v: Vec<Val>) -> Result<Self, Error> {
-                let want = [$(stringify!($t)),*].len();
-                if v.len() != want {
-                    return Err(Error::ty(format!("{} values where {want} go", v.len())));
-                }
-                let mut it = v.into_iter();
-                Ok(($($t::from_val(it.next().ok_or_else(|| Error::ty("too few values"))?)?,)*))
+            fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error> {
+                let ($($v,)*) = self;
+                $(p.put(|w, wr| $v.lower(w, wr))?;)*
+                Ok(())
             }
         }
     };
@@ -130,126 +133,42 @@ args!(a: A, b: B, c: C, d: D, e: E, f: F);
 args!(a: A, b: B, c: C, d: D, e: E, f: F, g: G);
 args!(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H);
 
-fn want(what: &str, v: &Val) -> Error {
-    Error::mismatch(what, v)
-}
+macro_rules! scalar {
+    ($t:ty, $wit:ident, $m:ident) => {
+        impl Value for $t {
+            fn wit() -> Wit {
+                Wit::$wit
+            }
 
-impl Value for i32 {
-    fn wit() -> Wit {
-        Wit::S32
-    }
+            fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+                r.$m(w)
+            }
 
-    fn into_val(self) -> Val {
-        Val::S32(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::S32(x) => Ok(x),
-            v => Err(want("s32", &v)),
+            fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+                wr.$m(w, *self)
+            }
         }
-    }
+    };
 }
 
-impl Value for u32 {
-    fn wit() -> Wit {
-        Wit::U32
-    }
-
-    fn into_val(self) -> Val {
-        Val::U32(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::U32(x) => Ok(x),
-            v => Err(want("u32", &v)),
-        }
-    }
-}
-
-impl Value for f32 {
-    fn wit() -> Wit {
-        Wit::F32
-    }
-
-    fn into_val(self) -> Val {
-        Val::F32(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::F32(x) => Ok(x),
-            v => Err(want("f32", &v)),
-        }
-    }
-}
-
-impl Value for i64 {
-    fn wit() -> Wit {
-        Wit::S64
-    }
-
-    fn into_val(self) -> Val {
-        Val::S64(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::S64(x) => Ok(x),
-            v => Err(want("s64", &v)),
-        }
-    }
-}
-
-impl Value for f64 {
-    fn wit() -> Wit {
-        Wit::F64
-    }
-
-    fn into_val(self) -> Val {
-        Val::F64(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::F64(x) => Ok(x),
-            v => Err(want("f64", &v)),
-        }
-    }
-}
-
-impl Value for bool {
-    fn wit() -> Wit {
-        Wit::Bool
-    }
-
-    fn into_val(self) -> Val {
-        Val::Bool(self)
-    }
-
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::Bool(x) => Ok(x),
-            v => Err(want("bool", &v)),
-        }
-    }
-}
+scalar!(i32, S32, s32);
+scalar!(u32, U32, u32);
+scalar!(f32, F32, f32);
+scalar!(i64, S64, s64);
+scalar!(f64, F64, f64);
+scalar!(bool, Bool, bool);
 
 impl Value for String {
     fn wit() -> Wit {
         Wit::String
     }
 
-    fn into_val(self) -> Val {
-        Val::String(self)
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.string(w)
     }
 
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::String(x) => Ok(x),
-            v => Err(want("string", &v)),
-        }
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.string(w, self)
     }
 }
 
@@ -258,15 +177,12 @@ impl<T: Value> Value for Vec<T> {
         Wit::List(Box::new(T::wit()))
     }
 
-    fn into_val(self) -> Val {
-        Val::List(self.into_iter().map(Value::into_val).collect())
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.list(w, |r, w| T::lift(r, w))
     }
 
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::List(xs) => xs.into_iter().map(T::from_val).collect(),
-            v => Err(want("list", &v)),
-        }
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.list(w, self.iter(), T::lower)
     }
 }
 
@@ -275,14 +191,71 @@ impl<T: Value> Value for Option<T> {
         Wit::Option(Box::new(T::wit()))
     }
 
-    fn into_val(self) -> Val {
-        Val::Option(self.map(|x| Box::new(x.into_val())))
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.option(w, |r, w| T::lift(r, w))
     }
 
-    fn from_val(v: Val) -> Result<Self, Error> {
-        match v {
-            Val::Option(x) => x.map(|b| T::from_val(*b)).transpose(),
-            v => Err(want("option", &v)),
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.option(w, self.as_ref(), T::lower)
+    }
+}
+
+fn field<'a>(vs: &'a [(String, Val)], name: &str) -> Result<&'a Val, Error> {
+    vs.iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v)
+        .ok_or_else(|| Error::ty(format!("no field `{name}`")))
+}
+
+impl Val {
+    pub fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        Ok(match w {
+            Wit::S32 => Val::S32(r.s32(w)?),
+            Wit::U32 => Val::U32(r.u32(w)?),
+            Wit::F32 => Val::F32(r.f32(w)?),
+            Wit::S64 => Val::S64(r.s64(w)?),
+            Wit::F64 => Val::F64(r.f64(w)?),
+            Wit::Bool => Val::Bool(r.bool(w)?),
+            Wit::Enum(..) => Val::Enum(r.case(w)?.to_owned()),
+            Wit::String => Val::String(r.string(w)?),
+            Wit::List(_) => Val::List(r.list(w, Val::lift)?),
+            Wit::Record(_) => {
+                let mut out = Vec::new();
+                r.record(w, |name, w, r| {
+                    out.push((name.to_owned(), Val::lift(r, w)?));
+                    Ok(())
+                })?;
+                Val::Record(out)
+            }
+            Wit::Option(_) => Val::Option(r.option(w, Val::lift)?.map(Box::new)),
+            Wit::Handle(_) => Val::Handle(r.handle(w)?),
+            Wit::Func => Val::Func(r.func(w)?),
+            Wit::Variant(_) => {
+                let (i, v) = r.variant(w, |i, w, r| Ok((i, Val::lift(r, w)?)))?;
+                Val::Variant(i, Box::new(v))
+            }
+        })
+    }
+
+    pub fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        match (w, self) {
+            (Wit::S32, Val::S32(x)) => wr.s32(w, *x),
+            (Wit::U32, Val::U32(x)) => wr.u32(w, *x),
+            (Wit::F32, Val::F32(x)) => wr.f32(w, *x),
+            (Wit::S64, Val::S64(x)) => wr.s64(w, *x),
+            (Wit::F64, Val::F64(x)) => wr.f64(w, *x),
+            (Wit::Bool, Val::Bool(x)) => wr.bool(w, *x),
+            (Wit::Enum(..), Val::Enum(x)) => wr.case(w, x),
+            (Wit::String, Val::String(s)) => wr.string(w, s),
+            (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),
+            (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
+                wr.record(w, |name, w, wr| field(vs, name)?.lower(w, wr))
+            }
+            (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
+            (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
+            (Wit::Func, Val::Func(f)) => wr.func(w, f),
+            (Wit::Variant(_), Val::Variant(i, x)) => wr.variant(w, *i, |w, wr| x.lower(w, wr)),
+            _ => Err(Error::ty(format!("{self:?} does not fit {w:?}"))),
         }
     }
 }
@@ -329,13 +302,4 @@ pub(crate) fn same_ret(rust: Option<&Wit>, iface: Option<&Wit>) -> bool {
 
 pub(crate) fn same_all(rust: &[Wit], iface: &[Wit]) -> bool {
     rust.len() == iface.len() && rust.iter().zip(iface).all(|(a, b)| same(a, b))
-}
-
-#[doc(hidden)]
-pub fn take_field(fields: &mut Vec<(String, Val)>, name: &str) -> Result<Val, Error> {
-    let at = fields
-        .iter()
-        .position(|(n, _)| n == name)
-        .ok_or_else(|| Error::ty(format!("no field `{name}`")))?;
-    Ok(fields.swap_remove(at).1)
 }

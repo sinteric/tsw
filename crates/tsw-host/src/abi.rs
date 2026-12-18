@@ -4,7 +4,7 @@ use tsw::Wit;
 
 pub use crate::engine::{Raw, RawTy};
 use crate::error::Error;
-use crate::val::{FuncRef, Val};
+use crate::val::{FuncRef, Ret, Val};
 
 pub const MAX_FLAT_PARAMS: usize = 16;
 
@@ -24,10 +24,6 @@ fn align_to(n: u32, a: u32) -> u32 {
 fn add(p: u32, o: u32) -> Result<u32, Error> {
     p.checked_add(o)
         .ok_or_else(|| Error::ty("address past 4 GiB"))
-}
-
-fn tag_of(b: &[u8]) -> u32 {
-    b.iter().rev().fold(0u32, |a, x| a << 8 | u32::from(*x))
 }
 
 pub fn flat(w: &Wit, out: &mut Vec<RawTy>) {
@@ -163,7 +159,13 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             (n, n)
         }
         Wit::String | Wit::List(_) => (8, 4),
-        Wit::Record(fs) => layout(fs.iter().map(|(_, f)| f)).0,
+        Wit::Record(fs) => {
+            let mut o = Offsets::default();
+            for (_, f) in fs {
+                o.next(f);
+            }
+            o.end()
+        }
         Wit::Option(x) => {
             let (s, a) = size_align(x);
             (align_to(align_to(1, a).saturating_add(s), a), a)
@@ -176,17 +178,37 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
     }
 }
 
-fn layout<'a>(fields: impl Iterator<Item = &'a Wit>) -> ((u32, u32), Vec<u32>) {
-    let (mut s, mut a) = (0, 1);
-    let mut offs = Vec::new();
-    for f in fields {
-        let (fs, fa) = size_align(f);
-        s = align_to(s, fa);
-        offs.push(s);
-        s = s.saturating_add(fs);
-        a = a.max(fa);
+struct Offsets {
+    size: u32,
+    align: u32,
+}
+
+impl Default for Offsets {
+    fn default() -> Self {
+        Offsets { size: 0, align: 1 }
     }
-    ((align_to(s, a), a), offs)
+}
+
+impl Offsets {
+    fn next(&mut self, w: &Wit) -> u32 {
+        let (s, a) = size_align(w);
+        let at = align_to(self.size, a);
+        self.size = at.saturating_add(s);
+        self.align = self.align.max(a);
+        at
+    }
+
+    fn end(&self) -> (u32, u32) {
+        (align_to(self.size, self.align), self.align)
+    }
+}
+
+fn layout(ws: &[Wit]) -> (u32, u32) {
+    let mut o = Offsets::default();
+    for w in ws {
+        o.next(w);
+    }
+    o.end()
 }
 
 fn at(p: u32, n: u32) -> Result<std::ops::Range<usize>, Error> {
@@ -205,6 +227,17 @@ pub(crate) fn read(g: &mut dyn Memory, p: u32, n: u32) -> Result<Vec<u8>, Error>
         .ok_or_else(|| Error::ty("read past the end of memory"))
 }
 
+fn bytes<const N: usize>(g: &mut dyn Memory, p: u32) -> Result<[u8; N], Error> {
+    let lo = usize::try_from(p).map_err(|_| Error::ty("address out of range"))?;
+    let hi = lo
+        .checked_add(N)
+        .ok_or_else(|| Error::ty("address overflow"))?;
+    g.memory()
+        .get(lo..hi)
+        .and_then(|b| <[u8; N]>::try_from(b).ok())
+        .ok_or_else(|| Error::ty("read past the end of memory"))
+}
+
 pub(crate) fn write(g: &mut dyn Memory, p: u32, bytes: &[u8]) -> Result<(), Error> {
     let n = u32::try_from(bytes.len()).map_err(|_| Error::ty("value over 4 GiB"))?;
     let r = at(p, n)?;
@@ -216,15 +249,19 @@ pub(crate) fn write(g: &mut dyn Memory, p: u32, bytes: &[u8]) -> Result<(), Erro
 }
 
 fn word(g: &mut dyn Memory, p: u32) -> Result<u32, Error> {
-    let b = read(g, p, 4)?;
-    let b: [u8; 4] = b.try_into().map_err(|_| Error::ty("short read"))?;
-    Ok(u32::from_le_bytes(b))
+    bytes::<4>(g, p).map(u32::from_le_bytes)
 }
 
 pub(crate) fn read_i64(g: &mut dyn Memory, p: u32) -> Result<i64, Error> {
-    let b = read(g, p, 8)?;
-    let b: [u8; 8] = b.try_into().map_err(|_| Error::ty("short read"))?;
-    Ok(i64::from_le_bytes(b))
+    bytes::<8>(g, p).map(i64::from_le_bytes)
+}
+
+fn tag(g: &mut dyn Memory, p: u32, n: u32) -> Result<u32, Error> {
+    Ok(match n {
+        1 => u32::from(u8::from_le_bytes(bytes::<1>(g, p)?)),
+        2 => u32::from(u16::from_le_bytes(bytes::<2>(g, p)?)),
+        _ => word(g, p)?,
+    })
 }
 
 pub(crate) fn realloc(g: &mut dyn Memory, align: u32, size: u32) -> Result<u32, Error> {
@@ -240,45 +277,6 @@ pub(crate) fn u32_of(r: Option<&Raw>) -> Result<u32, Error> {
     }
 }
 
-fn case_index(w: &Wit, cs: &[String], name: &str) -> Result<u32, Error> {
-    let i = cs
-        .iter()
-        .position(|c| c == name)
-        .ok_or_else(|| Error::ty(format!("`{name}` is not a case of {w:?}")))?;
-    u32::try_from(i).map_err(|_| Error::ty("too many cases"))
-}
-
-fn case(cs: &[String], i: u32) -> Result<Val, Error> {
-    usize::try_from(i)
-        .ok()
-        .and_then(|i| cs.get(i))
-        .map(|c| Val::Enum(c.clone()))
-        .ok_or_else(|| Error::ty(format!("enum position {i} past its last case")))
-}
-
-fn string(g: &mut dyn Memory, p: u32, n: u32) -> Result<Val, Error> {
-    let b = read(g, p, n)?;
-    String::from_utf8(b)
-        .map(Val::String)
-        .map_err(|e| Error::ty(format!("string is not UTF-8: {e}")))
-}
-
-fn list(g: &mut dyn Memory, el: &Wit, p: u32, n: u32) -> Result<Val, Error> {
-    let (s, _) = size_align(el);
-    let span = n
-        .checked_mul(s.max(1))
-        .ok_or_else(|| Error::ty("list over 4 GiB"))?;
-    let r = at(p, span)?;
-    if r.end > g.memory().len() {
-        return Err(Error::ty("read past the end of memory"));
-    }
-    let mut out = Vec::new();
-    for i in 0..n {
-        out.push(load(g, el, add(p, i * s)?)?);
-    }
-    Ok(Val::List(out))
-}
-
 fn present(d: u32) -> Result<bool, Error> {
     match d {
         0 => Ok(false),
@@ -287,288 +285,795 @@ fn present(d: u32) -> Result<bool, Error> {
     }
 }
 
-pub fn load(g: &mut dyn Memory, w: &Wit, p: u32) -> Result<Val, Error> {
-    Ok(match w {
-        Wit::S32 => Val::S32(word(g, p)?.cast_signed()),
-        Wit::U32 => Val::U32(word(g, p)?),
-        Wit::F32 => Val::F32(f32::from_bits(word(g, p)?)),
-        Wit::S64 => Val::S64(read_i64(g, p)?),
-        Wit::F64 => Val::F64(f64::from_bits(read_i64(g, p)?.cast_unsigned())),
-        Wit::Bool => Val::Bool(read(g, p, 1)?.first().is_some_and(|b| *b != 0)),
-        Wit::Enum(_, cs) => {
-            let b = read(g, p, size_align(w).0)?;
-            case(cs, tag_of(&b))?
-        }
-        Wit::String => {
-            let (q, n) = (word(g, p)?, word(g, add(p, 4)?)?);
-            string(g, q, n)?
-        }
-        Wit::List(el) => {
-            let (q, n) = (word(g, p)?, word(g, add(p, 4)?)?);
-            list(g, el, q, n)?
-        }
-        Wit::Record(fs) => {
-            let (_, offs) = layout(fs.iter().map(|(_, f)| f));
-            let mut out = Vec::new();
-            for ((name, f), o) in fs.iter().zip(offs) {
-                out.push((name.clone(), load(g, f, add(p, o)?)?));
-            }
-            Val::Record(out)
-        }
-        Wit::Option(x) => {
-            if present(tag_of(&read(g, p, 1)?))? {
-                let (_, a) = size_align(x);
-                Val::Option(Some(Box::new(load(g, x, add(p, align_to(1, a))?)?)))
-            } else {
-                Val::Option(None)
-            }
-        }
-        Wit::Handle(_) => Val::Handle(word(g, p)?),
-        Wit::Func => return Err(Error::ty("a function cannot sit in memory")),
-        Wit::Variant(cs) => {
-            let (tag, off, _, _) = variant_layout(cs);
-            let i = tag_of(&read(g, p, tag)?);
-            Val::Variant(i, Box::new(load(g, case_of(cs, i)?, add(p, off)?)?))
-        }
-    })
+fn not_wit(want: &str, w: &Wit) -> Error {
+    Error::ty(format!("want {want}, the interface has {w:?}"))
 }
 
-fn put_str(g: &mut dyn Memory, s: &str) -> Result<(u32, u32), Error> {
-    let n = u32::try_from(s.len()).map_err(|_| Error::ty("string over 4 GiB"))?;
-    let p = realloc(g, 1, n)?;
-    write(g, p, s.as_bytes())?;
-    Ok((p, n))
+fn utf8(b: Vec<u8>) -> Result<String, Error> {
+    String::from_utf8(b).map_err(|e| Error::ty(format!("string is not UTF-8: {e}")))
 }
 
-fn put_list(g: &mut dyn Memory, el: &Wit, xs: &[Val]) -> Result<(u32, u32), Error> {
-    let (size, align) = size_align(el);
-    let n = u32::try_from(xs.len()).map_err(|_| Error::ty("list too long"))?;
-    let bytes = n
-        .checked_mul(size)
-        .ok_or_else(|| Error::ty("list over 4 GiB"))?;
-    let p = realloc(g, align, bytes)?;
-    for (i, x) in (0..n).zip(xs) {
-        store(g, el, x, add(p, i * size)?)?;
+fn wrong_raw(want: &str, r: Raw) -> Error {
+    Error::ty(format!("want {want}, got {r:?}"))
+}
+
+enum Src<'s> {
+    Flat(&'s [Raw]),
+    Mem(u32),
+}
+
+pub struct Reader<'g, 's> {
+    g: &'g mut dyn Memory,
+    src: Src<'s>,
+    func: Option<&'s Arc<str>>,
+}
+
+impl<'g, 's> Reader<'g, 's> {
+    pub fn flat(g: &'g mut dyn Memory, raw: &'s [Raw]) -> Self {
+        Reader {
+            g,
+            src: Src::Flat(raw),
+            func: None,
+        }
     }
-    Ok((p, n))
+
+    pub fn mem(g: &'g mut dyn Memory, at: u32) -> Self {
+        Reader {
+            g,
+            src: Src::Mem(at),
+            func: None,
+        }
+    }
+
+    fn at(&mut self, at: u32) -> Reader<'_, 's> {
+        Reader::mem(&mut *self.g, at)
+    }
+
+    fn raw(&mut self) -> Result<Raw, Error> {
+        match &mut self.src {
+            Src::Flat(rs) => {
+                let (first, rest) = rs
+                    .split_first()
+                    .ok_or_else(|| Error::ty("too few flat values"))?;
+                *rs = rest;
+                Ok(*first)
+            }
+            Src::Mem(_) => Err(Error::ty("a flat value read from memory")),
+        }
+    }
+
+    fn i32_raw(&mut self) -> Result<u32, Error> {
+        let r = self.raw()?;
+        u32_of(Some(&r))
+    }
+
+    fn word(&mut self) -> Result<u32, Error> {
+        match self.src {
+            Src::Flat(_) => self.i32_raw(),
+            Src::Mem(p) => word(self.g, p),
+        }
+    }
+
+    fn pair(&mut self) -> Result<(u32, u32), Error> {
+        match self.src {
+            Src::Flat(_) => Ok((self.i32_raw()?, self.i32_raw()?)),
+            Src::Mem(p) => Ok((word(self.g, p)?, word(self.g, add(p, 4)?)?)),
+        }
+    }
+
+    fn inner<X>(&mut self, f: impl FnOnce(&mut Self) -> Result<X, Error>) -> Result<X, Error> {
+        let func = self.func.take();
+        let out = f(self);
+        self.func = func;
+        out
+    }
+
+    pub fn s32(&mut self, w: &Wit) -> Result<i32, Error> {
+        match w {
+            Wit::S32 => self.word().map(u32::cast_signed),
+            w => Err(not_wit("s32", w)),
+        }
+    }
+
+    pub fn u32(&mut self, w: &Wit) -> Result<u32, Error> {
+        match w {
+            Wit::U32 => self.word(),
+            w => Err(not_wit("u32", w)),
+        }
+    }
+
+    pub fn f32(&mut self, w: &Wit) -> Result<f32, Error> {
+        if *w != Wit::F32 {
+            return Err(not_wit("f32", w));
+        }
+        match self.src {
+            Src::Flat(_) => match self.raw()? {
+                Raw::F32(x) => Ok(f32::from_bits(x)),
+                r => Err(wrong_raw("f32", r)),
+            },
+            Src::Mem(p) => word(self.g, p).map(f32::from_bits),
+        }
+    }
+
+    pub fn s64(&mut self, w: &Wit) -> Result<i64, Error> {
+        if *w != Wit::S64 {
+            return Err(not_wit("s64", w));
+        }
+        match self.src {
+            Src::Flat(_) => match self.raw()? {
+                Raw::I64(x) => Ok(x),
+                r => Err(wrong_raw("i64", r)),
+            },
+            Src::Mem(p) => read_i64(self.g, p),
+        }
+    }
+
+    pub fn f64(&mut self, w: &Wit) -> Result<f64, Error> {
+        if *w != Wit::F64 {
+            return Err(not_wit("f64", w));
+        }
+        match self.src {
+            Src::Flat(_) => match self.raw()? {
+                Raw::F64(x) => Ok(f64::from_bits(x)),
+                r => Err(wrong_raw("f64", r)),
+            },
+            Src::Mem(p) => read_i64(self.g, p).map(|x| f64::from_bits(x.cast_unsigned())),
+        }
+    }
+
+    pub fn bool(&mut self, w: &Wit) -> Result<bool, Error> {
+        if *w != Wit::Bool {
+            return Err(not_wit("bool", w));
+        }
+        match self.src {
+            Src::Flat(_) => Ok(self.i32_raw()? != 0),
+            Src::Mem(p) => Ok(tag(self.g, p, 1)? != 0),
+        }
+    }
+
+    pub fn case<'w>(&mut self, w: &'w Wit) -> Result<&'w str, Error> {
+        let Wit::Enum(_, cs) = w else {
+            return Err(not_wit("enum", w));
+        };
+        let i = match self.src {
+            Src::Flat(_) => self.i32_raw()?,
+            Src::Mem(p) => tag(self.g, p, tag_size(cs.len()))?,
+        };
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| cs.get(i))
+            .map(String::as_str)
+            .ok_or_else(|| Error::ty(format!("enum position {i} past its last case")))
+    }
+
+    pub fn string(&mut self, w: &Wit) -> Result<String, Error> {
+        if *w != Wit::String {
+            return Err(not_wit("string", w));
+        }
+        let (p, n) = self.pair()?;
+        utf8(read(self.g, p, n)?)
+    }
+
+    pub fn handle(&mut self, w: &Wit) -> Result<u32, Error> {
+        match w {
+            Wit::Handle(_) => self.word(),
+            w => Err(not_wit("handle", w)),
+        }
+    }
+
+    pub fn func(&mut self, w: &Wit) -> Result<FuncRef, Error> {
+        if *w != Wit::Func {
+            return Err(not_wit("func", w));
+        }
+        if let Src::Mem(_) = self.src {
+            return Err(Error::ty("a function cannot sit in memory"));
+        }
+        let export = self
+            .func
+            .cloned()
+            .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
+        let prog = self
+            .g
+            .program()
+            .ok_or_else(|| Error::ty("a function value needs a program to run it"))?;
+        Ok(FuncRef {
+            prog,
+            export,
+            h: self.i32_raw()?.cast_signed(),
+        })
+    }
+
+    pub fn list<X>(
+        &mut self,
+        w: &Wit,
+        mut f: impl FnMut(&mut Reader<'_, '_>, &Wit) -> Result<X, Error>,
+    ) -> Result<Vec<X>, Error> {
+        let Wit::List(el) = w else {
+            return Err(not_wit("list", w));
+        };
+        let (p, n) = self.pair()?;
+        let (s, _) = size_align(el);
+        let span = n
+            .checked_mul(s.max(1))
+            .ok_or_else(|| Error::ty("list over 4 GiB"))?;
+        if at(p, span)?.end > self.g.memory().len() {
+            return Err(Error::ty("read past the end of memory"));
+        }
+        let mut out = Vec::new();
+        for i in 0..n {
+            out.push(f(&mut self.at(add(p, i * s)?), el)?);
+        }
+        Ok(out)
+    }
+
+    pub fn option<X>(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(&mut Reader<'_, '_>, &Wit) -> Result<X, Error>,
+    ) -> Result<Option<X>, Error> {
+        let Wit::Option(x) = w else {
+            return Err(not_wit("option", w));
+        };
+        match self.src {
+            Src::Flat(_) => {
+                if present(self.i32_raw()?)? {
+                    return self.inner(|r| f(r, x)).map(Some);
+                }
+                for _ in 0..flat_len(x) {
+                    self.raw()?;
+                }
+                Ok(None)
+            }
+            Src::Mem(p) => {
+                if !present(tag(self.g, p, 1)?)? {
+                    return Ok(None);
+                }
+                let (_, a) = size_align(x);
+                f(&mut self.at(add(p, align_to(1, a))?), x).map(Some)
+            }
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        w: &Wit,
+        mut f: impl FnMut(&str, &Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::Record(fs) = w else {
+            return Err(not_wit("record", w));
+        };
+        match self.src {
+            Src::Flat(_) => self.inner(|r| {
+                for (name, fw) in fs {
+                    f(name, fw, r)?;
+                }
+                Ok(())
+            }),
+            Src::Mem(p) => {
+                let mut o = Offsets::default();
+                for (name, fw) in fs {
+                    let at = add(p, o.next(fw))?;
+                    f(name, fw, &mut self.at(at))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn variant<X>(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(u32, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+    ) -> Result<X, Error> {
+        let Wit::Variant(cs) = w else {
+            return Err(not_wit("variant", w));
+        };
+        match self.src {
+            Src::Flat(_) => {
+                let i = self.i32_raw()?;
+                let c = case_of(cs, i)?;
+                let width = cs.iter().map(flat_len).max().unwrap_or(0);
+                let mut got = [Raw::I32(0); MAX_FLAT_PARAMS];
+                let Some(got) = got.get_mut(..width) else {
+                    return Err(Error::ty("a variant too wide to pass flat"));
+                };
+                for r in got.iter_mut() {
+                    *r = self.raw()?;
+                }
+                let mut n = 0;
+                flat_each(c, &mut |t| {
+                    if let Some(r) = got.get_mut(n) {
+                        *r = from_joined(*r, t);
+                    }
+                    n += 1;
+                });
+                f(i, c, &mut Reader::flat(&mut *self.g, &got[..n.min(width)]))
+            }
+            Src::Mem(p) => {
+                let (tn, off, _, _) = variant_layout(cs);
+                let i = tag(self.g, p, tn)?;
+                let c = case_of(cs, i)?;
+                f(i, c, &mut self.at(add(p, off)?))
+            }
+        }
+    }
 }
 
-fn field<'a>(vs: &'a [(String, Val)], name: &str) -> Result<&'a Val, Error> {
-    vs.iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, v)| v)
-        .ok_or_else(|| Error::ty(format!("no field `{name}`")))
+enum Sink<'a> {
+    Grow(&'a mut Vec<Raw>),
+    Fill(&'a mut [Raw], usize),
 }
 
-fn mismatch(w: &Wit, v: &Val) -> Error {
-    Error::ty(format!("{v:?} does not fit {w:?}"))
+impl Sink<'_> {
+    fn push(&mut self, r: Raw) -> Result<(), Error> {
+        match self {
+            Sink::Grow(v) => v.push(r),
+            Sink::Fill(s, n) => {
+                *s.get_mut(*n)
+                    .ok_or_else(|| Error::ty("more flat values than the call has room for"))? = r;
+                *n += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Sink::Grow(v) => v.len(),
+            Sink::Fill(_, n) => *n,
+        }
+    }
+
+    fn get_mut(&mut self, i: usize) -> Option<&mut Raw> {
+        match self {
+            Sink::Grow(v) => v.get_mut(i),
+            Sink::Fill(s, n) if i < *n => s.get_mut(i),
+            Sink::Fill(..) => None,
+        }
+    }
+}
+
+enum Dst<'a> {
+    Flat(Sink<'a>),
+    Mem(u32),
+}
+
+pub struct Writer<'a> {
+    g: &'a mut dyn Memory,
+    dst: Dst<'a>,
+}
+
+impl<'a> Writer<'a> {
+    pub fn flat(g: &'a mut dyn Memory, out: &'a mut Vec<Raw>) -> Self {
+        Writer {
+            g,
+            dst: Dst::Flat(Sink::Grow(out)),
+        }
+    }
+
+    pub fn mem(g: &'a mut dyn Memory, at: u32) -> Self {
+        Writer {
+            g,
+            dst: Dst::Mem(at),
+        }
+    }
+
+    fn fill(g: &'a mut dyn Memory, out: &'a mut [Raw]) -> Self {
+        Writer {
+            g,
+            dst: Dst::Flat(Sink::Fill(out, 0)),
+        }
+    }
+
+    fn at(&mut self, at: u32) -> Writer<'_> {
+        Writer::mem(&mut *self.g, at)
+    }
+
+    fn emit(&mut self, r: Raw, b: &[u8]) -> Result<(), Error> {
+        match &mut self.dst {
+            Dst::Flat(s) => s.push(r),
+            Dst::Mem(p) => write(self.g, *p, b),
+        }
+    }
+
+    fn word(&mut self, x: u32) -> Result<(), Error> {
+        self.emit(Raw::I32(x.cast_signed()), &x.to_le_bytes())
+    }
+
+    fn pair(&mut self, a: u32, b: u32) -> Result<(), Error> {
+        match &mut self.dst {
+            Dst::Flat(s) => {
+                s.push(Raw::I32(a.cast_signed()))?;
+                s.push(Raw::I32(b.cast_signed()))
+            }
+            Dst::Mem(p) => {
+                let p = *p;
+                write(self.g, p, &a.to_le_bytes())?;
+                write(self.g, add(p, 4)?, &b.to_le_bytes())
+            }
+        }
+    }
+
+    fn zeros(&mut self, w: &Wit) -> Result<(), Error> {
+        let Dst::Flat(s) = &mut self.dst else {
+            return Ok(());
+        };
+        let mut out = Ok(());
+        flat_each(w, &mut |t| {
+            if out.is_ok() {
+                out = s.push(t.zero());
+            }
+        });
+        out
+    }
+
+    pub fn s32(&mut self, w: &Wit, x: i32) -> Result<(), Error> {
+        match w {
+            Wit::S32 => self.word(x.cast_unsigned()),
+            w => Err(not_wit("s32", w)),
+        }
+    }
+
+    pub fn u32(&mut self, w: &Wit, x: u32) -> Result<(), Error> {
+        match w {
+            Wit::U32 => self.word(x),
+            w => Err(not_wit("u32", w)),
+        }
+    }
+
+    pub fn f32(&mut self, w: &Wit, x: f32) -> Result<(), Error> {
+        match w {
+            Wit::F32 => self.emit(Raw::F32(x.to_bits()), &x.to_le_bytes()),
+            w => Err(not_wit("f32", w)),
+        }
+    }
+
+    pub fn s64(&mut self, w: &Wit, x: i64) -> Result<(), Error> {
+        match w {
+            Wit::S64 => self.emit(Raw::I64(x), &x.to_le_bytes()),
+            w => Err(not_wit("s64", w)),
+        }
+    }
+
+    pub fn f64(&mut self, w: &Wit, x: f64) -> Result<(), Error> {
+        match w {
+            Wit::F64 => self.emit(Raw::F64(x.to_bits()), &x.to_le_bytes()),
+            w => Err(not_wit("f64", w)),
+        }
+    }
+
+    pub fn bool(&mut self, w: &Wit, x: bool) -> Result<(), Error> {
+        match w {
+            Wit::Bool => self.emit(Raw::I32(i32::from(x)), &[u8::from(x)]),
+            w => Err(not_wit("bool", w)),
+        }
+    }
+
+    pub fn case(&mut self, w: &Wit, name: &str) -> Result<(), Error> {
+        let Wit::Enum(_, cs) = w else {
+            return Err(not_wit("enum", w));
+        };
+        let i = cs
+            .iter()
+            .position(|c| c == name)
+            .ok_or_else(|| Error::ty(format!("`{name}` is not a case of {w:?}")))?;
+        let i = u32::try_from(i).map_err(|_| Error::ty("too many cases"))?;
+        let n = tag_size(cs.len()) as usize;
+        self.emit(Raw::I32(i.cast_signed()), &i.to_le_bytes()[..n])
+    }
+
+    pub fn string(&mut self, w: &Wit, s: &str) -> Result<(), Error> {
+        if *w != Wit::String {
+            return Err(not_wit("string", w));
+        }
+        let n = u32::try_from(s.len()).map_err(|_| Error::ty("string over 4 GiB"))?;
+        let p = realloc(self.g, 1, n)?;
+        write(self.g, p, s.as_bytes())?;
+        self.pair(p, n)
+    }
+
+    pub fn handle(&mut self, w: &Wit, h: u32) -> Result<(), Error> {
+        match w {
+            Wit::Handle(_) => self.word(h),
+            w => Err(not_wit("handle", w)),
+        }
+    }
+
+    pub fn func(&mut self, w: &Wit, f: &FuncRef) -> Result<(), Error> {
+        if *w != Wit::Func {
+            return Err(not_wit("func", w));
+        }
+        if let Dst::Mem(_) = self.dst {
+            return Err(Error::ty("a function cannot sit in memory"));
+        }
+        if self.g.program() != Some(f.prog) {
+            return Err(Error::ty("a function value belongs to another program"));
+        }
+        self.word(f.h.cast_unsigned())
+    }
+
+    pub fn list<X>(
+        &mut self,
+        w: &Wit,
+        xs: impl ExactSizeIterator<Item = X>,
+        mut f: impl FnMut(X, &Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::List(el) = w else {
+            return Err(not_wit("list", w));
+        };
+        let (size, align) = size_align(el);
+        let n = u32::try_from(xs.len()).map_err(|_| Error::ty("list too long"))?;
+        let bytes = n
+            .checked_mul(size)
+            .ok_or_else(|| Error::ty("list over 4 GiB"))?;
+        let p = realloc(self.g, align, bytes)?;
+        for (i, x) in (0..n).zip(xs) {
+            f(x, el, &mut self.at(add(p, i * size)?))?;
+        }
+        self.pair(p, n)
+    }
+
+    pub fn option<X>(
+        &mut self,
+        w: &Wit,
+        x: Option<X>,
+        f: impl FnOnce(X, &Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::Option(xw) = w else {
+            return Err(not_wit("option", w));
+        };
+        match self.dst {
+            Dst::Flat(_) => {
+                self.word(u32::from(x.is_some()))?;
+                match x {
+                    Some(x) => f(x, xw, self),
+                    None => self.zeros(xw),
+                }
+            }
+            Dst::Mem(p) => {
+                write(self.g, p, &[u8::from(x.is_some())])?;
+                match x {
+                    Some(x) => {
+                        let (_, a) = size_align(xw);
+                        f(x, xw, &mut self.at(add(p, align_to(1, a))?))
+                    }
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        w: &Wit,
+        mut f: impl FnMut(&str, &Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::Record(fs) = w else {
+            return Err(not_wit("record", w));
+        };
+        match self.dst {
+            Dst::Flat(_) => {
+                for (name, fw) in fs {
+                    f(name, fw, self)?;
+                }
+            }
+            Dst::Mem(p) => {
+                let mut o = Offsets::default();
+                for (name, fw) in fs {
+                    let at = add(p, o.next(fw))?;
+                    f(name, fw, &mut self.at(at))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn variant(
+        &mut self,
+        w: &Wit,
+        i: u32,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::Variant(cs) = w else {
+            return Err(not_wit("variant", w));
+        };
+        let c = case_of(cs, i)?;
+        match self.dst {
+            Dst::Flat(_) => {
+                self.word(i)?;
+                let start = match &self.dst {
+                    Dst::Flat(s) => s.len(),
+                    Dst::Mem(_) => 0,
+                };
+                f(c, self)?;
+                let Dst::Flat(s) = &mut self.dst else {
+                    return Ok(());
+                };
+                for (j, t) in joined(cs).into_iter().enumerate() {
+                    match s.get_mut(start + j) {
+                        Some(r) => *r = to_joined(*r, t),
+                        None => s.push(t.zero())?,
+                    }
+                }
+                Ok(())
+            }
+            Dst::Mem(p) => {
+                let (tn, off, _, _) = variant_layout(cs);
+                write(self.g, p, &i.to_le_bytes()[..tn as usize])?;
+                f(c, &mut self.at(add(p, off)?))
+            }
+        }
+    }
+}
+
+enum PSrc<'s> {
+    Flat(&'s [Raw]),
+    Mem { base: u32, off: Offsets },
+}
+
+pub struct Params<'g, 's> {
+    g: &'g mut dyn Memory,
+    params: &'s [Wit],
+    funcs: &'s [Option<Arc<str>>],
+    i: usize,
+    src: PSrc<'s>,
+}
+
+impl<'g, 's> Params<'g, 's> {
+    pub fn new(
+        g: &'g mut dyn Memory,
+        params: &'s [Wit],
+        spilled: bool,
+        funcs: &'s [Option<Arc<str>>],
+        args: &'s [Raw],
+    ) -> Result<Self, Error> {
+        let src = if spilled {
+            PSrc::Mem {
+                base: u32_of(args.first())?,
+                off: Offsets::default(),
+            }
+        } else {
+            PSrc::Flat(args)
+        };
+        Ok(Params {
+            g,
+            params,
+            funcs,
+            i: 0,
+            src,
+        })
+    }
+
+    pub fn next<X>(
+        &mut self,
+        f: impl FnOnce(&mut Reader<'_, '_>, &Wit) -> Result<X, Error>,
+    ) -> Result<X, Error> {
+        let params = self.params;
+        let w = params
+            .get(self.i)
+            .ok_or_else(|| Error::ty("more values than the call takes"))?;
+        let func = self.funcs.get(self.i).and_then(Option::as_ref);
+        self.i += 1;
+        match &mut self.src {
+            PSrc::Flat(rest) => {
+                let mut r = Reader {
+                    g: &mut *self.g,
+                    src: Src::Flat(rest),
+                    func,
+                };
+                let x = f(&mut r, w)?;
+                if let Src::Flat(left) = r.src {
+                    *rest = left;
+                }
+                Ok(x)
+            }
+            PSrc::Mem { base, off } => {
+                let at = add(*base, off.next(w))?;
+                f(&mut Reader::mem(&mut *self.g, at), w)
+            }
+        }
+    }
+
+    pub fn finish(self) -> Result<(), Error> {
+        if self.i == self.params.len() {
+            return Ok(());
+        }
+        Err(Error::ty(format!(
+            "{} values where {} go",
+            self.i,
+            self.params.len()
+        )))
+    }
+}
+
+enum PDst<'a> {
+    Flat(&'a mut Vec<Raw>),
+    Mem { base: u32, off: Offsets },
+}
+
+pub struct ParamsOut<'a> {
+    g: &'a mut dyn Memory,
+    params: &'a [Wit],
+    i: usize,
+    dst: PDst<'a>,
+}
+
+impl<'a> ParamsOut<'a> {
+    pub fn new(
+        g: &'a mut dyn Memory,
+        params: &'a [Wit],
+        out: &'a mut Vec<Raw>,
+    ) -> Result<Self, Error> {
+        let dst = if spills(params) {
+            let (size, align) = layout(params);
+            let base = realloc(g, align, size)?;
+            out.push(Raw::I32(base.cast_signed()));
+            PDst::Mem {
+                base,
+                off: Offsets::default(),
+            }
+        } else {
+            PDst::Flat(out)
+        };
+        Ok(ParamsOut {
+            g,
+            params,
+            i: 0,
+            dst,
+        })
+    }
+
+    pub fn put(
+        &mut self,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let params = self.params;
+        let w = params
+            .get(self.i)
+            .ok_or_else(|| Error::ty("more values than the call takes"))?;
+        self.i += 1;
+        match &mut self.dst {
+            PDst::Flat(out) => f(w, &mut Writer::flat(&mut *self.g, out)),
+            PDst::Mem { base, off } => {
+                let at = add(*base, off.next(w))?;
+                f(w, &mut Writer::mem(&mut *self.g, at))
+            }
+        }
+    }
+
+    pub fn finish(self) -> Result<(), Error> {
+        if self.i == self.params.len() {
+            return Ok(());
+        }
+        Err(Error::ty(format!(
+            "{} values where {} go",
+            self.i,
+            self.params.len()
+        )))
+    }
+}
+
+pub fn load(g: &mut dyn Memory, w: &Wit, p: u32) -> Result<Val, Error> {
+    Val::lift(&mut Reader::mem(g, p), w)
 }
 
 pub fn store(g: &mut dyn Memory, w: &Wit, v: &Val, p: u32) -> Result<(), Error> {
-    match (w, v) {
-        (Wit::S32, Val::S32(x)) => write(g, p, &x.to_le_bytes()),
-        (Wit::U32, Val::U32(x)) => write(g, p, &x.to_le_bytes()),
-        (Wit::F32, Val::F32(x)) => write(g, p, &x.to_le_bytes()),
-        (Wit::S64, Val::S64(x)) => write(g, p, &x.to_le_bytes()),
-        (Wit::F64, Val::F64(x)) => write(g, p, &x.to_le_bytes()),
-        (Wit::Bool, Val::Bool(b)) => write(g, p, &[u8::from(*b)]),
-        (Wit::Enum(_, cs), Val::Enum(x)) => {
-            let i = case_index(w, cs, x)?;
-            let n = size_align(w).0 as usize;
-            write(g, p, &i.to_le_bytes()[..n])
-        }
-        (Wit::String, Val::String(s)) => {
-            let (q, n) = put_str(g, s)?;
-            write(g, p, &q.to_le_bytes())?;
-            write(g, add(p, 4)?, &n.to_le_bytes())
-        }
-        (Wit::List(el), Val::List(xs)) => {
-            let (q, n) = put_list(g, el, xs)?;
-            write(g, p, &q.to_le_bytes())?;
-            write(g, add(p, 4)?, &n.to_le_bytes())
-        }
-        (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
-            let (_, offs) = layout(fs.iter().map(|(_, f)| f));
-            for ((name, f), o) in fs.iter().zip(offs) {
-                store(g, f, field(vs, name)?, add(p, o)?)?;
-            }
-            Ok(())
-        }
-        (Wit::Option(x), Val::Option(o)) => {
-            write(g, p, &[u8::from(o.is_some())])?;
-            match o {
-                Some(v) => {
-                    let (_, a) = size_align(x);
-                    store(g, x, v, add(p, align_to(1, a))?)
-                }
-                None => Ok(()),
-            }
-        }
-        (Wit::Handle(_), Val::Handle(h)) => write(g, p, &h.to_le_bytes()),
-        (Wit::Variant(cs), Val::Variant(i, x)) => {
-            let (tag, off, _, _) = variant_layout(cs);
-            let c = case_of(cs, *i)?;
-            write(g, p, &i.to_le_bytes()[..tag as usize])?;
-            store(g, c, x, add(p, off)?)
-        }
-        _ => Err(mismatch(w, v)),
-    }
-}
-
-fn zeros(w: &Wit, out: &mut Vec<Raw>) {
-    let mut tys = Vec::new();
-    flat(w, &mut tys);
-    out.extend(tys.into_iter().map(RawTy::zero));
+    v.lower(w, &mut Writer::mem(g, p))
 }
 
 pub fn to_flat(g: &mut dyn Memory, w: &Wit, v: &Val, out: &mut Vec<Raw>) -> Result<(), Error> {
-    match (w, v) {
-        (Wit::S32, Val::S32(x)) => out.push(Raw::I32(*x)),
-        (Wit::U32, Val::U32(x)) => out.push(Raw::I32(x.cast_signed())),
-        (Wit::F32, Val::F32(x)) => out.push(Raw::F32(x.to_bits())),
-        (Wit::S64, Val::S64(x)) => out.push(Raw::I64(*x)),
-        (Wit::F64, Val::F64(x)) => out.push(Raw::F64(x.to_bits())),
-        (Wit::Bool, Val::Bool(b)) => out.push(Raw::I32(i32::from(*b))),
-        (Wit::Enum(_, cs), Val::Enum(x)) => {
-            out.push(Raw::I32(case_index(w, cs, x)?.cast_signed()));
-        }
-        (Wit::String, Val::String(s)) => {
-            let (p, n) = put_str(g, s)?;
-            out.extend([Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())]);
-        }
-        (Wit::List(el), Val::List(xs)) => {
-            let (p, n) = put_list(g, el, xs)?;
-            out.extend([Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())]);
-        }
-        (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
-            for (name, f) in fs {
-                to_flat(g, f, field(vs, name)?, out)?;
-            }
-        }
-        (Wit::Option(x), Val::Option(o)) => {
-            out.push(Raw::I32(i32::from(o.is_some())));
-            match o {
-                Some(v) => to_flat(g, x, v, out)?,
-                None => zeros(x, out),
-            }
-        }
-        (Wit::Handle(_), Val::Handle(h)) => out.push(Raw::I32(h.cast_signed())),
-        (Wit::Func, Val::Func(f)) => {
-            if g.program() != Some(f.prog) {
-                return Err(Error::ty("a function value belongs to another program"));
-            }
-            out.push(Raw::I32(f.h));
-        }
-        (Wit::Variant(cs), Val::Variant(i, x)) => {
-            let c = case_of(cs, *i)?;
-            out.push(Raw::I32(i.cast_signed()));
-            let at = out.len();
-            to_flat(g, c, x, out)?;
-            for (j, t) in joined(cs).into_iter().enumerate() {
-                match out.get_mut(at + j) {
-                    Some(r) => *r = to_joined(*r, t),
-                    None => out.push(t.zero()),
-                }
-            }
-        }
-        _ => return Err(mismatch(w, v)),
-    }
-    Ok(())
+    v.lower(w, &mut Writer::flat(g, out))
 }
 
-fn next<'a>(it: &mut impl Iterator<Item = &'a Raw>) -> Result<Raw, Error> {
-    it.next()
-        .copied()
-        .ok_or_else(|| Error::ty("too few flat values"))
-}
-
-fn i32_of(r: Raw) -> Result<u32, Error> {
-    u32_of(Some(&r))
-}
-
-pub fn from_flat<'a>(
+pub fn from_flat<'s>(
     g: &mut dyn Memory,
     w: &Wit,
-    func: Option<&Arc<str>>,
-    it: &mut impl Iterator<Item = &'a Raw>,
+    func: Option<&'s Arc<str>>,
+    raw: &'s [Raw],
 ) -> Result<Val, Error> {
-    Ok(match w {
-        Wit::S32 => Val::S32(i32_of(next(it)?)?.cast_signed()),
-        Wit::U32 => Val::U32(i32_of(next(it)?)?),
-        Wit::F32 => match next(it)? {
-            Raw::F32(x) => Val::F32(f32::from_bits(x)),
-            r => return Err(Error::ty(format!("want f32, got {r:?}"))),
-        },
-        Wit::S64 => match next(it)? {
-            Raw::I64(x) => Val::S64(x),
-            r => return Err(Error::ty(format!("want i64, got {r:?}"))),
-        },
-        Wit::F64 => match next(it)? {
-            Raw::F64(x) => Val::F64(f64::from_bits(x)),
-            r => return Err(Error::ty(format!("want f64, got {r:?}"))),
-        },
-        Wit::Bool => Val::Bool(i32_of(next(it)?)? != 0),
-        Wit::Enum(_, cs) => case(cs, i32_of(next(it)?)?)?,
-        Wit::String => {
-            let (p, n) = (i32_of(next(it)?)?, i32_of(next(it)?)?);
-            string(g, p, n)?
-        }
-        Wit::List(el) => {
-            let (p, n) = (i32_of(next(it)?)?, i32_of(next(it)?)?);
-            list(g, el, p, n)?
-        }
-        Wit::Record(fs) => {
-            let mut out = Vec::new();
-            for (name, f) in fs {
-                out.push((name.clone(), from_flat(g, f, None, it)?));
-            }
-            Val::Record(out)
-        }
-        Wit::Option(x) => {
-            if present(i32_of(next(it)?)?)? {
-                Val::Option(Some(Box::new(from_flat(g, x, None, it)?)))
-            } else {
-                for _ in 0..flat_len(x) {
-                    next(it)?;
-                }
-                Val::Option(None)
-            }
-        }
-        Wit::Handle(_) => Val::Handle(i32_of(next(it)?)?),
-        Wit::Func => {
-            let export = func
-                .cloned()
-                .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
-            Val::Func(FuncRef {
-                prog: g
-                    .program()
-                    .ok_or_else(|| Error::ty("a function value needs a program to run it"))?,
-                export,
-                h: i32_of(next(it)?)?.cast_signed(),
-            })
-        }
-        Wit::Variant(cs) => {
-            let i = i32_of(next(it)?)?;
-            let c = case_of(cs, i)?;
-            let width = cs.iter().map(flat_len).max().unwrap_or(0);
-            let mut got = [Raw::I32(0); MAX_FLAT_PARAMS];
-            let Some(got) = got.get_mut(..width) else {
-                return Err(Error::ty("a variant too wide to pass flat"));
-            };
-            for r in got.iter_mut() {
-                *r = next(it)?;
-            }
-            let mut n = 0;
-            flat_each(c, &mut |t| {
-                if let Some(r) = got.get_mut(n) {
-                    *r = from_joined(*r, t);
-                }
-                n += 1;
-            });
-            let v = from_flat(g, c, None, &mut got[..n.min(width)].iter())?;
-            Val::Variant(i, Box::new(v))
-        }
-    })
+    let mut r = Reader::flat(g, raw);
+    r.func = func;
+    Val::lift(&mut r, w)
 }
 
 pub fn spills(params: &[Wit]) -> bool {
@@ -582,21 +1087,13 @@ pub fn lift_params(
     funcs: &[Option<Arc<str>>],
     args: &[Raw],
 ) -> Result<Vec<Val>, Error> {
-    if spilled {
-        let p = u32_of(args.first())?;
-        let (_, offs) = layout(params.iter());
-        return params
-            .iter()
-            .zip(offs)
-            .map(|(w, o)| load(g, w, add(p, o)?))
-            .collect();
+    let mut p = Params::new(g, params, spilled, funcs, args)?;
+    let mut out = Vec::with_capacity(params.len());
+    for _ in params {
+        out.push(p.next(Val::lift)?);
     }
-    let mut it = args.iter();
-    params
-        .iter()
-        .enumerate()
-        .map(|(i, w)| from_flat(g, w, funcs.get(i).and_then(Option::as_ref), &mut it))
-        .collect()
+    p.finish()?;
+    Ok(out)
 }
 
 pub fn lower_params(
@@ -612,19 +1109,23 @@ pub fn lower_params(
             params.len()
         )));
     }
-    if spills(params) {
-        let ((size, align), offs) = layout(params.iter());
-        let p = realloc(g, align, size)?;
-        for ((w, v), o) in params.iter().zip(vals).zip(offs) {
-            store(g, w, v, add(p, o)?)?;
+    let mut p = ParamsOut::new(g, params, out)?;
+    for v in vals {
+        p.put(|w, wr| v.lower(w, wr))?;
+    }
+    p.finish()
+}
+
+struct Given<'v>(Option<&'v Val>);
+
+impl Given<'_> {
+    fn lower(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error> {
+        match (w, self.0) {
+            (None, None) => Ok(()),
+            (Some(w), Some(v)) => v.lower(w, wr),
+            (w, v) => Err(Error::ty(format!("result {v:?} does not fit {w:?}"))),
         }
-        out.push(Raw::I32(p.cast_signed()));
-        return Ok(());
     }
-    for (w, v) in params.iter().zip(vals) {
-        to_flat(g, w, v, out)?;
-    }
-    Ok(())
 }
 
 pub fn give_result(
@@ -634,21 +1135,7 @@ pub fn give_result(
     args: &[Raw],
     results: &mut [Raw],
 ) -> Result<(), Error> {
-    let (w, v) = match (w, v) {
-        (None, None) => return Ok(()),
-        (Some(w), Some(v)) => (w, v),
-        (w, v) => return Err(Error::ty(format!("result {v:?} does not fit {w:?}"))),
-    };
-    if flat_len(w) > 1 {
-        let p = u32_of(args.last())?;
-        return store(g, w, v, p);
-    }
-    let mut out = Vec::with_capacity(1);
-    to_flat(g, w, v, &mut out)?;
-    for (r, x) in results.iter_mut().zip(out) {
-        *r = x;
-    }
-    Ok(())
+    out_of(g, w, args, results, |wr| Given(v).lower(wr, w))
 }
 
 pub fn take_result(
@@ -656,12 +1143,99 @@ pub fn take_result(
     w: Option<&Wit>,
     results: &[Raw],
 ) -> Result<Option<Val>, Error> {
-    let Some(w) = w else {
+    let Some(x) = w else {
         return Ok(None);
     };
-    if flat_len(w) > 1 {
-        let p = u32_of(results.first())?;
-        return load(g, w, p).map(Some);
+    in_of(g, w, results, |r| Val::lift(r, x)).map(Some)
+}
+
+fn in_of<X>(
+    g: &mut dyn Memory,
+    w: Option<&Wit>,
+    results: &[Raw],
+    f: impl FnOnce(&mut Reader<'_, '_>) -> Result<X, Error>,
+) -> Result<X, Error> {
+    match w {
+        Some(x) if flat_len(x) > 1 => {
+            let p = u32_of(results.first())?;
+            f(&mut Reader::mem(g, p))
+        }
+        _ => f(&mut Reader::flat(g, results)),
     }
-    from_flat(g, w, None, &mut results.iter()).map(Some)
+}
+
+fn out_of(
+    g: &mut dyn Memory,
+    w: Option<&Wit>,
+    args: &[Raw],
+    results: &mut [Raw],
+    f: impl FnOnce(&mut Writer<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    match w {
+        Some(x) if flat_len(x) > 1 => {
+            let p = u32_of(args.last())?;
+            f(&mut Writer::mem(g, p))
+        }
+        _ => f(&mut Writer::fill(g, results)),
+    }
+}
+
+pub(crate) fn take<R: Ret>(
+    g: &mut dyn Memory,
+    w: Option<&Wit>,
+    results: &[Raw],
+) -> Result<R, Error> {
+    in_of(g, w, results, |r| R::lift_ret(r, w))
+}
+
+pub(crate) fn give<R: Ret>(
+    g: &mut dyn Memory,
+    w: Option<&Wit>,
+    v: &R,
+    args: &[Raw],
+    results: &mut [Raw],
+) -> Result<(), Error> {
+    out_of(g, w, args, results, |wr| v.lower_ret(wr, w))
+}
+
+pub(crate) enum Stash {
+    Flat(Vec<Raw>),
+    Mem(u32, u32),
+}
+
+pub(crate) fn stash<R: Ret>(g: &mut dyn Memory, w: Option<&Wit>, v: &R) -> Result<Stash, Error> {
+    match w {
+        Some(x) if flat_len(x) > 1 => {
+            let (size, align) = size_align(x);
+            let p = realloc(g, align, size)?;
+            v.lower_ret(&mut Writer::mem(g, p), w)?;
+            Ok(Stash::Mem(p, size))
+        }
+        _ => {
+            let mut out = Vec::new();
+            v.lower_ret(&mut Writer::flat(g, &mut out), w)?;
+            Ok(Stash::Flat(out))
+        }
+    }
+}
+
+pub(crate) fn unstash(
+    g: &mut dyn Memory,
+    s: Stash,
+    args: &[Raw],
+    results: &mut [Raw],
+) -> Result<(), Error> {
+    match s {
+        Stash::Flat(v) => {
+            for (r, x) in results.iter_mut().zip(v) {
+                *r = x;
+            }
+            Ok(())
+        }
+        Stash::Mem(p, n) => {
+            let to = u32_of(args.last())?;
+            let b = read(g, p, n)?;
+            write(g, to, &b)
+        }
+    }
 }

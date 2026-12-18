@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::abi;
 use crate::engine::{Global, Guest, Raw, State};
 use crate::error::Error;
-use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res, take_res};
+use crate::host::{Kept, Res, Resource, Ticket, check_fn, lower_args, new_res, res, take_res};
 use crate::scope::{self, Lent, Own, Scope, Slot};
 use crate::val::{Args, Ret, same_ret};
 use tsw::Wit;
@@ -256,7 +256,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
     if abi::read_i64(g, at)? == -1 {
         let w = result_wit(g, export)?;
         let out = call(g, &format!("{export}$result"), &[Raw::I32(fp)])?;
-        return R::from_ret(abi::take_result(g, w.as_ref(), &out)?).map(Run::Done);
+        return abi::take::<R>(g, w.as_ref(), &out).map(Run::Done);
     }
     let Some((import, ticket, this)) = g.state().rt.waiting.take() else {
         return Err(Error::engine(
@@ -417,9 +417,9 @@ impl<T: 'static> Program<T> {
         }
         segment(self.g(), |g| {
             let mut raw = Vec::with_capacity(abi::MAX_FLAT_PARAMS);
-            abi::lower_params(g, &f.params, &args.into_vals(), &mut raw)?;
+            lower_args(g, &f.params, &args, &mut raw)?;
             let out = g.invoke(f.f, &raw)?;
-            R::from_ret(abi::take_result(g, f.result.as_ref(), &out)?)
+            abi::take::<R>(g, f.result.as_ref(), &out)
         })
     }
 
@@ -434,7 +434,7 @@ impl<T: 'static> Program<T> {
         }
         segment(self.g(), |g| {
             let mut raw = Vec::with_capacity(abi::MAX_FLAT_PARAMS);
-            abi::lower_params(g, &f.params, &args.into_vals(), &mut raw)?;
+            lower_args(g, &f.params, &args, &mut raw)?;
             let fp = first_i32(&g.invoke(f.f, &raw)?)?;
             drive(g, &f.name, fp)
         })
@@ -471,7 +471,8 @@ impl<T: 'static> Program<T> {
                 "__unpack",
                 &[Raw::I32(len.cast_signed()), Raw::I32(task.off)],
             )?;
-            g.state().rt.answer = value.into_ret();
+            let s = abi::stash(g, want.as_ref(), &value)?;
+            g.state().rt.answer = Some(s);
             call(g, &format!("{}$resume", task.export), &[Raw::I32(fp)])?;
             drive(g, &task.export, fp)
         })
@@ -484,9 +485,9 @@ impl<T: 'static> Program<T> {
             let item = g.state().shape.export(&name)?.clone();
             let f = g.state().shape.func(&name)?;
             let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
-            abi::lower_params(g, &item.params, &args.into_vals(), &mut raw)?;
+            lower_args(g, &item.params, &args, &mut raw)?;
             let out = g.invoke(f, &raw)?;
-            R::from_ret(abi::take_result(g, item.result.as_ref(), &out)?)
+            abi::take::<R>(g, item.result.as_ref(), &out)
         })
     }
 
@@ -592,7 +593,7 @@ impl<T: 'static> Program<T> {
             let item = g.state().shape.export(&name)?.clone();
             let f = g.state().shape.func(&name)?;
             let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
-            abi::lower_params(g, &item.params, &args.into_vals(), &mut raw)?;
+            lower_args(g, &item.params, &args, &mut raw)?;
             let fp = first_i32(&g.invoke(f, &raw)?)?;
             drive(g, &name, fp)
         })
