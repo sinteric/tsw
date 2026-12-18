@@ -6,12 +6,13 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-default = ["wasmi", "wasmtime"]
+default = ["wasmi", "wasmtime", "compile"]
+compile = ["tsw/compile"]
 wasmi = ["dep:wasmi"]
 wasmtime = ["dep:wasmtime"]
 
 [dependencies]
-tsw = { path = "../tsw" }
+tsw = { path = "../tsw", default-features = false }
 tsw-host-derive = { path = "../tsw-host-derive" }
 wasmparser.workspace = true
 wasmi = { workspace = true, optional = true }
@@ -21,4 +22,5 @@ wasmtime = { workspace = true, optional = true }
 workspace = true
 
 [dev-dependencies]
+tsw = { path = "../tsw" }
 wasmparser.workspace = true

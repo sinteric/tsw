@@ -17,7 +17,8 @@ use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
 use crate::lits::is_lit_union;
-use crate::sites::{STACK_SLOTS, SiteTable, TrapKind};
+use crate::sites::{STACK_SLOTS, TrapKind};
+use crate::sitetable::SiteTable;
 use crate::typepass::TypePass;
 use crate::types::{
     Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, Narrow, Num,
@@ -78,7 +79,7 @@ pub(crate) struct Cx<'s> {
     pub(crate) free: Rc<HashMap<u32, Free>>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
-    pub(crate) fn_params: Vec<crate::abi::FnParam>,
+    pub(crate) fn_params: Vec<crate::wit::FnParam>,
     pub(crate) gcx: GenCx<'s>,
     pub(crate) gtypes: Rc<HashMap<&'s str, GenDecl<'s>>>,
     pub(crate) gfns: Rc<HashMap<&'s str, GenFn<'s>>>,

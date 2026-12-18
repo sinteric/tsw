@@ -69,7 +69,10 @@ call, so the budget covers the work between two awaits.
   tests compile both.
 - **The code**:
   - `crates/tsw`: the compiler (parse with oxc, check and emit in one pass,
-    wasm-encoder).
+    wasm-encoder), behind its `compile` feature, on by default. Without it the
+    crate keeps only what a module's reader needs, with no parser: `Wit`,
+    `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
+    section readers and writers.
   - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
     `tsw check <entry.ts>` compiles a program and reports the first error;
     `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
@@ -124,7 +127,7 @@ call, so the budget covers the work between two awaits.
     with no generic declaration, a method whose first parameter is not its
     handle, a `params` count that does not fit, a name in brackets, and two
     types that share a name. The `Host<T>` instantiates a `Program<T>`
-    from an `Output` or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
+    from an `Output` (`instantiate`, with the `compile` feature) or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`
     (an async resource method's task names its resource, `Task::this`, and
@@ -273,6 +276,13 @@ call, so the budget covers the work between two awaits.
   `unsafe` block.
 - **Formatting** — `python3 scripts/fmt.py` (`--check` reports only) runs the
   pinned nightly rustfmt; the compiler stays on `rust-toolchain.toml`.
+- **Run-only builds** — `tsw-host` has features `wasmi`, `wasmtime` and
+  `compile`, all on by default. An embedder that loads prebuilt modules
+  only turns `compile` off (`default-features = false, features = ["wasmi"]`),
+  so the compiler and oxc are neither built nor linked. `python3
+  scripts/run_only.py` (in CI) fails when such a build, on either engine or
+  on `wasm32-unknown-unknown`, pulls in an `oxc_` crate, or when it or `tsw`
+  without `compile` has a clippy warning.
 
 ## Tests
 

@@ -283,11 +283,11 @@ impl Num {
         })
     }
 
-    pub(crate) fn wit(self) -> crate::abi::Wit {
+    pub(crate) fn wit(self) -> crate::wit::Wit {
         match self {
-            Num::F32 => crate::abi::Wit::F32,
-            Num::I32 => crate::abi::Wit::S32,
-            Num::U32 => crate::abi::Wit::U32,
+            Num::F32 => crate::wit::Wit::F32,
+            Num::I32 => crate::wit::Wit::S32,
+            Num::U32 => crate::wit::Wit::U32,
         }
     }
 

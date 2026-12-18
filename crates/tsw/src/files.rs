@@ -9,7 +9,8 @@ use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
 
-use crate::sites::{TrapSite, line_starts, place};
+use crate::sites::TrapSite;
+use crate::sitetable::{line_starts, place};
 use crate::{CompileError, Fix, line_col};
 
 pub(crate) struct Unit {
