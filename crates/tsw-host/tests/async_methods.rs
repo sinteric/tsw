@@ -1,4 +1,4 @@
-use tsw_host::{Answer, Cx, Engine, Error, Host, Program, Res, Resource, Run, Stop, Ticket};
+use tsw_host::{Answer, Cx, Engine, Error, Host, Program, Res, Resource, Run, Ticket};
 
 const SRC: &str = r#"
 declare class Win {
@@ -6,6 +6,7 @@ declare class Win {
   title(): i64;
 }
 declare function open(n: i64): Win;
+declare function mark(n: i64): void;
 export async function pickOne(n: i64, kind: string): Promise<i64> {
   const w = open(n);
   const v = await w.pick(kind);
@@ -16,6 +17,23 @@ export async function pickTwice(n: i64): Promise<i64> {
   const a = await w.pick("a");
   const b = await w.pick("b");
   return a * 10 + b;
+}
+export async function pickMarked(n: i64): Promise<i64> {
+  const w = open(n);
+  const v = await w.pick("a");
+  mark(v);
+  return v;
+}
+async function inner(n: i64): Promise<i64> {
+  const w = open(n);
+  const v = await w.pick("a");
+  mark(v);
+  return v;
+}
+export async function outer(n: i64): Promise<i64> {
+  const v = await inner(n);
+  mark(v + 1);
+  return v;
 }
 export function close(w: Win): void {
   drop(w);
@@ -36,6 +54,7 @@ impl Resource for Win {
 struct St {
     wins: Vec<Res<Win>>,
     asked: Vec<(String, Ticket)>,
+    marks: Vec<i64>,
 }
 
 fn program(e: Engine) -> Program<St> {
@@ -53,6 +72,10 @@ fn program(e: Engine) -> Program<St> {
         "[method]Win.title",
         |cx: &mut Cx<'_, St>, w: Res<Win>| -> Result<i64, Error> { Ok(cx.res(w)?.n) },
     );
+    h.func("mark", |cx: &mut Cx<'_, St>, n: i64| -> Result<(), Error> {
+        cx.data_mut().marks.push(n);
+        Ok(())
+    });
     h.func_async(
         "[method]Win.pick",
         |cx: &mut Cx<'_, St>, w: Res<Win>, kind: String| -> Result<Answer<i64>, Error> {
@@ -73,6 +96,7 @@ fn waiting<R>(e: Engine, r: Result<Run<R>, Error>) -> tsw_host::Task<R> {
     match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Waiting(t) => t,
         Run::Done(_) => panic!("{e:?}: done without waiting"),
+        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 
@@ -80,6 +104,7 @@ fn done<R>(e: Engine, r: Result<Run<R>, Error>) -> R {
     match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Done(v) => v,
         Run::Waiting(_) => panic!("{e:?}: still waiting"),
+        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 
@@ -121,22 +146,26 @@ fn an_async_method_waits_more_than_once() {
     }
 }
 
+fn cancelled<R>(e: Engine, r: Result<Run<R>, Error>) {
+    match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
+        Run::Cancelled => {}
+        Run::Done(_) => panic!("{e:?}: resumed after its window was freed"),
+        Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waiting_on()),
+    }
+}
+
 #[test]
-fn a_window_freed_by_the_host_ends_the_waiting_call() {
+fn a_window_freed_by_the_host_cancels_the_waiting_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
-        let task = waiting(
-            *e,
-            p.call_async::<(i64, String), i64>("pickOne", (3, "png".to_owned())),
-        );
+        let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
         let h = task.this().expect("the window");
         assert!(p.drop_handle(h), "{e:?}: the window is live");
-        let Err(err) = p.complete(task, 1_i64) else {
-            panic!("{e:?}: resumed after its window was freed");
-        };
-        let t = err.trap().unwrap_or_else(|| panic!("{e:?}: {err}"));
-        assert_eq!(t.stop, Stop::Freed, "{e:?}: {err}");
-        assert!(t.message.contains("Win.pick"), "{e:?}: {err}");
+        cancelled(*e, p.complete(task, 1_i64));
+        assert!(
+            p.data().marks.is_empty(),
+            "{e:?}: the code after the await ran"
+        );
         let again = waiting(
             *e,
             p.call_async::<(i64, String), i64>("pickOne", (5, "png".to_owned())),
@@ -146,24 +175,43 @@ fn a_window_freed_by_the_host_ends_the_waiting_call() {
 }
 
 #[test]
-fn a_window_dropped_by_the_program_ends_the_waiting_call() {
+fn a_window_dropped_by_the_program_cancels_the_waiting_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
-        let task = waiting(
-            *e,
-            p.call_async::<(i64, String), i64>("pickOne", (3, "png".to_owned())),
-        );
+        let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
         let w = p.data().wins[0];
         p.call::<(Res<Win>,), ()>("close", (w,))
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
-        let Err(err) = p.complete(task, 1_i64) else {
-            panic!("{e:?}: resumed after its window was freed");
-        };
-        assert_eq!(
-            err.trap().map(|t| t.stop),
-            Some(Stop::Freed),
-            "{e:?}: {err}"
+        cancelled(*e, p.complete(task, 1_i64));
+        assert!(
+            p.data().marks.is_empty(),
+            "{e:?}: the code after the await ran"
         );
+    }
+}
+
+#[test]
+fn a_cancelled_call_ends_every_async_function_that_awaits_it() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let task = waiting(*e, p.call_async::<(i64,), i64>("outer", (3,)));
+        assert!(p.drop_handle(task.this().expect("the window")), "{e:?}");
+        cancelled(*e, p.complete(task, 1_i64));
+        assert!(p.data().marks.is_empty(), "{e:?}: {:?}", p.data().marks);
+        p.compact().unwrap_or_else(|err| panic!("{e:?}: {err}"));
+        let again = waiting(*e, p.call_async::<(i64,), i64>("outer", (4,)));
+        assert_eq!(done(*e, p.complete(again, 7_i64)), 7, "{e:?}");
+        assert_eq!(p.data().marks, [7, 8], "{e:?}");
+    }
+}
+
+#[test]
+fn a_live_window_still_resumes_its_call() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
+        assert_eq!(done(*e, p.complete(task, 9_i64)), 9, "{e:?}");
+        assert_eq!(p.data().marks, [9], "{e:?}");
     }
 }
 

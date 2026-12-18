@@ -171,6 +171,7 @@ fn waiting<R>(e: Engine, run: Result<Run<R>, Error>) -> tsw_host::Task<R> {
     match run.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Waiting(t) => t,
         Run::Done(_) => panic!("{e:?}: the call should wait on pick"),
+        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 
@@ -178,6 +179,7 @@ fn done<R>(e: Engine, run: Result<Run<R>, Error>) -> R {
     match run.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Done(v) => v,
         Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waiting_on()),
+        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 

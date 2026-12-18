@@ -201,6 +201,7 @@ fn each_stretch_between_awaits_gets_the_whole_budget() {
         let v = loop {
             match run {
                 Run::Done(v) => break v,
+                Run::Cancelled => panic!("{e:?}: cancelled"),
                 Run::Waiting(task) => {
                     let (_, k) = p.data_mut().tickets.pop().expect("a ticket");
                     answered += 1;
