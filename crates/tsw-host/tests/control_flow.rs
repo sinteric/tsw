@@ -257,3 +257,43 @@ export async function run(): Promise<i64> {{
     );
     assert!(refused(&generic).contains("methods are not generic"));
 }
+
+#[test]
+fn an_async_for_loop_without_a_test_resumes_past_the_loop() {
+    let out = build(&format!(
+        "{ASYNC_DECLS}export async function run(): Promise<i64> {{
+  let sum = 0;
+  for (let i = 0; ; i++) {{
+    const v = await f();
+    sum = sum + v + i;
+    if (i === 1) {{
+      break;
+    }}
+  }}
+  const tail = await g();
+  return sum + tail;
+}}
+"
+    ));
+    for e in Engine::ALL {
+        let mut p = two_async(*e)
+            .instantiate(&out, Calls::default())
+            .expect("instantiates");
+        p.set_budget(Some(100));
+        let mut run = p.call_async::<(), i64>("run", ()).expect("starts");
+        let res = loop {
+            match run {
+                Run::Done(v) => break v,
+                Run::Cancelled => panic!("{e:?}: cancelled"),
+                Run::Waiting(task) => {
+                    let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
+                    p.data_mut().pending.clear();
+                    run = p
+                        .complete(task, v)
+                        .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+                }
+            }
+        };
+        assert_eq!((res, p.data().f, p.data().g), (121, 2, 1), "{e:?}");
+    }
+}
