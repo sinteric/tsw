@@ -2,22 +2,7 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::{Attribute, Data, DeriveInput, Fields, LitStr, parse_macro_input};
-
-fn camel(name: &str) -> String {
-    let mut out = String::new();
-    let mut up = false;
-    for c in name.chars() {
-        if c == '_' {
-            up = !out.is_empty();
-        } else if up {
-            out.extend(c.to_uppercase());
-            up = false;
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
+use tsw::camel;
 
 fn lower_first(name: &str) -> String {
     let mut cs = name.chars();
@@ -68,6 +53,12 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     }
     let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     let ty = &input.ident;
+    let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
+    let own = if input.generics.params.is_empty() {
+        quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
+    } else {
+        quote! {}
+    };
     let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
         impl #imp ::tsw_host::Value for #ty #tyg #wh {
@@ -75,6 +66,11 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 ::tsw_host::Wit::Record(::std::vec![
                     #((::std::string::String::from(#names), <#tys as ::tsw_host::Value>::wit())),*
                 ])
+            }
+
+            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
+                #(<#tys as ::tsw_host::Value>::named(__out);)*
+                #own
             }
 
             fn lift(
@@ -148,6 +144,10 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
+            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
+                ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit());
+            }
+
             fn lift(
                 __r: &mut ::tsw_host::abi::Reader<'_, '_>,
                 __w: &::tsw_host::Wit,
@@ -212,6 +212,10 @@ fn variant_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 ::tsw_host::Wit::Variant(::std::vec![
                     #(<#tys as ::tsw_host::Value>::wit()),*
                 ])
+            }
+
+            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
+                #(<#tys as ::tsw_host::Value>::named(__out);)*
             }
 
             fn lift(

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{Interface, TrapSite, Wit};
+use tsw::{Interface, TrapSite, Wit, WorldExport, WorldFunc, WorldParam};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -42,8 +42,10 @@ type ErasedFn<T> =
 pub struct HostFn<T> {
     f: ErasedFn<T>,
     params: Vec<Wit>,
-    result: Option<Wit>,
-    is_async: bool,
+    pub(crate) sig: Vec<WorldParam>,
+    pub(crate) named: Vec<(String, Wit)>,
+    pub(crate) result: Option<Wit>,
+    pub(crate) is_async: bool,
 }
 
 impl<T> Clone for HostFn<T> {
@@ -51,10 +53,19 @@ impl<T> Clone for HostFn<T> {
         HostFn {
             f: Arc::clone(&self.f),
             params: self.params.clone(),
+            sig: self.sig.clone(),
+            named: self.named.clone(),
             result: self.result.clone(),
             is_async: self.is_async,
         }
     }
+}
+
+fn named_of<A: Args, R: Ret>() -> Vec<(String, Wit)> {
+    let mut out = Vec::new();
+    A::named(&mut out);
+    R::named(&mut out);
+    out
 }
 
 pub trait IntoFunc<T, A, R>: Send + Sync + 'static {
@@ -81,6 +92,8 @@ macro_rules! into_func {
                         Ok(Reply::Given)
                     }),
                     params: <($($t,)*) as Args>::wits(),
+                    sig: <($($t,)*) as Args>::params(),
+                    named: named_of::<($($t,)*), R>(),
                     result: R::wit(),
                     is_async: false,
                 }
@@ -106,6 +119,8 @@ macro_rules! into_func {
                         })
                     }),
                     params: <($($t,)*) as Args>::wits(),
+                    sig: <($($t,)*) as Args>::params(),
+                    named: named_of::<($($t,)*), R>(),
                     result: R::wit(),
                     is_async: true,
                 }
@@ -239,6 +254,21 @@ impl<A, R> std::fmt::Debug for GuestFn<A, R> {
 impl<A: Args, R: Ret> Value for GuestFn<A, R> {
     fn wit() -> Wit {
         Wit::Func
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        A::named(out);
+        R::named(out);
+    }
+
+    fn callback() -> Option<WorldFunc> {
+        Some(WorldFunc {
+            name: String::new(),
+            type_params: vec![],
+            params: A::params(),
+            result: R::wit(),
+            is_async: false,
+        })
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -451,7 +481,11 @@ enum EngineImpl {
 
 pub struct Host<T> {
     engine: EngineImpl,
-    fns: HashMap<String, HostFn<T>>,
+    pub(crate) fns: HashMap<String, HostFn<T>>,
+    pub(crate) resources: Vec<String>,
+    pub(crate) exports: Vec<WorldExport>,
+    pub(crate) last: Option<String>,
+    pub(crate) misnamed: Vec<String>,
     max_memory: Option<usize>,
 }
 
@@ -478,6 +512,10 @@ impl<T: 'static> Host<T> {
         Host {
             engine,
             fns: HashMap::new(),
+            resources: Vec::new(),
+            exports: Vec::new(),
+            last: None,
+            misnamed: Vec::new(),
             max_memory: None,
         }
     }
@@ -488,13 +526,18 @@ impl<T: 'static> Host<T> {
     }
 
     pub fn func<A, R>(&mut self, name: &str, f: impl IntoFunc<T, A, R>) -> &mut Self {
-        self.fns.insert(name.to_owned(), f.into_host_fn());
+        self.add(name.to_owned(), f.into_host_fn());
         self
     }
 
     pub fn func_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
-        self.fns.insert(name.to_owned(), f.into_host_fn());
+        self.add(name.to_owned(), f.into_host_fn());
         self
+    }
+
+    pub(crate) fn add(&mut self, name: String, f: HostFn<T>) {
+        self.fns.insert(name.clone(), f);
+        self.last = Some(name);
     }
 
     pub fn instantiate(&self, out: &tsw::Output, data: T) -> Result<Program<T>, Error> {

@@ -55,7 +55,7 @@ pub use sites::{
     trap_sites,
 };
 pub use version::{ABI_VERSION, abi_version};
-pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource};
+pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, camel};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
