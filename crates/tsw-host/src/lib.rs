@@ -2,6 +2,7 @@
 
 pub mod abi;
 mod engine;
+mod engine_glue;
 mod error;
 mod host;
 mod program;
