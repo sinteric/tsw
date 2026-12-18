@@ -5,7 +5,9 @@ use std::sync::Arc;
 use tsw::{Interface, TrapSite, Wit};
 
 use crate::abi;
-use crate::engine::{Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape};
+use crate::engine::{
+    Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape, trapped,
+};
 use crate::error::Error;
 use crate::program::{Program, Store};
 use crate::val::{Args, FuncRef, Ret, Val, Value, same_all, same_ret};
@@ -171,6 +173,23 @@ pub(crate) fn res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Result<&mu
         .ok_or_else(|| Error::ty(format!("handle {} holds another type", r.h)))
 }
 
+pub(crate) fn take_res<T, R: Resource>(g: &mut dyn Guest<T>, r: Res<R>) -> Option<R> {
+    let rs = &mut g.state().rt.resources;
+    rs.get_mut(r.h, &R::name()).ok()?.downcast_mut::<R>()?;
+    rs.remove(r.h, &R::name())
+        .ok()?
+        .downcast::<R>()
+        .ok()
+        .map(|b| *b)
+}
+
+pub(crate) fn freed<T>(g: &mut dyn Guest<T>, name: &str, h: u32) -> Error {
+    trapped(
+        g,
+        format!("the program used {name} handle {h}, which was freed or never given to it"),
+    )
+}
+
 pub struct GuestFn<A, R> {
     pub(crate) func: FuncRef,
     _f: PhantomData<fn(A) -> R>,
@@ -224,6 +243,12 @@ impl<A, R> Clone for Kept<A, R> {
             func: self.func.clone(),
             _f: PhantomData,
         }
+    }
+}
+
+impl<A, R> Kept<A, R> {
+    pub fn holds(&self) -> &[u32] {
+        self.block.held_res()
     }
 }
 
@@ -320,7 +345,18 @@ impl<T> Cx<'_, T> {
     }
 
     pub fn res<R: Resource>(&mut self, r: Res<R>) -> Result<&mut R, Error> {
+        if !self.g.state().rt.resources.is_live(r.h) {
+            return Err(freed(self.g, &R::name(), r.h));
+        }
         res(self.g, r)
+    }
+
+    pub fn take_res<R: Resource>(&mut self, r: Res<R>) -> Option<R> {
+        take_res(self.g, r)
+    }
+
+    pub fn drop_res<R: Resource>(&mut self, r: Res<R>) -> bool {
+        take_res(self.g, r).is_some()
     }
 }
 
@@ -739,7 +775,15 @@ fn set_ready(results: &mut [Raw], v: i32) -> Result<(), Error> {
 fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Error> {
     if name == "__keep" {
         return Ok(Some(Arc::new(
-            |_: &mut dyn Guest<T>, _: &[Raw], _: &mut [Raw]| Ok(()),
+            |g: &mut dyn Guest<T>, args: &[Raw], _: &mut [Raw]| {
+                let h = abi::u32_of(args.first())?;
+                if h != 0
+                    && let Some(r) = &mut g.state().rt.reports
+                {
+                    r.push(h);
+                }
+                Ok(())
+            },
         )));
     }
     if let Some(r) = name.strip_prefix("[resource-drop]") {
@@ -747,6 +791,9 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
         return Ok(Some(Arc::new(
             move |g: &mut dyn Guest<T>, args: &[Raw], _: &mut [Raw]| {
                 let h = abi::u32_of(args.first())?;
+                if !g.state().rt.resources.is_live(h) {
+                    return Err(freed(g, &r, h));
+                }
                 g.state().rt.resources.remove(h, &r).map(drop)
             },
         )));
