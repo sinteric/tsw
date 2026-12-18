@@ -90,3 +90,19 @@ jobs:
           cargo +nightly fuzz run -s none check -- -max_total_time=60
           cargo +nightly fuzz run -s none files -- -max_total_time=60
           cargo +nightly fuzz run -s none differential -- -max_total_time=60 -max_len=4096
+
+  miri:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly-2026-10-22 --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +nightly-2026-10-22 miri test -p tsw-host --lib --no-default-features --features wasmi
+        env:
+          MIRIFLAGS: -Zmiri-strict-provenance
+      - run: cargo +nightly-2026-10-22 miri test -p tsw-host --lib --no-default-features --features wasmi
+        env:
+          MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-tree-borrows
+      - run: cargo +nightly-2026-10-22 miri test -p tsw-host --no-default-features --features wasmi --test lent_scope
+        env:
+          MIRIFLAGS: -Zmiri-permissive-provenance -Zmiri-disable-isolation

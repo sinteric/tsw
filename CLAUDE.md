@@ -120,13 +120,29 @@ call, so the budget covers the work between two awaits.
     budget of `n` (written to `__budget` before the call; host functions
     called inside it share it); `budget_left` reads what the last call left,
     `None` when no budget was set, and `set_budget(None)` lifts the limit.
-    `Program::call_with(scope, name, args)` and `run_with(scope, &kept,
-    args)` move a value of the embedder's (`Send + 'static`) into the
-    program for one call and give it back with the result, `(result,
-    scope)`, also when the call fails; a host function reaches it with
-    `Cx::scope::<S>()`, which is a host error when the call has no scope of
-    type `S`. An embedder whose builder borrows its state moves the state
-    in with `call_with` and takes it back after, with no `unsafe`. Inside a
+    `Program::call_with(scope, name, args)`, `run_with(scope, &kept, args)`,
+    `call_async_with`, `start_with` and `complete_with(scope, task, value)`
+    move a value of the embedder's (`'static`, `Send` or not) into the
+    program for that one call or stretch of an async call and give it back
+    with the result, `(result, scope)`, also when the call fails; a host
+    function reaches it with `Cx::scope::<S>()`. `call_in`, `run_in`,
+    `call_async_in`, `start_in` and `complete_in` lend a borrow instead:
+    `call_in::<S, _, _>(&mut v, name, args)` with `v: S::Cx<'_>` for a
+    marker `S: Scope` (`type Cx<'a>`), which a host function reaches with
+    `Cx::lent::<S, _>(|v, cx| ..)`, a closure that gets the value and the
+    `Cx` and cannot keep either. While that closure runs, the slot is empty,
+    so a host function that the program calls inside it does not reach the
+    value unless the closure lends it again with `cx.lend::<S, _>(v, |cx|
+    ..)`. Reaching a scope that the call has not been given, of another type
+    or none, is a host error. A waiting task keeps no scope: each entry point
+    lends its own. The lent value's address lives in the store only while the
+    entry point runs, and `crates/tsw-host/src/scope.rs` holds the crate's
+    other two `unsafe` items: the line that turns it back into a reference,
+    and `Send` for the slot that holds it, so `Program` stays `Send`. CI's
+    `miri` job runs that file's unit tests under Miri with strict provenance,
+    with stacked and with tree borrows, and
+    `crates/tsw-host/tests/lent_scope.rs` on wasmi (whose own code needs
+    permissive provenance). Inside a
     host function, `Cx::run(&kept, args)` runs a function the program kept
     in an earlier call, under the same `MAX_NESTED` limit as `Cx::call`; one
     kept in the call still running is refused, since its block is held
@@ -178,7 +194,7 @@ call, so the budget covers the work between two awaits.
     `__reset` it runs before each call also sets `__depth` back to zero. On
     wasmtime, a call
     whose arguments match the export's types as read from the module goes
-    through `Func::call_unchecked`, the one `unsafe` block in the crate.
+    through `Func::call_unchecked`, an `unsafe` block.
     `tsw_host::abi` is the canonical ABI the crate lifts and lowers with
     (`load`, `store`, `to_flat`, `from_flat`, `lower_params`, `lift_params`,
     `give_result`, `take_result`, `flat`, `size_align`), over any guest
@@ -377,6 +393,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/trap_reports.rs`,
   `crates/tsw-host/tests/stops.rs`,
   `crates/tsw-host/tests/scope.rs`,
+  `crates/tsw-host/tests/lent_scope.rs`,
   `crates/tsw-host/tests/async_methods.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
@@ -401,7 +418,10 @@ call, so the budget covers the work between two awaits.
   and places inside callbacks and after calls, why a program stopped
   (budget, memory, stack, nesting, freed handle, program check) with and
   without sites, with the same message on both engines, a scope moved in
-  for one call and back (also when the call stops), host functions running
+  for one call and back (also when the call stops), a borrowed scope and
+  one that is not `Send` lent to every entry point, before and after an
+  `await`, again to a nested call, hidden from one while its caller holds
+  it, and gone after a host function panics, host functions running
   kept functions under the nesting limit, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
