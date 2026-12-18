@@ -137,12 +137,12 @@ fn abi_version_is_checked() {
         let h = Host::<()>::new(*e);
         assert!(
             matches!(
-                h.instantiate_wasm(&bare, &out.interface, &out.sites, ()),
+                h.instantiate_wasm(&bare, ()),
                 Err(Error::Abi { got: None, .. })
             ),
             "{e:?}"
         );
-        let got = h.instantiate_wasm(&wrong, &out.interface, &out.sites, ());
+        let got = h.instantiate_wasm(&wrong, ());
         assert!(
             matches!(got, Err(Error::Abi { got: Some(v), .. }) if v == tsw::ABI_VERSION + 1),
             "{e:?}"

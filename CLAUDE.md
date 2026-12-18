@@ -22,6 +22,13 @@ site of its own.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
 
+Each module also carries its `Output::interface` in a custom section
+`tsw.interface` (format `tsw::INTERFACE_FORMAT`), which `tsw::strip_sites`
+keeps. `tsw::read_interface(&wasm)` reads it back, `None` when the section
+is missing, cut short, nested past the WIT depth limit, longer than its
+contents or in another format, and `tsw::write_interface(&wasm, &iface)`
+returns the module with the section replaced.
+
 The host can also get the calls that led to a trap. `tsw::compile_with(src,
 &Options { call_stack: true, .. })`, and `tsw::compile_files_with`, keep a
 ring of the last 256 call sites in memory: each call writes its site at slot
@@ -60,7 +67,7 @@ call, so the budget covers the work between two awaits.
   - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
     `tsw check <entry.ts>` compiles a program and reports the first error;
     `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
-    drops the trap table, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
+    drops the trap table and keeps the interface, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
     source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
@@ -93,7 +100,9 @@ call, so the budget covers the work between two awaits.
     (`func`, `func_async` answering `Answer::Now` or `Answer::Later(ticket)`,
     each by its name in the interface, `ui.scale` for a function in
     `declare namespace ui`)
-    and instantiates a `Program<T>`, which calls exports by name or through a
+    and instantiates a `Program<T>` from an `Output` or from the module's
+    bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
+    and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`,
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
     names a trap's source site. `Program::set_budget(Some(n))` gives every
@@ -110,8 +119,11 @@ call, so the budget covers the work between two awaits.
     argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
     `tsw-host` refuses a module without that version, and at instantiation
-    it checks every import and export of the module against the types the
-    interface gives them (`Error::Link` when they differ). Exports, kept
+    it checks every import and export of the module against the types its
+    `tsw.interface` section gives them, and the section's types against each
+    host function's registered types (`Error::Link` when they differ, or when
+    the section cannot be read), so a string and a list, or two records of
+    the same layout with other fields, do not link. Exports, kept
     functions, async tasks and resource handles belong to the program that
     made them; another program refuses them. A host function that panics
     ends the call with `Error::Host`, on both engines. A trap is
@@ -190,6 +202,11 @@ call, so the budget covers the work between two awaits.
 - `crates/cli/tests/cli.rs`: the `tsw` command, its JSON (one object from
   every command), its fixes and its exit codes.
   `crates/cli/tests/lsp.rs`: the language server, spoken to over pipes.
+- `crates/tsw/tests/interface_section.rs`: the `tsw.interface` section holds
+  `Output::interface`, stays when the sites are stripped, reads back every
+  WIT type, is replaced by `write_interface`, and reads as `None` when cut
+  short, followed by more bytes, in a later format, counting past its data,
+  nested past the limit, empty or missing.
 - `crates/tsw/tests/front_end.rs`: errors that the front end reports instead
   of panicking or overflowing its stack (a constructor without a body,
   nesting in a program of several files), the place of a name declared
@@ -297,6 +314,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
   `crates/tsw-host/tests/guest_input.rs`,
   `crates/tsw-host/tests/wide_calls.rs`,
+  `crates/tsw-host/tests/prebuilt.rs`,
   `crates/tsw-host/tests/trap_reports.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
@@ -306,7 +324,9 @@ call, so the budget covers the work between two awaits.
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports and kept async functions completed by the host, resources,
-  host functions in namespaces, `f32`, `i32` and `u32` at the host, and
+  host functions in namespaces, a prebuilt module run from its bytes alone,
+  with or without its sites, and refused when its interface section does not
+  read or does not match the host, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
   array-method callbacks and by calls back through the host), trap kinds

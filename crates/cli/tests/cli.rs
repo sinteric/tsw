@@ -158,6 +158,11 @@ fn build_writes_a_module_whose_sites_read_back() {
     assert_eq!(code, 0, "stripped build");
     let (_, v) = json(&["site", &stripped, "--json"]);
     assert_eq!(v["sites"].as_array().map(Vec::len), Some(0), "{v}");
+    let bytes = std::fs::read(&stripped).expect("read the stripped module");
+    assert!(
+        tsw::read_interface(&bytes).is_some(),
+        "the stripped module keeps its interface"
+    );
 }
 
 const WORLD: &str = "world app {
