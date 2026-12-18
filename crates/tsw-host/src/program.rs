@@ -1,10 +1,11 @@
+use std::collections::HashSet;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::abi;
 use crate::engine::{Global, Guest, Raw, State};
 use crate::error::Error;
-use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res};
+use crate::host::{Kept, Res, Resource, Ticket, check_fn, new_res, res, take_res};
 use crate::val::{Args, Ret, same_ret};
 use tsw::Wit;
 
@@ -72,6 +73,7 @@ pub struct Task<R> {
     off: i32,
     import: String,
     ticket: Ticket,
+    holds: Arc<[u32]>,
     _r: PhantomData<fn() -> R>,
 }
 
@@ -82,6 +84,10 @@ impl<R> Task<R> {
 
     pub fn waiting_on(&self) -> &str {
         &self.import
+    }
+
+    pub fn holds(&self) -> &[u32] {
+        &self.holds
     }
 }
 
@@ -104,17 +110,57 @@ fn call<T>(g: &mut dyn Guest<T>, name: &str, args: &[Raw]) -> Result<Vec<Raw>, E
     g.invoke(f, args)
 }
 
+fn reported<T, X>(
+    g: &mut dyn Guest<T>,
+    body: impl FnOnce(&mut dyn Guest<T>) -> Result<X, Error>,
+) -> Result<(X, Vec<u32>), Error> {
+    g.state().rt.reports = Some(Vec::new());
+    let out = body(g);
+    let reports = g.state().rt.reports.take().unwrap_or_default();
+    out.map(|x| (x, reports))
+}
+
+fn let_go<T>(g: &mut dyn Guest<T>, gone: HashSet<u32>, held: &HashSet<u32>) {
+    let rt = &mut g.state().rt;
+    let kept: HashSet<u32> = rt
+        .blocks
+        .iter()
+        .flat_map(|b| b.held_res().iter().copied())
+        .chain(rt.tasks.iter().flat_map(|t| t.iter().copied()))
+        .collect();
+    rt.unheld.extend(
+        gone.into_iter()
+            .filter(|h| !held.contains(h) && !kept.contains(h)),
+    );
+}
+
 fn reset<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     g.reset()
 }
 
 fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     let rt = &mut g.state().rt;
-    rt.blocks
-        .retain(|b| Arc::strong_count(b) > 1 && b.get().is_some());
+    let mut gone = HashSet::new();
+    rt.blocks.retain(|b| {
+        let live = Arc::strong_count(b) > 1 && b.get().is_some();
+        if !live {
+            gone.extend(b.held_res().iter().copied());
+        }
+        live
+    });
+    rt.tasks.retain(|t| {
+        let live = Arc::strong_count(t) > 1;
+        if !live {
+            gone.extend(t.iter().copied());
+        }
+        live
+    });
     let roots: Vec<_> = rt.blocks.iter().map(Arc::clone).collect();
     if roots.is_empty() {
-        call(g, "__compact", &[Raw::I32(0), Raw::I32(0)])?;
+        let ((), held) = reported(g, |g| {
+            call(g, "__compact", &[Raw::I32(0), Raw::I32(0)]).map(drop)
+        })?;
+        let_go(g, gone, &held.into_iter().collect());
         return Ok(());
     }
     let n = u32::try_from(roots.len()).map_err(|_| Error::engine("too many held blocks"))?;
@@ -124,15 +170,19 @@ fn compact<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
         .flat_map(|b| b.get().unwrap_or(0).to_le_bytes())
         .collect();
     abi::write(g, p, &bytes)?;
-    call(
-        g,
-        "__compact",
-        &[Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())],
-    )?;
+    let ((), held) = reported(g, |g| {
+        call(
+            g,
+            "__compact",
+            &[Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())],
+        )
+        .map(drop)
+    })?;
     let out = abi::read(g, p, n * 4)?;
     for (b, w) in roots.iter().zip(out.as_chunks::<4>().0) {
         b.set(u32::from_le_bytes(*w));
     }
+    let_go(g, gone, &held.into_iter().collect());
     Ok(())
 }
 
@@ -159,7 +209,9 @@ fn segment<T, X>(
     let out = body(g).and_then(|x| {
         if let Some(b) = g.state().rt.current.take() {
             let fns = g.global(Global::Fns)?;
-            b.set(one_i32(g, "__hold", &[Raw::I32(fns)])?.cast_unsigned());
+            let (p, held) = reported(g, |g| one_i32(g, "__hold", &[Raw::I32(fns)]))?;
+            b.set(p.cast_unsigned());
+            b.set_res(held);
             g.state().rt.blocks.push(b);
         }
         Ok(x)
@@ -204,7 +256,9 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
             "the program waited without a pending host call",
         ));
     };
-    let off = one_i32(g, "__pack", &[Raw::I32(fp)])?;
+    let (off, held) = reported(g, |g| one_i32(g, "__pack", &[Raw::I32(fp)]))?;
+    let holds = Arc::<[u32]>::from(held);
+    g.state().rt.tasks.push(Arc::clone(&holds));
     let lo = g.global(Global::LiveLo)?.cast_unsigned();
     let hi = g.global(Global::LiveHi)?.cast_unsigned();
     let blob = abi::read(g, lo, hi.saturating_sub(lo))?;
@@ -215,6 +269,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         off,
         import,
         ticket: Ticket(ticket),
+        holds,
         _r: PhantomData,
     }))
 }
@@ -254,6 +309,24 @@ impl<T: 'static> Program<T> {
 
     pub fn res<R: Resource>(&mut self, r: Res<R>) -> Result<&mut R, Error> {
         res(self.g(), r)
+    }
+
+    pub fn take_res<R: Resource>(&mut self, r: Res<R>) -> Option<R> {
+        take_res(self.g(), r)
+    }
+
+    pub fn drop_res<R: Resource>(&mut self, r: Res<R>) -> bool {
+        take_res(self.g(), r).is_some()
+    }
+
+    pub fn drop_handle(&mut self, h: u32) -> bool {
+        self.g().state().rt.resources.free(h)
+    }
+
+    pub fn unheld(&mut self) -> Vec<u32> {
+        let rt = &mut self.g().state().rt;
+        let hs = std::mem::take(&mut rt.unheld);
+        rt.resources.sorted_live(hs)
     }
 
     pub fn resources(&mut self) -> usize {

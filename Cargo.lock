@@ -2050,6 +2050,7 @@ name = "web-probe"
 version = "0.0.0"
 dependencies = [
  "tsw",
+ "tsw-host",
  "wasmi",
  "wasmtime",
 ]

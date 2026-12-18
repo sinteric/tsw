@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use tsw::{Interface, Item, TrapSite};
 
@@ -177,13 +177,23 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, message: String) -> Error {
 
 pub(crate) struct Block {
     ptr: AtomicU64,
+    res: OnceLock<Vec<u32>>,
 }
 
 impl Block {
     pub(crate) fn pending() -> Self {
         Self {
             ptr: AtomicU64::new(u64::MAX),
+            res: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn held_res(&self) -> &[u32] {
+        self.res.get().map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn set_res(&self, res: Vec<u32>) {
+        self.res.get_or_init(|| res);
     }
 
     pub(crate) fn get(&self) -> Option<u32> {
@@ -226,6 +236,21 @@ impl Resources {
             .ok_or_else(|| Error::ty(format!("no live {name} with handle {h}")))
     }
 
+    pub(crate) fn is_live(&self, h: u32) -> bool {
+        self.table.contains_key(&h)
+    }
+
+    pub(crate) fn free(&mut self, h: u32) -> bool {
+        self.table.remove(&h).is_some()
+    }
+
+    pub(crate) fn sorted_live(&self, hs: impl IntoIterator<Item = u32>) -> Vec<u32> {
+        let mut v: Vec<u32> = hs.into_iter().filter(|h| self.is_live(*h)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.table.len()
     }
@@ -237,6 +262,9 @@ pub(crate) struct Rt {
     pub(crate) next_ticket: u64,
     pub(crate) current: Option<Arc<Block>>,
     pub(crate) blocks: Vec<Arc<Block>>,
+    pub(crate) tasks: Vec<Arc<[u32]>>,
+    pub(crate) reports: Option<Vec<u32>>,
+    pub(crate) unheld: Vec<u32>,
     pub(crate) resources: Resources,
     pub(crate) budget: Option<i64>,
     pub(crate) budget_set: bool,
@@ -251,6 +279,9 @@ impl Rt {
             next_ticket: 0,
             current: None,
             blocks: Vec::new(),
+            tasks: Vec::new(),
+            reports: None,
+            unheld: Vec::new(),
             resources: Resources {
                 table: HashMap::new(),
             },
