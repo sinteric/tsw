@@ -391,7 +391,7 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn mark(&mut self, kind: TrapKind) -> i32 {
         let id = if self.cur_span.is_empty() {
-            0
+            crate::sites::site_value(0, kind)
         } else {
             self.sites.borrow_mut().id(self.cur_span, kind)
         };

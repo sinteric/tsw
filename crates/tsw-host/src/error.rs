@@ -1,6 +1,8 @@
 use std::fmt;
 
-use tsw::TrapSite;
+use tsw::{TrapKind, TrapSite};
+
+use crate::host::MAX_NESTED;
 
 #[derive(Debug)]
 pub enum Error {
@@ -12,8 +14,38 @@ pub enum Error {
     Engine(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Budget,
+    Memory,
+    Stack,
+    Nested,
+    Freed,
+    Guest(TrapKind),
+    Engine,
+}
+
+impl Stop {
+    pub fn message(self) -> String {
+        match self {
+            Stop::Budget => TrapKind::Budget.message().to_owned(),
+            Stop::Memory => TrapKind::Memory.message().to_owned(),
+            Stop::Stack => "the program called too deep and ran out of stack".to_owned(),
+            Stop::Nested => {
+                format!("the host called back into the program more than {MAX_NESTED} levels deep")
+            }
+            Stop::Freed => {
+                "the program used a handle that was freed or never given to it".to_owned()
+            }
+            Stop::Guest(k) => k.message().to_owned(),
+            Stop::Engine => "the engine stopped the program".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Trap {
+    pub stop: Stop,
     pub message: String,
     pub site: Option<TrapSite>,
     pub stack: Vec<TrapSite>,

@@ -1,5 +1,5 @@
 use tsw::TrapKind;
-use tsw_host::{Cx, Engine, Error, GuestFn, Host, MAX_NESTED};
+use tsw_host::{Cx, Engine, Error, GuestFn, Host, MAX_NESTED, Stop};
 use wasmparser::{Operator, Parser, Payload};
 
 fn build(src: &str) -> tsw::Output {
@@ -242,7 +242,11 @@ fn calling_back_through_the_host_without_end_is_an_error() {
     for e in Engine::ALL {
         let (r, n) = reenter(*e, None);
         let err = r.expect_err("nesting");
-        assert!(matches!(err, Error::Host(_)), "{e:?}: {err}");
+        assert_eq!(
+            err.trap().map(|t| t.stop),
+            Some(Stop::Nested),
+            "{e:?}: {err}"
+        );
         assert!(
             err.to_string()
                 .contains(&format!("more than {MAX_NESTED} levels deep")),

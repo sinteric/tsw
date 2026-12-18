@@ -65,8 +65,8 @@ fn convert<T: 'static>(g: &mut dyn Guest<T>, e: wasmi::Error) -> Error {
             None => Error::engine("host error lost"),
         };
     }
-    if e.as_trap_code().is_some() {
-        return trapped(g, e.to_string());
+    if let Some(code) = e.as_trap_code() {
+        return trapped(g, code == wasmi::TrapCode::StackOverflow, e.to_string());
     }
     Error::engine(e)
 }

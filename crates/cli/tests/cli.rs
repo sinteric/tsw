@@ -140,7 +140,8 @@ fn build_writes_a_module_whose_sites_read_back() {
     assert_eq!(code, 0, "{v}");
     let n = v["sites"].as_u64().unwrap_or(0);
     assert!(n > 0, "{v}");
-    let (code, v) = json(&["site", &out, "1", "--json"]);
+    let first = tsw::site_number(0, tsw::TrapKind::Overflow).to_string();
+    let (code, v) = json(&["site", &out, &first, "--json"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["sites"][0]["kind"], "overflow", "{v}");
     assert_eq!((v["sites"][0]["line"].as_u64()), Some(2), "{v}");
@@ -248,7 +249,9 @@ fn every_json_command_prints_one_object() {
     assert_eq!(v["out"], wasm.as_str(), "{v}");
     let (code, v) = json(&["site", &wasm, "--json"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["sites"][0]["site"], 1, "{v}");
+    let bytes = std::fs::read(&wasm).expect("read the module");
+    let kind = tsw::trap_sites(&bytes)[0].kind;
+    assert_eq!(v["sites"][0]["site"], tsw::site_number(0, kind), "{v}");
     let (code, v) = json(&["site", &path(&d, "none.wasm"), "--json"]);
     assert_eq!(code, 2, "{v}");
     assert_eq!(v["ok"], false, "{v}");

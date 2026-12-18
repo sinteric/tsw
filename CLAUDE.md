@@ -8,17 +8,23 @@ the imports from `entry`, and the first error also names its file.
 The module's memory may grow to the 4 GiB a WebAssembly memory holds. The
 host sets each app's limit with the engine's store limits,
 `StoreLimitsBuilder::memory_size` in wasmtime and in wasmi, and a program that
-needs more stops with a trap.
+needs more stops with a trap of kind `TrapKind::Memory`, with no source
+place.
 
 When a program stops with a trap, the host can say where in the source. The
 module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number to i64, assertion, stopped
-inside a call, budget used up). After a trap the host reads `__site` and passes it to
-`tsw::trap_site(&wasm, site)`; `Output::sites` holds the same table. The
-exported `__reset` sets `__site` back to 0, so a call that stops reports a
-site of its own.
+inside a call, budget used up, memory used up). A site's value is its place
+in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
+low four bits name the kind even in a module without the section, and a stop
+with no source place, like memory used up, has place 0 and its kind.
+`tsw::site_kind(site)` reads the kind, and `tsw::site_number(i, kind)` gives
+the value of the table's site `i`. After a trap the host reads `__site` and
+passes it to `tsw::trap_site(&wasm, site)`; `Output::sites` holds the same
+table. The exported `__reset` sets `__site` back to 0, so a call that stops
+reports a site of its own, and 0 names no kind.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
 
@@ -122,7 +128,7 @@ call, so the budget covers the work between two awaits.
     host let go of held and that no block or task still holding them reports,
     for the host to free those it does not keep itself.
     A host function may call back into the program at most `MAX_NESTED` (16)
-    levels deep; a deeper call is an error, with or without a budget, and it
+    levels deep; a deeper call stops the program, with or without a budget, and it
     comes before either engine runs out of stack in a debug or a release
     build. Each level uses the calling thread's native stack, about 18 KiB in
     a debug build and 5 KiB in release, and wasmtime counts it against its
@@ -141,9 +147,19 @@ call, so the budget covers the work between two awaits.
     the same layout with other fields, do not link. Exports, kept
     functions, async tasks and resource handles belong to the program that
     made them; another program refuses them. A host function that panics
-    ends the call with `Error::Host`, on both engines. A trap is
-    `Error::Trap` with its site and, when the module was compiled with
-    `call_stack`, the call stack (`Trap::stack`, innermost first); the
+    ends the call with `Error::Host`, on both engines, and so does a host
+    function that returns an error, which keeps the error for the host to
+    downcast. A program that stops is `Error::Trap`, whose `Trap::stop` names
+    why, the same on both engines and with or without the sites section:
+    `Stop::Budget`, `Stop::Memory` (past the host's memory limit),
+    `Stop::Stack` (the engine's stack ran out), `Stop::Nested` (past
+    `MAX_NESTED`), `Stop::Freed` (a freed handle), `Stop::Guest(kind)` (a
+    check in the program, by `TrapKind`) and `Stop::Engine` (any other engine
+    trap). `Trap::message` is `Stop::message()`, the same text on both
+    engines, but for `Freed`, which names the resource and handle, and
+    `Engine`, which keeps the engine's text. A trap also has its site and,
+    when the module was compiled with `call_stack`, the call stack
+    (`Trap::stack`, innermost first); the
     `__reset` it runs before each call also sets `__depth` back to zero. On
     wasmtime, a call
     whose arguments match the export's types as read from the module goes
@@ -337,7 +353,8 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/guest_input.rs`,
   `crates/tsw-host/tests/wide_calls.rs`,
   `crates/tsw-host/tests/prebuilt.rs`,
-  `crates/tsw-host/tests/trap_reports.rs` and
+  `crates/tsw-host/tests/trap_reports.rs`,
+  `crates/tsw-host/tests/stops.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings, values spilled to
@@ -355,7 +372,9 @@ call, so the budget covers the work between two awaits.
   union parameters that cross as WIT variants, and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
   array-method callbacks and by calls back through the host), trap kinds
-  and places inside callbacks and after calls, `switch` with a `default`,
+  and places inside callbacks and after calls, why a program stopped
+  (budget, memory, stack, nesting, freed handle, program check) with and
+  without sites, with the same message on both engines, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
 - `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
