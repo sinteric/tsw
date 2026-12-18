@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::{Attribute, Data, DeriveInput, Fields, LitStr, parse_macro_input};
 
 fn camel(name: &str) -> String {
@@ -66,6 +66,7 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         idents.push(id.clone());
         tys.push(f.ty.clone());
     }
+    let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     let ty = &input.ident;
     let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
@@ -76,24 +77,40 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 ])
             }
 
-            fn into_val(self) -> ::tsw_host::Val {
-                ::tsw_host::Val::Record(::std::vec![
-                    #((::std::string::String::from(#names), ::tsw_host::Value::into_val(self.#idents))),*
-                ])
+            fn lift(
+                __r: &mut ::tsw_host::abi::Reader<'_, '_>,
+                __w: &::tsw_host::Wit,
+            ) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                #(let mut #vars: ::std::option::Option<#tys> = ::std::option::Option::None;)*
+                __r.record(__w, |__name, __fw, __fr| {
+                    match __name {
+                        #(#names => #vars = ::std::option::Option::Some(<#tys as ::tsw_host::Value>::lift(__fr, __fw)?),)*
+                        _ => {
+                            return ::std::result::Result::Err(::tsw_host::Error::Type(
+                                ::std::format!("no field `{}` in {}", __name, ::std::stringify!(#ty)),
+                            ));
+                        }
+                    }
+                    ::std::result::Result::Ok(())
+                })?;
+                ::std::result::Result::Ok(#ty {
+                    #(#idents: #vars.ok_or_else(|| {
+                        ::tsw_host::Error::Type(::std::format!("no field `{}`", #names))
+                    })?,)*
+                })
             }
 
-            fn from_val(v: ::tsw_host::Val) -> ::std::result::Result<Self, ::tsw_host::Error> {
-                match v {
-                    ::tsw_host::Val::Record(mut fields) => {
-                        let _ = &mut fields;
-                        ::std::result::Result::Ok(#ty {
-                            #(#idents: <#tys as ::tsw_host::Value>::from_val(
-                                ::tsw_host::take_field(&mut fields, #names)?
-                            )?,)*
-                        })
-                    }
-                    v => ::std::result::Result::Err(::tsw_host::Error::mismatch("record", &v)),
-                }
+            fn lower(
+                &self,
+                __w: &::tsw_host::Wit,
+                __wr: &mut ::tsw_host::abi::Writer<'_>,
+            ) -> ::std::result::Result<(), ::tsw_host::Error> {
+                __wr.record(__w, |__name, __fw, __fwr| match __name {
+                    #(#names => <#tys as ::tsw_host::Value>::lower(&self.#idents, __fw, __fwr),)*
+                    _ => ::std::result::Result::Err(::tsw_host::Error::Type(
+                        ::std::format!("no field `{}` in {}", __name, ::std::stringify!(#ty)),
+                    )),
+                })
             }
         }
     })
@@ -131,20 +148,26 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
-            fn into_val(self) -> ::tsw_host::Val {
-                ::tsw_host::Val::Enum(::std::string::String::from(match self {
-                    #(#ty::#idents => #names,)*
-                }))
+            fn lift(
+                __r: &mut ::tsw_host::abi::Reader<'_, '_>,
+                __w: &::tsw_host::Wit,
+            ) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                match __r.case(__w)? {
+                    #(#names => ::std::result::Result::Ok(#ty::#idents),)*
+                    __c => ::std::result::Result::Err(::tsw_host::Error::Type(
+                        ::std::format!("no case `{}` in {}", __c, #tyname),
+                    )),
+                }
             }
 
-            fn from_val(v: ::tsw_host::Val) -> ::std::result::Result<Self, ::tsw_host::Error> {
-                match v {
-                    ::tsw_host::Val::Enum(s) => match s.as_str() {
-                        #(#names => ::std::result::Result::Ok(#ty::#idents),)*
-                        _ => ::std::result::Result::Err(::tsw_host::Error::mismatch("case", &::tsw_host::Val::Enum(s))),
-                    },
-                    v => ::std::result::Result::Err(::tsw_host::Error::mismatch("enum", &v)),
-                }
+            fn lower(
+                &self,
+                __w: &::tsw_host::Wit,
+                __wr: &mut ::tsw_host::abi::Writer<'_>,
+            ) -> ::std::result::Result<(), ::tsw_host::Error> {
+                __wr.case(__w, match self {
+                    #(#ty::#idents => #names,)*
+                })
             }
         }
     })
@@ -191,21 +214,29 @@ fn variant_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 ])
             }
 
-            fn into_val(self) -> ::tsw_host::Val {
-                match self {
-                    #(#ty::#idents(x) => ::tsw_host::Val::Variant(
-                        #tags,
-                        ::std::boxed::Box::new(::tsw_host::Value::into_val(x)),
+            fn lift(
+                __r: &mut ::tsw_host::abi::Reader<'_, '_>,
+                __w: &::tsw_host::Wit,
+            ) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                __r.variant(__w, |__i, __cw, __cr| match __i {
+                    #(#tags => ::std::result::Result::Ok(
+                        #ty::#idents(<#tys as ::tsw_host::Value>::lift(__cr, __cw)?),
                     ),)*
-                }
+                    __i => ::std::result::Result::Err(::tsw_host::Error::Type(
+                        ::std::format!("no case {} in {}", __i, ::std::stringify!(#ty)),
+                    )),
+                })
             }
 
-            fn from_val(v: ::tsw_host::Val) -> ::std::result::Result<Self, ::tsw_host::Error> {
-                match v {
-                    #(::tsw_host::Val::Variant(#tags, x) => ::std::result::Result::Ok(
-                        #ty::#idents(<#tys as ::tsw_host::Value>::from_val(*x)?),
-                    ),)*
-                    v => ::std::result::Result::Err(::tsw_host::Error::mismatch("variant", &v)),
+            fn lower(
+                &self,
+                __w: &::tsw_host::Wit,
+                __wr: &mut ::tsw_host::abi::Writer<'_>,
+            ) -> ::std::result::Result<(), ::tsw_host::Error> {
+                match self {
+                    #(#ty::#idents(__x) => __wr.variant(__w, #tags, |__cw, __cwr| {
+                        <#tys as ::tsw_host::Value>::lower(__x, __cw, __cwr)
+                    }),)*
                 }
             }
         }

@@ -63,11 +63,6 @@ impl Error {
         }
     }
 
-    #[doc(hidden)]
-    pub fn mismatch(what: &str, v: &crate::val::Val) -> Error {
-        Error::Type(format!("want {what}, got {v:?}"))
-    }
-
     pub(crate) fn ty(m: impl Into<String>) -> Error {
         Error::Type(m.into())
     }

@@ -1,4 +1,5 @@
-use tsw_host::{Args, Cx, Engine, Error, Host, Record, Val, Value, Wit};
+use tsw_host::abi::{Params, ParamsOut};
+use tsw_host::{Args, Cx, Engine, Error, Host, Record, Value, Wit};
 
 fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
@@ -63,12 +64,15 @@ impl Args for A17 {
         vec![Wit::S64; 17]
     }
 
-    fn into_vals(self) -> Vec<Val> {
-        self.0.iter().map(|&x| Val::S64(x)).collect()
+    fn lift(_: &mut Params<'_, '_>) -> Result<Self, Error> {
+        Err(Error::host("not used"))
     }
 
-    fn from_vals(_: Vec<Val>) -> Result<Self, Error> {
-        Err(Error::host("not used"))
+    fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error> {
+        for &x in &self.0 {
+            p.put(|w, wr| wr.s64(w, x))?;
+        }
+        Ok(())
     }
 }
 
@@ -81,14 +85,15 @@ impl Args for B17 {
         w
     }
 
-    fn into_vals(self) -> Vec<Val> {
-        let mut v = vec![Val::S64(0); 16];
-        v.push(Val::U32(self.0));
-        v
+    fn lift(_: &mut Params<'_, '_>) -> Result<Self, Error> {
+        Err(Error::host("not used"))
     }
 
-    fn from_vals(_: Vec<Val>) -> Result<Self, Error> {
-        Err(Error::host("not used"))
+    fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error> {
+        for _ in 0..16 {
+            p.put(|w, wr| wr.s64(w, 0))?;
+        }
+        p.put(|w, wr| wr.u32(w, self.0))
     }
 }
 

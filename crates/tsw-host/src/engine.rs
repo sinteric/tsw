@@ -8,7 +8,6 @@ use tsw::{Interface, Item, TrapKind, TrapSite};
 use crate::abi::Memory;
 use crate::error::{Error, Stop, Trap};
 use crate::scope::Lent;
-use crate::val::Val;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Raw {
@@ -275,7 +274,7 @@ impl Resources {
 }
 
 pub(crate) struct Rt {
-    pub(crate) answer: Option<Val>,
+    pub(crate) answer: Option<crate::abi::Stash>,
     pub(crate) waiting: Option<(String, u64, Option<u32>)>,
     pub(crate) next_ticket: u64,
     pub(crate) current: Option<Arc<Block>>,

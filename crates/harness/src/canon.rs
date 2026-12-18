@@ -199,7 +199,7 @@ pub fn from_flat<'a>(
     it: impl IntoIterator<Item = &'a W>,
 ) -> Res<Val> {
     let rs = raws(it)?;
-    lifted(abi::from_flat(g, w, None, &mut rs.iter()))
+    lifted(abi::from_flat(g, w, None, &rs))
 }
 
 fn func_as_handle(w: &Wit) -> Wit {
