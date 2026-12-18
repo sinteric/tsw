@@ -242,7 +242,10 @@ fn every_json_command_prints_one_object() {
     let (code, v) = json(&["dts", &path(&d, "app.wit"), "--json"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(v["declarations"], "declare function num(): i64;\n", "{v}");
+    assert_eq!(
+        v["declarations"], "declare function num(): i64;\nexport declare function run(): void;\n",
+        "{v}"
+    );
     let wasm = path(&d, "main.wasm");
     let (code, v) = json(&["build", &path(&d, "main.ts"), "-o", &wasm, "--json"]);
     assert_eq!(code, 0, "{v}");

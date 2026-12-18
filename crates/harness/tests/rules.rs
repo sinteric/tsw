@@ -67,9 +67,22 @@ fn compile(src: &str) -> Result<tsw::Output, tsw::CompileError> {
     }
 }
 
+fn with_world(src: &str) -> String {
+    let Some(w) = world(src) else {
+        return src.to_owned();
+    };
+    let host: String = w
+        .declarations()
+        .lines()
+        .filter(|l| !l.starts_with("export declare "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    format!("{host}{src}")
+}
+
 fn check(checker: &mut Checker, src: &str) -> Result<(), String> {
     let got = match files(src) {
-        None => checker.check(src),
+        None => checker.check(&with_world(src)),
         Some(fs) => checker.check_files(&refs(&fs)),
     };
     got.map(|_| ()).map_err(|m| m.what)

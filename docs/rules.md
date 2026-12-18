@@ -3884,13 +3884,18 @@ func() -> T; }` and `import signal<T>: func(v: T) -> Signal<T>;`.
 An interface import, `import ui: interface { scale: func(k: s64) -> s64; }`,
 gives its functions to the namespace `ui`, and the program declares them in
 `declare namespace ui { ... }`.
-`World::declarations` writes the world's imports as the `declare` lines an app
-starts with, one `declare namespace` block for each interface. Each `record`
-and `enum` comes first as a `type` under its world name,
-`type row = { id: i64; name: string };` and `type tone = "quiet" | "loud";`,
-and the lines after it use that name, as in `Signal<row>` for the world's
-`Signal<row>`. In this document's examples the world is written in `// world:`
-comments.
+`World::declarations` writes the world as text: each `record` and `enum`
+first as a `type` under its world name, `type row = { id: i64; name: string };`
+and `type tone = "quiet" | "loud";`, then each resource as a `declare class`,
+each import as a `declare function` (one `declare namespace` block for each
+interface), and last each export as `export declare function`, the function
+the host calls and the app defines. The lines after a type use its name, as in
+`Signal<row>` for the world's `Signal<row>`. `World::from_declarations` reads
+that text back into the same world, so a world written to a file is a world
+again. A program compiled against a world sees the world's types, resources
+and imports as if they came first in its text; lines, columns and trap sites
+still count from the program's own first line. In this document's examples
+the world is written in `// world:` comments.
 
 A function the world calls without `async` returns at once. To wait on the host
 from it, hand an `async` arrow to a host function that takes a function
@@ -3901,8 +3906,6 @@ returning `Promise`.
 // world:   import loadNum: async func(k: s64) -> s64;
 // world:   export total: func(n: s64) -> s64;
 // world: }
-declare function loadNum(k: i64): Promise<i64>;
-
 export async function total(n: i64): Promise<i64> {
   const v = await loadNum(n);
   return v;
@@ -3915,9 +3918,6 @@ export async function total(n: i64): Promise<i64> {
 // world:   import loadNum: async func(k: s64) -> s64;
 // world:   export total: func(n: s64) -> s64;
 // world: }
-declare function laterAsync(f: () => Promise<i64>): void;
-declare function loadNum(k: i64): Promise<i64>;
-
 export function total(n: i64): i64 {
   laterAsync(async () => {
     const v = await loadNum(n);
@@ -3929,18 +3929,14 @@ export function total(n: i64): i64 {
 
 ### `host-from-world`
 
-With a world, every `declare function` and `declare class` is checked
-against the world's imports: the host gives that function or resource, with
-the same parameters and result, and the resource has each method declared.
-A function the world does not give does not exist when the app runs, so the
-compiler stops at its declaration and names what the world gives, nearest
-name first. Call one of those, or write the step in the app. When the
-declaration differs from the world's, the fix is the declaration as the world
-writes it; if another import takes the shape that was declared, the message
-names it. A generic import or a method of a generic resource is checked as
-written: the same number of type parameters, and each parameter and the result
-the same type as the world's, with the type parameters and the parameters of a
-function type free to have other names.
+With a world, the app sees the world's declarations and declares no host
+function, resource or world type itself. A `declare function`, `declare
+class`, `declare namespace` function, `type` or `interface` that the world
+already declares is stopped, and the fix drops it. A function the world does
+not give does not exist when the app runs, so the compiler stops at its
+declaration and names what the world gives, nearest name first: call one of
+those, or write the step in the app. A resource the world does not give is
+stopped the same way.
 
 ```ts reject host-from-world
 // world: world app {
@@ -3949,7 +3945,6 @@ function type free to have other names.
 // world:   export arm: func(k: s64);
 // world: }
 declare function runAsync(f: () => Promise<i64>): void;
-declare function loadNum(k: i64): Promise<i64>;
 
 export function arm(k: i64): void {
   runAsync(async () => {
@@ -3965,9 +3960,6 @@ export function arm(k: i64): void {
 // world:   import loadNum: async func(k: s64) -> s64;
 // world:   export arm: func(k: s64);
 // world: }
-declare function laterAsync(f: () => Promise<i64>): void;
-declare function loadNum(k: i64): Promise<i64>;
-
 export function arm(k: i64): void {
   laterAsync(async () => {
     const n = await loadNum(k);

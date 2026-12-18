@@ -11,7 +11,7 @@ use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::sites::TrapSite;
 use crate::sitetable::{line_starts, place};
-use crate::{CompileError, Fix, line_col};
+use crate::{CompileError, Fix, in_prelude, line_col};
 
 pub(crate) struct Unit {
     pub(crate) path: String,
@@ -22,6 +22,7 @@ pub(crate) struct Unit {
 pub(crate) struct Bundle {
     pub(crate) text: String,
     pub(crate) units: Vec<Unit>,
+    pub(crate) prelude: usize,
 }
 
 struct Use {
@@ -496,10 +497,11 @@ fn check(files: &[File], order: &[usize]) -> Result<(), CompileError> {
 pub(crate) fn bundle(
     entry: &str,
     read: &dyn Fn(&str) -> Option<String>,
+    prelude: &str,
 ) -> Result<Bundle, CompileError> {
     let (files, order) = load(entry, read)?;
     check(&files, &order)?;
-    let mut text = String::new();
+    let mut text = prelude.to_owned();
     let mut units = vec![];
     for &fi in &order {
         let f = &files[fi];
@@ -520,7 +522,11 @@ pub(crate) fn bundle(
             len: f.src.len(),
         });
     }
-    Ok(Bundle { text, units })
+    Ok(Bundle {
+        text,
+        units,
+        prelude: prelude.len(),
+    })
 }
 
 impl Bundle {
@@ -534,6 +540,9 @@ impl Bundle {
             return e;
         }
         let off = offset(&self.text, e.line, e.col);
+        if off < self.prelude {
+            return in_prelude(e);
+        }
         let u = self.unit_at(off);
         let src = &self.text[u.start..u.start + u.len];
         let rel = (off - u.start).min(src.len()) as u32;

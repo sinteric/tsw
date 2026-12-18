@@ -1,13 +1,8 @@
-use oxc_ast::ast::{
-    BindingPattern, Class, ClassElement, Declaration, Function, Program, PropertyKey, Statement,
-    TSNamespaceDeclarationBody, TSTypeParameterDeclaration,
-};
+use oxc_ast::ast::{Declaration, Function, Program, Statement, TSNamespaceDeclarationBody};
 use oxc_span::{GetSpan, Span};
 
 use crate::wit::{Interface, Wit};
-use crate::world::{
-    World, WorldFunc, declare_class, declare_fn, param_ts, result_ts, space_fn, wit_ts,
-};
+use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
 
 const RULE: &str = "export-matches-world";
@@ -41,46 +36,6 @@ fn exported<'a, 's>(program: &'a Program<'s>, from: u32) -> Vec<(Span, &'a Funct
             _ => None,
         })
         .collect()
-}
-
-enum Host<'a, 's> {
-    Fn(&'a Function<'s>, Option<&'a str>),
-    Class(&'a Class<'s>),
-}
-
-fn hosts<'a, 's>(program: &'a Program<'s>) -> Vec<Host<'a, 's>> {
-    let mut out = vec![];
-    for st in &program.body {
-        let d = match st {
-            Statement::ExportDeclaration(e) => &e.declaration,
-            _ => match st.as_declaration() {
-                Some(d) => d,
-                None => continue,
-            },
-        };
-        match d {
-            Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
-                out.push(Host::Fn(f, None));
-            }
-            Declaration::ClassDeclaration(c) if c.declare => out.push(Host::Class(c)),
-            Declaration::TSNamespaceDeclaration(n) => {
-                let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
-                    continue;
-                };
-                for st in &b.body {
-                    let d = match st {
-                        Statement::ExportDeclaration(e) => Some(&e.declaration),
-                        _ => st.as_declaration(),
-                    };
-                    if let Some(Declaration::FunctionDeclaration(f)) = d {
-                        out.push(Host::Fn(f, Some(n.id.name.as_str())));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 fn distance(a: &str, b: &str) -> usize {
@@ -118,268 +73,105 @@ fn choices<'w>(name: &str, names: impl Iterator<Item = &'w str>) -> String {
     format!(" It gives {}{more}.", shown.join(", "))
 }
 
-fn same_fn(
-    interface: &Interface,
-    iname: &str,
-    lead: usize,
-    names: &[String],
-    want: &WorldFunc,
-) -> bool {
-    let Some(item) = interface.import(iname) else {
-        return false;
+enum Host<'a> {
+    Fn(String, Span),
+    Class(&'a str, Span),
+    Type(&'a str, Span),
+}
+
+fn hosts<'a>(st: &'a Statement<'_>) -> Vec<Host<'a>> {
+    let d = match st {
+        Statement::ExportDeclaration(e) => &e.declaration,
+        _ => match st.as_declaration() {
+            Some(d) => d,
+            None => return vec![],
+        },
     };
-    let result = if want.is_async {
-        match interface.import(&format!("[result]{iname}")) {
-            Some(r) => r.result.clone(),
-            None => return false,
+    match d {
+        Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
+            f.id.iter()
+                .map(|id| Host::Fn(id.name.to_string(), id.span))
+                .collect()
         }
-    } else {
-        if interface.import(&format!("[result]{iname}")).is_some() {
-            return false;
+        Declaration::ClassDeclaration(c) if c.declare => {
+            c.id.iter()
+                .map(|id| Host::Class(id.name.as_str(), id.span))
+                .collect()
         }
-        item.result.clone()
-    };
-    if result != want.result || item.params.len() != lead + want.params.len() {
-        return false;
+        Declaration::TSNamespaceDeclaration(n) => {
+            let TSNamespaceDeclarationBody::TSModuleBlock(b) = &n.body else {
+                return vec![];
+            };
+            b.body
+                .iter()
+                .filter_map(|st| {
+                    let d = match st {
+                        Statement::ExportDeclaration(e) => Some(&e.declaration),
+                        _ => st.as_declaration(),
+                    };
+                    let Some(Declaration::FunctionDeclaration(f)) = d else {
+                        return None;
+                    };
+                    let id = f.id.as_ref()?;
+                    Some(Host::Fn(format!("{}.{}", n.id.name, id.name), id.span))
+                })
+                .collect()
+        }
+        Declaration::TSTypeAliasDeclaration(t) => vec![Host::Type(t.id.name.as_str(), t.id.span)],
+        Declaration::TSInterfaceDeclaration(i) => vec![Host::Type(i.id.name.as_str(), i.id.span)],
+        _ => vec![],
     }
-    item.params[lead..]
-        .iter()
-        .zip(&want.params)
-        .zip(names)
-        .all(|((got, w), pname)| match &w.func {
-            None => *got == w.ty,
-            Some(cb) => *got == Wit::Func && same_callback(interface, iname, pname, cb),
-        })
 }
 
-fn same_callback(interface: &Interface, iname: &str, pname: &str, want: &WorldFunc) -> bool {
-    let ename = format!("[fn]{iname}.{pname}");
-    let Some(item) = interface.export(&ename) else {
-        return false;
-    };
-    let result = if want.is_async {
-        if item.result.is_some() {
-            return false;
-        }
-        match interface.export(&format!("{ename}$result")) {
-            Some(r) => r.result.clone(),
-            None => return false,
-        }
-    } else {
-        if interface.export(&format!("{ename}$result")).is_some() {
-            return false;
-        }
-        item.result.clone()
-    };
-    let params: Vec<Wit> = want.params.iter().map(|p| p.ty.clone()).collect();
-    result == want.result && item.params == params
-}
-
-fn param_names(f: &Function<'_>) -> Vec<String> {
-    f.params
-        .items
-        .iter()
-        .map(|p| match &p.pattern {
-            BindingPattern::BindingIdentifier(b) => b.name.to_string(),
-            _ => String::new(),
-        })
-        .collect()
-}
-
-fn generic_count(n: Option<usize>, want: &[String]) -> bool {
-    n.unwrap_or(0) == want.len()
-}
-
-fn norm(text: &str, rename: &[(&str, &str)]) -> String {
-    let cs: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < cs.len() {
-        let c = cs[i];
-        if !(c.is_alphanumeric() || c == '_' || c == '$') {
-            if !c.is_whitespace() {
-                out.push(c);
-            }
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '_' || cs[i] == '$') {
-            i += 1;
-        }
-        let word: String = cs[start..i].iter().collect();
-        let mut j = i;
-        while j < cs.len() && cs[j].is_whitespace() {
-            j += 1;
-        }
-        if cs.get(j) == Some(&':') {
-            i = j + 1;
-            continue;
-        }
-        if word == "readonly" {
-            continue;
-        }
-        let word = rename
-            .iter()
-            .find(|(from, _)| *from == word)
-            .map_or(word.as_str(), |(_, to)| *to);
-        out.push_str(word);
-    }
-    out
-}
-
-fn same_text(
-    src: &str,
-    f: &Function<'_>,
-    rename: &[(&str, &str)],
-    want: &WorldFunc,
-    named: &[(String, Wit)],
-) -> bool {
-    if f.params.rest.is_some() || f.params.items.len() != want.params.len() {
-        return false;
-    }
-    let fits = f.params.items.iter().zip(&want.params).all(|(p, w)| {
-        p.type_annotation.as_ref().is_some_and(|ta| {
-            norm(ta.type_annotation.span().source_text(src), rename)
-                == norm(&param_ts(w, named), &[])
-        })
-    });
-    let got = f.return_type.as_ref().map_or_else(
-        || "void".to_owned(),
-        |ta| norm(ta.type_annotation.span().source_text(src), rename),
-    );
-    fits && got == norm(&result_ts(want, named), &[])
-}
-
-fn renames<'a>(
-    params: Option<&'a oxc_allocator::Box<'_, TSTypeParameterDeclaration<'_>>>,
-    want: &'a [String],
-) -> Vec<(&'a str, &'a str)> {
-    params.map_or_else(Vec::new, |t| {
-        t.params
-            .iter()
-            .zip(want)
-            .map(|(p, w)| (p.name.name.as_str(), w.as_str()))
-            .collect()
-    })
-}
-
-fn check_fn(
-    src: &str,
-    f: &Function<'_>,
-    space: Option<&str>,
-    interface: &Interface,
-    world: &World,
-) -> R<()> {
-    let Some(id) = &f.id else { return Ok(()) };
-    let qualified = space.map(|sp| format!("{sp}.{}", id.name));
-    let name = qualified.as_deref().unwrap_or(id.name.as_str());
-    let Some(want) = world.import(name) else {
-        return err_rule(
-            id.span,
-            HOST_RULE,
-            format!(
-                "the host gives no function `{name}`: an app calls only the functions its host's world gives, so call one of those or write this step in the app.{}",
-                choices(name, world.imports.iter().map(|f| f.name.as_str()))
-            ),
-        );
-    };
-    let n = f.type_parameters.as_ref().map(|t| t.params.len());
-    let fits = if want.type_params.is_empty() && n.is_none() {
-        same_fn(interface, name, 0, &param_names(f), want)
-    } else {
-        generic_count(n, &want.type_params)
-            && same_text(
-                src,
-                f,
-                &renames(f.type_parameters.as_ref(), &want.type_params),
-                want,
-                &world.types,
-            )
-    };
-    if fits {
-        return Ok(());
-    }
-    let decl = match space {
-        Some(_) => space_fn(want, &world.types),
-        None => declare_fn(want, &world.types),
-    };
-    let names = param_names(f);
-    let other = world
-        .imports
-        .iter()
-        .find(|o| {
-            o.name != name && o.type_params.is_empty() && same_fn(interface, name, 0, &names, o)
-        })
-        .map_or_else(String::new, |o| {
-            format!(", or to pass this shape, call `{}`", o.name)
-        });
+fn redeclared(st: &Statement<'_>, at: Span, what: &str) -> R<()> {
     err_rule_fix(
-        id.span,
+        at,
         HOST_RULE,
-        format!("the host gives `{name}` as `{decl}`: declare it that way{other}"),
-        Some((f.span, decl)),
+        format!(
+            "the host's world already declares {what}, and the app sees the world's declarations: drop this declaration"
+        ),
+        Some((st.span(), String::new())),
     )
 }
 
-fn check_class(src: &str, c: &Class<'_>, interface: &Interface, world: &World) -> R<()> {
-    let Some(id) = &c.id else { return Ok(()) };
-    let name = id.name.as_str();
-    let Some(want) = world.resource(name) else {
-        return err_rule(
-            id.span,
-            HOST_RULE,
-            format!(
-                "the host gives no resource `{name}`: an app uses only the resources its host's world gives.{}",
-                choices(name, world.resources.iter().map(|r| r.name.as_str()))
-            ),
-        );
-    };
-    let decl = declare_class(want, &world.types);
-    let wrong = || {
-        err_rule_fix(
-            id.span,
-            HOST_RULE,
-            format!("the host gives `{name}` as `{decl}`: declare it that way"),
-            Some((c.span, decl.clone())),
-        )
-    };
-    let n = c.type_parameters.as_ref().map(|t| t.params.len());
-    if !generic_count(n, &want.type_params) {
-        return wrong();
-    }
-    let rename = renames(c.type_parameters.as_ref(), &want.type_params);
-    for el in &c.body.body {
-        let ClassElement::MethodDefinition(m) = el else {
+pub(crate) fn hosts_fit(program: &Program<'_>, prelude: u32, world: &World) -> R<()> {
+    for st in &program.body {
+        if st.span().start < prelude {
             continue;
-        };
-        let PropertyKey::StaticIdentifier(k) = &m.key else {
-            continue;
-        };
-        let Some(wm) = want.methods.iter().find(|w| w.name == k.name.as_str()) else {
-            return err_rule(
-                k.span,
-                HOST_RULE,
-                format!(
-                    "the host gives `{name}` no method `{}`.{}",
-                    k.name,
-                    choices(&k.name, want.methods.iter().map(|m| m.name.as_str()))
-                ),
-            );
-        };
-        let fits = if want.type_params.is_empty() {
-            same_fn(
-                interface,
-                &format!("[method]{name}.{}", k.name),
-                1,
-                &param_names(&m.value),
-                wm,
-            )
-        } else {
-            m.value.type_parameters.is_none() && same_text(src, &m.value, &rename, wm, &world.types)
-        };
-        if !fits {
-            return wrong();
+        }
+        for h in hosts(st) {
+            match h {
+                Host::Fn(name, at) if world.import(&name).is_some() => {
+                    return redeclared(st, at, &format!("function `{name}`"));
+                }
+                Host::Fn(name, at) => {
+                    return err_rule(
+                        at,
+                        HOST_RULE,
+                        format!(
+                            "the host gives no function `{name}`: an app calls only the functions its host's world gives, so call one of those or write this step in the app.{}",
+                            choices(&name, world.imports.iter().map(|f| f.name.as_str()))
+                        ),
+                    );
+                }
+                Host::Class(name, at) if world.resource(name).is_some() => {
+                    return redeclared(st, at, &format!("class `{name}`"));
+                }
+                Host::Class(name, at) => {
+                    return err_rule(
+                        at,
+                        HOST_RULE,
+                        format!(
+                            "the host gives no resource `{name}`: an app uses only the resources its host's world gives.{}",
+                            choices(name, world.resources.iter().map(|r| r.name.as_str()))
+                        ),
+                    );
+                }
+                Host::Type(name, at) if world.types.iter().any(|(k, _)| k == name) => {
+                    return redeclared(st, at, &format!("type `{name}`"));
+                }
+                Host::Type(..) => {}
+            }
         }
     }
     Ok(())
@@ -391,12 +183,6 @@ pub(crate) fn check(
     interface: &Interface,
     world: &World,
 ) -> R<()> {
-    for h in hosts(program) {
-        match h {
-            Host::Fn(f, space) => check_fn(program.source_text, f, space, interface, world)?,
-            Host::Class(c) => check_class(program.source_text, c, interface, world)?,
-        }
-    }
     let decls = exported(program, from);
     for (at, f) in &decls {
         let Some(id) = &f.id else { continue };

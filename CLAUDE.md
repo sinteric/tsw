@@ -48,6 +48,20 @@ back to zero. Without the option the module is byte for byte the one
 `tsw::compile` gives, with no ring and no globals. `Options::world` is the
 world that `compile_for` takes.
 
+A program compiled against a world (`compile_for`, `compile_files_for`, or
+`Options::world`) sees the world's types, resources and imports as if they
+came before its text, and declares none of them itself: a declaration the
+world already has is an error whose fix drops it, and a host function or
+resource the world lacks is an error too. Error lines, columns and fixes, trap
+sites and float literal offsets count from the program's own text; an error
+inside the world's declarations has line 0 and no file.
+`World::declarations()` writes the world as text: types, `declare class`
+resources, `declare function` imports (`declare namespace` blocks for
+namespaces), then one `export declare function` line for each export the host
+calls. `World::from_declarations(&text)` reads that text back, with the line
+in each error, so `World::from_declarations(&w.declarations())?.declarations()`
+is the same text.
+
 The host can stop a call that runs too long, the same way on every engine. The
 module exports a mutable i64 global `__budget` (`tsw::BUDGET_GLOBAL`). Each
 time round a `while`, `for` or `for ... of` loop, each time an array method
@@ -79,8 +93,8 @@ call, so the budget covers the work between two awaits.
     drops the trap table and keeps the interface, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
-    source place of a trap site; `tsw dts <file.wit>` prints the TypeScript
-    declarations of a world's imports; `tsw lsp` is a language server on
+    source place of a trap site; `tsw dts <file.wit>` prints a
+    world's declarations, its exports as `export declare function` lines; `tsw lsp` is a language server on
     stdin and stdout. The server checks the file being edited as the main file
     of its program, reading its imports from the editor or the disk, and
     publishes the first error, with its code and its rule's link, on the file
@@ -380,10 +394,10 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
   function was handed to the host stops the program.
 - `crates/harness/tests/world_types.rs`: a world's records and enums in its
-  printed declarations, by their world names, and those declarations compiled
-  against the world; a generic handle named with a record's name; a list of a
-  union in parentheses; generic imports and methods of generic resources
-  checked as written; `option<T>` record fields and list elements of
+  printed declarations, by their world names, and read back; a program
+  compiled against the world using them; a generic handle named with a
+  record's name; a list of a union in parentheses; a generic import serving a
+  record of the world's; `option<T>` record fields and list elements of
   numbers and booleans.
 - `crates/harness/tests/async_errors.rs`: the errors and fixes for `await`
   where it may not stand, a Promise passed along, a field or a method, and
@@ -418,8 +432,11 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/world.rs`: reading a WIT world's exports, imports,
   resources and types, what it cannot read, and a program checked against
   it: a missing or extra export, async against sync, a type mismatch with
-  both shapes, records and lists by shape, only the entry file checked, and
-  the printed declarations compiled as a prelude.
+  both shapes, records and lists by shape, only the entry file checked; the
+  world's declarations as the program's prelude, with lines and trap sites
+  counted from the program; a declaration the world has, dropped by its fix;
+  the declarations read back as the world, every cut of them read without a
+  panic, and reading errors with their line.
 - `crates/tsw/tests/parser_limits.rs`: nested angle brackets and parentheses
   rejected quickly, the fuzz input of issue 57 and more than 16 open `<(`
   stopped before parsing in `compile` and `compile_files`, while comparisons
@@ -465,8 +482,8 @@ call, so the budget covers the work between two awaits.
   use, and the handles kept functions and waiting tasks hold and let go of,
   in `crates/tsw-host/tests/resources.rs`),
   host functions in namespaces, the world a host builds from its
-  registrations (its declarations, a script written to them compiled against
-  it and run, a script that strays refused, and wrong registrations
+  registrations (its declarations and their reading back, a script compiled
+  against it and run, a script that declares a host function itself refused, and wrong registrations
   refused), generic host functions and resources (one registration serving
   `i64`, a record the script declares, a list of it, two type arguments, a
   generic callback and a generic async answer, an exact registration

@@ -89,7 +89,73 @@ pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
 }
 
 pub fn compile_with(src: &str, opts: &Options<'_>) -> Result<Output, CompileError> {
-    compile_text(src, 0, opts).map(with_sites)
+    let pre = Prelude::of(opts);
+    let text = format!("{}{src}", pre.text);
+    let mut out =
+        compile_text(&text, pre.text.len(), pre.text.len(), opts).map_err(|e| pre.error(e))?;
+    pre.shift(&mut out);
+    Ok(with_sites(out))
+}
+
+struct Prelude {
+    text: String,
+    lines: usize,
+}
+
+impl Prelude {
+    fn of(opts: &Options<'_>) -> Prelude {
+        let text = opts.world.map_or_else(String::new, World::prelude);
+        let lines = text.matches('\n').count();
+        Prelude { text, lines }
+    }
+
+    fn error(&self, mut e: CompileError) -> CompileError {
+        if e.line == 0 {
+            return e;
+        }
+        if e.line <= self.lines {
+            return in_prelude(e);
+        }
+        e.line -= self.lines;
+        let bytes = self.text.len();
+        e.fix = e.fix.and_then(|mut f| {
+            if f.start < bytes {
+                return None;
+            }
+            f.start -= bytes;
+            f.end -= bytes;
+            f.line -= self.lines;
+            Some(f)
+        });
+        e
+    }
+
+    fn shift(&self, out: &mut Output) {
+        let bytes = self.text.len();
+        for f in &mut out.float_literals {
+            *f -= bytes as u32;
+        }
+        for m in &mut out.modules {
+            m.float_literals.clone_from(&out.float_literals);
+        }
+        for s in &mut out.sites {
+            s.start -= bytes;
+            s.end -= bytes;
+            s.line -= self.lines;
+            s.end_line -= self.lines;
+        }
+    }
+}
+
+pub(crate) fn in_prelude(e: CompileError) -> CompileError {
+    CompileError {
+        msg: format!("in the world's declarations: {}", e.msg),
+        file: None,
+        line: 0,
+        col: 0,
+        fix: None,
+        rule: e.rule,
+    }
 }
 
 fn with_sites(mut out: Output) -> Output {
@@ -126,9 +192,10 @@ pub fn compile_files_with(
     read: &dyn Fn(&str) -> Option<String>,
     opts: &Options<'_>,
 ) -> Result<Output, CompileError> {
-    let b = files::bundle(entry, read)?;
+    let pre = Prelude::of(opts);
+    let b = files::bundle(entry, read, &pre.text)?;
     let from = b.units.last().map_or(0, |u| u.start);
-    let mut out = compile_text(&b.text, from, opts).map_err(|e| b.relocate(e))?;
+    let mut out = compile_text(&b.text, pre.text.len(), from, opts).map_err(|e| b.relocate(e))?;
     let mut modules: Vec<Module> = b
         .units
         .iter()
@@ -152,10 +219,15 @@ pub fn compile_files_with(
     Ok(with_sites(out))
 }
 
-fn compile_text(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, CompileError> {
+fn compile_text(
+    src: &str,
+    prelude: usize,
+    from: usize,
+    opts: &Options<'_>,
+) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
     let small = peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES;
-    deep_stack(small, &|| compile_here(src, from, opts))
+    deep_stack(small, &|| compile_here(src, prelude, from, opts))
 }
 
 pub(crate) fn deep_stack<T: Send>(small: bool, work: &(dyn Fn() -> T + Sync)) -> T {
@@ -197,7 +269,12 @@ pub(crate) fn locate(src: &str, mut e: CompileError) -> CompileError {
     e
 }
 
-fn compile_here(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, CompileError> {
+fn compile_here(
+    src: &str,
+    prelude: usize,
+    from: usize,
+    opts: &Options<'_>,
+) -> Result<Output, CompileError> {
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
@@ -216,6 +293,9 @@ fn compile_here(src: &str, from: usize, opts: &Options<'_>) -> Result<Output, Co
             rule,
             file: None,
         });
+    }
+    if let Some(w) = opts.world {
+        worldcheck::hosts_fit(&ret.program, prelude as u32, w).map_err(at)?;
     }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)

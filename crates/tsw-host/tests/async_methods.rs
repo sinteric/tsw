@@ -270,7 +270,12 @@ fn a_world_gives_async_methods() {
     let wit = "world app {\n  resource win {\n    pick: async func(kind: string) -> s64;\n  }\n  import open: func(n: s64) -> win;\n  export f: async func(n: s64) -> s64;\n}\n";
     let world = tsw::World::parse(wit).unwrap_or_else(|e| panic!("world: {e}"));
     let src = "declare class win {\n  pick(kind: string): Promise<i64>;\n}\ndeclare function open(n: i64): win;\nexport async function f(n: i64): Promise<i64> {\n  const w = open(n);\n  const v = await w.pick(\"png\");\n  return v;\n}\n";
-    tsw::compile_for(src, &world).unwrap_or_else(|e| panic!("compile: {e:?}"));
-    let wrong = src.replace("Promise<i64>;\n}", "i64;\n}");
-    assert!(tsw::compile_for(&wrong, &world).is_err());
+    let body = &src[src.find("export ").expect("an export")..];
+    tsw::compile_for(body, &world).unwrap_or_else(|e| panic!("compile: {e:?}"));
+    assert!(
+        world
+            .declarations()
+            .starts_with("declare class win {\n  pick(kind: string): Promise<i64>;\n}\n")
+    );
+    assert!(tsw::compile_for(src, &world).is_err());
 }
