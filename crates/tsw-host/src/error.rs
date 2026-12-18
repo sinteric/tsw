@@ -12,6 +12,7 @@ pub enum Error {
     Abi { want: u32, got: Option<u32> },
     Type(String),
     Engine(String),
+    World(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +102,7 @@ impl fmt::Display for Error {
             },
             Error::Type(m) => write!(f, "type mismatch: {m}"),
             Error::Engine(m) => write!(f, "engine error: {m}"),
+            Error::World(m) => write!(f, "cannot build the host's world: {m}"),
         }
     }
 }

@@ -82,6 +82,10 @@ impl World {
         Ok(())
     }
 
+    pub fn ts_type(&self, w: &Wit) -> String {
+        wit_ts(w, &self.types)
+    }
+
     pub fn declarations(&self) -> String {
         let mut out = String::new();
         for (n, w) in &self.types {
@@ -132,6 +136,22 @@ impl World {
         }
         out
     }
+}
+
+pub fn camel(name: &str) -> String {
+    let mut out = String::new();
+    let mut up = false;
+    for c in name.chars() {
+        if c == '_' {
+            up = !out.is_empty();
+        } else if up {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn type_params(ps: &[String]) -> String {

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use tsw::Wit;
+use tsw::{Wit, World, WorldFunc, WorldParam};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::error::Error;
@@ -36,17 +36,84 @@ pub trait Value: Sized {
     fn wit() -> Wit;
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error>;
     fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error>;
+
+    fn named(_out: &mut Vec<(String, Wit)>) {}
+
+    fn callback() -> Option<WorldFunc> {
+        None
+    }
+}
+
+pub fn name_type(out: &mut Vec<(String, Wit)>, name: &str, w: Wit) {
+    if !out.iter().any(|(n, x)| n == name && *x == w) {
+        out.push((name.to_owned(), w));
+    }
+}
+
+pub fn ts_name<V: Value>() -> String {
+    let mut types = Vec::new();
+    V::named(&mut types);
+    World {
+        types,
+        ..World::default()
+    }
+    .ts_type(&V::wit())
+}
+
+pub(crate) fn type_param(n: usize) -> String {
+    match n {
+        0 => "T".to_owned(),
+        1 => "U".to_owned(),
+        2 => "V".to_owned(),
+        3 => "W".to_owned(),
+        n => format!("T{n}"),
+    }
+}
+
+pub(crate) fn is_type_param(s: &str) -> bool {
+    matches!(s, "T" | "U" | "V" | "W")
+        || s.strip_prefix('T')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Generic<const N: usize>;
+
+impl<const N: usize> Value for Generic<N> {
+    fn wit() -> Wit {
+        Wit::Handle(type_param(N))
+    }
+
+    fn lift(_: &mut Reader<'_, '_>, _: &Wit) -> Result<Self, Error> {
+        Err(Error::ty(format!(
+            "type parameter {} stands for a type and carries no value",
+            type_param(N)
+        )))
+    }
+
+    fn lower(&self, _: &Wit, _: &mut Writer<'_>) -> Result<(), Error> {
+        Err(Error::ty(format!(
+            "type parameter {} stands for a type and carries no value",
+            type_param(N)
+        )))
+    }
 }
 
 pub trait Ret: Sized {
     fn wit() -> Option<Wit>;
     fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error>;
     fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error>;
+
+    fn named(_out: &mut Vec<(String, Wit)>) {}
 }
 
 impl<T: Value> Ret for T {
     fn wit() -> Option<Wit> {
         Some(T::wit())
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        T::named(out);
     }
 
     fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error> {
@@ -88,6 +155,35 @@ pub trait Args: Sized {
     fn wits() -> Vec<Wit>;
     fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error>;
     fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error>;
+
+    fn params() -> Vec<WorldParam> {
+        Self::wits()
+            .into_iter()
+            .enumerate()
+            .map(|(i, ty)| WorldParam {
+                name: param_name(i),
+                ty,
+                func: None,
+            })
+            .collect()
+    }
+
+    fn named(_out: &mut Vec<(String, Wit)>) {}
+}
+
+pub(crate) fn param_name(i: usize) -> String {
+    match u8::try_from(i) {
+        Ok(k) if k < 26 => char::from(b'a' + k).to_string(),
+        _ => format!("p{i}"),
+    }
+}
+
+pub(crate) fn param<T: Value>(name: &str) -> WorldParam {
+    WorldParam {
+        name: name.to_owned(),
+        ty: T::wit(),
+        func: T::callback().map(Box::new),
+    }
 }
 
 impl Args for () {
@@ -109,6 +205,14 @@ macro_rules! args {
         impl<$($t: Value),*> Args for ($($t,)*) {
             fn wits() -> Vec<Wit> {
                 vec![$($t::wit()),*]
+            }
+
+            fn params() -> Vec<WorldParam> {
+                vec![$(param::<$t>(stringify!($v))),*]
+            }
+
+            fn named(out: &mut Vec<(String, Wit)>) {
+                $($t::named(out);)*
             }
 
             fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error> {
@@ -177,6 +281,10 @@ impl<T: Value> Value for Vec<T> {
         Wit::List(Box::new(T::wit()))
     }
 
+    fn named(out: &mut Vec<(String, Wit)>) {
+        T::named(out);
+    }
+
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
         r.list(w, |r, w| T::lift(r, w))
     }
@@ -189,6 +297,10 @@ impl<T: Value> Value for Vec<T> {
 impl<T: Value> Value for Option<T> {
     fn wit() -> Wit {
         Wit::Option(Box::new(T::wit()))
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        T::named(out);
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {

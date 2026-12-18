@@ -105,9 +105,26 @@ call, so the budget covers the work between two awaits.
     functions as typed Rust closures checked against `Output::interface`
     (`func`, `func_async` answering `Answer::Now` or `Answer::Later(ticket)`,
     each by its name in the interface, `ui.scale` for a function in
-    `declare namespace ui`)
-    and instantiates a `Program<T>` from an `Output` or from the module's
-    bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
+    `declare namespace ui`). `namespace("app").func("save_doc", f)` and
+    `resource::<R>().method("bump_by", f)` register `app.saveDoc` and
+    `[method]R.bumpBy` (snake_case to camelCase, the same mapping as record
+    fields, `tsw::camel`; `func` keeps the exact name), `.params(&[..])`
+    names the parameters of the function just registered (`a`, `b`, .. by
+    default), and `export::<A, R>(name)` and `export_async` declare what the
+    host calls. `Host::world()` builds the `tsw::World` from those
+    registrations: functions, namespaces, resources with their methods
+    (every resource a signature names, too), callbacks (`GuestFn`), and the
+    records and enums the derives name, so `world.declarations()` (the
+    `.d.ts`), `tsw::compile_for(src, &world)` and the linked closures come
+    from one source. A generic resource is declared once with its methods
+    registered for `Signal<Generic<0>>` (`Generic<N>` is type parameter `T`,
+    `U`, ..; `ts_name::<V>()` names a type the way the compiler does, for
+    `Resource::name`), and each `Signal<string>` it is used as is its own
+    registration; `world()` refuses, with `Error::World`, an instantiation
+    with no generic declaration, a method whose first parameter is not its
+    handle, a `params` count that does not fit, a name in brackets, and two
+    types that share a name. The `Host<T>` instantiates a `Program<T>`
+    from an `Output` or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`
     (an async resource method's task names its resource, `Task::this`, and
@@ -403,6 +420,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/lent_scope.rs`,
   `crates/tsw-host/tests/async_methods.rs`,
   `crates/tsw-host/tests/async_answers.rs`,
+  `crates/tsw-host/tests/host_world.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
@@ -419,7 +437,10 @@ call, so the budget covers the work between two awaits.
   (taken and freed by the host, a freed handle stopping the program at its
   use, and the handles kept functions and waiting tasks hold and let go of,
   in `crates/tsw-host/tests/resources.rs`),
-  host functions in namespaces, a prebuilt module run from its bytes alone,
+  host functions in namespaces, the world a host builds from its
+  registrations (its declarations, a script written to them compiled against
+  it and run, a script that strays refused, and wrong registrations
+  refused), a prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
   read or does not match the host, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, and the run budget (per call,
