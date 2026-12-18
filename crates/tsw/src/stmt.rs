@@ -942,9 +942,14 @@ impl<'s> Cx<'s> {
         span: Span,
     ) -> R<()> {
         self.check_frozen(&m.object)?;
-        let ot = self.expr_type_of_code(&m.object)?;
-        self.writable(&m.object, &ot)?;
-        let ot = match self.expr(&m.object, None)? {
+        let raw = if matches!(unparen(&m.object), Expression::ThisExpression(_)) {
+            self.this_expr(m.object.span())?
+        } else {
+            let ot = self.expr_type_of_code(&m.object)?;
+            self.writable(&m.object, &ot)?;
+            self.expr(&m.object, None)?
+        };
+        let ot = match raw {
             Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
             Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
             t => t,
@@ -971,7 +976,9 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn set_before_read(&self, m: &StaticMemberExpression<'_>) -> R<()> {
-        if !self.in_ctor || !matches!(m.object, Expression::ThisExpression(_)) {
+        if self.unset_until.is_empty()
+            || !matches!(unparen(&m.object), Expression::ThisExpression(_))
+        {
             return Ok(());
         }
         let name = m.property.name.as_str();
@@ -985,6 +992,30 @@ impl<'s> Cx<'s> {
             ),
             _ => Ok(()),
         }
+    }
+
+    pub(crate) fn check_this_ready(&self, span: Span) -> R<()> {
+        if self.unset_until.is_empty() {
+            return Ok(());
+        }
+        let Some(ci) = self.cur_class else {
+            return Ok(());
+        };
+        let st = self.classes[ci].st;
+        for (name, _) in &self.structs[st].fields {
+            if let Some(&until) = self.unset_until.get(name)
+                && span.start < until
+            {
+                return err_rule(
+                    span,
+                    "field-set-before-read",
+                    format!(
+                        "`this` is used before `this.{name}` is set: assign `this.{name} = ...` first, or give the field a value where it is declared"
+                    ),
+                );
+            }
+        }
+        Ok(())
     }
 
     fn rmw_index(
@@ -1048,7 +1079,7 @@ impl<'s> Cx<'s> {
         let Some(p) = self.structs[st].fields.iter().position(|(n, _)| n == fname) else {
             return Ok(());
         };
-        let on_this = matches!(m.object, Expression::ThisExpression(_));
+        let on_this = matches!(unparen(&m.object), Expression::ThisExpression(_));
         if self.classes[ci].readonly[p] && !(self.in_ctor && on_this && self.cur_class == Some(ci))
         {
             return err_rule(

@@ -1415,6 +1415,9 @@ impl<'s> Cx<'s> {
         self.e(I::I32Const(size as i32));
         self.e(I::MemoryFill(0));
         self.bind("this", cty.clone(), me, false);
+        for (n, _) in &self.structs[st].fields {
+            self.unset_until.insert(n.clone(), u32::MAX);
+        }
         let mut assigned: Vec<String> = vec![];
         for el in &c.body.body {
             if let ClassElement::PropertyDefinition(p) = el
@@ -1424,16 +1427,12 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalGet(me));
                 self.expr_as(v, &ft)?;
                 self.store(&ft, off);
+                self.unset_until.remove(k.name.as_str());
                 assigned.push(k.name.to_string());
             }
         }
         if let Some(m) = ctor {
             let body = m.value.body.as_ref().unwrap();
-            for (n, _) in &self.structs[st].fields {
-                if !assigned.contains(n) {
-                    self.unset_until.insert(n.clone(), u32::MAX);
-                }
-            }
             for (n, end) in this_sets(&body.statements) {
                 if let Some(until) = self.unset_until.get_mut(n) {
                     *until = (*until).min(end);
@@ -1441,8 +1440,8 @@ impl<'s> Cx<'s> {
                 assigned.push(n.to_owned());
             }
             self.stmts(&body.statements)?;
-            self.unset_until.clear();
         }
+        self.unset_until.clear();
         for (n, _) in self.structs[st].fields.clone() {
             if !assigned.contains(&n) {
                 return err_rule(
