@@ -66,7 +66,7 @@ impl<'s> Cx<'s> {
             self.load(&ft, off);
             let ty = if mutable { ft.value() } else { ft };
             let idx = self.new_local(&ty);
-            self.e(I::LocalSet(idx));
+            self.set_vals(idx, &ty);
             self.freeze_alias(init, idx, &ty);
             self.var_types.insert(idx, ty.clone().value());
             self.scopes.last_mut().unwrap().insert(
