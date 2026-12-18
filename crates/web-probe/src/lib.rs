@@ -1,3 +1,5 @@
+pub mod host;
+
 const SAMPLES: [&str; 4] = [
     include_str!("../../../samples/async.ts"),
     include_str!("../../../samples/business.ts"),
@@ -29,4 +31,9 @@ pub fn compiled() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn compile_all() -> u32 {
     compiled()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn host_all() -> u32 {
+    host::hosted()
 }

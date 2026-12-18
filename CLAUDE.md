@@ -112,8 +112,12 @@ call, so the budget covers the work between two awaits.
     `Program::unheld` gives, once, the live handles that a block or task the
     host let go of held and that no block or task still holding them reports,
     for the host to free those it does not keep itself.
-    A host function may call back into the program at most `MAX_NESTED` (64)
-    levels deep; a deeper call is an error, with or without a budget. Values are the WIT types of the boundary
+    A host function may call back into the program at most `MAX_NESTED` (16)
+    levels deep; a deeper call is an error, with or without a budget, and it
+    comes before either engine runs out of stack in a debug or a release
+    build. Each level uses the calling thread's native stack, about 18 KiB in
+    a debug build and 5 KiB in release, and wasmtime counts it against its
+    512 KiB wasm stack. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
     `#[derive(Variant)]` from `crates/tsw-host-derive`). A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
@@ -166,7 +170,12 @@ call, so the budget covers the work between two awaits.
     each on wasmi and wasmtime.
   - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
     browser build would use it. Its export `compile_all` compiles the samples
-    and a program in two files and returns how many compiled.
+    and a program in two files and returns how many compiled. Its export
+    `host_all` runs a program through `tsw-host` on wasmi, as a web embedder
+    would, and returns a bit for each check that passed (`host::ALL` when all
+    do): an export calling host functions with a string, kept functions run
+    later, a budget stop, the `MAX_NESTED` stop on host re-entry and an async
+    export resumed with `complete`.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
@@ -297,13 +306,15 @@ call, so the budget covers the work between two awaits.
   and generic calls stay uncounted. `crates/tsw/tests/type_pass.rs`: when the type pass tries
   a step again, no generic instance or kept function is left behind, so the
   wasm is the same as with the types written out.
-- `crates/web-probe/tests/native.rs`: the probe's programs compile natively.
-- `crates/web-probe/tests/web.rs`: runs `compile_all` of the probe built for
-  `wasm32-unknown-unknown` on wasmtime and on wasmi, so the compiler keeps
-  running where `std` has no clock, threads or files. Build it with
+- `crates/web-probe/tests/native.rs`: the probe's programs compile natively
+  and its `tsw-host` checks pass natively.
+- `crates/web-probe/tests/web.rs`: runs `compile_all` and `host_all` of the
+  probe built for `wasm32-unknown-unknown` on wasmtime and on wasmi, so the
+  compiler and `tsw-host` keep running where `std` has no clock, threads or
+  files and the stack is the module's own. Build it with
   `cargo build -p web-probe --target wasm32-unknown-unknown --release` and
   give the module's path in `TSW_WEB_PROBE`; without it the test does
-  nothing. CI's `web` job does both.
+  nothing. CI's `web` job does both, for a release and a debug build.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
   `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
   `crates/tsw-host/tests/guest_input.rs`,
