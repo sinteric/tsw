@@ -300,7 +300,7 @@ export function show(n: i64): void {
         h.func(
             "later",
             |cx: &mut Cx<'_, Keeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().later.push(k);
                 Ok(())
             },
@@ -308,7 +308,7 @@ export function show(n: i64): void {
         h.func(
             "laterHear",
             |cx: &mut Cx<'_, Keeper>, f: GuestFn<(String,), String>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().hear.push(k);
                 Ok(())
             },
@@ -457,7 +457,7 @@ export function arm(k: i64): void {
         h.func(
             "laterAsync",
             |cx: &mut Cx<'_, AsyncKeeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().kept.push(k);
                 Ok(())
             },
@@ -687,7 +687,7 @@ export function armAsync(tag: string): void {
         h.func(
             "keepSync",
             |cx: &mut Cx<'_, St>, f: GuestFn<(String,), String>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().syncs.push(k);
                 Ok(())
             },
@@ -695,7 +695,7 @@ export function armAsync(tag: string): void {
         .func(
             "keepAsync",
             |cx: &mut Cx<'_, St>, f: GuestFn<(String,), String>| -> Result<(), Error> {
-                let k = cx.keep(&f);
+                let k = cx.keep(&f)?;
                 cx.data_mut().asyncs.push(k);
                 Ok(())
             },
@@ -738,5 +738,63 @@ export function armAsync(tag: string): void {
         };
         let done = p.complete(task, "ok".to_owned()).expect("complete").done();
         assert_eq!(done.as_deref(), Some("async:live:ok"), "{e:?}");
+    }
+}
+
+#[test]
+fn a_guest_fn_from_an_earlier_call_is_refused() {
+    let out = build(
+        r#"
+declare function stash(f: () => i64): void;
+declare function runStashed(f: () => i64): i64;
+declare function keepStashed(f: () => i64): void;
+export function first(): void {
+  stash(() => 11);
+}
+export function second(): i64 {
+  return runStashed(() => 99);
+}
+export function third(): void {
+  keepStashed(() => 7);
+}
+"#,
+    );
+    for e in Engine::ALL {
+        let mut h = Host::<Option<GuestFn<(), i64>>>::new(*e);
+        h.func(
+            "stash",
+            |cx: &mut Cx<'_, Option<GuestFn<(), i64>>>, f: GuestFn<(), i64>| -> Result<(), Error> {
+                *cx.data_mut() = Some(f);
+                Ok(())
+            },
+        )
+        .func(
+            "runStashed",
+            |cx: &mut Cx<'_, Option<GuestFn<(), i64>>>,
+             _: GuestFn<(), i64>|
+             -> Result<i64, Error> {
+                let old = cx.data().clone().expect("stashed");
+                cx.call(&old, ())
+            },
+        )
+        .func(
+            "keepStashed",
+            |cx: &mut Cx<'_, Option<GuestFn<(), i64>>>, _: GuestFn<(), i64>| -> Result<(), Error> {
+                let old = cx.data().clone().expect("stashed");
+                cx.keep(&old).map(drop)
+            },
+        );
+        let mut p = h.instantiate(&out, None).expect("instantiate");
+        p.call::<(), ()>("first", ()).expect("first");
+        for (name, err) in [
+            ("second", p.call::<(), i64>("second", ()).map(drop)),
+            ("third", p.call::<(), ()>("third", ())),
+        ] {
+            let err = err.expect_err(name);
+            assert!(
+                matches!(err, Error::Type(ref m) if m.contains("earlier call")),
+                "{e:?} {name}: {err}"
+            );
+        }
     }
 }

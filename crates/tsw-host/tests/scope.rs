@@ -56,7 +56,7 @@ fn program(e: Engine) -> Program<St> {
     h.func(
         "later",
         |cx: &mut Cx<'_, St>, f: GuestFn<(), i64>| -> Result<(), Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.data_mut().kept = Some(k);
             Ok(())
         },
@@ -72,7 +72,7 @@ fn program(e: Engine) -> Program<St> {
     h.func(
         "keepAndRead",
         |cx: &mut Cx<'_, St>, f: GuestFn<(), i64>| -> Result<i64, Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.run(&k, ())
         },
     );

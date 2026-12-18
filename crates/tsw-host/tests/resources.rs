@@ -70,7 +70,7 @@ fn program(e: Engine) -> Program<St> {
     h.func(
         "later",
         |cx: &mut Cx<'_, St>, f: GuestFn<(), i64>| -> Result<(), Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.data_mut().kept.push(k);
             Ok(())
         },
@@ -253,5 +253,27 @@ fn a_host_function_frees_a_resource_during_a_call() {
             .unwrap_or_else(|| panic!("{e:?}: {err}"));
         freed(*e, &err, h);
         assert_eq!(p.resources(), 0, "{e:?}");
+    }
+}
+
+#[test]
+fn dropped_tasks_trigger_auto_compaction_and_report_unheld() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let mut dropped = Vec::new();
+        for i in 0..8 {
+            let Run::Waiting(task) = p
+                .call_async::<(i64,), i64>("waitWith", (i,))
+                .expect("start")
+            else {
+                panic!("{e:?}: did not wait");
+            };
+            dropped.extend_from_slice(task.holds());
+            drop(task);
+        }
+        dropped.sort_unstable();
+        let c = p.call::<(i64,), Res<Counter>>("make", (1,)).expect("make");
+        assert_eq!(p.unheld(), dropped, "{e:?}");
+        assert!(p.drop_res(c), "{e:?}");
     }
 }

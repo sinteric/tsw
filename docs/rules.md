@@ -3392,7 +3392,12 @@ export function f(): i64 {
 
 A field with no initializer holds nothing until the constructor's
 `this.f = ...` line, so the constructor reads it, or changes it with `+=`,
-only after that line.
+only after that line. Until every such field is set, the constructor uses
+`this` only to read or set a field: it does not call a method on `this`, pass
+it, keep it in a name or take fields out of it with `const { f } = this`, in
+its own code or in a function it makes, since the code that gets `this` could
+read a field that holds nothing. A field's initializer reads only the fields
+declared above it.
 
 ```ts reject field-set-before-read
 class Label {

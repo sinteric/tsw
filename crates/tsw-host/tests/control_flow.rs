@@ -174,7 +174,7 @@ fn keeper(e: Engine) -> Host<Keeper> {
     h.func(
         "later",
         |cx: &mut Cx<'_, Keeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.data_mut().kept.push(k);
             Ok(())
         },
@@ -365,4 +365,18 @@ export function runKind(k: i64): i64 {
             "{e:?}"
         );
     }
+}
+
+#[test]
+fn foreach_does_not_ignore_a_result_union_from_a_top_level_function() {
+    let src = r#"type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
+function save(n: i64): R {
+  return n > 0 ? { kind: "ok", v: n } : { kind: "err", code: 1 };
+}
+export function run(): void {
+  const xs: i64[] = [1, -1];
+  xs.forEach(save);
+}
+"#;
+    assert!(refused(src).contains("[no-ignored-result]"));
 }

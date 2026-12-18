@@ -589,6 +589,20 @@ impl<'s> Cx<'s> {
         r
     }
 
+    pub(crate) fn this_expr(&mut self, span: Span) -> R<Ty> {
+        match self.lookup("this").cloned() {
+            Some(l) => {
+                self.e(I::LocalGet(l.idx));
+                Ok(l.ty)
+            }
+            None => err_rule(
+                span,
+                "this-in-methods",
+                "`this` is only allowed inside a class method or constructor",
+            ),
+        }
+    }
+
     fn static_member(&mut self, m: &'s StaticMemberExpression<'s>) -> R<Ty> {
         if m.optional {
             return err(m.span, "optional chaining `?.` is not supported");
@@ -597,7 +611,11 @@ impl<'s> Cx<'s> {
             return err(m.span, "Math constants are not supported");
         }
         self.set_before_read(m)?;
-        let ot = self.expr(&m.object, None)?;
+        let ot = if matches!(unparen(&m.object), Expression::ThisExpression(_)) {
+            self.this_expr(m.object.span())?
+        } else {
+            self.expr(&m.object, None)?
+        };
         let name = m.property.name.as_str();
         if name == "length" {
             if let Ty::Lits(set) = ot {
@@ -825,17 +843,10 @@ impl<'s> Cx<'s> {
             Expression::AssignmentExpression(x) => err(x.span, "assignment is a statement here"),
             Expression::UpdateExpression(x) => err(x.span, "++/-- is a statement here"),
             Expression::NewExpression(x) => self.new_expr(x),
-            Expression::ThisExpression(x) => match self.lookup("this").cloned() {
-                Some(l) => {
-                    self.e(I::LocalGet(l.idx));
-                    Ok(l.ty)
-                }
-                None => err_rule(
-                    x.span,
-                    "this-in-methods",
-                    "`this` is only allowed inside a class method or constructor",
-                ),
-            },
+            Expression::ThisExpression(x) => {
+                self.check_this_ready(x.span)?;
+                self.this_expr(x.span)
+            }
             Expression::AwaitExpression(a) => self.await_value(a),
             Expression::ChainExpression(ch) => self.optional_chain(ch),
             other => err(other.span(), "expression not supported"),

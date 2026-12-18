@@ -389,6 +389,7 @@ impl<T> Cx<'_, T> {
     pub fn call<A: Args, R: Ret>(&mut self, f: &GuestFn<A, R>, args: A) -> Result<R, Error> {
         let shape = Arc::clone(&self.g.state().shape);
         shape.own(f.func.prog, "this function")?;
+        self.this_call(&f.func)?;
         let name = &*f.func.export;
         check_fn::<A, R>(&shape, name, false)?;
         let item = shape.export(name)?;
@@ -442,14 +443,24 @@ impl<T> Cx<'_, T> {
         out
     }
 
-    pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Kept<A, R> {
+    pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Result<Kept<A, R>, Error> {
+        self.this_call(&f.func)?;
         let rt = &mut self.g.state().rt;
         let block = Arc::clone(rt.current.get_or_insert_with(|| Arc::new(Block::pending())));
-        Kept {
+        Ok(Kept {
             block,
             func: f.func.clone(),
             _f: PhantomData,
+        })
+    }
+
+    fn this_call(&mut self, f: &FuncRef) -> Result<(), Error> {
+        if f.call_gen == self.g.state().rt.call_gen {
+            return Ok(());
         }
+        Err(Error::ty(
+            "this function belonged to an earlier call: keep it with `cx.keep` while that call runs",
+        ))
     }
 
     pub fn defer(&mut self) -> Ticket {

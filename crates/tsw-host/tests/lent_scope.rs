@@ -83,7 +83,7 @@ fn common(h: &mut Host<St>) {
     h.func(
         "onPress",
         |cx: &mut Cx<'_, St>, f: GuestFn<(), i64>| -> Result<(), Error> {
-            let k = cx.keep(&f);
+            let k = cx.keep(&f)?;
             cx.data_mut().kept = Some(k);
             Ok(())
         },

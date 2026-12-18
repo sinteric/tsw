@@ -191,4 +191,25 @@ fn a_field_is_set_before_the_constructor_reads_it() {
         "class C {\n  s: string;\n  t: string = \"x\";\n  n: i64;\n  constructor() {\n    this.s = this.t;\n    this.s += \"yz\";\n    this.n = this.s.length;\n  }\n}\nexport function run(): i64 {\n  return new C().n;\n}\n",
         3,
     );
+    for body in [
+        "    this.n = (this).s.length;\n    this.s = \"hi\";\n",
+        "    const self = this;\n    this.n = self.s.length;\n    this.s = \"hi\";\n",
+        "    const { s } = this;\n    this.n = s.length;\n    this.s = \"hi\";\n",
+        "    this.n = this.len();\n    this.s = \"hi\";\n",
+        "    const g = (): i64 => this.s.length;\n    this.n = g();\n    this.s = \"hi\";\n",
+    ] {
+        let src = format!(
+            "class C {{\n  s: string;\n  n: i64 = 0;\n  constructor() {{\n{body}  }}\n  len(): i64 {{\n    return this.s.length;\n  }}\n}}\nexport function run(): i64 {{\n  return new C().n;\n}}\n"
+        );
+        let e = refused(&src);
+        assert_eq!(e.rule, Some("field-set-before-read"), "{src}: {e}");
+    }
+    let e = refused(
+        "class C {\n  a: string = this.b;\n  b: string = \"hi\";\n}\nexport function run(): i64 {\n  return new C().a.length;\n}\n",
+    );
+    assert_eq!(e.rule, Some("field-set-before-read"), "{e}");
+    int(
+        "class C {\n  a: string = \"hi\";\n  b: i64 = this.a.length;\n  s: string;\n  n: i64 = 0;\n  constructor() {\n    this.s = this.a;\n    this.n = this.len() + this.b;\n  }\n  len(): i64 {\n    return this.s.length;\n  }\n}\nexport function run(): i64 {\n  return new C().n;\n}\n",
+        4,
+    );
 }

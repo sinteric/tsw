@@ -286,6 +286,7 @@ pub(crate) struct Rt {
     pub(crate) budget: Option<i64>,
     pub(crate) budget_set: bool,
     pub(crate) nested: u32,
+    pub(crate) call_gen: u64,
     pub(crate) lent: Option<Lent>,
 }
 
@@ -306,6 +307,7 @@ impl Rt {
             budget: None,
             budget_set: false,
             nested: 0,
+            call_gen: 0,
             lent: None,
         }
     }

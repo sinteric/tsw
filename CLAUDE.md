@@ -179,7 +179,11 @@ call, so the budget covers the work between two awaits.
     host function, `Cx::run(&kept, args)` runs a function the program kept
     in an earlier call, under the same `MAX_NESTED` limit as `Cx::call`; one
     kept in the call still running is refused, since its block is held
-    only when that call ends.
+    only when that call ends. A function the program hands to a host
+    function (`GuestFn`) is good only while that call or stretch of an async
+    call runs: `Cx::call` and `Cx::keep`, which returns a `Result`, refuse
+    one from an earlier call with `Error::Type`, so a host that wants it later
+    keeps it with `cx.keep` while the call runs.
     Resources live in the program's handle table until the program calls
     `drop(x)` or the host frees them: `Program::take_res` and `Cx::take_res`
     take the value out (`None` when the handle is not a live resource of that

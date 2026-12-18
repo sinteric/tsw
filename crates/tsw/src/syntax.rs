@@ -212,60 +212,182 @@ pub(crate) fn count_awaits(s: &Statement) -> i64 {
     }
 }
 
-#[derive(Default)]
+enum WaitKind {
+    Stmt,
+    Await,
+    Seq(Vec<WaitNode>),
+    Branch(Vec<WaitNode>),
+    Loop(Box<WaitNode>),
+}
+
+struct WaitNode {
+    span: Span,
+    returns: bool,
+    kind: WaitKind,
+}
+
+enum Follow {
+    Wait(Span),
+    Returns,
+    FallsThrough,
+}
+
 pub(crate) struct Waits {
-    pub(crate) awaits: Vec<Span>,
-    pub(crate) loops: Vec<Span>,
+    root: WaitNode,
+}
+
+fn contains(outer: Span, inner: Span) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+fn span_of(nodes: &[WaitNode]) -> Span {
+    match (nodes.first(), nodes.last()) {
+        (Some(a), Some(b)) => Span::new(a.span.start, b.span.end),
+        _ => Span::new(0, 0),
+    }
+}
+
+impl WaitNode {
+    fn from_stmts(stmts: &[Statement], span: Option<Span>) -> WaitNode {
+        let items: Vec<WaitNode> = stmts.iter().map(WaitNode::from_stmt).collect();
+        let returns = items.iter().any(|n| n.returns);
+        let span = span.unwrap_or_else(|| span_of(&items));
+        WaitNode {
+            span,
+            returns,
+            kind: WaitKind::Seq(items),
+        }
+    }
+
+    fn from_stmt(s: &Statement) -> WaitNode {
+        let span = s.span();
+        let returns = always_returns(s);
+        let kind = match s {
+            Statement::BlockStatement(b) => {
+                return WaitNode::from_stmts(&b.body, Some(span));
+            }
+            Statement::IfStatement(i) => {
+                let mut arms = vec![WaitNode::from_stmt(&i.consequent)];
+                if let Some(a) = &i.alternate {
+                    arms.push(WaitNode::from_stmt(a));
+                }
+                WaitKind::Branch(arms)
+            }
+            Statement::WhileStatement(l) => WaitKind::Loop(Box::new(WaitNode::from_stmt(&l.body))),
+            Statement::ForStatement(l) => WaitKind::Loop(Box::new(WaitNode::from_stmt(&l.body))),
+            Statement::ForOfStatement(l) => WaitKind::Loop(Box::new(WaitNode::from_stmt(&l.body))),
+            Statement::SwitchStatement(sw) => {
+                let arms = sw
+                    .cases
+                    .iter()
+                    .map(|c| WaitNode::from_stmts(&c.consequent, Some(c.span)))
+                    .collect();
+                WaitKind::Branch(arms)
+            }
+            Statement::LabeledStatement(l) => return WaitNode::from_stmt(&l.body),
+            _ if is_await_stmt(s) => WaitKind::Await,
+            _ => WaitKind::Stmt,
+        };
+        WaitNode {
+            span,
+            returns,
+            kind,
+        }
+    }
+
+    fn first_await(&self) -> Option<Span> {
+        match &self.kind {
+            WaitKind::Stmt => None,
+            WaitKind::Await => Some(self.span),
+            WaitKind::Seq(items) | WaitKind::Branch(items) => {
+                items.iter().find_map(WaitNode::first_await)
+            }
+            WaitKind::Loop(body) => body.first_await(),
+        }
+    }
+
+    fn follow(&self, at: Span) -> Follow {
+        match &self.kind {
+            WaitKind::Stmt => {
+                if self.returns {
+                    Follow::Returns
+                } else {
+                    Follow::FallsThrough
+                }
+            }
+            WaitKind::Await => Follow::Wait(self.span),
+            WaitKind::Seq(items) => follow_seq(items, at),
+            WaitKind::Branch(arms) => match arms.iter().find(|a| contains(a.span, at)) {
+                Some(a) => a.follow(at),
+                None => self
+                    .first_await()
+                    .map_or(Follow::FallsThrough, Follow::Wait),
+            },
+            WaitKind::Loop(body) => match body.follow(at) {
+                Follow::Wait(w) => Follow::Wait(w),
+                Follow::Returns => Follow::Returns,
+                Follow::FallsThrough => {
+                    if body.first_await().is_some() {
+                        Follow::Wait(self.span)
+                    } else {
+                        Follow::FallsThrough
+                    }
+                }
+            },
+        }
+    }
+}
+
+fn follow_seq(items: &[WaitNode], at: Span) -> Follow {
+    let Some(k) = items.iter().position(|n| contains(n.span, at)) else {
+        return Follow::FallsThrough;
+    };
+    match items[k].follow(at) {
+        Follow::FallsThrough => {}
+        other => return other,
+    }
+    for next in &items[k + 1..] {
+        if let Some(w) = next.first_await() {
+            return Follow::Wait(w);
+        }
+        if next.returns {
+            return Follow::Returns;
+        }
+    }
+    Follow::FallsThrough
 }
 
 impl Waits {
-    pub(crate) fn of(stmts: &[Statement]) -> Waits {
-        let mut w = Waits::default();
-        for s in stmts {
-            w.add(s);
+    pub(crate) fn empty() -> Waits {
+        Waits {
+            root: WaitNode {
+                span: Span::new(0, 0),
+                returns: false,
+                kind: WaitKind::Stmt,
+            },
         }
-        w
+    }
+
+    pub(crate) fn single_await(span: Span) -> Waits {
+        Waits {
+            root: WaitNode {
+                span,
+                returns: false,
+                kind: WaitKind::Await,
+            },
+        }
+    }
+
+    pub(crate) fn of(stmts: &[Statement]) -> Waits {
+        Waits {
+            root: WaitNode::from_stmts(stmts, None),
+        }
     }
 
     pub(crate) fn follows(&self, at: Span) -> Option<Span> {
-        self.awaits
-            .iter()
-            .chain(&self.loops)
-            .find(|a| a.end > at.start)
-            .copied()
-    }
-
-    fn add(&mut self, s: &Statement) {
-        match s {
-            Statement::BlockStatement(b) => b.body.iter().for_each(|s| self.add(s)),
-            Statement::IfStatement(i) => {
-                self.add(&i.consequent);
-                if let Some(a) = &i.alternate {
-                    self.add(a);
-                }
-            }
-            Statement::WhileStatement(l) => self.add_loop(s, &l.body),
-            Statement::ForStatement(l) => self.add_loop(s, &l.body),
-            Statement::ForOfStatement(l) => self.add_loop(s, &l.body),
-            Statement::SwitchStatement(sw) => sw
-                .cases
-                .iter()
-                .flat_map(|c| c.consequent.iter())
-                .for_each(|s| self.add(s)),
-            Statement::LabeledStatement(l) => self.add(&l.body),
-            _ => {
-                if is_await_stmt(s) {
-                    self.awaits.push(s.span());
-                }
-            }
-        }
-    }
-
-    fn add_loop(&mut self, s: &Statement, body: &Statement) {
-        let before = self.awaits.len();
-        self.add(body);
-        if self.awaits.len() > before {
-            self.loops.push(s.span());
+        match self.root.follow(at) {
+            Follow::Wait(w) => Some(w),
+            Follow::Returns | Follow::FallsThrough => None,
         }
     }
 }

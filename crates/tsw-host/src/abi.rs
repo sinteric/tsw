@@ -15,6 +15,10 @@ pub trait Memory {
     fn program(&mut self) -> Option<u64> {
         None
     }
+
+    fn call_gen(&mut self) -> u64 {
+        0
+    }
 }
 
 fn align_to(n: u32, a: u32) -> u32 {
@@ -476,8 +480,10 @@ impl<'g, 's> Reader<'g, 's> {
             .g
             .program()
             .ok_or_else(|| Error::ty("a function value needs a program to run it"))?;
+        let call_gen = self.g.call_gen();
         Ok(FuncRef {
             prog,
+            call_gen,
             export,
             h: self.i32_raw()?.cast_signed(),
         })
@@ -788,6 +794,9 @@ impl<'a> Writer<'a> {
         }
         if self.g.program() != Some(f.prog) {
             return Err(Error::ty("a function value belongs to another program"));
+        }
+        if self.g.call_gen() != f.call_gen {
+            return Err(Error::ty("a function value belonged to an earlier call"));
         }
         self.word(f.h.cast_unsigned())
     }
