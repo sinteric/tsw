@@ -502,6 +502,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/lent_scope.rs`,
   `crates/tsw-host/tests/async_methods.rs`,
   `crates/tsw-host/tests/async_answers.rs`,
+  `crates/tsw-host/tests/async_nullable.rs`,
   `crates/tsw-host/tests/host_world.rs`,
   `crates/tsw-host/tests/dyn_host.rs`,
   `crates/tsw-host/tests/tagged.rs`,
@@ -517,7 +518,10 @@ call, so the budget covers the work between two awaits.
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports, async host answers of strings, records, options and
-  nothing given at once or later, kept async functions and async resource
+  nothing given at once or later, async results of `T | null` for
+  numbers, booleans, string unions, decimals and handles (from host
+  functions, resource methods, the program's own functions, exports and kept
+  functions, typed and as `Val`), kept async functions and async resource
   methods completed
   by the host (and cancelled once their resource is freed), resources
   (taken and freed by the host, a freed handle stopping the program at its

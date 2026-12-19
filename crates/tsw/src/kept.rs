@@ -5,6 +5,7 @@ use oxc_ast::ast::{ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, E
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
+use crate::asyncs::frame_head;
 use crate::cx::{Cx, Job};
 use crate::handlers::{KeptAsync, LiftBody, kept_in_env};
 use crate::layout::{F_ALLOC, F_THAW, N_HELPERS, ma};
@@ -75,14 +76,9 @@ impl<'s> Cx<'s> {
                 (sig.idx, body, frame)
             }
             LiftBody::Arrow(f) => {
-                let slot = if ft.ret == Ty::Void {
-                    Ty::I64
-                } else {
-                    ft.ret.clone()
-                };
                 self.structs.push(Rc::new(StructDef {
                     name: format!("$kept{li}$frame"),
-                    fields: vec![("$state".into(), Ty::I64), ("$ret".into(), slot)],
+                    fields: frame_head(&ft.ret),
                     cls: None,
                     ro: vec![],
                 }));
