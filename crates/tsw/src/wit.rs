@@ -17,6 +17,8 @@ pub enum Wit {
     Enum(String, Vec<String>),
     Variant(Vec<Wit>),
     Tagged(String, Vec<(String, Vec<(String, Wit)>)>),
+    Decimal,
+    Places,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

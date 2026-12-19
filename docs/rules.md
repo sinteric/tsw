@@ -299,12 +299,13 @@ the point. It gives the same results as Rust's `rust_decimal`, except that
 - `places(n)` checks a count of digits once: it gives a `Places` when the
   `i64` `n` is from 0 to 28, and `null` otherwise, so `toFixed` with a
   `Places` never stops the program. A `Places` does nothing else: no
-  operators, no comparison, and a template prints it as its number. It does
-  not cross to the host (see [`no-places-across`](#no-places-across)).
+  operators, no comparison, and a template prints it as its number. It
+  crosses to the host as its count (see
+  [Values that cross to the host](#values-that-cross-to-the-host)).
 - A decimal never mixes with `i64` or `f64`: operators do not work on it,
-  numbers are not decimals, and only `toDecimal` converts, from `i64`. To
-  bring a decimal to the host, pass `d.toString()` (see
-  [`no-decimal-across`](#no-decimal-across)).
+  numbers are not decimals, and only `toDecimal` converts, from `i64`. It
+  crosses to the host as its exact number (see
+  [Values that cross to the host](#values-that-cross-to-the-host)).
 
 ### `decimal-methods`
 
@@ -2527,6 +2528,20 @@ a host Promise.
   the case position in one byte (two past 256 cases, four past 65,536) and the
   case's fields after it as a record, aligned to the largest case. A position
   past the last case stops the program where it comes in.
+- A `decimal` crosses as itself, exactly, both ways and wherever a number
+  can: `Wit::Decimal`, declared `decimal`. Flat, it is two `i64`: the low 64
+  bits of its 96-bit whole number, then the high 32 bits with the flags
+  above them, its count of digits after the point in the low byte and its
+  sign in the top bit; in memory those 16 bytes, aligned to 8. A Rust host
+  gets `rust_decimal::Decimal` (`tsw_host::Decimal`). A zero has no sign, so
+  a negative zero from the host comes in as zero. More than 28 digits after
+  the point, a flag bit other than those, or a negative zero stops the
+  program where it comes in, and the host refuses the same from the program.
+  WIT text has no decimal, so a world that uses one is written as tsw
+  declarations.
+- A `Places` crosses as its count, an `i32` from 0 to 28: `Wit::Places`,
+  declared `Places`, `tsw_host::Places` in a Rust host. A count past 28
+  stops the program where it comes in.
 - A host function or resource method can take a union of types that cross,
   like `string | Signal<string>`, as a whole parameter: WIT `variant` with
   one case per type in the order written, so the world's
@@ -2688,44 +2703,6 @@ export function total(rs: Pick[]): i64 {
     }
   }
   return out;
-}
-```
-
-### `no-decimal-across`
-
-A decimal does not cross to the host yet. Pass its text and read it back
-with `parseDecimal`.
-
-```ts reject no-decimal-across
-export function price(cents: i64): decimal {
-  return toDecimal(cents).div(decimal("100"));
-}
-```
-
-```ts fix no-decimal-across
-export function price(cents: i64): string {
-  return toDecimal(cents).div(decimal("100")).toString();
-}
-```
-
-### `no-places-across`
-
-A `Places` does not cross to the host. Pass the count as an `i64` and check
-it with `places(n)` inside.
-
-```ts reject no-places-across
-export function shown(d: string, p: Places): string {
-  return (parseDecimal(d) ?? decimal("0")).toFixed(p);
-}
-```
-
-```ts fix no-places-across
-export function shown(d: string, n: i64): string {
-  const p = places(n);
-  if (p === null) {
-    return "";
-  }
-  return (parseDecimal(d) ?? decimal("0")).toFixed(p);
 }
 ```
 

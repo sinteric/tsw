@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use rust_decimal::Decimal;
 use tsw::{Wit, World, WorldFunc, WorldParam};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -24,6 +25,23 @@ pub enum Val {
     Func(FuncRef),
     Variant(u32, Box<Val>),
     Tagged(String, Vec<(String, Val)>),
+    Decimal(Decimal),
+    Places(Places),
+}
+
+pub const MAX_PLACES: u32 = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Places(u8);
+
+impl Places {
+    pub fn new(n: u32) -> Option<Places> {
+        u8::try_from(n).ok().filter(|_| n <= MAX_PLACES).map(Places)
+    }
+
+    pub fn get(self) -> u32 {
+        u32::from(self.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,6 +366,8 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
         | (Wit::Bool, Val::Bool(_))
         | (Wit::String, Val::String(_))
         | (Wit::Handle(_), Val::Handle(_))
+        | (Wit::Decimal, Val::Decimal(_))
+        | (Wit::Places, Val::Places(_))
         | (Wit::Func, Val::Func(_)) => true,
         (Wit::Enum(_, cases), Val::Enum(c)) => cases.contains(c),
         (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
@@ -432,6 +452,8 @@ scalar!(f32, F32, f32);
 scalar!(i64, S64, s64);
 scalar!(f64, F64, f64);
 scalar!(bool, Bool, bool);
+scalar!(Decimal, Decimal, decimal);
+scalar!(Places, Places, places);
 
 impl Value for String {
     fn wit() -> Wit {
@@ -499,6 +521,8 @@ impl Val {
             Wit::S64 => Val::S64(r.s64(w)?),
             Wit::F64 => Val::F64(r.f64(w)?),
             Wit::Bool => Val::Bool(r.bool(w)?),
+            Wit::Decimal => Val::Decimal(r.decimal(w)?),
+            Wit::Places => Val::Places(r.places(w)?),
             Wit::Enum(..) => Val::Enum(r.case(w)?.to_owned()),
             Wit::String => Val::String(r.string(w)?),
             Wit::List(_) => Val::List(r.list(w, Val::lift)?),
@@ -534,6 +558,8 @@ impl Val {
             (Wit::S64, Val::S64(x)) => wr.s64(w, *x),
             (Wit::F64, Val::F64(x)) => wr.f64(w, *x),
             (Wit::Bool, Val::Bool(x)) => wr.bool(w, *x),
+            (Wit::Decimal, Val::Decimal(d)) => wr.decimal(w, *d),
+            (Wit::Places, Val::Places(n)) => wr.places(w, *n),
             (Wit::Enum(..), Val::Enum(x)) => wr.case(w, x),
             (Wit::String, Val::String(s)) => wr.string(w, s),
             (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),

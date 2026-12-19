@@ -20,8 +20,9 @@ pub use host::{
     Answer, Cx, GuestFn, Host, IntoAsyncFunc, IntoFunc, Kept, MAX_NESTED, Res, Resource, Ticket,
 };
 pub use program::{Export, Program, Run, Task};
+pub use rust_decimal::Decimal;
 pub use scope::Scope;
 pub use tsw::{ABI_VERSION, TrapKind, Wit, WorldFunc, WorldParam};
 pub use tsw_host_derive::{Enum, Record, Tagged, Variant};
-pub use val::{Args, FuncRef, Generic, Ret, Val, Value, name_type, ts_name};
+pub use val::{Args, FuncRef, Generic, MAX_PLACES, Places, Ret, Val, Value, name_type, ts_name};
 pub use world::{Methods, Space};

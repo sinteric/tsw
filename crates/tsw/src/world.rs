@@ -664,6 +664,8 @@ pub(crate) fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
         Wit::S32 => "i32".to_owned(),
         Wit::U32 => "u32".to_owned(),
         Wit::F32 => "f32".to_owned(),
+        Wit::Decimal => "decimal".to_owned(),
+        Wit::Places => "Places".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
         Wit::List(t) => {
