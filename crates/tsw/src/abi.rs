@@ -2,6 +2,7 @@ use oxc_span::Span;
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
+use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::sites::TrapKind;
 use crate::types::{Narrow, Num, Ro, Ty, slot_off, slots_size};
@@ -21,7 +22,7 @@ fn align_to(n: u32, a: u32) -> u32 {
 pub(crate) fn is_compound(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Variant(..)
+        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec
     )
 }
 
@@ -74,7 +75,9 @@ impl<'s> Cx<'s> {
                     })
                     .collect::<Option<_>>()?,
             ),
-            Ty::Fn(_) | Ty::Dec | Ty::Places => Wit::Func,
+            Ty::Dec => Wit::Decimal,
+            Ty::Places => Wit::Places,
+            Ty::Fn(_) => Wit::Func,
         })
     }
 
@@ -147,6 +150,7 @@ impl<'s> Cx<'s> {
             Ty::I64 => vec![ValType::I64],
             Ty::F64 => vec![ValType::F64],
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
+            Ty::Dec => vec![ValType::I64; 2],
             Ty::Struct(i, _) => self.structs[*i]
                 .fields
                 .iter()
@@ -251,6 +255,7 @@ impl<'s> Cx<'s> {
         match t {
             Ty::Void | Ty::NullLit => (0, 1),
             Ty::I64 | Ty::F64 => (8, 8),
+            Ty::Dec => (16, 8),
             Ty::Bool => (1, 1),
             Ty::Lits(i) => {
                 let w = self.enum_width(*i);
@@ -310,7 +315,14 @@ impl<'s> Cx<'s> {
 
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> R<()> {
         match t {
-            Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void => Ok(()),
+            Ty::I64
+            | Ty::F64
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Res(_)
+            | Ty::Void
+            | Ty::Dec
+            | Ty::Places => Ok(()),
             Ty::Array(el, _) => self.crossing_in(el, span, seen),
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
@@ -329,16 +341,6 @@ impl<'s> Cx<'s> {
                 "a function crosses to the host only as a parameter of a host function",
             ),
             Ty::NullLit => err(span, "`null` alone cannot cross to the host"),
-            Ty::Dec => err_rule(
-                span,
-                "no-decimal-across",
-                "a decimal cannot cross to the host yet: pass `d.toString()` and read it back with `parseDecimal(s)`",
-            ),
-            Ty::Places => err_rule(
-                span,
-                "no-places-across",
-                "`Places` does not cross to the host: pass the count as an i64 and check it with `places(n)` inside",
-            ),
         }
     }
 
@@ -585,6 +587,52 @@ impl<'s> Cx<'s> {
         self.get(v);
     }
 
+    fn check_places(&mut self) {
+        let v = self.tmp(ValType::I32);
+        self.e(I::LocalTee(v));
+        self.e(I::I32Const(MAX_SCALE));
+        self.e(I::I32GtU);
+        self.trap_if();
+        self.get(v);
+    }
+
+    fn lift_decimal(&mut self, addr: u32, off: u32) {
+        let d = self.alloc_raw(DEC_SIZE as u32);
+        for o in [0, 8] {
+            self.get(d);
+            self.get(addr);
+            self.e(I::I64Load(ma(off + o, 3)));
+            self.e(I::I64Store(ma(o, 3)));
+        }
+        let flags = |cx: &mut Self| {
+            cx.get(d);
+            cx.e(I::I32Load(ma(DEC_FLAGS, 2)));
+        };
+        flags(self);
+        self.e(I::I32Const(0x7fff_ff00));
+        self.e(I::I32And);
+        self.trap_if();
+        flags(self);
+        self.e(I::I32Const(255));
+        self.e(I::I32And);
+        self.e(I::I32Const(MAX_SCALE));
+        self.e(I::I32GtU);
+        self.trap_if();
+        flags(self);
+        self.e(I::I32Const(31));
+        self.e(I::I32ShrU);
+        self.get(d);
+        self.e(I::I64Load(ma(0, 3)));
+        self.e(I::I64Eqz);
+        self.get(d);
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::I32Eqz);
+        self.e(I::I32And);
+        self.e(I::I32And);
+        self.trap_if();
+        self.get(d);
+    }
+
     fn get(&mut self, l: u32) {
         self.e(I::LocalGet(l));
     }
@@ -664,6 +712,14 @@ impl<'s> Cx<'s> {
                 self.get(v);
                 self.e(I::I32Load(ma(0, 2)));
                 self.e(I::I32Store(ma(off + 4, 2)));
+            }
+            Ty::Dec => {
+                for o in [0, 8] {
+                    self.get(addr);
+                    self.get(v);
+                    self.e(I::I64Load(ma(o, 3)));
+                    self.e(I::I64Store(ma(off + o, 3)));
+                }
             }
             Ty::Array(el, _) => self.lower_list(el, v, addr, off),
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
@@ -800,6 +856,12 @@ impl<'s> Cx<'s> {
                 self.get(addr);
                 self.e(I::I32Load(ma(off + 4, 2)));
                 self.e(I::Call(self.fb + F_LIFT_STR));
+            }
+            Ty::Dec => self.lift_decimal(addr, off),
+            Ty::Places => {
+                self.get(addr);
+                self.e(I::I32Load(ma(off, 2)));
+                self.check_places();
             }
             Ty::Array(el, _) => {
                 let a = self.lift_list(el, addr, off);
@@ -949,6 +1011,12 @@ impl<'s> Cx<'s> {
                 self.get(addr);
                 self.e(I::I32Load(ma(off + 4, 2)));
             }
+            Ty::Dec => {
+                for o in [0, 8] {
+                    self.get(addr);
+                    self.e(I::I64Load(ma(off + o, 3)));
+                }
+            }
             Ty::Struct(i, _) => {
                 let fields = self.structs[*i].fields.clone();
                 for ((_, ft), fo) in fields.iter().zip(self.field_offsets(*i)) {
@@ -995,6 +1063,10 @@ impl<'s> Cx<'s> {
             Ty::Str | Ty::Array(..) => {
                 self.flat_word(&Ty::Res(0), flat, addr, off);
                 self.flat_word(&Ty::Res(0), flat, addr, off + 4);
+            }
+            Ty::Dec => {
+                self.flat_word(&Ty::I64, flat, addr, off);
+                self.flat_word(&Ty::I64, flat, addr, off + 8);
             }
             Ty::Void | Ty::NullLit => {}
             t => self.flat_word(t, flat, addr, off),
@@ -1128,6 +1200,7 @@ impl<'s> Cx<'s> {
     fn check_scalar(&mut self, t: &Ty) {
         match t {
             Ty::Lits(i) => self.check_enum(*i),
+            Ty::Places => self.check_places(),
             Ty::Bool => {
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);

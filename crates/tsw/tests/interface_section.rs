@@ -68,6 +68,8 @@ fn every_wit() -> Interface {
                             ),
                         ],
                     ),
+                    Wit::Decimal,
+                    Wit::Places,
                 ],
                 result: Some(Wit::F64),
             },

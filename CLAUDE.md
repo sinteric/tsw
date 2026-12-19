@@ -255,7 +255,13 @@ call, so the budget covers the work between two awaits.
     in camelCase; `Val::Tagged(kind, fields)` is the run-time form, and
     `abi::Reader::tagged` and `abi::Writer::tagged` the layout. Two tagged
     unions fit when their kinds and each case's fields fit, in any order. A
-    union that holds itself does not cross. The compiler writes `tsw::ABI_VERSION` into each
+    union that holds itself does not cross. A `decimal` crosses exactly, as
+    `Wit::Decimal` (two `i64` flat, 16 bytes in memory: the 96-bit whole
+    number, then its digits after the point and its sign) and is
+    `tsw_host::Decimal`, `rust_decimal`'s type, at the host; a `Places`
+    crosses as `Wit::Places`, a count from 0 to 28, `tsw_host::Places` at the
+    host. Either one that the program does not make stops the program where
+    it comes in, and the host refuses one from the program. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
     `tsw-host` refuses a module without that version, and at instantiation
     it checks every import and export of the module against the types its
@@ -398,6 +404,9 @@ call, so the budget covers the work between two awaits.
   exports that take and return a named union as a WIT `enum`, in records,
   lists and options, and checks that a case past the last one stops the
   program. Generated programs use a `Size` union too.
+- `crates/harness/tests/decimal_abi.rs`: a decimal with more than 28 digits
+  after the point, a stray flag bit or a negative zero, and a `Places` past
+  28, passed to an export, stop the program.
 - `crates/harness/tests/to_fixed.rs`: f64 `toFixed` from 0 to 28 digits on
   wasmi and wasmtime, checked against the exact value that Rust prints.
 - `crates/harness/tests/trap_sites.rs`: traps of each kind, in a callee, in
@@ -496,6 +505,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/host_world.rs`,
   `crates/tsw-host/tests/dyn_host.rs`,
   `crates/tsw-host/tests/tagged.rs`,
+  `crates/tsw-host/tests/decimals.rs`,
   `crates/tsw-host/tests/generic_host.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
@@ -531,7 +541,10 @@ call, so the budget covers the work between two awaits.
   (whole, in records, lists and options, as an async answer and past 16
   flat values, as `Val::Tagged`, their declarations read back, a case or
   field that does not fit refused, a host union whose kinds differ not
-  linking and a union that holds itself refused), and the run budget (per call,
+  linking and a union that holds itself refused), decimals and `Places`
+  both ways (every digit and scale kept, in records, lists and options, as
+  `Val`, as an async answer, and a decimal the program does not make
+  refused), and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
   array-method callbacks and by calls back through the host), trap kinds
   and places inside callbacks and after calls, why a program stopped

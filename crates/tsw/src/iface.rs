@@ -130,6 +130,8 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
                 wit(c, out);
             }
         }
+        Wit::Decimal => out.push(15),
+        Wit::Places => out.push(16),
         Wit::Tagged(n, cs) => {
             out.push(14);
             n.as_str().encode(out);
@@ -251,6 +253,8 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
             }
             Wit::Tagged(n, cs)
         }
+        15 => Wit::Decimal,
+        16 => Wit::Places,
         _ => return None,
     })
 }

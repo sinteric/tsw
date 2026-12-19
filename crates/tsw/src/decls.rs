@@ -77,7 +77,7 @@ struct Reader<'t> {
     depth: usize,
 }
 
-const PRIMS: [(&str, Wit); 7] = [
+const PRIMS: [(&str, Wit); 9] = [
     ("i64", Wit::S64),
     ("f64", Wit::F64),
     ("i32", Wit::S32),
@@ -85,6 +85,8 @@ const PRIMS: [(&str, Wit); 7] = [
     ("f32", Wit::F32),
     ("boolean", Wit::Bool),
     ("string", Wit::String),
+    ("decimal", Wit::Decimal),
+    ("Places", Wit::Places),
 ];
 
 pub(crate) fn read(text: &str) -> Result<World, String> {

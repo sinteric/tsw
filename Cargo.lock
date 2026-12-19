@@ -1621,6 +1621,7 @@ dependencies = [
 name = "tsw-host"
 version = "0.0.0"
 dependencies = [
+ "rust_decimal",
  "tsw",
  "tsw-host-derive",
  "wasmi",

@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
+use rust_decimal::Decimal;
 use tsw::Wit;
 
 pub use crate::engine::{Raw, RawTy};
 use crate::error::Error;
-use crate::val::{FuncRef, Ret, Val};
+use crate::val::{FuncRef, MAX_PLACES, Places, Ret, Val};
 
 pub const MAX_FLAT_PARAMS: usize = 16;
 
@@ -39,7 +40,11 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
         Wit::S64 => out(RawTy::I64),
         Wit::F64 => out(RawTy::F64),
         Wit::F32 => out(RawTy::F32),
-        Wit::S32 | Wit::U32 => out(RawTy::I32),
+        Wit::S32 | Wit::U32 | Wit::Places => out(RawTy::I32),
+        Wit::Decimal => {
+            out(RawTy::I64);
+            out(RawTy::I64);
+        }
         Wit::String | Wit::List(_) => {
             out(RawTy::I32);
             out(RawTy::I32);
@@ -155,7 +160,7 @@ fn case_of(cs: &[Wit], i: u32) -> Result<&Wit, Error> {
 
 pub fn flat_len(w: &Wit) -> usize {
     match w {
-        Wit::String | Wit::List(_) => 2,
+        Wit::String | Wit::List(_) | Wit::Decimal => 2,
         Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
         Wit::Variant(cs) => 1 + cs.iter().map(flat_len).max().unwrap_or(0),
@@ -174,6 +179,7 @@ pub fn flat_len(w: &Wit) -> usize {
         | Wit::Bool
         | Wit::Handle(_)
         | Wit::Func
+        | Wit::Places
         | Wit::Enum(..) => 1,
     }
 }
@@ -181,7 +187,8 @@ pub fn flat_len(w: &Wit) -> usize {
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::F64 => (8, 8),
-        Wit::S32 | Wit::U32 | Wit::F32 => (4, 4),
+        Wit::Decimal => (16, 8),
+        Wit::S32 | Wit::U32 | Wit::F32 | Wit::Places => (4, 4),
         Wit::Bool => (1, 1),
         Wit::Enum(_, cs) => {
             let n = tag_size(cs.len());
@@ -318,6 +325,35 @@ fn present(d: u32) -> Result<bool, Error> {
     }
 }
 
+fn decimal_of(lo: u64, hi: u64) -> Result<Decimal, Error> {
+    let flags = (hi >> 32) as u32;
+    let scale = flags & 255;
+    let neg = flags >> 31 == 1;
+    let zero = lo == 0 && hi as u32 == 0;
+    if flags & 0x7fff_ff00 != 0 || scale > MAX_PLACES || (neg && zero) {
+        return Err(Error::ty(format!(
+            "a decimal with flags {flags:#x} is not one the program makes"
+        )));
+    }
+    Ok(Decimal::from_parts(
+        lo as u32,
+        (lo >> 32) as u32,
+        hi as u32,
+        neg,
+        scale,
+    ))
+}
+
+fn decimal_words(d: Decimal) -> (u64, u64) {
+    let m = d.mantissa().unsigned_abs();
+    let neg = d.is_sign_negative() && !d.is_zero();
+    let flags = d.scale() | (u32::from(neg) << 31);
+    (
+        m as u64,
+        ((m >> 64) as u64 & 0xffff_ffff) | (u64::from(flags) << 32),
+    )
+}
+
 fn not_wit(want: &str, w: &Wit) -> Error {
     Error::ty(format!("want {want}, the interface has {w:?}"))
 }
@@ -439,6 +475,28 @@ impl<'g, 's> Reader<'g, 's> {
             },
             Src::Mem(p) => read_i64(self.g, p),
         }
+    }
+
+    pub fn decimal(&mut self, w: &Wit) -> Result<Decimal, Error> {
+        if *w != Wit::Decimal {
+            return Err(not_wit("decimal", w));
+        }
+        let (lo, hi) = match self.src {
+            Src::Flat(_) => match (self.raw()?, self.raw()?) {
+                (Raw::I64(lo), Raw::I64(hi)) => (lo, hi),
+                (r, _) => return Err(wrong_raw("i64", r)),
+            },
+            Src::Mem(p) => (read_i64(self.g, p)?, read_i64(self.g, add(p, 8)?)?),
+        };
+        decimal_of(lo.cast_unsigned(), hi.cast_unsigned())
+    }
+
+    pub fn places(&mut self, w: &Wit) -> Result<Places, Error> {
+        if *w != Wit::Places {
+            return Err(not_wit("Places", w));
+        }
+        let n = self.word()?;
+        Places::new(n).ok_or_else(|| Error::ty(format!("{n} places is past {MAX_PLACES}")))
     }
 
     pub fn f64(&mut self, w: &Wit) -> Result<f64, Error> {
@@ -787,6 +845,32 @@ impl<'a> Writer<'a> {
             Wit::S64 => self.emit(Raw::I64(x), &x.to_le_bytes()),
             w => Err(not_wit("s64", w)),
         }
+    }
+
+    pub fn decimal(&mut self, w: &Wit, d: Decimal) -> Result<(), Error> {
+        if *w != Wit::Decimal {
+            return Err(not_wit("decimal", w));
+        }
+        let (lo, hi) = decimal_words(d);
+        let (lo, hi) = (lo.cast_signed(), hi.cast_signed());
+        match &mut self.dst {
+            Dst::Flat(s) => {
+                s.push(Raw::I64(lo))?;
+                s.push(Raw::I64(hi))
+            }
+            Dst::Mem(p) => {
+                let p = *p;
+                write(self.g, p, &lo.to_le_bytes())?;
+                write(self.g, add(p, 8)?, &hi.to_le_bytes())
+            }
+        }
+    }
+
+    pub fn places(&mut self, w: &Wit, n: Places) -> Result<(), Error> {
+        if *w != Wit::Places {
+            return Err(not_wit("Places", w));
+        }
+        self.word(n.get())
     }
 
     pub fn f64(&mut self, w: &Wit, x: f64) -> Result<(), Error> {
