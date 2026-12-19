@@ -15,6 +15,19 @@ use crate::{R, err, err_rule, err_rule_fix};
 
 type Target<'s> = (FnSig, Option<(&'s Expression<'s>, Ty)>, String);
 
+pub(crate) fn frame_head(ret: &Ty) -> Vec<(String, Ty)> {
+    let mut head = vec![("$state".into(), Ty::I64)];
+    match ret {
+        Ty::Void => head.push(("$ret".into(), Ty::I64)),
+        Ty::Null(x) if !x.is_ptr() => {
+            head.push(("$ret".into(), (**x).clone()));
+            head.push(("$rett".into(), Ty::Bool));
+        }
+        t => head.push(("$ret".into(), t.clone())),
+    }
+    head
+}
+
 pub(crate) const AWAIT_IN_ASYNC: &str = "await-in-async";
 const PROMISE_RULE: &str = "async-returns-promise";
 
@@ -303,7 +316,7 @@ impl<'s> Cx<'s> {
         self.e(I::I32Const(0));
         self.e(I::I32Const(size));
         self.e(I::MemoryFill(0));
-        let mut fi = 2u32;
+        let mut fi = 1 + sig.ret.slots();
         let mut li = 0u32;
         for t in &ps {
             let vs = t.vals();
