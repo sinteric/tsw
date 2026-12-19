@@ -253,6 +253,20 @@ impl Reader<'_> {
                 self.at += 1;
             }
             Wit::Enum(n.clone(), cases)
+        } else if self.starts_case() {
+            let mut cases = vec![self.case()?];
+            while self.is_punct('|') {
+                self.at += 1;
+                if !self.starts_case() {
+                    return self.fail("a case `{ kind: \"...\"; ... }`");
+                }
+                let (k, fs) = self.case()?;
+                if cases.iter().any(|(c, _)| *c == k) {
+                    return Err(format!("line {line}: `{n}` has the kind \"{k}\" twice"));
+                }
+                cases.push((k, fs));
+            }
+            Wit::Tagged(n.clone(), cases)
         } else if self.is_punct('{') {
             self.record()?
         } else {
@@ -266,8 +280,31 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn starts_case(&self) -> bool {
+        self.is_punct('{')
+            && matches!(self.peek_at(1), Some(Tok::Word(w)) if w == "kind")
+            && self.peek_at(2) == Some(&Tok::Punct(':'))
+            && matches!(self.peek_at(3), Some(Tok::Text(_)))
+    }
+
+    fn case(&mut self) -> Result<(String, Vec<(String, Wit)>), String> {
+        self.at += 3;
+        let Some(Tok::Text(k)) = self.peek().cloned() else {
+            return self.fail("a kind in quotes");
+        };
+        self.at += 1;
+        if self.is_punct(';') {
+            self.at += 1;
+        }
+        Ok((k, self.fields()?))
+    }
+
     fn record(&mut self) -> Result<Wit, String> {
         self.punct('{')?;
+        self.fields().map(Wit::Record)
+    }
+
+    fn fields(&mut self) -> Result<Vec<(String, Wit)>, String> {
         let mut fs = vec![];
         while !self.is_punct('}') {
             let f = self.name()?;
@@ -281,7 +318,7 @@ impl Reader<'_> {
             }
         }
         self.at += 1;
-        Ok(Wit::Record(fs))
+        Ok(fs)
     }
 
     fn class(&mut self) -> Result<(), String> {

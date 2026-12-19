@@ -246,3 +246,183 @@ fn variant_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         }
     })
 }
+
+#[proc_macro_derive(Tagged, attributes(tsw))]
+pub fn tagged(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    tagged_impl(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+struct Case {
+    ident: syn::Ident,
+    kind: String,
+    named: bool,
+    fields: Vec<(syn::Ident, String, syn::Type)>,
+}
+
+fn tagged_case(v: &syn::Variant) -> syn::Result<Case> {
+    let kind = renamed(&v.attrs)?.unwrap_or_else(|| lower_first(&v.ident.to_string()));
+    let mut fields = Vec::new();
+    let named = match &v.fields {
+        Fields::Unit => false,
+        Fields::Named(fs) => {
+            for f in &fs.named {
+                let Some(id) = &f.ident else {
+                    return Err(syn::Error::new_spanned(f, "a Tagged case names its fields"));
+                };
+                let name = renamed(&f.attrs)?.unwrap_or_else(|| camel(&id.to_string()));
+                if name == "kind" {
+                    return Err(syn::Error::new_spanned(
+                        f,
+                        "`kind` names the case, so no field of a Tagged case is named `kind`",
+                    ));
+                }
+                fields.push((id.clone(), name, f.ty.clone()));
+            }
+            true
+        }
+        Fields::Unnamed(_) => {
+            return Err(syn::Error::new_spanned(
+                v,
+                "a Tagged case has no fields or named fields, as the script's `{ kind: \"...\"; x: T }` names them",
+            ));
+        }
+    };
+    Ok(Case {
+        ident: v.ident.clone(),
+        kind,
+        named,
+        fields,
+    })
+}
+
+fn tagged_lift(ty: &syn::Ident, c: &Case) -> Tokens {
+    let ident = &c.ident;
+    let kind = &c.kind;
+    if !c.named {
+        return quote! { #kind => ::std::result::Result::Ok(#ty::#ident), };
+    }
+    let idents: Vec<_> = c.fields.iter().map(|(i, _, _)| i).collect();
+    let names: Vec<_> = c.fields.iter().map(|(_, n, _)| n).collect();
+    let tys: Vec<_> = c.fields.iter().map(|(_, _, t)| t).collect();
+    let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
+    quote! {
+        #kind => {
+            #(let mut #vars: ::std::option::Option<#tys> = ::std::option::Option::None;)*
+            __cr.record(__cw, |__name, __fw, __fr| {
+                match __name {
+                    #(#names => #vars = ::std::option::Option::Some(<#tys as ::tsw_host::Value>::lift(__fr, __fw)?),)*
+                    _ => {
+                        return ::std::result::Result::Err(::tsw_host::Error::Type(
+                            ::std::format!("no field `{}` in case `{}`", __name, #kind),
+                        ));
+                    }
+                }
+                ::std::result::Result::Ok(())
+            })?;
+            ::std::result::Result::Ok(#ty::#ident {
+                #(#idents: #vars.ok_or_else(|| {
+                    ::tsw_host::Error::Type(::std::format!("no field `{}` in case `{}`", #names, #kind))
+                })?,)*
+            })
+        }
+    }
+}
+
+fn tagged_lower(ty: &syn::Ident, c: &Case) -> Tokens {
+    let ident = &c.ident;
+    let kind = &c.kind;
+    let idents: Vec<_> = c.fields.iter().map(|(i, _, _)| i).collect();
+    let names: Vec<_> = c.fields.iter().map(|(_, n, _)| n).collect();
+    let tys: Vec<_> = c.fields.iter().map(|(_, _, t)| t).collect();
+    let pat = if c.named {
+        quote! { #ty::#ident { #(#idents),* } }
+    } else {
+        quote! { #ty::#ident }
+    };
+    quote! {
+        #pat => __wr.tagged(__w, #kind, |__cw, __cwr| {
+            __cwr.record(__cw, |__name, __fw, __fwr| match __name {
+                #(#names => <#tys as ::tsw_host::Value>::lower(#idents, __fw, __fwr),)*
+                _ => ::std::result::Result::Err(::tsw_host::Error::Type(
+                    ::std::format!("no field `{}` in case `{}`", __name, #kind),
+                )),
+            })
+        }),
+    }
+}
+
+fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
+    let Data::Enum(e) = &input.data else {
+        return Err(syn::Error::new_spanned(input, "Tagged needs an enum"));
+    };
+    if !input.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &input.generics,
+            "a Tagged enum takes no type parameters: the script names its union by one name",
+        ));
+    }
+    let cases = e
+        .variants
+        .iter()
+        .map(tagged_case)
+        .collect::<syn::Result<Vec<_>>>()?;
+    let ty = &input.ident;
+    let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
+    let wits = cases.iter().map(|c| {
+        let kind = &c.kind;
+        let names = c.fields.iter().map(|(_, n, _)| n);
+        let tys = c.fields.iter().map(|(_, _, t)| t);
+        quote! {
+            (
+                ::std::string::String::from(#kind),
+                ::std::vec![#((::std::string::String::from(#names), <#tys as ::tsw_host::Value>::wit())),*],
+            )
+        }
+    });
+    let all_tys: Vec<_> = cases
+        .iter()
+        .flat_map(|c| c.fields.iter().map(|(_, _, t)| t))
+        .collect();
+    let lifts = cases.iter().map(|c| tagged_lift(ty, c));
+    let lowers = cases.iter().map(|c| tagged_lower(ty, c));
+    Ok(quote! {
+        impl ::tsw_host::Value for #ty {
+            fn wit() -> ::tsw_host::Wit {
+                ::tsw_host::Wit::Tagged(
+                    ::std::string::String::from(#tyname),
+                    ::std::vec![#(#wits),*],
+                )
+            }
+
+            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
+                #(<#all_tys as ::tsw_host::Value>::named(__out);)*
+                ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit());
+            }
+
+            fn lift(
+                __r: &mut ::tsw_host::abi::Reader<'_, '_>,
+                __w: &::tsw_host::Wit,
+            ) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                __r.tagged(__w, |__k, __cw, __cr| match __k {
+                    #(#lifts)*
+                    __k => ::std::result::Result::Err(::tsw_host::Error::Type(
+                        ::std::format!("\"{}\" is not a kind of {}", __k, #tyname),
+                    )),
+                })
+            }
+
+            fn lower(
+                &self,
+                __w: &::tsw_host::Wit,
+                __wr: &mut ::tsw_host::abi::Writer<'_>,
+            ) -> ::std::result::Result<(), ::tsw_host::Error> {
+                match self {
+                    #(#lowers)*
+                }
+            }
+        }
+    })
+}

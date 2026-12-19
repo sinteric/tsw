@@ -60,7 +60,25 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
                 out(t);
             }
         }
+        Wit::Tagged(_, cs) => {
+            out(RawTy::I32);
+            for t in joined(&payloads(cs)) {
+                out(t);
+            }
+        }
     }
+}
+
+fn payloads(cs: &[(String, Vec<(String, Wit)>)]) -> Vec<Wit> {
+    cs.iter().map(|(_, fs)| Wit::Record(fs.clone())).collect()
+}
+
+fn kind_of(cs: &[(String, Vec<(String, Wit)>)], i: u32) -> Result<&str, Error> {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| cs.get(i))
+        .map(|(k, _)| k.as_str())
+        .ok_or_else(|| Error::ty(format!("tagged union case {i} past its last case")))
 }
 
 fn joined(cs: &[Wit]) -> Vec<RawTy> {
@@ -141,6 +159,13 @@ pub fn flat_len(w: &Wit) -> usize {
         Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
         Wit::Variant(cs) => 1 + cs.iter().map(flat_len).max().unwrap_or(0),
+        Wit::Tagged(_, cs) => {
+            1 + cs
+                .iter()
+                .map(|(_, fs)| fs.iter().map(|(_, f)| flat_len(f)).sum::<usize>())
+                .max()
+                .unwrap_or(0)
+        }
         Wit::S32
         | Wit::U32
         | Wit::S64
@@ -177,6 +202,10 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
         Wit::Handle(_) | Wit::Func => (4, 4),
         Wit::Variant(cs) => {
             let (_, _, s, a) = variant_layout(cs);
+            (s, a)
+        }
+        Wit::Tagged(_, cs) => {
+            let (_, _, s, a) = variant_layout(&payloads(cs));
             (s, a)
         }
     }
@@ -574,6 +603,25 @@ impl<'g, 's> Reader<'g, 's> {
         let Wit::Variant(cs) = w else {
             return Err(not_wit("variant", w));
         };
+        self.variant_in(cs, f)
+    }
+
+    pub fn tagged<X>(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(&str, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+    ) -> Result<X, Error> {
+        let Wit::Tagged(_, cs) = w else {
+            return Err(not_wit("tagged union", w));
+        };
+        self.variant_in(&payloads(cs), |i, c, r| f(kind_of(cs, i)?, c, r))
+    }
+
+    fn variant_in<X>(
+        &mut self,
+        cs: &[Wit],
+        f: impl FnOnce(u32, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+    ) -> Result<X, Error> {
         match self.src {
             Src::Flat(_) => {
                 let i = self.i32_raw()?;
@@ -886,6 +934,32 @@ impl<'a> Writer<'a> {
         let Wit::Variant(cs) = w else {
             return Err(not_wit("variant", w));
         };
+        self.variant_in(cs, i, f)
+    }
+
+    pub fn tagged(
+        &mut self,
+        w: &Wit,
+        kind: &str,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Wit::Tagged(_, cs) = w else {
+            return Err(not_wit("tagged union", w));
+        };
+        let i = cs
+            .iter()
+            .position(|(k, _)| k == kind)
+            .ok_or_else(|| Error::ty(format!("\"{kind}\" is not a kind of {w:?}")))?;
+        let i = u32::try_from(i).map_err(|_| Error::ty("too many cases"))?;
+        self.variant_in(&payloads(cs), i, f)
+    }
+
+    fn variant_in(
+        &mut self,
+        cs: &[Wit],
+        i: u32,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let c = case_of(cs, i)?;
         match self.dst {
             Dst::Flat(_) => {

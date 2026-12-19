@@ -22,6 +22,6 @@ pub use host::{
 pub use program::{Export, Program, Run, Task};
 pub use scope::Scope;
 pub use tsw::{ABI_VERSION, TrapKind, Wit, WorldFunc, WorldParam};
-pub use tsw_host_derive::{Enum, Record, Variant};
+pub use tsw_host_derive::{Enum, Record, Tagged, Variant};
 pub use val::{Args, FuncRef, Generic, Ret, Val, Value, name_type, ts_name};
 pub use world::{Methods, Space};
