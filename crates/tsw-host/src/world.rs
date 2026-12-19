@@ -188,10 +188,10 @@ impl<T: 'static> Host<T> {
         for (n, t) in &self.types {
             match t {
                 Wit::Record(_) => add_type(&mut w.types, n, t)?,
-                Wit::Enum(e, _) if e == n => add_type(&mut w.types, n, t)?,
+                Wit::Enum(e, _) | Wit::Tagged(e, _) if e == n => add_type(&mut w.types, n, t)?,
                 t => {
                     return Err(Error::World(format!(
-                        "`name_type` names `{n}` {t:?}, and only a record or an enum of that name takes a name"
+                        "`name_type` names `{n}` {t:?}, and only a record, or an enum or a tagged union of that name, takes a name"
                     )));
                 }
             }
@@ -309,6 +309,10 @@ fn handles_in(w: &Wit, func: Option<&WorldFunc>, out: &mut Vec<String>) {
         Wit::List(t) | Wit::Option(t) => handles_in(t, None, out),
         Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, None, out)),
         Wit::Variant(cs) => cs.iter().for_each(|t| handles_in(t, None, out)),
+        Wit::Tagged(_, cs) => cs
+            .iter()
+            .flat_map(|(_, fs)| fs)
+            .for_each(|(_, t)| handles_in(t, None, out)),
         _ => {}
     }
     if let Some(f) = func {

@@ -98,6 +98,7 @@ impl World {
                     .collect::<Vec<_>>()
                     .join(" | "),
                 Wit::Record(fs) => record_ts(fs, &self.types),
+                Wit::Tagged(_, cs) => tagged_ts(cs, &self.types),
                 _ => continue,
             };
             out.push_str("type ");
@@ -645,6 +646,17 @@ fn record_ts(fs: &[(String, Wit)], named: &[(String, Wit)]) -> String {
     format!("{{ {} }}", fs.join("; "))
 }
 
+fn tagged_ts(cs: &[(String, Vec<(String, Wit)>)], named: &[(String, Wit)]) -> String {
+    cs.iter()
+        .map(|(k, fs)| {
+            let mut parts = vec![format!("kind: \"{k}\"")];
+            parts.extend(fs.iter().map(|(n, t)| format!("{n}: {}", wit_ts(t, named))));
+            format!("{{ {} }}", parts.join("; "))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 pub(crate) fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
     match w {
         Wit::S64 => "i64".to_owned(),
@@ -667,7 +679,7 @@ pub(crate) fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
             .iter()
             .find(|(_, k)| k == w)
             .map_or_else(|| record_ts(fs, named), |(n, _)| n.clone()),
-        Wit::Handle(n) | Wit::Enum(n, _) => n.clone(),
+        Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, _) => n.clone(),
         Wit::Func => "function".to_owned(),
         Wit::Variant(cs) => cs
             .iter()

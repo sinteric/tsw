@@ -2516,6 +2516,17 @@ a host Promise.
   sign and `u32` as unsigned. They are not part of a record, a list, an
   export or a function handed to the host, and a function that takes one
   cannot have parameters that go through memory.
+- A tagged union, `{ kind: "a"; ... } | { kind: "b"; ... }`, crosses like a
+  record does, as a parameter or result, inside a record or list and as
+  `T | null`, both ways: a WIT `variant` with one case per kind, in the order
+  written, each case's payload a record of that kind's other fields (no
+  payload for a kind with none). `Output::interface` gives it as
+  `Wit::Tagged`, its name and each kind with its fields. Flat, it is an `i32`
+  case position followed by the places of the case's fields, each place the
+  widest of what the cases put there, as for the union below; in memory it is
+  the case position in one byte (two past 256 cases, four past 65,536) and the
+  case's fields after it as a record, aligned to the largest case. A position
+  past the last case stops the program where it comes in.
 - A host function or resource method can take a union of types that cross,
   like `string | Signal<string>`, as a whole parameter: WIT `variant` with
   one case per type in the order written, so the world's
@@ -2652,28 +2663,31 @@ export function f(n: i64): i64 {
 
 ### `no-unions-across`
 
-A tagged union of records does not cross to the host yet. Pass a record that
-has the kind as a field. A union of other types, like
+A union of types that are not tagged by `kind`, like
 `string | Signal<string>`, can be a whole parameter of a host function, and
-nothing else.
+nothing else. To put one in a list, a record or `| null`, tag it.
 
 ```ts reject no-unions-across
-type Pick = { kind: "row"; id: i64 } | { kind: "none" };
-
-declare function total(rs: Pick[]): i64;
+declare function total(rs: (string | i64)[]): i64;
 
 export function f(n: i64): i64 {
-  return total([{ kind: "row", id: n }]);
+  return total([n]);
 }
 ```
 
 ```ts fix no-unions-across
-type Row = { id: i64; name: string; done: boolean };
+type Pick = { kind: "text"; text: string } | { kind: "number"; n: i64 };
 
-declare function total(rs: Row[]): i64;
-
-export function f(n: i64): i64 {
-  return total([{ id: n, name: "row", done: false }]);
+export function total(rs: Pick[]): i64 {
+  let out = 0;
+  for (const r of rs) {
+    if (r.kind === "number") {
+      out = out + r.n;
+    } else {
+      out = out + r.text.length;
+    }
+  }
+  return out;
 }
 ```
 

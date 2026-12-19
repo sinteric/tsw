@@ -233,8 +233,9 @@ call, so the budget covers the work between two awaits.
     build. Each level uses the calling thread's native stack, about 18 KiB in
     a debug build and 5 KiB in release, and wasmtime counts it against its
     512 KiB wasm stack. Values are the WIT types of the boundary
-    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
-    `#[derive(Variant)]` from `crates/tsw-host-derive`). Every typed value
+    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]`,
+    `#[derive(Variant)]` and `#[derive(Tagged)]` from
+    `crates/tsw-host-derive`). Every typed value
     reads and writes itself straight from the flat values or guest memory
     through `abi::Reader` and `abi::Writer` (`abi::Params` and
     `abi::ParamsOut` for a call's parameters, flat or spilled), the crate's
@@ -243,7 +244,18 @@ call, so the budget covers the work between two awaits.
     copied to the program when it asks for it. A union parameter of
     a host function, like `string | Signal<string>`, crosses as a WIT variant
     (`Val::Variant(case, value)`): the compiler picks the case from the
-    argument's type and writes the tag. The compiler writes `tsw::ABI_VERSION` into each
+    argument's type and writes the tag. A tagged union of the language,
+    `{ kind: "edge"; edge: Edge } | { kind: "auto" }`, crosses both ways,
+    whole or inside records, lists and `| null`, as `Wit::Tagged(name,
+    cases)`, each case a kind and its fields: the tag is the case's place
+    in that list and the fields are laid out as a record; a tag past the last
+    case stops the program where it comes in. `#[derive(Tagged)]` on a Rust
+    enum gives it, a case with no fields or with named fields, its kind the
+    case's name with a lower first letter (or `#[tsw(name = "..")]`), its fields
+    in camelCase; `Val::Tagged(kind, fields)` is the run-time form, and
+    `abi::Reader::tagged` and `abi::Writer::tagged` the layout. Two tagged
+    unions fit when their kinds and each case's fields fit, in any order. A
+    union that holds itself does not cross. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
     `tsw-host` refuses a module without that version, and at instantiation
     it checks every import and export of the module against the types its
@@ -483,6 +495,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/async_answers.rs`,
   `crates/tsw-host/tests/host_world.rs`,
   `crates/tsw-host/tests/dyn_host.rs`,
+  `crates/tsw-host/tests/tagged.rs`,
   `crates/tsw-host/tests/generic_host.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
@@ -514,7 +527,11 @@ call, so the budget covers the work between two awaits.
   does not fit refused), a prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
   read or does not match the host, `f32`, `i32` and `u32` at the host, and
-  union parameters that cross as WIT variants, and the run budget (per call,
+  union parameters that cross as WIT variants, tagged unions both ways
+  (whole, in records, lists and options, as an async answer and past 16
+  flat values, as `Val::Tagged`, their declarations read back, a case or
+  field that does not fit refused, a host union whose kinds differ not
+  linking and a union that holds itself refused), and the run budget (per call,
   per stretch between awaits, shared with host calls, lifted again, spent by
   array-method callbacks and by calls back through the host), trap kinds
   and places inside callbacks and after calls, why a program stopped

@@ -130,6 +130,19 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
                 wit(c, out);
             }
         }
+        Wit::Tagged(n, cs) => {
+            out.push(14);
+            n.as_str().encode(out);
+            count(cs.len(), out);
+            for (k, fs) in cs {
+                k.as_str().encode(out);
+                count(fs.len(), out);
+                for (f, x) in fs {
+                    f.as_str().encode(out);
+                    wit(x, out);
+                }
+            }
+        }
     }
 }
 
@@ -223,6 +236,20 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
                 cs.push(read_wit(r, depth + 1)?);
             }
             Wit::Variant(cs)
+        }
+        14 => {
+            let n = text(r)?;
+            let mut cs = Vec::new();
+            for _ in 0..r.read_var_u32().ok()? {
+                let k = text(r)?;
+                let mut fs = Vec::new();
+                for _ in 0..r.read_var_u32().ok()? {
+                    let f = text(r)?;
+                    fs.push((f, read_wit(r, depth + 1)?));
+                }
+                cs.push((k, fs));
+            }
+            Wit::Tagged(n, cs)
         }
         _ => return None,
     })

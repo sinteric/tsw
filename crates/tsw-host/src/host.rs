@@ -134,6 +134,12 @@ fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
     fn walk(w: &Wit, out: &mut Vec<(String, Wit)>) {
         match w {
             Wit::Enum(n, _) => crate::val::name_type(out, n, w.clone()),
+            Wit::Tagged(n, cs) => {
+                crate::val::name_type(out, n, w.clone());
+                cs.iter()
+                    .flat_map(|(_, fs)| fs)
+                    .for_each(|(_, t)| walk(t, out));
+            }
             Wit::List(t) | Wit::Option(t) => walk(t, out),
             Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, out)),
             Wit::Variant(cs) => cs.iter().for_each(|t| walk(t, out)),

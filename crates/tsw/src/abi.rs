@@ -4,7 +4,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::sites::TrapKind;
-use crate::types::{Narrow, Num, Ty, slot_off, slots_size};
+use crate::types::{Narrow, Num, Ro, Ty, slot_off, slots_size};
 use crate::wit::{Interface, Item, Wit};
 use crate::{R, err, err_rule};
 
@@ -19,7 +19,18 @@ fn align_to(n: u32, a: u32) -> u32 {
 }
 
 pub(crate) fn is_compound(t: &Ty) -> bool {
-    matches!(t, Ty::Struct(..) | Ty::Array(..) | Ty::Null(_))
+    matches!(
+        t,
+        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Variant(..)
+    )
+}
+
+fn tag_width(n: usize) -> u32 {
+    match n {
+        0..=256 => 1,
+        257..=65536 => 2,
+        _ => 4,
+    }
 }
 
 impl<'s> Cx<'s> {
@@ -47,7 +58,23 @@ impl<'s> Cx<'s> {
                     .map(|a| self.wit(a))
                     .collect::<Option<_>>()?,
             ),
-            Ty::Fn(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec | Ty::Places => Wit::Func,
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => Wit::Tagged(
+                self.unions[*u].name.clone(),
+                self.unions[*u]
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        Some((
+                            v.kind.clone(),
+                            v.fields
+                                .iter()
+                                .map(|(n, f)| Some((n.clone(), self.wit(f)?)))
+                                .collect::<Option<_>>()?,
+                        ))
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            Ty::Fn(_) | Ty::Dec | Ty::Places => Wit::Func,
         })
     }
 
@@ -135,8 +162,56 @@ impl<'s> Cx<'s> {
                 v.extend(self.arm_join(*k));
                 v
             }
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => {
+                let mut v = vec![ValType::I32];
+                v.extend(self.tagged_join(*u));
+                v
+            }
             _ => vec![ValType::I32],
         }
+    }
+
+    fn case_flat(&self, fields: &[(String, Ty)]) -> Vec<ValType> {
+        fields.iter().flat_map(|(_, f)| self.cflat(f)).collect()
+    }
+
+    fn tagged_join(&self, u: usize) -> Vec<ValType> {
+        let mut out: Vec<ValType> = vec![];
+        for v in &self.unions[u].variants {
+            for (j, t) in self.case_flat(&v.fields).into_iter().enumerate() {
+                match out.get(j) {
+                    None => out.push(t),
+                    Some(w) => out[j] = join_flat(*w, t),
+                }
+            }
+        }
+        out
+    }
+
+    fn case_layout(&self, fields: &[(String, Ty)]) -> (u32, u32, Vec<u32>) {
+        let (mut s, mut a, mut offs) = (0, 1, vec![]);
+        for (_, f) in fields {
+            let (fs, fa) = self.size_align(f);
+            s = align_to(s, fa);
+            offs.push(s);
+            s += fs;
+            a = a.max(fa);
+        }
+        (align_to(s, a), a, offs)
+    }
+
+    fn tagged_layout(&self, u: usize) -> (u32, u32, u32, u32) {
+        let vs = &self.unions[u].variants;
+        let tag = tag_width(vs.len());
+        let (mut ps, mut pa) = (0, 1);
+        for v in vs {
+            let (s, a, _) = self.case_layout(&v.fields);
+            ps = ps.max(s);
+            pa = pa.max(a);
+        }
+        let align = pa.max(tag);
+        let off = align_to(tag, pa);
+        (tag, off, align_to(off + ps, align), align)
     }
 
     fn arm_join(&self, k: usize) -> Vec<ValType> {
@@ -183,13 +258,12 @@ impl<'s> Cx<'s> {
             }
             Ty::Str | Ty::Array(..) => (8, 4),
             Ty::Struct(i, _) => {
-                let (mut s, mut a) = (0, 1);
-                for (_, f) in &self.structs[*i].fields {
-                    let (fs, fa) = self.size_align(f);
-                    s = align_to(s, fa) + fs;
-                    a = a.max(fa);
-                }
-                (align_to(s, a), a)
+                let (s, a, _) = self.case_layout(&self.structs[*i].fields);
+                (s, a)
+            }
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => {
+                let (_, _, s, a) = self.tagged_layout(*u);
+                (s, a)
             }
             Ty::Null(x) => {
                 let (s, a) = self.size_align(x);
@@ -204,15 +278,7 @@ impl<'s> Cx<'s> {
     }
 
     fn field_offsets(&self, i: usize) -> Vec<u32> {
-        let mut out = vec![];
-        let mut s = 0;
-        for (_, f) in &self.structs[i].fields {
-            let (fs, fa) = self.size_align(f);
-            s = align_to(s, fa);
-            out.push(s);
-            s += fs;
-        }
-        out
+        self.case_layout(&self.structs[i].fields).2
     }
 
     fn payload_off(&self, x: &Ty) -> u32 {
@@ -242,7 +308,7 @@ impl<'s> Cx<'s> {
         self.crossing_in(t, span, &mut vec![])
     }
 
-    fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<usize>) -> R<()> {
+    fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> R<()> {
         match t {
             Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void => Ok(()),
             Ty::Array(el, _) => self.crossing_in(el, span, seen),
@@ -257,14 +323,7 @@ impl<'s> Cx<'s> {
                     self.ty_name(t)
                 ),
             ),
-            Ty::Union(..) | Ty::Variant(..) => err_rule(
-                span,
-                "no-unions-across",
-                format!(
-                    "{} is a tagged union, which cannot cross to the host yet: pass a record with the kind as a field",
-                    self.ty_name(t)
-                ),
-            ),
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(_) => err(
                 span,
                 "a function crosses to the host only as a parameter of a host function",
@@ -283,7 +342,29 @@ impl<'s> Cx<'s> {
         }
     }
 
-    fn crossing_struct(&self, i: usize, span: Span, seen: &mut Vec<usize>) -> R<()> {
+    fn crossing_union(&self, u: usize, span: Span, seen: &mut Vec<Ty>) -> R<()> {
+        let key = Ty::Union(u, Ro::Mut);
+        if seen.contains(&key) {
+            return err_rule(
+                span,
+                "no-trees-across",
+                format!(
+                    "{} holds itself, and a value that crosses to the host cannot: send a flat list with parent ids",
+                    self.unions[u].name
+                ),
+            );
+        }
+        seen.push(key);
+        for v in &self.unions[u].variants {
+            for (_, f) in &v.fields {
+                self.crossing_in(f, span, seen)?;
+            }
+        }
+        seen.pop();
+        Ok(())
+    }
+
+    fn crossing_struct(&self, i: usize, span: Span, seen: &mut Vec<Ty>) -> R<()> {
         let st = &self.structs[i];
         if st.cls.is_some() {
             return err_rule(
@@ -295,7 +376,8 @@ impl<'s> Cx<'s> {
                 ),
             );
         }
-        if seen.contains(&i) {
+        let key = Ty::Struct(i, Ro::Mut);
+        if seen.contains(&key) {
             return err_rule(
                 span,
                 "no-trees-across",
@@ -305,7 +387,7 @@ impl<'s> Cx<'s> {
                 ),
             );
         }
-        seen.push(i);
+        seen.push(key);
         for (_, f) in &st.fields {
             self.crossing_in(f, span, seen)?;
         }
@@ -314,26 +396,183 @@ impl<'s> Cx<'s> {
     }
 
     fn enum_width(&self, i: usize) -> u32 {
-        match self.lits[i].members.len() {
-            0..=256 => 1,
-            257..=65536 => 2,
-            _ => 4,
-        }
+        tag_width(self.lits[i].members.len())
     }
 
     fn enum_store(&mut self, i: usize, off: u32) {
-        match self.enum_width(i) {
+        self.store_width(self.enum_width(i), off);
+    }
+
+    fn enum_load(&mut self, i: usize, off: u32) {
+        self.load_width(self.enum_width(i), off);
+    }
+
+    fn store_width(&mut self, w: u32, off: u32) {
+        match w {
             1 => self.e(I::I32Store8(ma(off, 0))),
             2 => self.e(I::I32Store16(ma(off, 1))),
             _ => self.e(I::I32Store(ma(off, 2))),
         }
     }
 
-    fn enum_load(&mut self, i: usize, off: u32) {
-        match self.enum_width(i) {
+    fn load_width(&mut self, w: u32, off: u32) {
+        match w {
             1 => self.e(I::I32Load8U(ma(off, 0))),
             2 => self.e(I::I32Load16U(ma(off, 1))),
             _ => self.e(I::I32Load(ma(off, 2))),
+        }
+    }
+
+    fn check_tag(&mut self, l: u32, n: usize) {
+        self.get(l);
+        self.e(I::I32Const(n as i32));
+        self.e(I::I32GeU);
+        self.trap_if();
+    }
+
+    fn lower_tagged(&mut self, u: usize, v: u32, addr: u32, off: u32) {
+        let (tn, po, _, _) = self.tagged_layout(u);
+        let tag = self.tmp(ValType::I32);
+        self.get(v);
+        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::LocalSet(tag));
+        self.get(addr);
+        self.get(tag);
+        self.store_width(tn, off);
+        for (vi, var) in self.unions[u].variants.clone().iter().enumerate() {
+            if var.fields.is_empty() {
+                continue;
+            }
+            let (_, _, offs) = self.case_layout(&var.fields);
+            self.get(tag);
+            self.e(I::I32Const(vi as i32));
+            self.e(I::I32Eq);
+            self.e(I::If(BlockType::Empty));
+            for (k, ((_, ft), fo)) in var.fields.iter().zip(offs).enumerate() {
+                let x = self.new_local(ft);
+                self.get(v);
+                self.load(ft, 8 + slot_off(&var.fields, k));
+                self.set_vals(x, ft);
+                self.lower_mem(ft, x, addr, off + po + fo);
+            }
+            self.e(I::End);
+        }
+    }
+
+    fn lift_tagged(&mut self, t: &Ty, u: usize, addr: u32, off: u32) {
+        let (tn, po, _, _) = self.tagged_layout(u);
+        let vars = self.unions[u].variants.clone();
+        let tag = self.tmp(ValType::I32);
+        self.get(addr);
+        self.load_width(tn, off);
+        self.e(I::LocalSet(tag));
+        self.check_tag(tag, vars.len());
+        let tid = self.tid_of(&t.plain());
+        let obj = self.tmp(ValType::I32);
+        for (vi, var) in vars.iter().enumerate() {
+            let (_, _, offs) = self.case_layout(&var.fields);
+            self.get(tag);
+            self.e(I::I32Const(vi as i32));
+            self.e(I::I32Eq);
+            self.e(I::If(BlockType::Empty));
+            self.e(I::I32Const((8 + slots_size(&var.fields)) as i32));
+            self.e(I::I32Const(tid));
+            self.e(I::Call(self.fb + F_ALLOC));
+            self.e(I::LocalTee(obj));
+            self.get(tag);
+            self.e(I::I32Store(ma(0, 2)));
+            for (k, ((_, ft), fo)) in var.fields.iter().zip(offs).enumerate() {
+                self.get(obj);
+                self.lift_mem(ft, addr, off + po + fo);
+                self.store(ft, 8 + slot_off(&var.fields, k));
+            }
+            self.e(I::End);
+        }
+        self.get(obj);
+    }
+
+    fn tagged_from_mem(&mut self, u: usize, addr: u32, off: u32) {
+        let (tn, po, _, _) = self.tagged_layout(u);
+        let join = self.tagged_join(u);
+        let tag = self.tmp(ValType::I32);
+        self.get(addr);
+        self.load_width(tn, off);
+        self.e(I::LocalSet(tag));
+        let outs: Vec<u32> = join.iter().map(|vt| self.tmp(*vt)).collect();
+        for (o, vt) in outs.iter().zip(&join) {
+            self.zero(*vt);
+            self.e(I::LocalSet(*o));
+        }
+        for (vi, var) in self.unions[u].variants.clone().iter().enumerate() {
+            if var.fields.is_empty() {
+                continue;
+            }
+            let (_, _, offs) = self.case_layout(&var.fields);
+            let case = self.case_flat(&var.fields);
+            self.get(tag);
+            self.e(I::I32Const(vi as i32));
+            self.e(I::I32Eq);
+            self.e(I::If(BlockType::Empty));
+            for ((_, ft), fo) in var.fields.iter().zip(offs) {
+                self.flat_from_mem(ft, addr, off + po + fo);
+            }
+            let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
+            for l in ls.iter().rev() {
+                self.e(I::LocalSet(*l));
+            }
+            for (j, l) in ls.iter().enumerate() {
+                self.get(*l);
+                join_from(self, case[j], join[j]);
+                self.e(I::LocalSet(outs[j]));
+            }
+            self.e(I::End);
+        }
+        self.get(tag);
+        for o in outs {
+            self.get(o);
+        }
+    }
+
+    fn tagged_to_mem(
+        &mut self,
+        u: usize,
+        flat: &mut impl Iterator<Item = u32>,
+        addr: u32,
+        off: u32,
+    ) {
+        let (tn, po, _, _) = self.tagged_layout(u);
+        let join = self.tagged_join(u);
+        let vars = self.unions[u].variants.clone();
+        let tag = flat.next().expect("one flat value per word");
+        let joined: Vec<u32> = join
+            .iter()
+            .map(|_| flat.next().expect("one flat value per word"))
+            .collect();
+        self.check_tag(tag, vars.len());
+        self.get(addr);
+        self.get(tag);
+        self.store_width(tn, off);
+        for (vi, var) in vars.iter().enumerate() {
+            if var.fields.is_empty() {
+                continue;
+            }
+            let (_, _, offs) = self.case_layout(&var.fields);
+            let case = self.case_flat(&var.fields);
+            self.get(tag);
+            self.e(I::I32Const(vi as i32));
+            self.e(I::I32Eq);
+            self.e(I::If(BlockType::Empty));
+            let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
+            for (j, l) in ls.iter().enumerate() {
+                self.get(joined[j]);
+                split_from(self, join[j], case[j]);
+                self.e(I::LocalSet(*l));
+            }
+            let mut it = ls.into_iter();
+            for ((_, ft), fo) in var.fields.iter().zip(offs) {
+                self.flat_to_mem(ft, &mut it, addr, off + po + fo);
+            }
+            self.e(I::End);
         }
     }
 
@@ -428,6 +667,7 @@ impl<'s> Cx<'s> {
             }
             Ty::Array(el, _) => self.lower_list(el, v, addr, off),
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => self.lower_tagged(*u, v, addr, off),
             Ty::Null(x) => self.lower_option(x, v, addr, off),
             _ => {
                 self.get(addr);
@@ -566,6 +806,7 @@ impl<'s> Cx<'s> {
                 self.get(a);
             }
             Ty::Struct(i, _) => self.lift_record(t, *i, addr, off),
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => self.lift_tagged(t, *u, addr, off),
             Ty::Null(x) => self.lift_option(t, x, addr, off),
             _ => {
                 self.get(addr);
@@ -714,6 +955,7 @@ impl<'s> Cx<'s> {
                     self.flat_from_mem(ft, addr, off + fo);
                 }
             }
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => self.tagged_from_mem(*u, addr, off),
             Ty::Null(x) => {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
@@ -736,6 +978,7 @@ impl<'s> Cx<'s> {
                     self.flat_to_mem(ft, flat, addr, off + fo);
                 }
             }
+            Ty::Union(u, _) | Ty::Variant(u, _, _) => self.tagged_to_mem(*u, flat, addr, off),
             Ty::Null(x) => {
                 let l = flat.next().expect("one flat value per word");
                 self.get(addr);
