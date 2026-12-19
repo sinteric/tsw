@@ -12,7 +12,7 @@ use crate::engine::{
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::scope::{self, Lent, Scope, Slot};
-use crate::val::{Args, FuncRef, Ret, Value, arity, fit_all, subst, type_args, type_param};
+use crate::val::{Args, FuncRef, Ret, Val, Value, arity, fit_all, subst, type_args, type_param};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);
@@ -130,6 +130,94 @@ macro_rules! into_func {
     };
 }
 
+fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
+    fn walk(w: &Wit, out: &mut Vec<(String, Wit)>) {
+        match w {
+            Wit::Enum(n, _) => crate::val::name_type(out, n, w.clone()),
+            Wit::List(t) | Wit::Option(t) => walk(t, out),
+            Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, out)),
+            Wit::Variant(cs) => cs.iter().for_each(|t| walk(t, out)),
+            _ => {}
+        }
+    }
+    fn sig(ps: &[WorldParam], r: Option<&Wit>, out: &mut Vec<(String, Wit)>) {
+        for p in ps {
+            walk(&p.ty, out);
+            if let Some(f) = &p.func {
+                sig(&f.params, f.result.as_ref(), out);
+            }
+        }
+        if let Some(r) = r {
+            walk(r, out);
+        }
+    }
+    let mut out = Vec::new();
+    sig(params, result, &mut out);
+    out
+}
+
+impl<T: 'static> HostFn<T> {
+    pub(crate) fn of_vals<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> HostFn<T>
+    where
+        F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
+    {
+        HostFn {
+            f: Arc::new(
+                move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], results: &mut [Raw]| {
+                    let vals = lift_args::<T, Vec<Val>>(g, site, args)?;
+                    let r = f(
+                        &mut Cx {
+                            g: &mut *g,
+                            targs: &site.targs,
+                        },
+                        vals,
+                    )?;
+                    abi::give(g, site.result.as_ref(), &r, args, results)?;
+                    Ok(Reply::Given)
+                },
+            ),
+            params: params.iter().map(|p| p.ty.clone()).collect(),
+            named: named_in(&params, result.as_ref()),
+            sig: params,
+            result,
+            is_async: false,
+        }
+    }
+
+    pub(crate) fn of_vals_async<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> HostFn<T>
+    where
+        F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
+            + Send
+            + Sync
+            + 'static,
+    {
+        HostFn {
+            f: Arc::new(
+                move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], _: &mut [Raw]| {
+                    let vals = lift_args::<T, Vec<Val>>(g, site, args)?;
+                    let cx = &mut Cx {
+                        g: &mut *g,
+                        targs: &site.targs,
+                    };
+                    Ok(match f(cx, vals)? {
+                        Answer::Now(r) => {
+                            let s = abi::stash(g, site.result.as_ref(), &r)?;
+                            g.state().rt.answer = Some(s);
+                            Reply::Given
+                        }
+                        Answer::Later(t) => Reply::Later(t),
+                    })
+                },
+            ),
+            params: params.iter().map(|p| p.ty.clone()).collect(),
+            named: named_in(&params, result.as_ref()),
+            sig: params,
+            result,
+            is_async: true,
+        }
+    }
+}
+
 fn lift_args<T, A: Args>(g: &mut dyn Guest<T>, site: &Site, args: &[Raw]) -> Result<A, Error> {
     let mut p = Params::new(g, &site.params, site.spilled, &site.funcs, args)?;
     let a = A::lift(&mut p)?;
@@ -158,6 +246,12 @@ pub struct Res<R> {
 impl<R> Res<R> {
     pub fn handle(&self) -> u32 {
         self.h
+    }
+}
+
+impl<R> From<u32> for Res<R> {
+    fn from(h: u32) -> Self {
+        Res { h, _r: PhantomData }
     }
 }
 
@@ -256,6 +350,15 @@ impl<A, R> std::fmt::Debug for GuestFn<A, R> {
     }
 }
 
+impl<A, R> From<FuncRef> for GuestFn<A, R> {
+    fn from(func: FuncRef) -> Self {
+        GuestFn {
+            func,
+            _f: PhantomData,
+        }
+    }
+}
+
 impl<A: Args, R: Ret> Value for GuestFn<A, R> {
     fn wit() -> Wit {
         Wit::Func
@@ -267,6 +370,9 @@ impl<A: Args, R: Ret> Value for GuestFn<A, R> {
     }
 
     fn callback() -> Option<WorldFunc> {
+        if A::AT_RUN_TIME || R::AT_RUN_TIME {
+            return None;
+        }
         Some(WorldFunc {
             name: String::new(),
             type_params: vec![],
@@ -335,12 +441,20 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     } else {
         item.result.as_ref()
     };
-    if !fit_all(&A::wits(), R::wit().as_ref(), &item.params, result, &[]) {
+    let params = if A::AT_RUN_TIME {
+        item.params.clone()
+    } else {
+        A::wits()
+    };
+    let ret = if R::AT_RUN_TIME {
+        result.cloned()
+    } else {
+        R::wit()
+    };
+    if !fit_all(&params, ret.as_ref(), &item.params, result, &[]) {
         return Err(Error::ty(format!(
-            "`{export}` takes {:?} and gives {result:?}, not {:?} and {:?}",
+            "`{export}` takes {:?} and gives {result:?}, not {params:?} and {ret:?}",
             item.params,
-            A::wits(),
-            R::wit()
         )));
     }
     Ok(())
@@ -352,6 +466,7 @@ pub(crate) fn lower_args<A: Args>(
     args: &A,
     out: &mut Vec<Raw>,
 ) -> Result<(), Error> {
+    args.fits(params)?;
     let mut p = ParamsOut::new(g, params, out)?;
     args.lower(&mut p)?;
     p.finish()
@@ -512,6 +627,7 @@ pub struct Host<T> {
     pub(crate) fns: HashMap<String, HostFn<T>>,
     pub(crate) resources: Vec<String>,
     pub(crate) exports: Vec<WorldExport>,
+    pub(crate) types: Vec<(String, Wit)>,
     pub(crate) last: Option<String>,
     pub(crate) misnamed: Vec<String>,
     max_memory: Option<usize>,
@@ -542,6 +658,7 @@ impl<T: 'static> Host<T> {
             fns: HashMap::new(),
             resources: Vec::new(),
             exports: Vec::new(),
+            types: Vec::new(),
             last: None,
             misnamed: Vec::new(),
             max_memory: None,
@@ -560,6 +677,31 @@ impl<T: 'static> Host<T> {
 
     pub fn func_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
         self.add(name.to_owned(), f.into_host_fn());
+        self
+    }
+
+    pub fn func_dyn(
+        &mut self,
+        name: &str,
+        params: Vec<WorldParam>,
+        result: Option<Wit>,
+        f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.add(name.to_owned(), HostFn::of_vals(params, result, f));
+        self
+    }
+
+    pub fn func_dyn_async(
+        &mut self,
+        name: &str,
+        params: Vec<WorldParam>,
+        result: Option<Wit>,
+        f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
+        + Send
+        + Sync
+        + 'static,
+    ) -> &mut Self {
+        self.add(name.to_owned(), HostFn::of_vals_async(params, result, f));
         self
     }
 

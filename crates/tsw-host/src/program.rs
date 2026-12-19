@@ -453,13 +453,14 @@ impl<T: 'static> Program<T> {
             .import(&format!("[result]{}", task.import))?
             .result
             .clone();
-        if !fit_all(&[], V::wit().as_ref(), &[], want.as_ref(), &[]) {
+        if !V::AT_RUN_TIME && !fit_all(&[], V::wit().as_ref(), &[], want.as_ref(), &[]) {
             return Err(Error::ty(format!(
                 "`{}` answers with {want:?}, not {:?}",
                 task.import,
                 V::wit()
             )));
         }
+        value.fits(want.as_ref())?;
         if let Some(h) = task.this
             && !g.state().rt.resources.is_live(h)
         {
