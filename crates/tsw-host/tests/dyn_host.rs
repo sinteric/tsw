@@ -394,14 +394,20 @@ fn the_world_refuses_types_known_only_at_run_time() {
     let Err(Error::World(m)) = h.world() else {
         panic!("the world was built");
     };
-    assert!(m.contains("only a record, or an enum or a tagged union"), "{m}");
+    assert!(
+        m.contains("only a record, or an enum or a tagged union"),
+        "{m}"
+    );
 
     let mut h = Host::<St>::new(Engine::Wasmi);
     h.name_type("Doc", doc()).name_type("Doc", mode());
     let Err(Error::World(m)) = h.world() else {
         panic!("the world was built");
     };
-    assert!(m.contains("only a record, or an enum or a tagged union"), "{m}");
+    assert!(
+        m.contains("only a record, or an enum or a tagged union"),
+        "{m}"
+    );
 
     let mut h = Host::<St>::new(Engine::Wasmi);
     h.name_type("Doc", doc())
