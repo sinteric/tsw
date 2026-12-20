@@ -167,7 +167,7 @@ pub(crate) fn hosts_fit(program: &Program<'_>, prelude: u32, world: &World) -> R
                         ),
                     );
                 }
-                Host::Type(name, at) if world.types.iter().any(|(k, _)| k == name) => {
+                Host::Type(name, at) if world.named_type(name).is_some() => {
                     return redeclared(st, at, &format!("type `{name}`"));
                 }
                 Host::Type(..) => {}

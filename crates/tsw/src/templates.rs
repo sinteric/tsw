@@ -1,0 +1,176 @@
+use crate::wit::Wit;
+use crate::world::{WorldType, wit_ts};
+
+impl WorldType {
+    pub fn plain(name: &str, ty: Wit) -> WorldType {
+        WorldType {
+            name: name.to_owned(),
+            type_params: vec![],
+            ty,
+        }
+    }
+
+    pub fn instance(&self, args: &[Wit], named: &[WorldType]) -> Result<Wit, String> {
+        if args.len() != self.type_params.len() {
+            return Err(format!(
+                "`{}` takes {} type arguments, and {} are given",
+                self.name,
+                self.type_params.len(),
+                args.len()
+            ));
+        }
+        let shown: Vec<String> = args.iter().map(|a| wit_ts(a, named)).collect();
+        Ok(fill(&self.ty, &self.type_params, args, &shown))
+    }
+
+    pub fn fit(&self, w: &Wit, named: &[WorldType]) -> Option<Vec<Wit>> {
+        if self.type_params.is_empty() {
+            return None;
+        }
+        let mut binds = vec![None; self.type_params.len()];
+        let mut names = vec![];
+        if !bind(&self.ty, w, &self.type_params, &mut binds, &mut names) {
+            return None;
+        }
+        let args: Vec<Wit> = binds.into_iter().collect::<Option<_>>()?;
+        let shown: Vec<String> = args.iter().map(|a| wit_ts(a, named)).collect();
+        names
+            .iter()
+            .all(|(t, n)| fill_name(t, &self.type_params, &shown) == *n)
+            .then_some(args)
+    }
+
+    pub fn unused_param(&self) -> Option<&str> {
+        self.type_params
+            .iter()
+            .find(|p| !uses(&self.ty, p))
+            .map(String::as_str)
+    }
+}
+
+fn param_at(params: &[String], h: &str) -> Option<usize> {
+    params.iter().position(|p| p == h)
+}
+
+fn bind(
+    t: &Wit,
+    w: &Wit,
+    params: &[String],
+    binds: &mut [Option<Wit>],
+    names: &mut Vec<(String, String)>,
+) -> bool {
+    match (t, w) {
+        (Wit::Handle(h), _) if param_at(params, h).is_some() => {
+            let i = param_at(params, h).unwrap_or_default();
+            match &binds[i] {
+                Some(b) => b == w,
+                None => {
+                    binds[i] = Some(w.clone());
+                    true
+                }
+            }
+        }
+        (Wit::Handle(h), Wit::Handle(n)) if mentions(h, params) => {
+            names.push((h.clone(), n.clone()));
+            true
+        }
+        (Wit::List(a), Wit::List(b)) | (Wit::Option(a), Wit::Option(b)) => {
+            bind(a, b, params, binds, names)
+        }
+        (Wit::Record(xs), Wit::Record(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys)
+                    .all(|((m, a), (n, b))| m == n && bind(a, b, params, binds, names))
+        }
+        (Wit::Variant(xs), Wit::Variant(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys)
+                    .all(|(a, b)| bind(a, b, params, binds, names))
+        }
+        (Wit::Tagged(m, xs), Wit::Tagged(n, ys)) => {
+            if mentions(m, params) {
+                names.push((m.clone(), n.clone()));
+            } else if m != n {
+                return false;
+            }
+            xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|((j, a), (k, b))| {
+                    j == k
+                        && a.len() == b.len()
+                        && a.iter()
+                            .zip(b)
+                            .all(|((p, x), (q, y))| p == q && bind(x, y, params, binds, names))
+                })
+        }
+        _ => t == w,
+    }
+}
+
+fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
+    let each = |w: &Wit| fill(w, params, args, shown);
+    let fields = |fs: &[(String, Wit)]| fs.iter().map(|(n, w)| (n.clone(), each(w))).collect();
+    match t {
+        Wit::Handle(h) => match param_at(params, h) {
+            Some(i) => args[i].clone(),
+            None => Wit::Handle(fill_name(h, params, shown)),
+        },
+        Wit::List(w) => Wit::List(Box::new(each(w))),
+        Wit::Option(w) => Wit::Option(Box::new(each(w))),
+        Wit::Record(fs) => Wit::Record(fields(fs)),
+        Wit::Variant(ws) => Wit::Variant(ws.iter().map(each).collect()),
+        Wit::Tagged(n, cs) => Wit::Tagged(
+            fill_name(n, params, shown),
+            cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
+        ),
+        w => w.clone(),
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    let mut out = vec![];
+    let mut start = 0;
+    let mut word = None;
+    for (i, c) in text.char_indices() {
+        let w = c.is_alphanumeric() || c == '_' || c == '$';
+        if word != Some(w) {
+            if i > start {
+                out.push((word == Some(true), &text[start..i]));
+            }
+            start = i;
+            word = Some(w);
+        }
+    }
+    if start < text.len() {
+        out.push((word == Some(true), &text[start..]));
+    }
+    out.into_iter()
+}
+
+fn mentions(text: &str, params: &[String]) -> bool {
+    words(text).any(|(w, s)| w && param_at(params, s).is_some())
+}
+
+fn fill_name(text: &str, params: &[String], shown: &[String]) -> String {
+    words(text)
+        .map(|(w, s)| match param_at(params, s) {
+            Some(i) if w => shown[i].as_str(),
+            _ => s,
+        })
+        .collect()
+}
+
+fn uses(t: &Wit, p: &str) -> bool {
+    let one = [p.to_owned()];
+    match t {
+        Wit::Handle(h) | Wit::Enum(h, _) => mentions(h, &one),
+        Wit::List(w) | Wit::Option(w) => uses(w, p),
+        Wit::Record(fs) => fs.iter().any(|(_, w)| uses(w, p)),
+        Wit::Variant(ws) => ws.iter().any(|w| uses(w, p)),
+        Wit::Tagged(_, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
+        _ => false,
+    }
+}

@@ -25,6 +25,24 @@ fn renamed(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     Ok(out)
 }
 
+fn stand_ins(input: &DeriveInput) -> syn::Result<Option<Tokens>> {
+    if input.generics.params.is_empty() {
+        return Ok(None);
+    }
+    let mut args = Vec::new();
+    for (i, p) in input.generics.params.iter().enumerate() {
+        if !matches!(p, syn::GenericParam::Type(_)) {
+            return Err(syn::Error::new_spanned(
+                p,
+                "a generic world type takes type parameters only",
+            ));
+        }
+        args.push(quote! { ::tsw_host::Generic<#i> });
+    }
+    let ty = &input.ident;
+    Ok(Some(quote! { #ty<#(#args),*> }))
+}
+
 #[proc_macro_derive(Record, attributes(tsw))]
 pub fn record(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -54,10 +72,13 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     let ty = &input.ident;
     let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
-    let own = if input.generics.params.is_empty() {
-        quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
-    } else {
-        quote! {}
+    let own = match stand_ins(input)? {
+        None => {
+            quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
+        }
+        Some(t) => {
+            quote! { ::tsw_host::name_type(__out, #tyname, <#t as ::tsw_host::Value>::wit()); }
+        }
     };
     let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
@@ -358,12 +379,7 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let Data::Enum(e) = &input.data else {
         return Err(syn::Error::new_spanned(input, "Tagged needs an enum"));
     };
-    if !input.generics.params.is_empty() {
-        return Err(syn::Error::new_spanned(
-            &input.generics,
-            "a Tagged enum takes no type parameters: the script names its union by one name",
-        ));
-    }
+    let template = stand_ins(input)?;
     let cases = e
         .variants
         .iter()
@@ -388,18 +404,43 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         .collect();
     let lifts = cases.iter().map(|c| tagged_lift(ty, c));
     let lowers = cases.iter().map(|c| tagged_lower(ty, c));
+    let params: Vec<_> = input
+        .generics
+        .type_params()
+        .map(|p| p.ident.clone())
+        .collect();
+    let name = if params.is_empty() {
+        quote! { ::std::string::String::from(#tyname) }
+    } else {
+        quote! {
+            ::std::format!(
+                "{}<{}>",
+                #tyname,
+                [#(::tsw_host::ts_name::<#params>()),*].join(", ")
+            )
+        }
+    };
+    let own = match &template {
+        None => {
+            quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
+        }
+        Some(t) => {
+            quote! { ::tsw_host::name_type(__out, #tyname, <#t as ::tsw_host::Value>::wit()); }
+        }
+    };
+    let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
-        impl ::tsw_host::Value for #ty {
+        impl #imp ::tsw_host::Value for #ty #tyg #wh {
             fn wit() -> ::tsw_host::Wit {
                 ::tsw_host::Wit::Tagged(
-                    ::std::string::String::from(#tyname),
+                    #name,
                     ::std::vec![#(#wits),*],
                 )
             }
 
             fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
                 #(<#all_tys as ::tsw_host::Value>::named(__out);)*
-                ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit());
+                #own
             }
 
             fn lift(

@@ -1,4 +1,4 @@
-use tsw::{Wit, World};
+use tsw::{Wit, World, WorldType};
 
 const RUN: &str = "export function run(): void {}\n";
 
@@ -122,8 +122,8 @@ fn a_generic_import_serves_the_script() {
     );
     let uses = "export function run(): void {\n  const s = signal<row>(\"k\", { a: 1 });\n  s.set({ a: s.get().a + 1 });\n  later((n) => n + 1);\n}\n";
     let w = World {
-        types: vec![(
-            "row".to_owned(),
+        types: vec![WorldType::plain(
+            "row",
             Wit::Record(vec![("a".to_owned(), Wit::S64)]),
         )],
         ..w

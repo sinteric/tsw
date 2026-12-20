@@ -3881,7 +3881,11 @@ and `type tone = "quiet" | "loud";`, then each resource as a `declare class`,
 each import as a `declare function` (one `declare namespace` block for each
 interface), and last each export as `export declare function`, the function
 the host calls and the app defines. The lines after a type use its name, as in
-`Signal<row>` for the world's `Signal<row>`. `World::from_declarations` reads
+`Signal<row>` for the world's `Signal<row>`. A world built by a host can also
+hold generic records and tagged unions, written once with their type
+parameters, `type Sides<T> = { top: T; end: T; bottom: T; start: T };`, and
+used with their arguments, `declare function padding(value: Sides<f64>):
+void;`. `World::from_declarations` reads
 that text back into the same world, so a world written to a file is a world
 again. A program compiled against a world sees the world's types, resources
 and imports as if they came first in its text; lines, columns and trap sites
