@@ -2,8 +2,6 @@ use std::fmt;
 
 use tsw::{TrapKind, TrapSite};
 
-use crate::host::MAX_NESTED;
-
 #[derive(Debug)]
 pub enum Error {
     Trap(Box<Trap>),
@@ -33,7 +31,7 @@ impl Stop {
             Stop::Memory => TrapKind::Memory.message().to_owned(),
             Stop::Stack => "the program called too deep and ran out of stack".to_owned(),
             Stop::Nested => {
-                format!("the host called back into the program more than {MAX_NESTED} levels deep")
+                "the host called back into the program past the host's nesting limit".to_owned()
             }
             Stop::Freed => {
                 "the program used a handle that was freed or never given to it".to_owned()

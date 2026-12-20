@@ -147,6 +147,11 @@ fn each_stop_is_named_with_and_without_sites() {
                         message.contains("Counter handle"),
                         "{e:?} sites={sites} {f}: {message}"
                     );
+                } else if want == Stop::Nested {
+                    assert!(
+                        message.contains("more than 16 levels deep"),
+                        "{e:?} sites={sites} {f}: {message}"
+                    );
                 } else {
                     assert_eq!(message, want.message(), "{e:?} sites={sites} {f}");
                 }

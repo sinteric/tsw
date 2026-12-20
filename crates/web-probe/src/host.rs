@@ -1,6 +1,6 @@
 use tsw::TrapKind;
 use tsw_host::{
-    Answer, Cx, Engine, Error, GuestFn, Host, Kept, MAX_NESTED, Program, Run, Stop, Ticket,
+    Answer, Cx, DEFAULT_NESTED, Engine, Error, GuestFn, Host, Kept, Program, Run, Stop, Ticket,
 };
 
 const SRC: &str = r#"
@@ -125,7 +125,7 @@ fn stops_on_budget(p: &mut Program<St>) -> bool {
 fn stops_nesting(p: &mut Program<St>) -> bool {
     let r = p.call::<(), i64>("reenter", ());
     let n = p.data().entries;
-    r.err().and_then(|e| e.trap().map(|t| t.stop)) == Some(Stop::Nested) && n == MAX_NESTED + 1
+    r.err().and_then(|e| e.trap().map(|t| t.stop)) == Some(Stop::Nested) && n == DEFAULT_NESTED + 1
 }
 
 fn resumes_async(p: &mut Program<St>) -> bool {

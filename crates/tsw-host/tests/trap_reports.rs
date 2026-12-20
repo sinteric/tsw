@@ -1,5 +1,5 @@
 use tsw::TrapKind;
-use tsw_host::{Cx, Engine, Error, GuestFn, Host, MAX_NESTED, Stop};
+use tsw_host::{Cx, DEFAULT_NESTED, Engine, Error, GuestFn, Host, Stop};
 use wasmparser::{Operator, Parser, Payload};
 
 fn build(src: &str) -> tsw::Output {
@@ -209,8 +209,15 @@ export function run(): i64 {
 "#;
 
 fn reenter(e: Engine, budget: Option<u64>) -> (Result<i64, Error>, u32) {
+    reenter_to(e, budget, None)
+}
+
+fn reenter_to(e: Engine, budget: Option<u64>, nested: Option<u32>) -> (Result<i64, Error>, u32) {
     let out = build(REENTER);
     let mut h = Host::<u32>::new(e);
+    if let Some(levels) = nested {
+        h.max_nested(levels);
+    }
     h.func(
         "paintNow",
         |cx: &mut Cx<'_, u32>, g: GuestFn<(), i64>| -> Result<i64, Error> {
@@ -249,10 +256,61 @@ fn calling_back_through_the_host_without_end_is_an_error() {
         );
         assert!(
             err.to_string()
-                .contains(&format!("more than {MAX_NESTED} levels deep")),
+                .contains(&format!("more than {DEFAULT_NESTED} levels deep")),
             "{e:?}: {err}"
         );
-        assert_eq!(n, MAX_NESTED + 1, "{e:?}: {n} host entries");
+        assert_eq!(n, DEFAULT_NESTED + 1, "{e:?}: {n} host entries");
+    }
+}
+
+fn nests_to(levels: u32) -> Vec<(Engine, Stop, String, u32)> {
+    Engine::ALL
+        .iter()
+        .map(|e| {
+            let e = *e;
+            std::thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn(move || {
+                    let (r, n) = reenter_to(e, None, Some(levels));
+                    let err = r.expect_err("nesting");
+                    let stop = err.trap().map(|t| t.stop);
+                    (
+                        e,
+                        stop.unwrap_or_else(|| panic!("{e:?}: {err}")),
+                        err.to_string(),
+                        n,
+                    )
+                })
+                .unwrap_or_else(|err| panic!("{e:?}: {err}"))
+                .join()
+                .unwrap_or_else(|_| panic!("{e:?}: the thread panicked"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_host_can_call_back_deeper_than_the_default() {
+    for (e, stop, msg, n) in nests_to(64) {
+        assert_eq!(stop, Stop::Nested, "{e:?}: {msg}");
+        assert!(msg.contains("more than 64 levels deep"), "{e:?}: {msg}");
+        assert_eq!(n, 65, "{e:?}: {n} host entries");
+    }
+}
+
+#[test]
+fn a_host_can_stop_callbacks_sooner_than_the_default() {
+    for (e, stop, msg, n) in nests_to(3) {
+        assert_eq!(stop, Stop::Nested, "{e:?}: {msg}");
+        assert!(msg.contains("more than 3 levels deep"), "{e:?}: {msg}");
+        assert_eq!(n, 4, "{e:?}: {n} host entries");
+    }
+}
+
+#[test]
+fn a_host_with_no_nesting_refuses_every_callback() {
+    for (e, stop, msg, n) in nests_to(0) {
+        assert_eq!(stop, Stop::Nested, "{e:?}: {msg}");
+        assert_eq!(n, 1, "{e:?}: {n} host entries");
     }
 }
 
@@ -269,7 +327,7 @@ fn calling_back_to_the_limit_fits_a_small_thread() {
                     "paintNow",
                     |cx: &mut Cx<'_, u32>, g: GuestFn<(), i64>| -> Result<i64, Error> {
                         *cx.data_mut() += 1;
-                        if *cx.data() > MAX_NESTED {
+                        if *cx.data() > DEFAULT_NESTED {
                             return Ok(i64::from(*cx.data()));
                         }
                         cx.call(&g, ())
@@ -284,7 +342,7 @@ fn calling_back_to_the_limit_fits_a_small_thread() {
             .unwrap_or_else(|err| panic!("{e:?}: {err}"))
             .join()
             .unwrap_or_else(|_| panic!("{e:?}: the thread panicked"));
-        assert_eq!(got, i64::from(MAX_NESTED + 1), "{e:?}");
+        assert_eq!(got, i64::from(DEFAULT_NESTED + 1), "{e:?}");
     }
 }
 

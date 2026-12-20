@@ -17,7 +17,7 @@ mod world;
 pub use engine::Engine;
 pub use error::{Error, Stop, Trap};
 pub use host::{
-    Answer, Cx, GuestFn, Host, IntoAsyncFunc, IntoFunc, Kept, MAX_NESTED, Res, Resource, Ticket,
+    Answer, Cx, DEFAULT_NESTED, GuestFn, Host, IntoAsyncFunc, IntoFunc, Kept, Res, Resource, Ticket,
 };
 pub use program::{Export, Program, Run, Task};
 pub use rust_decimal::Decimal;

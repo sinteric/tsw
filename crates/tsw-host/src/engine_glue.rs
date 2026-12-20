@@ -169,7 +169,7 @@ macro_rules! engine_glue {
             shape: Arc<Shape>,
             imports: Vec<Import<T>>,
             data: T,
-            max_memory: Option<usize>,
+            limits: Limits,
         ) -> Result<$w::Store<State<T>>, Error> {
             let module = $w::Module::new(engine, wasm).map_err(engine_error)?;
             let handles = Handles {
@@ -185,7 +185,7 @@ macro_rules! engine_glue {
                     data,
                     Arc::clone(&shape),
                     AnyHandles::$variant(handles),
-                    max_memory,
+                    limits,
                 ),
             );
             store.limiter(|s| &mut s.$limits);

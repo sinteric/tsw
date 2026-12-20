@@ -223,7 +223,7 @@ call, so the budget covers the work between two awaits.
     `crates/tsw-host/tests/lent_scope.rs` on wasmi (whose own code needs
     permissive provenance). Inside a
     host function, `Cx::run(&kept, args)` runs a function the program kept
-    in an earlier call, under the same `MAX_NESTED` limit as `Cx::call`; one
+    in an earlier call, under the same nesting limit as `Cx::call`; one
     kept in the call still running is refused, since its block is held
     only when that call ends. A function the program hands to a host
     function (`GuestFn`) is good only while that call or stretch of an async
@@ -241,12 +241,17 @@ call, so the budget covers the work between two awaits.
     `Program::unheld` gives, once, the live handles that a block or task the
     host let go of held and that no block or task still holding them reports,
     for the host to free those it does not keep itself.
-    A host function may call back into the program at most `MAX_NESTED` (16)
-    levels deep; a deeper call stops the program, with or without a budget, and it
-    comes before either engine runs out of stack in a debug or a release
-    build. Each level uses the calling thread's native stack, about 18 KiB in
-    a debug build and 5 KiB in release, and wasmtime counts it against its
-    512 KiB wasm stack. Values are the WIT types of the boundary
+    A host function may call back into the program at most
+    `DEFAULT_NESTED` (16) levels deep, or as many as the host sets with
+    `Host::max_nested(levels)`; a deeper call stops the program, with or
+    without a budget. Each level uses the calling thread's native stack,
+    about 18 KiB in a debug build and 5 KiB in release. At the default the
+    limit comes before either engine runs out of stack in a debug or a
+    release build, within wasmtime's 512 KiB wasm stack. On wasmtime,
+    `max_nested` also sets the wasm stack to 32 KiB a level, never below
+    512 KiB, so a host that raises the limit runs its calls on a thread with
+    at least that much stack; on wasmi the thread's own stack is the only
+    bound past the limit. Values are the WIT types of the boundary
     (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]`,
     `#[derive(Variant)]` and `#[derive(Tagged)]` from
     `crates/tsw-host-derive`). Every typed value
@@ -291,11 +296,11 @@ call, so the budget covers the work between two awaits.
     why, the same on both engines and with or without the sites section:
     `Stop::Budget`, `Stop::Memory` (past the host's memory limit),
     `Stop::Stack` (the engine's stack ran out), `Stop::Nested` (past
-    `MAX_NESTED`), `Stop::Freed` (a freed handle), `Stop::Guest(kind)` (a
+    the host's nesting limit), `Stop::Freed` (a freed handle), `Stop::Guest(kind)` (a
     check in the program, by `TrapKind`) and `Stop::Engine` (any other engine
     trap). `Trap::message` is `Stop::message()`, the same text on both
-    engines, but for `Freed`, which names the resource and handle, and
-    `Engine`, which keeps the engine's text. A trap also has its site and,
+    engines, but for `Freed`, which names the resource and handle, `Nested`,
+    which names the limit, and `Engine`, which keeps the engine's text. A trap also has its site and,
     when the module was compiled with `call_stack`, the call stack
     (`Trap::stack`, innermost first); the
     `__reset` it runs before each call also sets `__depth` back to zero. On
@@ -340,7 +345,7 @@ call, so the budget covers the work between two awaits.
     `host_all` runs a program through `tsw-host` on wasmi, as a web embedder
     would, and returns a bit for each check that passed (`host::ALL` when all
     do): an export calling host functions with a string, kept functions run
-    later, a budget stop, the `MAX_NESTED` stop on host re-entry and an async
+    later, a budget stop, the nesting stop on host re-entry and an async
     export resumed with `complete`.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/rules/`: the expected message for each rejected rule example.
@@ -571,7 +576,8 @@ call, so the budget covers the work between two awaits.
   per stretch between awaits, shared with host calls, lifted again, spent by
   array-method callbacks and by calls back through the host), trap kinds
   and places inside callbacks and after calls, why a program stopped
-  (budget, memory, stack, nesting, freed handle, program check) with and
+  (budget, memory, stack, nesting, freed handle, program check), a nesting
+  limit the host raises, lowers or sets to none, with and
   without sites, with the same message on both engines, a scope moved in
   for one call and back (also when the call stops), a borrowed scope and
   one that is not `Send` lent to every entry point, before and after an
