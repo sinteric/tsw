@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::cx::Cx;
+use crate::fnvals::Way;
 use crate::layout::{F_ALLOC, F_SIZE, TID_RAW, ma};
 use crate::syntax::{always_returns, flexible, unparen};
 use crate::types::{Label, Local, Num, Ty};
@@ -29,6 +30,8 @@ pub(crate) enum Callback<'s> {
     Arrow(&'s ArrowFunctionExpression<'s>),
     Local(usize),
     Top(&'s str),
+    Value(&'s Expression<'s>, usize),
+    Held(u32, usize),
 }
 
 const METHODS: [&str; 10] = [
@@ -58,30 +61,47 @@ impl<'s> Cx<'s> {
         name: &str,
         f: &'s ArrowFunctionExpression<'s>,
         mutable: bool,
+        typed: Option<usize>,
         span: Span,
     ) -> R<()> {
         if mutable {
             return err_rule(
                 span,
                 "local-function-const",
-                format!("a local function is a const: `const {name} = (...) => ...`"),
+                format!(
+                    "a `let` that holds a function needs its type, `let {name}: (x: i64) => i64 = ...`; a local function that does not change is a const, `const {name} = (...) => ...`"
+                ),
             );
         }
-        self.lambda_shape(f)?;
-        let mut params = vec![];
-        for p in &f.params.items {
-            let Some(ta) = &p.type_annotation else {
-                return err_rule(
-                    p.span,
-                    "local-function-types",
-                    "a local function needs parameter types: `(x: i64) => ...`",
-                );
-            };
-            params.push(self.resolve(&ta.type_annotation)?);
+        let ft = typed.map(|k| self.fn_types[k].clone());
+        if let Some(ft) = &ft {
+            self.arrow_form(f)?;
+            self.arrow_fits(f, &ft.params, &ft.ret)?;
+        } else {
+            self.lambda_shape(f)?;
         }
-        let ret = match &f.return_type {
-            Some(rt) => Some(self.resolve(&rt.type_annotation)?),
-            None => None,
+        let mut params = vec![];
+        for (i, p) in f.params.items.iter().enumerate() {
+            let t = match (&p.type_annotation, &ft) {
+                (Some(ta), _) => self.resolve(&ta.type_annotation)?,
+                (None, Some(ft)) => ft.params[i].clone(),
+                (None, None) => {
+                    return err_rule(
+                        p.span,
+                        "local-function-types",
+                        "a local function needs parameter types: `(x: i64) => ...`",
+                    );
+                }
+            };
+            params.push(t);
+        }
+        if let Some(ft) = &ft {
+            params.extend(ft.params[params.len()..].iter().cloned());
+        }
+        let ret = match (&f.return_type, &ft) {
+            (Some(rt), _) => Some(self.resolve(&rt.type_annotation)?),
+            (None, Some(ft)) => Some(ft.ret.clone()),
+            (None, None) => None,
         };
         let k = self.lam_defs.len();
         self.lam_defs.push(LamDef {
@@ -97,6 +117,7 @@ impl<'s> Cx<'s> {
                 idx: 0,
                 mutable: false,
                 lam: Some(k),
+                cell: false,
                 lit: None,
             },
         );
@@ -108,7 +129,7 @@ impl<'s> Cx<'s> {
             return err_rule(
                 f.span,
                 "no-async-arrow",
-                "an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function`",
+                "an async arrow function needs a function type returning `Promise` where it stands, like `const f: (x: i64) => Promise<i64> = async (x) => ...`, or write a top-level `async function`",
             );
         }
         self.arrow_form(f)
@@ -139,14 +160,15 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn local_fn_value(&self, name: &str, span: Span) -> R<Ty> {
-        err_rule(
-            span,
-            "local-function-stays",
-            format!(
-                "`{name}` is a local function: call it, `{name}(...)`, or pass it to an array method like `xs.map({name})`; a function cannot leave the call it is made in"
-            ),
-        )
+    pub(crate) fn local_fn_value(&mut self, j: usize, span: Span) -> R<Ty> {
+        let k = self.lam_fn_ty(j, None, span)?;
+        let way = if self.sharing.shared_refs.contains(&span.start) {
+            Way::Shares
+        } else {
+            Way::Leaves
+        };
+        self.lam_value(j, k, way, span)?;
+        Ok(Ty::Fn(k))
     }
 
     pub(crate) fn call_local(
@@ -171,7 +193,7 @@ impl<'s> Cx<'s> {
         self.invoke(Callback::Local(k), &given, None, false, span)
     }
 
-    pub(crate) fn callback(&self, e: &'s Expression<'s>) -> R<Callback<'s>> {
+    pub(crate) fn callback(&mut self, e: &'s Expression<'s>) -> R<Callback<'s>> {
         match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
                 self.lambda_shape(f)?;
@@ -180,9 +202,10 @@ impl<'s> Cx<'s> {
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
                 match self.lookup(n) {
-                    Some(l) => match l.lam {
-                        Some(k) => Ok(Callback::Local(k)),
-                        None => err_rule(
+                    Some(l) => match (l.lam, &l.ty) {
+                        (Some(k), _) => Ok(Callback::Local(k)),
+                        (None, Ty::Fn(k)) => Ok(Callback::Value(e, *k)),
+                        (None, _) => err_rule(
                             id.span,
                             "callback-not-a-value",
                             format!("`{n}` is a value: pass a function, like `x => ...`"),
@@ -211,6 +234,7 @@ impl<'s> Cx<'s> {
                 f.span,
                 "write the callback as an arrow function: `x => ...`",
             ),
+            other if let Some(k) = self.value_type_of(other) => Ok(Callback::Value(e, k?)),
             other => err(
                 other.span(),
                 "pass a function here: an arrow function like `x => ...`, or the name of one",
@@ -237,7 +261,82 @@ impl<'s> Cx<'s> {
                 self.inline(f, None, &ps, rt, discard)
             }
             Callback::Local(k) => self.invoke_local(k, given, discard, span),
+            Callback::Value(e, k) => {
+                let Callback::Held(t, k) = self.hold(Callback::Value(e, k))? else {
+                    unreachable!()
+                };
+                self.invoke_held(t, k, given, discard, span)
+            }
+            Callback::Held(t, k) => self.invoke_held(t, k, given, discard, span),
         }
+    }
+
+    pub(crate) fn hold(&mut self, cb: Callback<'s>) -> R<Callback<'s>> {
+        let Callback::Value(e, k) = cb else {
+            return Ok(cb);
+        };
+        self.expr_as(e, &Ty::Fn(k))?;
+        let t = self.tmp(ValType::I32);
+        self.e(I::LocalSet(t));
+        Ok(Callback::Held(t, k))
+    }
+
+    fn invoke_held(
+        &mut self,
+        t: u32,
+        k: usize,
+        given: &[(u32, Ty)],
+        discard: bool,
+        span: Span,
+    ) -> R<Ty> {
+        let ft = self.fn_types[k].clone();
+        let shown = self.ty_name(&Ty::Fn(k));
+        if ft.asy {
+            return err_rule(
+                span,
+                "no-async-callback",
+                format!(
+                    "this function is {shown}: an array callback runs to the end without waiting; loop with `for (const x of xs)` and await inside"
+                ),
+            );
+        }
+        if ft.params.len() > given.len() {
+            return err(
+                span,
+                format!(
+                    "{shown} takes {} argument(s), but this method passes {}",
+                    ft.params.len(),
+                    given.len()
+                ),
+            );
+        }
+        for ((_, gt), p) in given.iter().zip(&ft.params) {
+            if !self.same_value(gt, p) {
+                return err(
+                    span,
+                    format!(
+                        "{shown} takes {}, but this method passes {}{}",
+                        self.ty_name(p),
+                        self.ty_name(gt),
+                        self.ro_hint(gt, p)
+                    ),
+                );
+            }
+        }
+        self.e(I::LocalGet(t));
+        for (idx, gt) in &given[..ft.params.len()] {
+            for j in 0..gt.vals().len() as u32 {
+                self.e(I::LocalGet(idx + j));
+            }
+        }
+        self.indirect(t, k);
+        if discard {
+            for _ in ft.ret.vals() {
+                self.e(I::Drop);
+            }
+            return Ok(Ty::Void);
+        }
+        Ok(ft.ret)
     }
 
     fn invoke_top(&mut self, name: &str, given: &[(u32, Ty)], discard: bool, span: Span) -> R<Ty> {
@@ -408,6 +507,7 @@ impl<'s> Cx<'s> {
                     idx: *idx,
                     mutable: false,
                     lam: None,
+                    cell: false,
                     lit: None,
                 },
             );
@@ -626,6 +726,7 @@ impl<'s> Cx<'s> {
         let el = *el;
         let arr = self.tmp(ValType::I32);
         self.e(I::LocalSet(arr));
+        let cb = self.hold(cb)?;
         let lp = self.loop_head(arr, &el);
         let (n, i, x, ii) = lp;
         let given = [(x, el.clone()), (ii, Ty::I64)];
@@ -780,6 +881,7 @@ impl<'s> Cx<'s> {
         let el = *el;
         let arr = self.tmp(ValType::I32);
         self.e(I::LocalSet(arr));
+        let cb = self.hold(cb)?;
         let acc = self.new_local(acc_ty);
         self.expr_as(start, acc_ty)?;
         self.set_vals(acc, acc_ty);

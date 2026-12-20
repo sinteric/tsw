@@ -592,6 +592,16 @@ call, so the budget covers the work between two awaits.
   kept functions under the nesting limit, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
+- `crates/tsw-host/tests/function_values.rs`: on wasmi and on wasmtime,
+  function values in records, lists, class fields and `T | null` fields, a
+  host function's name used as a value, functions returned with the consts
+  they copied, a staying function sharing a `let`, a value held in a
+  variable handed to the host and run later, async values awaited while the
+  host answers later, and the errors for a `let` used by a function that
+  leaves, a nullable value called unchecked and an async value given to a
+  host function.
+  `tests/corpus/fn_values.ts` and `tests/corpus/fn_values_async.ts` run
+  function values against Node.
 - `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
   unions (one name per set of members, a union written in place taking the
   named union's type, union values meeting strings in `+`, orderings,

@@ -1804,11 +1804,89 @@ export function relabel(n: i64): i64 {
 }
 ```
 
-## Functions inside functions
+## Function values
 
-A function made inside another function stays in the call it is made in,
-unless it goes to the host (see [Functions the host keeps](#functions-the-host-keeps)).
-Pass it straight to an array method, or name it with `const` and call it:
+A function type, `(a: T, b: U) => R` or `(a: T) => Promise<R>`, is a type
+like any other. A variable, a field of an object type or a class, an array
+element, `T | null`, a parameter, a result and a type argument can have one.
+A function value is an arrow, a local function, a top-level function's name or
+a declared host function's name, and it is called as `f(x)` or `o.f(x)`.
+
+```ts
+type Check = (t: Task) => boolean;
+
+class Rule {
+  name: string;
+  check: Check;
+  constructor(name: string, check: Check) {
+    this.name = name;
+    this.check = check;
+  }
+}
+
+function late(t: Task): boolean {
+  return t.due < 10;
+}
+
+const rules: Rule[] = [new Rule("late", late), new Rule("big", (t) => t.hours > 8)];
+const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
+```
+
+- Two function types are the same when their parameter types, their result
+  and `async` match. Parameter names do not count, as in TypeScript.
+- A value of type `F | null` is checked first, as any nullable value is:
+  `if (f !== null) { f(x); }`. Indexing an array of functions gives
+  `F | null` too.
+- An `async` function value is awaited like an `async` function:
+  `const v = await job(n);`.
+- A local function named with `const` can have a function type on its name,
+  which gives its parameters and result their types:
+  `const late: Check = (t) => t.due < 10;`. A `let` that holds a function has
+  a function type.
+- A function value of a generic function is made with an arrow that calls it,
+  `(x) => first(x)`. A host function that takes a function, or an `async` host
+  function, is made into a value the same way. Function values are not
+  compared with `===`.
+- A function type is written on a host function's parameter as before (see
+  [Functions the host keeps](#functions-the-host-keeps)); other values that
+  cross to the host, such as an export's parameters, do not hold one.
+
+A function **stays in its call** when it is only called there, passed straight
+to an array method, or passed to a parameter of a program function that lets
+it stay. Then it reads and changes the variables around it:
+
+```ts
+function each(xs: i64[], f: (x: i64) => void): void {
+  for (const x of xs) {
+    f(x);
+  }
+}
+
+let total: i64 = 0;
+each(xs, (x) => {
+  total += x;
+});
+```
+
+A function **leaves its call** when it is stored anywhere but a local `const`,
+returned, put in a field or an array, handed to the host, or passed to a
+parameter that lets it leave. Then it copies the `const` variables and
+parameters it uses when it is made, and inside it they are readonly all the
+way down, as they are for a function the host keeps (see
+[`no-change-captured`](#no-change-captured) and
+[`kept-reads-only`](#kept-reads-only)). It does not use a `let` variable
+([`capture-const`](#capture-const)), `this`
+([`no-capture-this`](#no-capture-this)) or a local function that uses one
+([`local-function-stays`](#local-function-stays)).
+
+The compiler sees the whole program, so it works out each parameter from the
+body of its function: a parameter lets a function leave when the body stores
+it, returns it or passes it on in a way that leaves. A parameter passed to a
+method lets it stay only when the compiler knows the method's class, from
+`this` or from the type or the `new` that the variable was declared with. An
+error names the line where the function leaves.
+
+Functions passed to array methods work as before:
 
 ```ts
 const open = tasks.filter(t => !t.done);
@@ -1822,15 +1900,14 @@ if (late(open[0] ?? first)) { ... }
   `reduce`. The function gets the element and its index as `i64`; `reduce`'s
   gets the running value first. The element's type comes from the array, so
   `t => ...` needs no type.
-- A function can read and change the variables around it, and `return` leaves
-  the function, not the loop.
-- A top-level function's name works too: `xs.map(double)`.
+- `return` leaves the function, not the loop.
+- A top-level function's name or a function value works too: `xs.map(double)`.
 - A local value or parameter with the name of a top-level function hides
   it: `load()` where `load` is an `i64` is an error, as in TypeScript, and
   so is `await load()` where `load` is a local function.
-- A function the host keeps reads the variables it names where it is made:
-  an inner variable with the same name where it is handed over does not
-  change it.
+- A function that leaves reads the variables it names where it is made: an
+  inner variable with the same name where it is stored or handed over does
+  not change it.
 - `sort` and `toSorted` take a function that compares two elements, such as
   `(a, b) => a - b`: a negative number puts `a` first, a positive one puts
   `b` first, and `0` (or `NaN`, as in JavaScript) keeps their order. The sort
@@ -1846,21 +1923,85 @@ if (late(open[0] ?? first)) { ... }
 
 ### `local-function-stays`
 
-A local function is called, passed to an array method or handed to the host.
-It is not a value that a variable can hold.
+A local function that changes a `let` variable around it can only stay in its
+call, so it is not stored, returned or kept. Make the value it needs a
+`const`, or keep the function in its call.
 
 ```ts reject local-function-stays
-export function pick(n: i64): i64 {
-  const double = (x: i64): i64 => x * 2;
-  const g = double;
-  return g(n);
+type Step = () => i64;
+
+export function steps(n: i64): i64 {
+  let count = n;
+  const bump = (): i64 => {
+    count += 1;
+    return count;
+  };
+  const all: Step[] = [bump];
+  return all.length;
 }
 ```
 
 ```ts fix local-function-stays
+type Step = () => i64;
+
+export function steps(n: i64): i64 {
+  const start = n;
+  const next = (): i64 => start + 1;
+  const all: Step[] = [next];
+  return all.length;
+}
+```
+
+### `function-value-type`
+
+A local function used as a value needs a known type: give it a return type,
+or put it where a function type is written.
+
+```ts reject function-value-type
+export function pick(n: i64): i64 {
+  const double = (x: i64) => x * 2;
+  const fs = [double];
+  return fs.length + n;
+}
+```
+
+```ts fix function-value-type
 export function pick(n: i64): i64 {
   const double = (x: i64): i64 => x * 2;
-  return double(n);
+  const fs = [double];
+  return fs.length + n;
+}
+```
+
+### `async-matches-type`
+
+An `async` arrow goes where the function type returns a `Promise`, and an
+arrow without `async` where it does not.
+
+```ts reject async-matches-type
+declare function loadNum(k: i64): Promise<i64>;
+
+type Load = (k: i64) => Promise<i64>;
+
+export async function run(n: i64): Promise<i64> {
+  const load: Load = (k) => k + 1;
+  const v = await load(n);
+  return v;
+}
+```
+
+```ts fix async-matches-type
+declare function loadNum(k: i64): Promise<i64>;
+
+type Load = (k: i64) => Promise<i64>;
+
+export async function run(n: i64): Promise<i64> {
+  const load: Load = async (k) => {
+    const v = await loadNum(k);
+    return v + 1;
+  };
+  const v = await load(n);
+  return v;
 }
 ```
 
@@ -1884,6 +2025,9 @@ export function twice(n: i64): i64 {
 ```
 
 ### `local-function-const`
+
+A local function that does not change is a `const`. A `let` that holds a
+function has a function type, `let f: (x: i64) => i64 = ...`.
 
 ```ts reject local-function-const
 export function twice(n: i64): i64 {
@@ -2065,25 +2209,27 @@ and `applyNow`, are the test host's and exist only for the examples. An app
 calls only the functions its own host gives (see
 [`host-from-world`](#host-from-world)).
 
-- Pass an arrow, a local function or a top-level function's name. The
-  parameter types come from the declaration, so `(x) => ...` needs no type.
+- Pass an arrow, a local function, a top-level function's name or a function
+  value that is not `async`. The parameter types come from the declaration,
+  so `(x) => ...` needs no type. A function handed to the host leaves its
+  call (see [Function values](#function-values)).
 - The host may run the function while the call is still running, as
   `applyNow` does, or keep it and run it later, as `onPaid` does.
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
-- It uses only `const` variables and parameters from around it: not `let`
-  variables, `this` or local functions. It does not change what it uses:
+- It uses only `const` variables and parameters from around it, and local
+  functions that use only those: not `let` variables or `this`. It does not
+  change what it uses:
   inside it, every value it uses is readonly all the way down, so an array
   it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
   passes them on only to places declared that way.
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
-- A function type is written only on a parameter of a declared host function
-  or of a method of a declared resource class, and not on an `async` one. Its
-  parameters and its result are values that can cross to the host (see
-  [Values that cross to the host](#values-that-cross-to-the-host)); it can
-  also return `void`.
+- A host function or resource method that takes a function is not `async`.
+  The function type's parameters and result are values that can cross to the
+  host (see [Values that cross to the host](#values-that-cross-to-the-host));
+  it can also return `void`.
 - A function type that returns `Promise<T>` or `Promise<void>` takes an
   `async` function: an `async` arrow, `async (n) => { ... }`, or the name of
   a top-level `async function`. The host starts it, and it can `await` like
@@ -2223,33 +2369,11 @@ export function show(n: i64): i64 {
 }
 ```
 
-### `function-type-for-host`
-
-A function type is only written on a parameter of a declared host function or
-resource method. Inside the program, call a local function or pass it to an array method.
-
-```ts reject function-type-for-host
-function apply(f: (x: i64) => i64, x: i64): i64 {
-  return f(x);
-}
-
-export function run(n: i64): i64 {
-  return apply((x) => x * 2, n);
-}
-```
-
-```ts fix function-type-for-host
-export function run(n: i64): i64 {
-  const f = (x: i64): i64 => x * 2;
-  return f(n);
-}
-```
-
 ### `capture-const`
 
-A function the host keeps sees its copies, never later changes to a `let`
-variable, so it only uses `const` variables and parameters. Copy the value
-into a `const` first.
+A function that leaves its call, such as one the host keeps, sees its copies,
+never later changes to a `let` variable, so it only uses `const` variables and
+parameters. Copy the value into a `const` first.
 
 ```ts reject capture-const
 declare function later(f: () => i64): void;
@@ -2342,8 +2466,8 @@ export function arm(n: i64): i64 {
 
 ### `no-capture-this`
 
-A function the host keeps does not use `this`. Copy the fields it needs into
-`const` variables.
+A function that leaves its call, such as one the host keeps, does not use
+`this`. Copy the fields it needs into `const` variables.
 
 ```ts reject no-capture-this
 declare function later(f: () => i64): void;
@@ -3199,32 +3323,6 @@ class Box {
 
 export function f(): i64 {
   return new Box().get();
-}
-```
-
-### `no-function-fields`
-
-A field holds data, not a function.
-
-```ts reject no-function-fields
-class Box {
-  cb: () => i64 = () => 1;
-}
-
-export function f(): i64 {
-  return 0;
-}
-```
-
-```ts fix no-function-fields
-class Box {
-  cb(): i64 {
-    return 1;
-  }
-}
-
-export function f(): i64 {
-  return new Box().cb();
 }
 ```
 
@@ -4294,6 +4392,9 @@ export async function f(k: i64): Promise<i64> {
 ```
 
 ### `no-async-arrow`
+
+An `async` arrow needs a function type returning a `Promise` where it stands,
+so it is a value that is awaited, or a top-level `async function`.
 
 ```ts reject no-async-arrow
 export function f(): i64 {

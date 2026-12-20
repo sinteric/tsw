@@ -7,10 +7,11 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::asyncs::frame_head;
 use crate::cx::{Cx, Job};
+use crate::fnvals::{Cap, Way};
 use crate::handlers::{KeptAsync, LiftBody, kept_in_env};
 use crate::layout::{F_ALLOC, F_THAW, N_HELPERS, ma};
 use crate::syntax::{Waits, always_returns, unparen};
-use crate::types::{AsyncCx, AsyncSig, FnSig, Ro, StructDef, Ty};
+use crate::types::{AsyncCx, AsyncSig, FnSig, Local, Ro, StructDef, Ty};
 use crate::{R, err, err_rule, err_rule_fix};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
@@ -64,7 +65,7 @@ impl<'s> Cx<'s> {
         li: usize,
         body: LiftBody<'s>,
         k: usize,
-        caps: &[(String, Ty)],
+        caps: &[Cap],
     ) -> KeptAsync {
         let ft = self.fn_types[k].clone();
         let (start, abody, frame) = match body {
@@ -75,7 +76,8 @@ impl<'s> Cx<'s> {
                 };
                 (sig.idx, body, frame)
             }
-            LiftBody::Arrow(f) => {
+            LiftBody::Host(_) | LiftBody::Resume(_) => unreachable!(),
+            LiftBody::Arrow(f) | LiftBody::Local(f) => {
                 self.structs.push(Rc::new(StructDef {
                     name: format!("$kept{li}$frame"),
                     fields: frame_head(&ft.ret),
@@ -84,7 +86,7 @@ impl<'s> Cx<'s> {
                 }));
                 let frame = self.structs.len() - 1;
                 let body = self.fb + N_HELPERS + self.jobs.len() as u32;
-                let mut params: Vec<Ty> = caps.iter().map(|(_, t)| t.clone()).collect();
+                let mut params: Vec<Ty> = caps.iter().map(|c| c.ty.clone()).collect();
                 params.extend(ft.params.iter().cloned());
                 let sig = FnSig {
                     idx: body + 1,
@@ -98,6 +100,8 @@ impl<'s> Cx<'s> {
                     caps: caps.to_vec(),
                     frame,
                     gcx: self.gcx.clone(),
+                    way: Way::Host,
+                    class: None,
                 }));
                 self.jobs.push(Rc::new(Job::AStart {
                     sig,
@@ -135,14 +139,14 @@ impl<'s> Cx<'s> {
         let mut pv = vec![ValType::I32];
         pv.extend(ft.params.iter().flat_map(Ty::vals));
         self.n_params = pv.len() as u32;
-        if l.caps.iter().any(|(_, t)| kept_in_env(t)) {
+        if l.caps.iter().any(|c| kept_in_env(&c.ty)) {
             self.e(I::LocalGet(0));
             self.e(I::Call(self.fb + F_THAW));
             self.e(I::LocalSet(0));
         }
         let mut off = 8u32;
-        for (_, t) in &l.caps {
-            for v in t.vals() {
+        for c in &l.caps {
+            for v in c.vals() {
                 self.e(I::LocalGet(0));
                 self.load_vt(v, off);
                 off += 8;
@@ -177,10 +181,11 @@ impl<'s> Cx<'s> {
         &mut self,
         f: &'s ArrowFunctionExpression<'s>,
         sig: &FnSig,
-        caps: &[(String, Ty)],
+        caps: &[Cap],
         frame: usize,
+        (way, class): (Way, Option<usize>),
     ) -> R<WFunction> {
-        self.begin_fn(&sig.ret, None);
+        self.begin_fn(&sig.ret, class);
         self.body_span = Some(f.span);
         self.n_params = 1;
         let rs = self.tmp(ValType::I64);
@@ -193,11 +198,33 @@ impl<'s> Cx<'s> {
             waits: Rc::new(arrow_waits(f)),
         });
         let mut plist = vec![];
-        for (n, t) in caps {
-            let idx = self.new_local(t);
-            self.bind(n, t.deep(), idx, false);
-            self.frozen.push(idx);
-            plist.push((idx, t.clone()));
+        for c in caps {
+            if c.cell {
+                let ct = self.cell_ty(&c.ty);
+                let idx = self.new_local(&ct);
+                self.var_types.insert(idx, ct.clone());
+                self.scopes.last_mut().unwrap().insert(
+                    c.name.clone(),
+                    Local {
+                        ty: c.ty.clone(),
+                        idx,
+                        mutable: true,
+                        lam: None,
+                        cell: true,
+                        lit: None,
+                    },
+                );
+                plist.push((idx, ct));
+                continue;
+            }
+            let idx = self.new_local(&c.ty);
+            if way == Way::Shares {
+                self.bind(&c.name, c.ty.clone(), idx, false);
+            } else {
+                self.bind(&c.name, c.ty.deep(), idx, false);
+                self.frozen.push(idx);
+            }
+            plist.push((idx, c.ty.clone()));
         }
         for (j, t) in sig.params[caps.len()..].iter().enumerate() {
             let idx = self.new_local(t);

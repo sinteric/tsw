@@ -1,1 +1,1 @@
-2:13: an arrow function is async only where a host function takes a function returning `Promise`: here, write a top-level `async function` [no-async-arrow]
+2:13: an async arrow function needs a function type returning `Promise` where it stands, like `const f: (x: i64) => Promise<i64> = async (x) => ...`, or write a top-level `async function` [no-async-arrow]

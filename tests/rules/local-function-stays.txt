@@ -1,1 +1,1 @@
-3:13: `double` is a local function: call it, `double(...)`, or pass it to an array method like `xs.map(double)`; a function cannot leave the call it is made in [local-function-stays]
+9:24: `bump` uses `count`, a `let` variable, so it can only stay in its call, and here it leaves it: copy what `bump` needs into a `const` first (the function leaves its call on line 9) [local-function-stays]

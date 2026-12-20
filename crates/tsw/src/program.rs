@@ -412,7 +412,7 @@ impl<'s> Cx<'s> {
                     "generic methods are not supported yet: give the resource the type parameter, `declare class R<T>`",
                 );
             }
-            let (params, ret, promise) = self.decl_sig(&m.value, true)?;
+            let (params, ret, promise) = self.decl_sig(&m.value)?;
             let iname = format!("[method]{rname}.{}", k.name);
             self.host_fn_params(&m.value, &iname, &params, &ret, promise)?;
             let mut all = vec![Ty::Res(ri)];
@@ -450,7 +450,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
-        let (params, ret, promise) = self.decl_sig(f, true)?;
+        let (params, ret, promise) = self.decl_sig(f)?;
         self.host_fn_params(f, name, &params, &ret, promise)?;
         if !promise {
             let (pv, rv) = self.host_sig(&params, &ret);
@@ -734,8 +734,11 @@ impl<'s> Cx<'s> {
                 caps,
                 frame,
                 gcx,
+                way,
+                class,
             } => {
-                let body = self.in_gen(gcx, |s| s.kept_body(f, &sig, &caps, frame))?;
+                let body =
+                    self.in_gen(gcx, |s| s.kept_body(f, &sig, &caps, frame, (way, class)))?;
                 ((vec![ValType::I32], vec![]), body)
             }
             Job::AResult { ret, frame } => {
@@ -1022,16 +1025,6 @@ impl<'s> Cx<'s> {
                             "`protected` needs inheritance, which is not supported: use `private`",
                         );
                     }
-                    if let Some(
-                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_),
-                    ) = &p.value
-                    {
-                        return err_rule(
-                            p.span,
-                            "no-function-fields",
-                            "function-valued fields are closures, which are not supported: write a method",
-                        );
-                    }
                     let Some(ta) = &p.type_annotation else {
                         return err(p.span, "a class field needs a type: `name: T`");
                     };
@@ -1110,21 +1103,14 @@ impl<'s> Cx<'s> {
         Ok((params, ret, f.r#async))
     }
 
-    pub(crate) fn decl_sig(
-        &mut self,
-        f: &'s Function<'s>,
-        allow_fn: bool,
-    ) -> R<(Vec<Ty>, Ty, bool)> {
+    pub(crate) fn decl_sig(&mut self, f: &'s Function<'s>) -> R<(Vec<Ty>, Ty, bool)> {
         self.host_params(f)?;
         let mut params = vec![];
         for prm in &f.params.items {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
-            self.fn_ok = allow_fn;
-            let t = self.resolve(&ta.type_annotation);
-            self.fn_ok = false;
-            params.push(t?);
+            params.push(self.resolve(&ta.type_annotation)?);
         }
         let Some(rt) = &f.return_type else {
             return err(f.span, "host function needs a return type");
@@ -1164,6 +1150,11 @@ impl<'s> Cx<'s> {
                 self.crossing_ok(t, prm.span)?;
                 continue;
             };
+            let ft = self.fn_types[*k].clone();
+            for p in &ft.params {
+                self.crossing_ok(p, prm.span)?;
+            }
+            self.crossing_ok(&ft.ret, prm.span)?;
             if flat > MAX_FLAT_PARAMS {
                 return err(
                     prm.span,
@@ -1219,6 +1210,7 @@ impl<'s> Cx<'s> {
                 idx,
                 mutable,
                 lam: None,
+                cell: false,
                 lit: None,
             },
         );

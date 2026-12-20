@@ -768,15 +768,22 @@ impl<'s> Cx<'s> {
             let Some(init) = &d.init else {
                 return err(d.span, "a variable needs an initial value");
             };
-            if let Expression::ArrowFunctionExpression(f) = unparen(init) {
-                if d.type_annotation.is_some() {
-                    return err(
-                        d.span,
-                        "a local function takes no type on its name: type its parameters, `const f = (x: i64): i64 => ...`",
-                    );
+            if let Expression::ArrowFunctionExpression(f) = unparen(init)
+                && !(mutable && d.type_annotation.is_some())
+            {
+                let typed = match &d.type_annotation {
+                    Some(ta) => match self.resolve(&ta.type_annotation)? {
+                        Ty::Fn(k) => Some(k),
+                        t => {
+                            return err(d.span, format!("a function is not {}", self.ty_name(&t)));
+                        }
+                    },
+                    None => None,
+                };
+                if !typed.is_some_and(|k| self.fn_types[k].asy) {
+                    self.define_lambda(b.name.as_str(), f, mutable, typed, d.span)?;
+                    continue;
                 }
-                self.define_lambda(b.name.as_str(), f, mutable, d.span)?;
-                continue;
             }
             match init {
                 Expression::AwaitExpression(a) => self.await_span = Some(a.span),
@@ -805,6 +812,10 @@ impl<'s> Cx<'s> {
                 (false, None, Expression::StringLiteral(s)) => s.value.as_str().map(Into::into),
                 _ => None,
             };
+            if self.sharing.cells.contains(&b.span.start) {
+                self.bind_cell(b.name.as_str(), ty.clone().value());
+                continue;
+            }
             let idx = self.new_local(&ty);
             self.freeze_alias(init, idx, &ty);
             if d.type_annotation.is_none() && ty.readonly() {
@@ -823,6 +834,7 @@ impl<'s> Cx<'s> {
                     idx,
                     mutable,
                     lam: None,
+                    cell: false,
                     lit,
                 },
             );
@@ -949,11 +961,19 @@ impl<'s> Cx<'s> {
         match op {
             None => self.expr_as(rhs.unwrap(), &declared)?,
             Some(o) => {
-                for k in 0..declared.vals().len() as u32 {
-                    self.e(I::LocalGet(l.idx + k));
+                if l.cell {
+                    self.cell_get(&l);
+                } else {
+                    for k in 0..declared.vals().len() as u32 {
+                        self.e(I::LocalGet(l.idx + k));
+                    }
                 }
                 self.arith_rhs(o, &declared, rhs, span)?;
             }
+        }
+        if l.cell {
+            self.cell_set(&l);
+            return Ok(());
         }
         for k in (0..declared.vals().len() as u32).rev() {
             self.e(I::LocalSet(l.idx + k));

@@ -40,6 +40,7 @@ impl<'s> Cx<'s> {
         let el = *el;
         let arr = self.tmp(ValType::I32);
         self.e(I::LocalSet(arr));
+        let cb = self.hold(cb)?;
         let n = self.tmp(ValType::I32);
         self.e(I::LocalGet(arr));
         self.e(I::I32Load(ma(0, 2)));

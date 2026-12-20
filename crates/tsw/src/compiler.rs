@@ -7,7 +7,7 @@ use crate::cx::Cx;
 use crate::sites::TrapSite;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
-use crate::{files, handlers, iface, layout, limits, sitetable, version, worldcheck};
+use crate::{files, handlers, iface, layout, leaves, limits, sitetable, version, worldcheck};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
@@ -280,6 +280,18 @@ pub(crate) fn locate(src: &str, mut e: CompileError) -> CompileError {
     e
 }
 
+fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>) -> CompileError {
+    let (line, col) = at.map_or((0, 0), |s| line_col(src, s));
+    CompileError {
+        msg,
+        line,
+        col,
+        fix: None,
+        rule,
+        file: None,
+    }
+}
+
 fn compile_here(
     src: &str,
     prelude: usize,
@@ -294,16 +306,8 @@ fn compile_here(
             .labels
             .first()
             .map(|l| Span::new(l.offset(), l.offset() + l.len()));
-        let (line, col) = span.map_or((0, 0), |s| line_col(src, s));
         let (msg, rule) = syntax_message(&d.message);
-        return Err(CompileError {
-            msg,
-            line,
-            col,
-            fix: None,
-            rule,
-            file: None,
-        });
+        return Err(error_at(src, span, msg, rule));
     }
     if let Some(w) = opts.world {
         worldcheck::hosts_fit(&ret.program, prelude as u32, w).map_err(at)?;
@@ -313,27 +317,34 @@ fn compile_here(
         .with_build_nodes(true)
         .build(&ret.program);
     if let Some(d) = sem.diagnostics.first() {
-        let (line, col) = d.labels.first().map_or((0, 0), |l| {
-            line_col(src, Span::new(l.offset(), l.offset() + l.len()))
-        });
-        return Err(CompileError {
-            msg: format!("semantic: {}", d.message),
-            line,
-            col,
-            fix: None,
-            rule: None,
-            file: None,
-        });
+        let span = d
+            .labels
+            .first()
+            .map(|l| Span::new(l.offset(), l.offset() + l.len()));
+        return Err(error_at(
+            src,
+            span,
+            format!("semantic: {}", d.message),
+            None,
+        ));
     }
-    let mut cx = Cx::new(src, &alloc, handlers::free_names(&sem.semantic));
-    cx.entry_from = from as u32;
-    cx.keep_call_stack(opts.call_stack);
+    let sharing = leaves::share(&sem.semantic);
+    let fresh = || {
+        let mut cx = Cx::new(
+            src,
+            &alloc,
+            handlers::free_names(&sem.semantic),
+            sharing.clone(),
+        );
+        cx.entry_from = from as u32;
+        cx.keep_call_stack(opts.call_stack);
+        cx
+    };
+    let mut cx = fresh();
     let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
     if !cx.late.is_empty() {
         let late = std::mem::take(&mut cx.late);
-        cx = Cx::new(src, &alloc, handlers::free_names(&sem.semantic));
-        cx.entry_from = from as u32;
-        cx.keep_call_stack(opts.call_stack);
+        cx = fresh();
         wasm = cx.program(&ret.program, late).map_err(at)?;
         if !cx.late.is_empty() {
             return Err(CompileError {

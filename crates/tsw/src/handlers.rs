@@ -1,18 +1,17 @@
-use std::collections::HashMap;
-use std::rc::Rc;
-
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
     ArrowFunctionExpression, BindingPattern, Expression, IdentifierReference, TSFunctionType,
 };
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
+use std::collections::HashMap;
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
+use crate::fnvals::{Cap, Way};
 use crate::generics::GenCx;
 use crate::kept::ASYNC_RULE;
-use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, F_RESERVE, G_FNS, ma};
+use crate::layout::{F_ALLOC, F_FPUSH, F_RESERVE, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err, err_rule};
@@ -29,7 +28,10 @@ pub(crate) struct FnTy {
 #[derive(Clone, Copy)]
 pub(crate) enum LiftBody<'s> {
     Arrow(&'s ArrowFunctionExpression<'s>),
+    Local(&'s ArrowFunctionExpression<'s>),
     Top(&'s str),
+    Host(&'s str),
+    Resume(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -39,13 +41,22 @@ pub(crate) struct KeptAsync {
     pub(crate) wrap: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ValueAsync {
+    pub(crate) start: u32,
+    pub(crate) body: u32,
+}
+
 #[derive(Clone)]
 pub(crate) struct Lift<'s> {
     pub(crate) gcx: GenCx<'s>,
     pub(crate) body: LiftBody<'s>,
     pub(crate) ty: usize,
-    pub(crate) caps: Vec<(String, Ty)>,
+    pub(crate) caps: Vec<Cap>,
     pub(crate) asy: Option<KeptAsync>,
+    pub(crate) value_asy: Option<ValueAsync>,
+    pub(crate) way: Way,
+    pub(crate) class: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -94,40 +105,23 @@ pub(crate) fn free_names(sem: &Semantic) -> HashMap<u32, Free> {
 
 impl<'s> Cx<'s> {
     pub(crate) fn fn_type(&mut self, f: &'s TSFunctionType<'s>) -> R<Ty> {
-        if !self.fn_ok {
-            return err_rule(
-                f.span,
-                "function-type-for-host",
-                "a function type is only written on a parameter of a declared host function or resource method: inside the program, call a local function or pass it to an array method",
-            );
-        }
-        self.fn_ok = false;
-        let r = self.fn_type_inner(f);
-        self.fn_ok = true;
-        r
-    }
-
-    fn fn_type_inner(&mut self, f: &'s TSFunctionType<'s>) -> R<Ty> {
         if f.type_parameters.is_some() || f.params.rest.is_some() || f.this_param.is_some() {
-            return err(f.span, "a host function type is `(a: T, b: U) => R`");
+            return err(f.span, "a function type is `(a: T, b: U) => R`");
         }
         let mut params = vec![];
         for p in &f.params.items {
             if p.optional || p.initializer.is_some() {
-                return err(p.span, "a host function type is `(a: T, b: U) => R`");
+                return err(p.span, "a function type is `(a: T, b: U) => R`");
             }
             let Some(ta) = &p.type_annotation else {
                 return err(p.span, "parameter needs a type");
             };
-            let t = self.resolve(&ta.type_annotation)?;
-            self.crossing_ok(&t, p.span)?;
-            params.push(t);
+            params.push(self.resolve(&ta.type_annotation)?);
         }
         let (ret, asy) = match self.promise_of(&f.return_type.type_annotation)? {
             Some(t) => (t, true),
             None => (self.resolve(&f.return_type.type_annotation)?, false),
         };
-        self.crossing_ok(&ret, f.return_type.span)?;
         Ok(Ty::Fn(self.fn_index(FnTy { params, ret, asy })))
     }
 
@@ -150,7 +144,7 @@ impl<'s> Cx<'s> {
                 self.kept_arrow_async(f, k)?;
                 self.arrow_form(f)?;
                 self.arrow_fits(f, &ft.params, &ft.ret)?;
-                let caps = self.captures(f, None)?;
+                let caps = self.capture(f, None, Way::Host)?;
                 (LiftBody::Arrow(f), caps)
             }
             Expression::Identifier(id) => {
@@ -169,8 +163,8 @@ impl<'s> Cx<'s> {
                         {
                             return err(id.span, self.wrong_fn(n, k));
                         }
-                        let caps = self.captures(f, Some(scope))?;
-                        (LiftBody::Arrow(f), caps)
+                        let caps = self.capture(f, Some(scope), Way::Host)?;
+                        (LiftBody::Local(f), caps)
                     }
                     Some(None) => {
                         return err_rule(
@@ -225,7 +219,8 @@ impl<'s> Cx<'s> {
                 );
             }
         };
-        self.hand_over(body, k, caps);
+        self.make_value(body, k, caps, Way::Host)?;
+        self.e(I::Call(self.fb + F_FPUSH));
         Ok(Ty::Fn(k))
     }
 
@@ -233,7 +228,12 @@ impl<'s> Cx<'s> {
         format!("`{n}` is not {}", self.ty_name(&Ty::Fn(k)))
     }
 
-    fn arrow_fits(&mut self, f: &'s ArrowFunctionExpression<'s>, ps: &[Ty], ret: &Ty) -> R<()> {
+    pub(crate) fn arrow_fits(
+        &mut self,
+        f: &'s ArrowFunctionExpression<'s>,
+        ps: &[Ty],
+        ret: &Ty,
+    ) -> R<()> {
         if f.params.items.len() > ps.len() {
             return err(
                 f.params.span,
@@ -279,98 +279,10 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn captures(
-        &self,
-        f: &'s ArrowFunctionExpression<'s>,
-        scope: Option<usize>,
-    ) -> R<Vec<(String, Ty, u32)>> {
-        let free = &self.free[&f.span.start];
-        if let Some(t) = free.this {
-            return err_rule(
-                t,
-                "no-capture-this",
-                "a function the host keeps does not use `this`: copy what it needs first, `const s = this.step;`",
-            );
-        }
-        let top = scope.map_or(self.scopes.len(), |s| s + 1);
-        let mut caps = vec![];
-        for n in &free.names {
-            let Some(l) = self.scopes[..top].iter().rev().find_map(|s| s.get(n)) else {
-                continue;
-            };
-            let at = name_span(self.src, f.span, n);
-            if l.lam.is_some() {
-                return err(
-                    at,
-                    format!(
-                        "`{n}` is a local function: a function the host keeps calls only top-level functions"
-                    ),
-                );
-            }
-            if l.mutable {
-                return err_rule(
-                    at,
-                    "capture-const",
-                    format!(
-                        "`{n}` is a `let` variable: a function the host keeps sees a copy, so copy it into a `const` first, `const now = {n};`"
-                    ),
-                );
-            }
-            caps.push((n.clone(), l.ty.clone(), l.idx));
-        }
-        Ok(caps)
-    }
-
-    fn hand_over(&mut self, body: LiftBody<'s>, k: usize, found: Vec<(String, Ty, u32)>) {
-        let li = self.lifts.len();
-        let fns_ty = Ty::arr(Ty::Fn(0));
-        self.tid_of(&fns_ty);
-        let mut slots = vec![];
-        let mut ptrs = vec![];
-        let mut s = 1u32;
-        for (_, t, idx) in &found {
-            if kept_in_env(t) {
-                ptrs.push((8 * s, t.clone()));
-            }
-            for (j, v) in t.vals().into_iter().enumerate() {
-                slots.push((idx + j as u32, v, 8 * s));
-                s += 1;
-            }
-        }
-        let caps: Vec<(String, Ty)> = found.into_iter().map(|(n, t, _)| (n, t)).collect();
-        self.e(I::I32Const(8 * s as i32));
-        self.e(I::I32Const(ENV_TID + li as i32));
-        self.e(I::Call(self.fb + F_ALLOC));
-        let env = self.tmp(ValType::I32);
-        self.e(I::LocalTee(env));
-        self.e(I::I32Const(li as i32));
-        self.e(I::I32Store(ma(0, 2)));
-        for (idx, v, off) in slots {
-            self.e(I::LocalGet(env));
-            self.e(I::LocalGet(idx));
-            self.e(match v {
-                ValType::I64 => I::I64Store(ma(off, 3)),
-                ValType::F64 => I::F64Store(ma(off, 3)),
-                ValType::F32 => I::F32Store(ma(off, 2)),
-                _ => I::I32Store(ma(off, 2)),
-            });
-        }
-        self.e(I::LocalGet(env));
-        self.e(I::Call(self.fb + F_FPUSH));
-        self.env_ptrs.push(ptrs);
-        let asy = self.fn_types[k]
-            .asy
-            .then(|| self.kept_async(li, body, k, &caps));
-        self.lifts.push(Rc::new(Lift {
-            gcx: self.gcx.clone(),
-            body,
-            ty: k,
-            caps,
-            asy,
-        }));
-    }
-
     pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {
+        if self.lifts[li].way != Way::Host {
+            return self.value_lift_fn(li);
+        }
         if self.lifts[li].asy.is_some() {
             return Ok(self.kept_start(li));
         }
@@ -383,23 +295,7 @@ impl<'s> Cx<'s> {
         let mut pv = vec![ValType::I32];
         pv.extend(ft.params.iter().flat_map(Ty::vals));
         self.n_params = pv.len() as u32;
-        let mut off = 8u32;
-        for (n, t) in &caps {
-            let idx = self.new_local(t);
-            for (j, v) in t.vals().into_iter().enumerate() {
-                self.e(I::LocalGet(0));
-                self.e(match v {
-                    ValType::I64 => I::I64Load(ma(off, 3)),
-                    ValType::F64 => I::F64Load(ma(off, 3)),
-                    ValType::F32 => I::F32Load(ma(off, 2)),
-                    _ => I::I32Load(ma(off, 2)),
-                });
-                self.e(I::LocalSet(idx + j as u32));
-                off += 8;
-            }
-            self.bind(n, t.deep(), idx, false);
-            self.frozen.push(idx);
-        }
+        self.bind_caps(&caps, Way::Host, 0);
         let mut given = vec![];
         let mut at = 1u32;
         for t in &ft.params {
@@ -416,7 +312,8 @@ impl<'s> Cx<'s> {
                 let sig = self.fns[name].clone();
                 self.e(I::Call(sig.idx));
             }
-            LiftBody::Arrow(f) => {
+            LiftBody::Host(_) | LiftBody::Resume(_) => unreachable!(),
+            LiftBody::Arrow(f) | LiftBody::Local(f) => {
                 self.body_span = Some(f.span);
                 for (p, (idx, t)) in f.params.items.iter().zip(&given) {
                     let BindingPattern::BindingIdentifier(b) = &p.pattern else {
@@ -628,7 +525,7 @@ fn frozen_root<'a, 's>(e: &'a Expression<'s>) -> Option<&'a IdentifierReference<
     }
 }
 
-fn name_span(src: &str, within: Span, name: &str) -> Span {
+pub(crate) fn name_span(src: &str, within: Span, name: &str) -> Span {
     let body = &src[within.start as usize..within.end as usize];
     let bytes = body.as_bytes();
     let mut from = 0;

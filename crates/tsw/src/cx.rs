@@ -16,6 +16,7 @@ use crate::consts::ConstDef;
 use crate::generics::{GenCx, GenDecl, GenFn};
 use crate::handlers::{FnTy, Free, Lift};
 use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
+use crate::leaves::Sharing;
 use crate::lits::is_lit_union;
 use crate::sites::{STACK_SLOTS, TrapKind};
 use crate::sitetable::SiteTable;
@@ -72,11 +73,11 @@ pub(crate) struct Cx<'s> {
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
-    pub(crate) fn_ok: bool,
     pub(crate) fn_types: Vec<FnTy>,
     pub(crate) lifts: Vec<Rc<Lift<'s>>>,
     pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
     pub(crate) free: Rc<HashMap<u32, Free>>,
+    pub(crate) sharing: Rc<Sharing>,
     pub(crate) frozen: Vec<u32>,
     pub(crate) fn_exports: Vec<(String, usize)>,
     pub(crate) fn_params: Vec<crate::wit::FnParam>,
@@ -141,14 +142,21 @@ pub(crate) enum Job<'s> {
     KBody {
         f: &'s ArrowFunctionExpression<'s>,
         sig: FnSig,
-        caps: Vec<(String, Ty)>,
+        caps: Vec<crate::fnvals::Cap>,
         frame: usize,
         gcx: GenCx<'s>,
+        way: crate::fnvals::Way,
+        class: Option<usize>,
     },
 }
 
 impl<'s> Cx<'s> {
-    pub(crate) fn new(src: &'s str, alloc: &'s Allocator, free: HashMap<u32, Free>) -> Self {
+    pub(crate) fn new(
+        src: &'s str,
+        alloc: &'s Allocator,
+        free: HashMap<u32, Free>,
+        sharing: Sharing,
+    ) -> Self {
         Cx {
             src,
             alloc,
@@ -194,11 +202,11 @@ impl<'s> Cx<'s> {
             lam_defs: vec![],
             lam_stack: vec![],
             lam_active: vec![],
-            fn_ok: false,
             fn_types: vec![],
             lifts: vec![],
             env_ptrs: vec![],
             free: Rc::new(free),
+            sharing: Rc::new(sharing),
             frozen: vec![],
             fn_exports: vec![],
             fn_params: vec![],
@@ -263,6 +271,7 @@ impl<'s> Cx<'s> {
                     format!("{el}[]")
                 }
             }
+            Ty::Null(t) if matches!(**t, Ty::Fn(_)) => format!("({}) | null", self.ty_name(t)),
             Ty::Null(t) => format!("{} | null", self.ty_name(t)),
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Lits(i) => self.lits_name(*i),

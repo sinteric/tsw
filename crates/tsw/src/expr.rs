@@ -497,11 +497,15 @@ impl<'s> Cx<'s> {
             }
             return err(id.span, format!("unknown `{n}`"));
         };
-        if l.lam.is_some() {
-            return self.local_fn_value(n, id.span);
+        if let Some(j) = l.lam {
+            return self.local_fn_value(j, id.span);
         }
         if let Some(r) = self.lit_use(l.lit.as_deref(), exp, id.span) {
             return r;
+        }
+        if l.cell {
+            self.cell_get(&l);
+            return Ok(l.ty);
         }
         for k in 0..l.ty.vals().len() as u32 {
             self.e(I::LocalGet(l.idx + k));
@@ -783,8 +787,18 @@ impl<'s> Cx<'s> {
     }
 
     fn expr_fresh(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
-        if let Some(Ty::Fn(k)) = exp {
-            return self.escape(e, *k);
+        let want_fn = match exp {
+            Some(Ty::Fn(k)) => Some(*k),
+            Some(Ty::Null(x)) => match **x {
+                Ty::Fn(k) => Some(k),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(k) = want_fn
+            && let Some(t) = self.fn_value(e, k)?
+        {
+            return Ok(t);
         }
         match e {
             Expression::ParenthesizedExpression(p) => self.expr(&p.expression, exp),
@@ -821,10 +835,7 @@ impl<'s> Cx<'s> {
                 err(x.span, "`!` is not allowed: check `!== null` or use `??`")
             }
             Expression::TSTypeAssertion(x) => err(x.span, "type assertions are not allowed"),
-            Expression::ArrowFunctionExpression(x) => err(
-                x.span,
-                "a function is not a value here: pass it straight to an array method, `xs.map(x => ...)`, or name it, `const f = (x: T) => ...`, and call it",
-            ),
+            Expression::ArrowFunctionExpression(x) => self.untyped_arrow(x),
             Expression::FunctionExpression(x) => err(
                 x.span,
                 "function expressions are not supported: write an arrow function, `(x: T) => ...`",
@@ -909,7 +920,13 @@ impl<'s> Cx<'s> {
             return self.method_call(c, m, &args, exp);
         }
         let Some(name) = ident_of(callee) else {
-            return err(c.span, "only named functions can be called");
+            if let Some(k) = self.value_type_of(callee) {
+                return self.call_value(callee, k?, &args, c.span);
+            }
+            return err(
+                c.span,
+                "only a function, or a value of a function type, can be called",
+            );
         };
         self.fn_call(c, name, &args, exp)
     }
@@ -957,6 +974,14 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
+        if matches!(ot, Ty::Struct(..) | Ty::Variant(..))
+            && !self
+                .class_of(&ot)
+                .is_some_and(|ci| self.classes[ci].methods.iter().any(|x| x.name == method))
+            && let Some(k) = self.value_type_of(&c.callee)
+        {
+            return self.call_value(&c.callee, k?, args, c.span);
+        }
         if method == "toFixed" && matches!(ot, Ty::Num(_) | Ty::Dec) {
             return self.fixed_call(&m.object, &ot, args, c.span);
         }
@@ -1109,7 +1134,7 @@ impl<'s> Cx<'s> {
             return err(c.span, format!("`{method}` takes {} argument(s)", ps.len()));
         }
         for (a, p) in args.iter().zip(&ps) {
-            self.expr_as(a, p)?;
+            self.host_arg(a, p)?;
         }
         let mut all = vec![Ty::Res(ri)];
         all.extend(ps.iter().cloned());
@@ -1131,9 +1156,18 @@ impl<'s> Cx<'s> {
             return err(c.span, format!("`{name}` takes no type arguments"));
         }
         if let Some(l) = self.lookup(name) {
-            return match l.lam {
-                Some(k) => self.call_local(k, args, c.span),
-                None => err(
+            return match (l.lam, &l.ty) {
+                (Some(k), _) => self.call_local(k, args, c.span),
+                (None, Ty::Fn(k)) => {
+                    let k = *k;
+                    self.call_value(&c.callee, k, args, c.span)
+                }
+                (None, Ty::Null(x)) if matches!(**x, Ty::Fn(_)) => {
+                    self.value_type_of(&c.callee)
+                        .unwrap_or_else(|| err(c.span, "internal"))?;
+                    err(c.span, "internal")
+                }
+                (None, _) => err(
                     c.callee.span(),
                     format!(
                         "`{name}` here is a value of type {}, not a function: rename it to call the function `{name}`",
@@ -1155,7 +1189,16 @@ impl<'s> Cx<'s> {
             return self.unawaited(c.span, name, false);
         }
         if let Some(sig) = self.host_fns.get(name).cloned() {
-            self.simple_call(c, name, args, &sig.params, Ty::Void, vec![])?;
+            if !self.args_fit(None, args.len(), sig.params.len()) {
+                return err(
+                    c.span,
+                    format!("`{name}` takes {} argument(s)", sig.params.len()),
+                );
+            }
+            for (a, p) in args.iter().zip(&sig.params) {
+                self.host_arg(a, p)?;
+            }
+            self.fill_defaults(None, args.len(), &sig.params, c.span)?;
             self.call_import(sig.idx, &sig.params, &sig.ret);
             return Ok(sig.ret);
         }
@@ -1189,7 +1232,11 @@ impl<'s> Cx<'s> {
             );
         }
         for (a, p) in args.iter().zip(&sig.params) {
-            self.expr_as(a, p)?;
+            if sig.idx < self.fb {
+                self.host_arg(a, p)?;
+            } else {
+                self.expr_as(a, p)?;
+            }
         }
         self.fill_defaults(Some(sig.idx), args.len(), &sig.params, c.span)?;
         self.call_import(sig.idx, &sig.params, &sig.ret);
