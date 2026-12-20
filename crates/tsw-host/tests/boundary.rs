@@ -243,24 +243,24 @@ fn host_runs_a_function_while_the_call_runs() {
     let out = build(
         r#"
 type Point = { x: i64; y: i64 };
-declare function paintNow(f: (x: i64) => i64): i64;
-declare function paintAt(f: (p: Point) => i64): i64;
+declare function applyNow(f: (x: i64) => i64): i64;
+declare function applyAt(f: (p: Point) => i64): i64;
 export function show(n: i64): i64 {
   const base = n * 10;
-  return paintNow((x) => x + base) + paintAt((q) => q.x * q.y + base);
+  return applyNow((x) => x + base) + applyAt((q) => q.x * q.y + base);
 }
 "#,
     );
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);
         h.func(
-            "paintNow",
+            "applyNow",
             |cx: &mut Cx<'_, ()>, f: GuestFn<(i64,), i64>| -> Result<i64, Error> {
                 Ok(cx.call(&f, (1,))? + cx.call(&f, (2,))?)
             },
         );
         h.func(
-            "paintAt",
+            "applyAt",
             |cx: &mut Cx<'_, ()>, f: GuestFn<(Point,), i64>| -> Result<i64, Error> {
                 cx.call(&f, (Point { x: 3, y: 4 },))
             },
@@ -557,7 +557,7 @@ export function use(c: Counter): i64 { return c.bump(10); }
 fn namespaces_and_narrow_numbers() {
     let out = build(
         r#"
-declare namespace ui {
+declare namespace calc {
   function scale(k: i64): i64;
   function load(k: i64): Promise<i64>;
 }
@@ -569,13 +569,13 @@ declare function half(v: f32): f32;
 declare function wrap(n: u32): u32;
 declare function neg(n: i32): i32;
 export function f(k: i64): i64 {
-  return ui.scale(k) + app.scale(k) * 10 + scale(k) * 100;
+  return calc.scale(k) + app.scale(k) * 10 + scale(k) * 100;
 }
 export function g(x: f64, n: i64): f64 {
   return half(x) + toF64(wrap(n) + neg(n));
 }
 export async function h(k: i64): Promise<i64> {
-  const v = await ui.load(k);
+  const v = await calc.load(k);
   return v + app.scale(1);
 }
 "#,
@@ -583,7 +583,7 @@ export async function h(k: i64): Promise<i64> {
     for e in Engine::ALL {
         let mut host = Host::<Vec<Ticket>>::new(*e);
         host.func(
-            "ui.scale",
+            "calc.scale",
             |_: &mut Cx<'_, Vec<Ticket>>, k: i64| -> Result<i64, Error> { Ok(k + 1) },
         )
         .func(
@@ -607,7 +607,7 @@ export async function h(k: i64): Promise<i64> {
             |_: &mut Cx<'_, Vec<Ticket>>, n: i32| -> Result<i32, Error> { Ok(-n) },
         )
         .func_async(
-            "ui.load",
+            "calc.load",
             |cx: &mut Cx<'_, Vec<Ticket>>, _: i64| -> Result<Answer<i64>, Error> {
                 let t = cx.defer();
                 cx.data_mut().push(t);
@@ -628,7 +628,7 @@ export async function h(k: i64): Promise<i64> {
         let Run::Waiting(task) = p.call_async::<(i64,), i64>("h", (9,)).expect("start") else {
             panic!("h should wait on {e:?}");
         };
-        assert_eq!(task.waiting_on(), "ui.load", "{e:?}");
+        assert_eq!(task.waiting_on(), "calc.load", "{e:?}");
         let v = p.complete(task, 40i64).expect("complete").done();
         assert_eq!(v, Some(43), "{e:?}");
     }
@@ -638,8 +638,8 @@ export async function h(k: i64): Promise<i64> {
 fn a_namespaced_function_is_named_with_its_namespace() {
     let out = build(
         r#"
-declare namespace ui { function scale(k: i64): i64; }
-export function f(k: i64): i64 { return ui.scale(k); }
+declare namespace calc { function scale(k: i64): i64; }
+export function f(k: i64): i64 { return calc.scale(k); }
 "#,
     );
     for e in Engine::ALL {
@@ -649,9 +649,9 @@ export function f(k: i64): i64 { return ui.scale(k); }
             |_: &mut Cx<'_, ()>, k: i64| -> Result<i64, Error> { Ok(k) },
         );
         match host.instantiate(&out, ()) {
-            Err(Error::Link(m)) => assert!(m.contains("`ui.scale`"), "{m} on {e:?}"),
+            Err(Error::Link(m)) => assert!(m.contains("`calc.scale`"), "{m} on {e:?}"),
             Err(other) => panic!("{other} on {e:?}"),
-            Ok(_) => panic!("linked `ui.scale` to `scale` on {e:?}"),
+            Ok(_) => panic!("linked `calc.scale` to `scale` on {e:?}"),
         }
     }
 }

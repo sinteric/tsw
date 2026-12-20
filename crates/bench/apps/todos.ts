@@ -1,8 +1,8 @@
 type Todo = { id: i64; title: string; done: boolean; hours: i64 };
 
 declare function rows(n: i64, build: (i: i64) => i64): void;
-declare function onClick(row: i64, f: () => i64): void;
-declare function paintRow(id: i64, title: string, done: boolean): i64;
+declare function onEvent(row: i64, f: () => i64): void;
+declare function applyRow(id: i64, title: string, done: boolean): i64;
 
 export function list(n: i64): i64 {
   const items: Todo[] = [];
@@ -11,14 +11,14 @@ export function list(n: i64): i64 {
   }
   for (const it of items) {
     const id = it.id;
-    onClick(id, () => id * 2);
+    onEvent(id, () => id * 2);
   }
   rows(n, (i) => {
     const t = items[i];
     if (t === null) {
       return 0;
     }
-    return paintRow(t.id, t.title, t.done);
+    return applyRow(t.id, t.title, t.done);
   });
   return n;
 }

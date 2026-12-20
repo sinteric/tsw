@@ -34,10 +34,10 @@ const PROGRAMS: &[(&str, Files)] = &[
         &[
             (
                 "app/main.ts",
-                "import { label } from \"./ui/label.ts\";\n\nexport function f(n: i64): string {\n  return label(n);\n}\n",
+                "import { label } from \"./text/label.ts\";\n\nexport function f(n: i64): string {\n  return label(n);\n}\n",
             ),
             (
-                "app/ui/label.ts",
+                "app/text/label.ts",
                 "import { clamp } from \"../../util/num.ts\";\nimport { PREFIX } from \"../../util/text.ts\";\n\nexport function label(n: i64): string {\n  return `${PREFIX}${clamp(n)}`;\n}\n",
             ),
             (

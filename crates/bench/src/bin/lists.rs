@@ -9,8 +9,8 @@ type Round = (f64, f64, usize);
 #[derive(Default)]
 struct Host {
     builder: Option<i32>,
-    clicks: Vec<i32>,
-    painted: i64,
+    events: Vec<i32>,
+    applied: i64,
 }
 
 fn linker(engine: &Engine) -> Linker<Host> {
@@ -25,17 +25,17 @@ fn linker(engine: &Engine) -> Linker<Host> {
     .unwrap();
     l.func_wrap(
         "host",
-        "onClick",
+        "onEvent",
         |mut c: Caller<'_, Host>, _row: i64, h: i32| {
-            c.data_mut().clicks.push(h);
+            c.data_mut().events.push(h);
         },
     )
     .unwrap();
     l.func_wrap(
         "host",
-        "paintRow",
+        "applyRow",
         |mut c: Caller<'_, Host>, id: i64, _p: i32, _len: i32, done: i32| -> i64 {
-            c.data_mut().painted += 1;
+            c.data_mut().applied += 1;
             id + i64::from(done)
         },
     )
@@ -51,7 +51,7 @@ struct App {
     reset: TypedFunc<(), ()>,
     list: TypedFunc<i64, i64>,
     build: TypedFunc<(i32, i32, i64), i64>,
-    click: TypedFunc<(i32, i32), i64>,
+    event: TypedFunc<(i32, i32), i64>,
 }
 
 impl App {
@@ -61,14 +61,14 @@ impl App {
         let reset = inst.get_typed_func(&mut store, "__reset").unwrap();
         let list = inst.get_typed_func(&mut store, "list").unwrap();
         let build = inst.get_typed_func(&mut store, "[fn]rows.build").unwrap();
-        let click = inst.get_typed_func(&mut store, "[fn]onClick.f").unwrap();
+        let event = inst.get_typed_func(&mut store, "[fn]onEvent.f").unwrap();
         App {
             store,
             inst,
             reset,
             list,
             build,
-            click,
+            event,
         }
     }
 
@@ -173,21 +173,21 @@ fn round<K: Kept + Default>(
     }
     let widen = t.elapsed().as_secs_f64() * 1e3;
     let want: i64 = (0..n).map(|i| i + i64::from(i % 3 == 0)).sum();
-    assert_eq!(sum, want, "rows painted as native");
-    let h = a.store.data().clicks[(n / 2) as usize];
+    assert_eq!(sum, want, "rows applied as native");
+    let h = a.store.data().events[(n / 2) as usize];
     let t = Instant::now();
     let reps = 200;
     for _ in 0..reps {
         a.reset.call(&mut a.store, ()).unwrap();
         let fns = k.fns(&mut a);
         assert_eq!(
-            a.click.call(&mut a.store, (fns, h)).unwrap(),
+            a.event.call(&mut a.store, (fns, h)).unwrap(),
             n / 2 * 2,
-            "click result"
+            "event result"
         );
     }
-    let click = t.elapsed().as_secs_f64() * 1e6 / f64::from(reps);
-    (widen, click, k.bytes())
+    let event = t.elapsed().as_secs_f64() * 1e6 / f64::from(reps);
+    (widen, event, k.bytes())
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -206,7 +206,7 @@ fn main() {
     let l = linker(&engine);
     let m = Module::new(&engine, &wasm).unwrap();
     let held = m.exports().any(|e| e.name() == "__hold");
-    println!("rows   way      widen ms   one click us   kept bytes");
+    println!("rows   way      widen ms   one event us   kept bytes");
     for n in [1000, 3000] {
         let mut runs: Vec<(&str, Vec<Round>)> = vec![("packed", vec![])];
         if held {

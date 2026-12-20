@@ -23,10 +23,10 @@ enum Kind {
     Item,
     Order,
     Customer,
-    SignalI64,
-    SignalF64,
-    SignalBool,
-    SignalAny,
+    CellI64,
+    CellF64,
+    CellBool,
+    CellAny,
 }
 
 #[derive(Clone, Copy)]
@@ -245,7 +245,7 @@ const KINDS: [(Kind, &str, &[&str]); 3] = [
     (Kind::Customer, "Customer", &["region", "tier"]),
 ];
 
-fn signal<T: WasmTy + 'static>(
+fn cell<T: WasmTy + 'static>(
     l: &mut Linker<Host>,
     ty: &str,
     kind: Kind,
@@ -254,37 +254,37 @@ fn signal<T: WasmTy + 'static>(
 ) -> wasmtime::Result<()> {
     l.func_wrap(
         "host",
-        &format!("signal<{ty}>"),
+        &format!("cell<{ty}>"),
         move |mut c: Caller<'_, Host>, v: T| c.data_mut().new_res(kind, to(v)),
     )?;
     l.func_wrap(
         "host",
-        &format!("[method]Signal<{ty}>.get"),
+        &format!("[method]Cell<{ty}>.get"),
         move |mut c: Caller<'_, Host>, h: i32| from(c.data_mut().res(kind, h)),
     )?;
     l.func_wrap(
         "host",
-        &format!("[method]Signal<{ty}>.set"),
+        &format!("[method]Cell<{ty}>.set"),
         move |mut c: Caller<'_, Host>, h: i32, v: T| c.data_mut().set_res(kind, h, to(v)),
     )?;
     l.func_wrap(
         "host",
-        &format!("[resource-drop]Signal<{ty}>"),
+        &format!("[resource-drop]Cell<{ty}>"),
         move |mut c: Caller<'_, Host>, h: i32| c.data_mut().drop_res(kind, h),
     )?;
     Ok(())
 }
 
-fn signals(l: &mut Linker<Host>) -> wasmtime::Result<()> {
-    signal::<i64>(l, "i64", Kind::SignalI64, |v| v, |k| k)?;
-    signal::<f64>(
+fn cells(l: &mut Linker<Host>) -> wasmtime::Result<()> {
+    cell::<i64>(l, "i64", Kind::CellI64, |v| v, |k| k)?;
+    cell::<f64>(
         l,
         "f64",
-        Kind::SignalF64,
+        Kind::CellF64,
         |v| i64::from_ne_bytes(v.to_ne_bytes()),
         |k| f64::from_ne_bytes(k.to_ne_bytes()),
     )?;
-    signal::<i32>(l, "boolean", Kind::SignalBool, i64::from, |k| {
+    cell::<i32>(l, "boolean", Kind::CellBool, i64::from, |k| {
         i32::from(k != 0)
     })
 }
@@ -352,7 +352,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         c.data_mut().keep(h);
     })
     .map_err(e)?;
-    signals(&mut l).map_err(e)?;
+    cells(&mut l).map_err(e)?;
     handler_hosts(&mut l).map_err(e)?;
     Ok(l)
 }
@@ -360,12 +360,12 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
 fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     l.func_wrap(
         "host",
-        "[method]Item.paint",
+        "[method]Item.apply",
         |mut c: Caller<'_, Host>, it: i32, h: i32| -> wasmtime::Result<i64> {
             let k = c.data_mut().res(Kind::Item, it);
             let fns = fns_of(&mut c)?;
             let f =
-                kept_fn(&mut c, "[fn][method]Item.paint.f")?.typed::<(i32, i32, i64), i64>(&c)?;
+                kept_fn(&mut c, "[fn][method]Item.apply.f")?.typed::<(i32, i32, i64), i64>(&c)?;
             let a = f.call(&mut c, (fns, h, method(Kind::Item, "price", k)))?;
             let b = f.call(&mut c, (fns, h, method(Kind::Item, "stock", k)))?;
             Ok(a ^ b)
@@ -402,10 +402,10 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     })?;
     l.func_wrap(
         "host",
-        "paintText",
+        "applyText",
         |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
             let fns = fns_of(&mut c)?;
-            let f = kept_fn(&mut c, "[fn]paintText.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
+            let f = kept_fn(&mut c, "[fn]applyText.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
             let mut out = 0;
             for text in TEXTS {
                 let (p, len) = put_str(&mut c, text)?;
@@ -416,10 +416,10 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     )?;
     l.func_wrap(
         "host",
-        "paintNow",
+        "applyNow",
         |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
             let fns = fns_of(&mut c)?;
-            let f = kept_fn(&mut c, "[fn]paintNow.f")?.typed::<(i32, i32, i64), i64>(&c)?;
+            let f = kept_fn(&mut c, "[fn]applyNow.f")?.typed::<(i32, i32, i64), i64>(&c)?;
             let a = f.call(&mut c, (fns, h, 2))?;
             let b = f.call(&mut c, (fns, h, 5))?;
             Ok(a ^ b)
@@ -427,11 +427,11 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     )?;
     l.func_wrap(
         "host",
-        "paintItem",
+        "applyItem",
         |mut c: Caller<'_, Host>, k: i64, h: i32| -> wasmtime::Result<i64> {
             let fns = fns_of(&mut c)?;
             let it = c.data_mut().new_res(Kind::Item, k);
-            let f = kept_fn(&mut c, "[fn]paintItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
+            let f = kept_fn(&mut c, "[fn]applyItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
             f.call(&mut c, (fns, h, it))
         },
     )?;

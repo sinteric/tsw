@@ -1,6 +1,6 @@
 declare function loadNum(k: i64): Promise<i64>;
 declare function later(f: () => i64): void;
-declare function paintNow(f: (x: i64) => i64): i64;
+declare function applyNow(f: (x: i64) => i64): i64;
 
 type Point = { x: i64; y: i64 };
 type Box = { name: string; corner: Point; tags: string[] };
@@ -172,7 +172,7 @@ export function captured(n: i64): i64 {
   const p = ORIGIN;
   const add = (k: i64): i64 => k + sum(xs) + p.y;
   later(() => (PRIMES[1] ?? 0) + far(ORIGIN) + (xs[0] ?? 0) + n);
-  return add(n) + paintNow((x) => x + (xs[2] ?? 0) + p.y);
+  return add(n) + applyNow((x) => x + (xs[2] ?? 0) + p.y);
 }
 
 export async function waits(n: i64): Promise<i64> {

@@ -291,7 +291,7 @@ class __Item {
   constructor(k) { this.k = k; }
   price() { return __mod(this.k * 31n, 997n) - 100n; }
   stock() { return __mod(this.k, 7n); }
-  paint(f) { return f(this.price()) ^ f(this.stock()); }
+  apply(f) { return f(this.price()) ^ f(this.stock()); }
   onSold(f) { __kept.push([f, [this.stock()]]); return this; }
 }
 class __Order {
@@ -323,7 +323,7 @@ function __copy(v) {
   }
   return v;
 }
-class __Signal {
+class __Cell {
   constructor(v) { this.v = __copy(v); }
   get() { return __copy(this.v); }
   set(v) { this.v = __copy(v); }
@@ -348,20 +348,20 @@ function snap(v) { const f = Math.fround(v); return Math.fround(Math.floor(f * 4
 function orZero(v) { return v === null ? 0n : v; }
 function many(...rs) { return BigInt.asIntN(64, rs.reduce((s, r) => s + r.id, 0n)); }
 function echoRows(rs) { return __copy(rs); }
-function paintAt(f) { return f({ x: 3n, y: 4n }) ^ f({ x: -1n, y: 9n }); }
-function styleOf(f) {
+function applyAt(f) { return f({ x: 3n, y: 4n }) ^ f({ x: -1n, y: 9n }); }
+function specOf(f) {
   let s = 0n;
   for (const k of [1n, 2n]) {
     const st = f(k);
-    s += st.size + BigInt(st.color.length) * 10n + (st.bold ? 1000n : 0n) + (st.tag === null ? 7n : BigInt(st.tag.length) * 100n);
+    s += st.size + BigInt(st.code.length) * 10n + (st.urgent ? 1000n : 0n) + (st.tag === null ? 7n : BigInt(st.tag.length) * 100n);
   }
   return s;
 }
-function signal(v) { return new __Signal(v); }
+function cell(v) { return new __Cell(v); }
 let __kept = [];
 const __TEXTS = ["가나 abc", ""];
-function paintNow(f) { return f(2n) ^ f(5n); }
-function paintItem(k, f) { __int(k, 0n, "paintItem"); return f(new __Item(k)); }
+function applyNow(f) { return f(2n) ^ f(5n); }
+function applyItem(k, f) { __int(k, 0n, "applyItem"); return f(new __Item(k)); }
 function later(f) { __kept.push([f, []]); }
 function laterWith(f) { __kept.push([f, [7n]]); }
 function laterText(f) { __kept.push([f, []]); }
@@ -371,7 +371,7 @@ function laterAsync(f) { __kept.push([f, []]); }
 function laterAsyncWith(f) { __kept.push([f, [7n]]); }
 function laterAsyncText(f) { __kept.push([f, []]); }
 function laterAsyncVoid(f) { __kept.push([f, []]); }
-function paintText(f) { let r = 0n; for (const t of __TEXTS) r ^= f(t); return r; }
+function applyText(f) { let r = 0n; for (const t of __TEXTS) r ^= f(t); return r; }
 const __LATER_MAX = 32;
 function __later(from = 0, out = []) {
   for (let i = from; i < __kept.length && i < __LATER_MAX; i++) {

@@ -1,7 +1,7 @@
 declare class Item {
   price(): i64;
   stock(): i64;
-  paint(f: (x: i64) => i64): i64;
+  apply(f: (x: i64) => i64): i64;
   onSold(f: (left: i64) => i64): Item;
 }
 
@@ -17,14 +17,14 @@ function sold(left: i64): i64 {
   return left * 100;
 }
 
-export function paintNowOnItem(n: i64): i64 {
+export function applyNowOnItem(n: i64): i64 {
   const base = n % 1000;
-  return getItem(n).paint((x) => x + base);
+  return getItem(n).apply((x) => x + base);
 }
 
-export function paintTopOnItem(n: i64): i64 {
+export function applyTopOnItem(n: i64): i64 {
   const it = getItem(n);
-  return it.paint(twice) + it.price();
+  return it.apply(twice) + it.price();
 }
 
 export function keepOnItem(n: i64): i64 {
@@ -49,16 +49,16 @@ export function chainKeeps(n: i64): i64 {
     .price();
 }
 
-export function chainThenPaint(n: i64): i64 {
+export function chainThenApply(n: i64): i64 {
   const m = n % 13;
   return getItem(n)
     .onSold((left) => getNum(left + m))
-    .paint((x) => x * m);
+    .apply((x) => x * m);
 }
 
-export function keepFromItemPaint(n: i64): i64 {
+export function keepFromItemApply(n: i64): i64 {
   const it = getItem(n);
-  return it.paint((x) => {
+  return it.apply((x) => {
     const y = x + 1;
     later(() => y * 3);
     return y;

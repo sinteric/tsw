@@ -129,7 +129,7 @@ fn a_host_function_takes_every_argument() {
             "(a: T, b: U) => R",
         ),
         (
-            "declare namespace ui {\n  function h(x?: i64): i64;\n}\n",
+            "declare namespace app {\n  function h(x?: i64): i64;\n}\n",
             "drop `?`",
         ),
     ] {
@@ -152,20 +152,20 @@ fn a_mutable_default_from_a_constant_is_refused_where_it_is_declared() {
 
 #[test]
 fn a_namespace_name_is_not_also_a_type() {
-    let space = "declare namespace ui {\n  function scale(k: i64): i64;\n}\n";
-    let body = "export function run(): i64 {\n  return ui.scale(2);\n}\n";
+    let space = "declare namespace app {\n  function scale(k: i64): i64;\n}\n";
+    let body = "export function run(): i64 {\n  return app.scale(2);\n}\n";
     for other in [
-        "type ui = { a: i64 };\n",
-        "class ui {\n  a: i64 = 0;\n}\n",
-        "interface ui {\n  a: i64;\n}\n",
-        "type ui<T> = { a: T };\n",
+        "type app = { a: i64 };\n",
+        "class app {\n  a: i64 = 0;\n}\n",
+        "interface app {\n  a: i64;\n}\n",
+        "type app<T> = { a: T };\n",
     ] {
         for src in [
             format!("{other}{space}{body}"),
             format!("{space}{other}{body}"),
         ] {
             let e = refused(&src);
-            assert!(e.msg.contains("`ui` is already defined"), "{src}: {e}");
+            assert!(e.msg.contains("`app` is already defined"), "{src}: {e}");
         }
     }
 }

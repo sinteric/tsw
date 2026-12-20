@@ -1,19 +1,19 @@
-declare class Signal<T> {
+declare class Cell<T> {
   get(): T;
   set(v: T): void;
 }
 
-declare function signal<T>(v: T): Signal<T>;
+declare function cell<T>(v: T): Cell<T>;
 declare function later(f: () => i64): void;
 
-type Counter = { name: string; value: Signal<i64> };
+type Counter = { name: string; value: Cell<i64> };
 
 class Meter<T> {
-  cur: Signal<T>;
+  cur: Cell<T>;
   reads: i64 = 0;
 
   constructor(v: T) {
-    this.cur = signal(v);
+    this.cur = cell(v);
   }
 
   read(): T {
@@ -26,20 +26,20 @@ class Meter<T> {
   }
 }
 
-function bump(s: Signal<i64>, by: i64): i64 {
+function bump(s: Cell<i64>, by: i64): i64 {
   s.set(s.get() + by);
   return s.get();
 }
 
-function swapIn<T>(s: Signal<T>, v: T): T {
+function swapIn<T>(s: Cell<T>, v: T): T {
   const old = s.get();
   s.set(v);
   return old;
 }
 
 export function counts(n: i64): i64 {
-  const s = signal(n);
-  const c: Counter = { name: "c", value: signal<i64>(1) };
+  const s = cell(n);
+  const c: Counter = { name: "c", value: cell<i64>(1) };
   for (let i = 0; i < 3; i++) {
     bump(s, i);
     bump(c.value, n);
@@ -51,7 +51,7 @@ export function counts(n: i64): i64 {
 }
 
 export function rates(n: i64): f64 {
-  const s = signal(toF64(n) * 0.5);
+  const s = cell(toF64(n) * 0.5);
   const old = swapIn(s, 2.25);
   const now = s.get();
   drop(s);
@@ -59,7 +59,7 @@ export function rates(n: i64): f64 {
 }
 
 export function flags(n: i64): boolean {
-  const s = signal(n > 2);
+  const s = cell(n > 2);
   const old = swapIn<boolean>(s, !s.get());
   const now = s.get();
   drop(s);
@@ -78,10 +78,10 @@ export function meters(n: i64): i64 {
   return t;
 }
 
-export function keptSignal(n: i64): i64 {
+export function keptCell(n: i64): i64 {
   const k = n + 1;
   later(() => {
-    const s = signal(k);
+    const s = cell(k);
     const v = bump(s, 5);
     drop(s);
     return v;

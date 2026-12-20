@@ -5,9 +5,9 @@ use tsw_host::abi::Memory;
 
 const DECLS: &str = "type Point = { x: i64; y: i64 };
 type Row = { id: i64; name: string; done: boolean };
-type Style = { size: i64; color: string; bold: boolean; tag: string | null };
-declare class Signal<T> { get(): T; set(v: T): void; }
-declare function signal<T>(v: T): Signal<T>;
+type Spec = { size: i64; code: string; urgent: boolean; tag: string | null };
+declare class Cell<T> { get(): T; set(v: T): void; }
+declare function cell<T>(v: T): Cell<T>;
 declare function point(k: i64): Point;
 declare function rows(n: i64): Row[];
 declare function loadRows(n: i64): Promise<Row[]>;
@@ -16,8 +16,8 @@ declare function half(k: i64): i64 | null;
 declare function orZero(v: i64 | null): i64;
 declare function many(a: Row, b: Row, c: Row, d: Row, e: Row, f: Row): i64;
 declare function echoRows(rs: Row[]): Row[];
-declare function paintAt(f: (p: Point) => i64): i64;
-declare function styleOf(f: (k: i64) => Style): i64;
+declare function applyAt(f: (p: Point) => i64): i64;
+declare function specOf(f: (k: i64) => Spec): i64;
 declare function snap(v: f32): f32;
 ";
 
@@ -54,18 +54,18 @@ const PROGRAMS: [&str; 11] = [
   return many(r(1), r(2), r(3), r(4), r(5), r(6));
 }",
     "export function f(n: i64): i64 {
-  return paintAt((p) => p.x * n + p.y);
+  return applyAt((p) => p.x * n + p.y);
 }",
     "export function f(n: i64): i64 {
-  return styleOf((k) => ({
+  return specOf((k) => ({
     size: k + n,
-    color: k === 1 ? \"red\" : \"푸른\",
-    bold: k === 2,
+    code: k === 1 ? \"red\" : \"푸른\",
+    urgent: k === 2,
     tag: k === 1 ? null : `t${n}`,
   }));
 }",
     "export function f(n: i64): i64 {
-  const s = signal<Row[]>([]);
+  const s = cell<Row[]>([]);
   const a = s.get();
   a.push({ id: n, name: \"a\", done: true });
   const before = s.get().length;
@@ -112,11 +112,11 @@ fn records_and_lists_cross_like_node() {
 #[test]
 fn a_namespaced_async_import_takes_its_shaped_result() {
     let src = "type Row = { id: i64; name: string; done: boolean };
-declare namespace ui {
+declare namespace app {
   function loadRows(n: i64): Promise<Row[]>;
 }
 export async function f(n: i64): Promise<i64> {
-  const rs = await ui.loadRows(n);
+  const rs = await app.loadRows(n);
   let s = 0;
   for (const r of rs) {
     s = s + r.id;

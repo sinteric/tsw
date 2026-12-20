@@ -4,13 +4,13 @@ declare class Item {
 }
 
 declare function getNum(k: i64): i64;
-declare function paintNow(f: (x: i64) => i64): i64;
-declare function paintItem(k: i64, f: (it: Item) => i64): i64;
+declare function applyNow(f: (x: i64) => i64): i64;
+declare function applyItem(k: i64, f: (it: Item) => i64): i64;
 declare function later(f: () => i64): void;
 declare function laterWith(f: (x: i64) => i64): void;
 declare function laterText(f: () => string): void;
 declare function laterVoid(f: () => void): void;
-declare function paintText(f: (s: string) => i64): i64;
+declare function applyText(f: (s: string) => i64): i64;
 declare function laterHear(f: (s: string) => string): void;
 
 type Line = { name: string; qty: i64 };
@@ -27,18 +27,18 @@ function total(lines: readonly Readonly<Line>[]): i64 {
   return lines.reduce((s, l) => s + l.qty, 0);
 }
 
-export function paintCaptures(n: i64): i64 {
+export function applyCaptures(n: i64): i64 {
   const base = n * 10;
-  return paintNow((x) => x + base);
+  return applyNow((x) => x + base);
 }
 
-export function paintTop(n: i64): i64 {
-  return paintNow(twice) + n;
+export function applyTop(n: i64): i64 {
+  return applyNow(twice) + n;
 }
 
-export function paintBlock(n: i64): i64 {
+export function applyBlock(n: i64): i64 {
   const lim = n;
-  return paintNow((x: i64): i64 => {
+  return applyNow((x: i64): i64 => {
     if (x > lim) {
       return x * 100;
     }
@@ -50,25 +50,25 @@ export function paintBlock(n: i64): i64 {
   });
 }
 
-export function paintOverflow(n: i64): i64 {
+export function applyOverflow(n: i64): i64 {
   const big = 9223372036854775000;
-  return paintNow((x) => big + x * n);
+  return applyNow((x) => big + x * n);
 }
 
-export function paintNested(n: i64): i64 {
+export function applyNested(n: i64): i64 {
   const xs = [n, n + 1, n + 2];
-  return paintNow((x) => xs.map((v) => v * x).reduce((a, b) => a + b, 0));
+  return applyNow((x) => xs.map((v) => v * x).reduce((a, b) => a + b, 0));
 }
 
-export function paintTwiceInOne(n: i64): i64 {
-  const a = paintNow((x) => x + n);
-  const b = paintNow((x) => x - n);
+export function applyTwiceInOne(n: i64): i64 {
+  const a = applyNow((x) => x + n);
+  const b = applyNow((x) => x - n);
   return a + b;
 }
 
-export function itemPainter(k: i64): i64 {
+export function itemApplier(k: i64): i64 {
   const extra = k;
-  return paintItem(k, (it) => it.price() * it.stock() + extra);
+  return applyItem(k, (it) => it.price() * it.stock() + extra);
 }
 
 export function keepOne(n: i64): i64 {
@@ -148,8 +148,8 @@ export function keepChain(n: i64): i64 {
   return k;
 }
 
-export function keepFromPainter(n: i64): i64 {
-  return paintNow((x) => {
+export function keepFromApplier(n: i64): i64 {
+  return applyNow((x) => {
     const y = x + n;
     later(() => y);
     return y;
@@ -199,13 +199,13 @@ export function fromMethod(n: i64): i64 {
   return n;
 }
 
-export function paintTextLength(n: i64): i64 {
-  return paintText((s) => s.length * n);
+export function applyTextLength(n: i64): i64 {
+  return applyText((s) => s.length * n);
 }
 
-export function paintTextCompare(n: i64): i64 {
+export function applyTextCompare(n: i64): i64 {
   const want = "가나 abc";
-  return paintText((s: string): i64 => {
+  return applyText((s: string): i64 => {
     if (s === want) {
       return n;
     }
@@ -216,9 +216,9 @@ export function paintTextCompare(n: i64): i64 {
   });
 }
 
-export function paintTextJoin(n: i64): i64 {
+export function applyTextJoin(n: i64): i64 {
   const tag = `#${n}`;
-  return paintText((s) => {
+  return applyText((s) => {
     const joined = s + tag + s;
     laterText(() => joined);
     later(() => joined.length);

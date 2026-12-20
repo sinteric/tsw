@@ -1,11 +1,11 @@
 use tsw_host::{Answer, Cx, Engine, Error, Host, Program, Res, Resource, Run, Ticket};
 
 const SRC: &str = r#"
-declare class Win {
+declare class Job {
   pick(kind: string): Promise<i64>;
   title(): i64;
 }
-declare function open(n: i64): Win;
+declare function open(n: i64): Job;
 declare function mark(n: i64): void;
 export async function pickOne(n: i64, kind: string): Promise<i64> {
   const w = open(n);
@@ -35,24 +35,24 @@ export async function outer(n: i64): Promise<i64> {
   mark(v + 1);
   return v;
 }
-export function close(w: Win): void {
+export function close(w: Job): void {
   drop(w);
 }
 "#;
 
-struct Win {
+struct Job {
     n: i64,
 }
 
-impl Resource for Win {
+impl Resource for Job {
     fn name() -> String {
-        "Win".into()
+        "Job".into()
     }
 }
 
 #[derive(Default)]
 struct St {
-    wins: Vec<Res<Win>>,
+    wins: Vec<Res<Job>>,
     asked: Vec<(String, Ticket)>,
     marks: Vec<i64>,
 }
@@ -62,23 +62,23 @@ fn program(e: Engine) -> Program<St> {
     let mut h = Host::<St>::new(e);
     h.func(
         "open",
-        |cx: &mut Cx<'_, St>, n: i64| -> Result<Res<Win>, Error> {
-            let w = cx.new_res(Win { n })?;
+        |cx: &mut Cx<'_, St>, n: i64| -> Result<Res<Job>, Error> {
+            let w = cx.new_res(Job { n })?;
             cx.data_mut().wins.push(w);
             Ok(w)
         },
     );
     h.func(
-        "[method]Win.title",
-        |cx: &mut Cx<'_, St>, w: Res<Win>| -> Result<i64, Error> { Ok(cx.res(w)?.n) },
+        "[method]Job.title",
+        |cx: &mut Cx<'_, St>, w: Res<Job>| -> Result<i64, Error> { Ok(cx.res(w)?.n) },
     );
     h.func("mark", |cx: &mut Cx<'_, St>, n: i64| -> Result<(), Error> {
         cx.data_mut().marks.push(n);
         Ok(())
     });
     h.func_async(
-        "[method]Win.pick",
-        |cx: &mut Cx<'_, St>, w: Res<Win>, kind: String| -> Result<Answer<i64>, Error> {
+        "[method]Job.pick",
+        |cx: &mut Cx<'_, St>, w: Res<Job>, kind: String| -> Result<Answer<i64>, Error> {
             let n = cx.res(w)?.n;
             if kind == "now" {
                 return Ok(Answer::Now(n * 100));
@@ -119,7 +119,7 @@ fn an_async_method_waits_for_the_host_and_resumes() {
         assert_eq!(p.data().asked.len(), 1, "{e:?}");
         assert_eq!(p.data().asked[0].0, "png", "{e:?}");
         assert_eq!(task.ticket(), p.data().asked[0].1, "{e:?}");
-        assert!(task.this().is_some(), "{e:?}: the task names its window");
+        assert!(task.this().is_some(), "{e:?}: the task names its job");
         assert_eq!(done(*e, p.complete(task, 39_i64)), 42, "{e:?}");
     }
 }
@@ -149,18 +149,18 @@ fn an_async_method_waits_more_than_once() {
 fn cancelled<R>(e: Engine, r: Result<Run<R>, Error>) {
     match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Cancelled => {}
-        Run::Done(_) => panic!("{e:?}: resumed after its window was freed"),
+        Run::Done(_) => panic!("{e:?}: resumed after its job was freed"),
         Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waiting_on()),
     }
 }
 
 #[test]
-fn a_window_freed_by_the_host_cancels_the_waiting_call() {
+fn a_job_freed_by_the_host_cancels_the_waiting_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
-        let h = task.this().expect("the window");
-        assert!(p.drop_handle(h), "{e:?}: the window is live");
+        let h = task.this().expect("the job");
+        assert!(p.drop_handle(h), "{e:?}: the job is live");
         cancelled(*e, p.complete(task, 1_i64));
         assert!(
             p.data().marks.is_empty(),
@@ -175,12 +175,12 @@ fn a_window_freed_by_the_host_cancels_the_waiting_call() {
 }
 
 #[test]
-fn a_window_dropped_by_the_program_cancels_the_waiting_call() {
+fn a_job_dropped_by_the_program_cancels_the_waiting_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
         let w = p.data().wins[0];
-        p.call::<(Res<Win>,), ()>("close", (w,))
+        p.call::<(Res<Job>,), ()>("close", (w,))
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         cancelled(*e, p.complete(task, 1_i64));
         assert!(
@@ -195,7 +195,7 @@ fn a_cancelled_call_ends_every_async_function_that_awaits_it() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("outer", (3,)));
-        assert!(p.drop_handle(task.this().expect("the window")), "{e:?}");
+        assert!(p.drop_handle(task.this().expect("the job")), "{e:?}");
         cancelled(*e, p.complete(task, 1_i64));
         assert!(p.data().marks.is_empty(), "{e:?}: {:?}", p.data().marks);
         p.compact().unwrap_or_else(|err| panic!("{e:?}: {err}"));
@@ -206,7 +206,7 @@ fn a_cancelled_call_ends_every_async_function_that_awaits_it() {
 }
 
 #[test]
-fn a_live_window_still_resumes_its_call() {
+fn a_live_job_still_resumes_its_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
@@ -236,9 +236,9 @@ fn a_dropped_task_never_resumes() {
 #[test]
 fn an_async_method_imports_its_result() {
     let out = tsw::compile(SRC).unwrap_or_else(|err| panic!("compile: {err:?}"));
-    assert!(out.interface.import("[method]Win.pick").is_some());
-    assert!(out.interface.import("[result][method]Win.pick").is_some());
-    assert!(out.interface.import("[result][method]Win.title").is_none());
+    assert!(out.interface.import("[method]Job.pick").is_some());
+    assert!(out.interface.import("[result][method]Job.pick").is_some());
+    assert!(out.interface.import("[result][method]Job.title").is_none());
 }
 
 fn refused(src: &str) -> String {
@@ -250,7 +250,7 @@ fn refused(src: &str) -> String {
 
 #[test]
 fn an_async_method_needs_await_and_a_sync_one_refuses_it() {
-    let head = "declare class Win {\n  pick(kind: string): Promise<i64>;\n  title(): i64;\n}\ndeclare function open(n: i64): Win;\n";
+    let head = "declare class Job {\n  pick(kind: string): Promise<i64>;\n  title(): i64;\n}\ndeclare function open(n: i64): Job;\n";
     let e = refused(&format!(
         "{head}export async function f(): Promise<i64> {{\n  const w = open(1);\n  w.pick(\"a\");\n  return 0;\n}}\n"
     ));
@@ -267,15 +267,15 @@ fn an_async_method_needs_await_and_a_sync_one_refuses_it() {
 
 #[test]
 fn a_world_gives_async_methods() {
-    let wit = "world app {\n  resource win {\n    pick: async func(kind: string) -> s64;\n  }\n  import open: func(n: s64) -> win;\n  export f: async func(n: s64) -> s64;\n}\n";
+    let wit = "world app {\n  resource job {\n    pick: async func(kind: string) -> s64;\n  }\n  import open: func(n: s64) -> job;\n  export f: async func(n: s64) -> s64;\n}\n";
     let world = tsw::World::parse(wit).unwrap_or_else(|e| panic!("world: {e}"));
-    let src = "declare class win {\n  pick(kind: string): Promise<i64>;\n}\ndeclare function open(n: i64): win;\nexport async function f(n: i64): Promise<i64> {\n  const w = open(n);\n  const v = await w.pick(\"png\");\n  return v;\n}\n";
+    let src = "declare class job {\n  pick(kind: string): Promise<i64>;\n}\ndeclare function open(n: i64): job;\nexport async function f(n: i64): Promise<i64> {\n  const w = open(n);\n  const v = await w.pick(\"png\");\n  return v;\n}\n";
     let body = &src[src.find("export ").expect("an export")..];
     tsw::compile_for(body, &world).unwrap_or_else(|e| panic!("compile: {e:?}"));
     assert!(
         world
             .declarations()
-            .starts_with("declare class win {\n  pick(kind: string): Promise<i64>;\n}\n")
+            .starts_with("declare class job {\n  pick(kind: string): Promise<i64>;\n}\n")
     );
     assert!(tsw::compile_for(src, &world).is_err());
 }

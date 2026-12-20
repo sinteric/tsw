@@ -11,20 +11,20 @@ fn compile_err(src: &str) -> String {
     }
 }
 
-struct Signal {
+struct Cell {
     v: String,
 }
 
-impl Resource for Signal {
+impl Resource for Cell {
     fn name() -> String {
-        "Signal<string>".to_owned()
+        "Cell<string>".to_owned()
     }
 }
 
 #[derive(Variant, Debug)]
 enum Text {
     Value(String),
-    Signal(Res<Signal>),
+    Cell(Res<Cell>),
 }
 
 #[derive(Record, Debug, PartialEq, Clone)]
@@ -51,15 +51,15 @@ struct Quad {
 }
 
 const SRC: &str = r#"
-declare class Signal<T> { get(): T; }
-declare function signal(v: string): Signal<string>;
-declare function label(v: string | Signal<string>): string;
+declare class Cell<T> { get(): T; }
+declare function cell(v: string): Cell<string>;
+declare function label(v: string | Cell<string>): string;
 type Point = { x: i64; y: i64 };
 declare function show(v: i64 | f64 | string | boolean | Point): string;
 type Quad = { a: i64; b: i64; c: i64; d: i64 };
 declare function wide(p: Quad, q: Quad, r: Quad, s: Quad, v: string | i64): i64;
 export function labels(name: string): string {
-  const s = signal(name + "!");
+  const s = cell(name + "!");
   const out = label(name) + "," + label(s) + "," + label("lit");
   drop(s);
   return out;
@@ -77,19 +77,19 @@ export function wides(n: i64): i64 {
 fn host(e: Engine) -> Host<()> {
     let mut h = Host::<()>::new(e);
     h.func(
-        "signal",
-        |cx: &mut Cx<'_, ()>, v: String| -> Result<Res<Signal>, Error> { cx.new_res(Signal { v }) },
+        "cell",
+        |cx: &mut Cx<'_, ()>, v: String| -> Result<Res<Cell>, Error> { cx.new_res(Cell { v }) },
     );
     h.func(
-        "[method]Signal<string>.get",
-        |cx: &mut Cx<'_, ()>, s: Res<Signal>| -> Result<String, Error> { Ok(cx.res(s)?.v.clone()) },
+        "[method]Cell<string>.get",
+        |cx: &mut Cx<'_, ()>, s: Res<Cell>| -> Result<String, Error> { Ok(cx.res(s)?.v.clone()) },
     );
     h.func(
         "label",
         |cx: &mut Cx<'_, ()>, t: Text| -> Result<String, Error> {
             Ok(match t {
                 Text::Value(s) => format!("value:{s}"),
-                Text::Signal(r) => format!("signal:{}", cx.res(r)?.v),
+                Text::Cell(r) => format!("cell:{}", cx.res(r)?.v),
             })
         },
     );
@@ -124,7 +124,7 @@ fn a_value_or_a_resource_crosses_with_its_tag() {
         label.params,
         vec![tsw::Wit::Variant(vec![
             tsw::Wit::String,
-            tsw::Wit::Handle("Signal<string>".to_owned())
+            tsw::Wit::Handle("Cell<string>".to_owned())
         ])]
     );
     for e in Engine::ALL {
@@ -132,7 +132,7 @@ fn a_value_or_a_resource_crosses_with_its_tag() {
         assert_eq!(
             p.call::<(String,), String>("labels", ("n".to_owned(),))
                 .expect("labels"),
-            "value:n,signal:n!,value:lit",
+            "value:n,cell:n!,value:lit",
             "{e:?}"
         );
         assert_eq!(p.resources(), 0, "{e:?}");
@@ -167,13 +167,13 @@ fn a_union_among_many_parameters_goes_through_memory() {
 
 #[test]
 fn a_union_goes_only_into_a_host_parameter() {
-    let decl = "declare class Signal<T> { get(): T; }\n";
+    let decl = "declare class Cell<T> { get(): T; }\n";
     let e = compile_err(&format!(
-        "{decl}declare function f(): string | Signal<string>;\nexport function g(): i64 {{ return 0; }}"
+        "{decl}declare function f(): string | Cell<string>;\nexport function g(): i64 {{ return 0; }}"
     ));
     assert!(e.contains("other unions are only `T | null`"), "{e}");
     let e = compile_err(&format!(
-        "{decl}declare function f(v: (string | Signal<string>)[]): i64;\nexport function g(): i64 {{ return 0; }}"
+        "{decl}declare function f(v: (string | Cell<string>)[]): i64;\nexport function g(): i64 {{ return 0; }}"
     ));
     assert!(e.contains("only as a whole parameter"), "{e}");
     let e = compile_err("export function g(v: string | i64): i64 { return 0; }");
@@ -199,13 +199,13 @@ fn the_argument_picks_one_arm() {
     assert!(e.contains("is in this union twice"), "{e}");
 }
 
-struct Button {
+struct Order {
     label: String,
 }
 
-impl Resource for Button {
+impl Resource for Order {
     fn name() -> String {
-        "Button".to_owned()
+        "Order".to_owned()
     }
 }
 
@@ -213,14 +213,14 @@ impl Resource for Button {
 fn methods_and_async_functions_take_unions_too() {
     let out = build(
         r#"
-declare class Signal<T> { get(): T; }
-declare function signal(v: string): Signal<string>;
-declare class Button { label(v: string | Signal<string>): Button; text(): string; }
-declare function button(): Button;
+declare class Cell<T> { get(): T; }
+declare function cell(v: string): Cell<string>;
+declare class Order { label(v: string | Cell<string>): Order; text(): string; }
+declare function order(): Order;
 declare function load(v: string | i64): Promise<string>;
 export function f(): string {
-  const s = signal("live");
-  const b = button().label("plain");
+  const s = cell("live");
+  const b = order().label("plain");
   const first = b.text();
   b.label(s);
   return first + "/" + b.text();
@@ -235,42 +235,42 @@ export async function g(n: i64): Promise<string> {
     for e in Engine::ALL {
         let mut h = Host::<Vec<tsw_host::Ticket>>::new(*e);
         h.func(
-            "signal",
-            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, v: String| -> Result<Res<Signal>, Error> {
-                cx.new_res(Signal { v })
+            "cell",
+            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, v: String| -> Result<Res<Cell>, Error> {
+                cx.new_res(Cell { v })
             },
         )
         .func(
-            "[method]Signal<string>.get",
-            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, s: Res<Signal>| -> Result<String, Error> {
+            "[method]Cell<string>.get",
+            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, s: Res<Cell>| -> Result<String, Error> {
                 Ok(cx.res(s)?.v.clone())
             },
         )
         .func(
-            "button",
-            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>| -> Result<Res<Button>, Error> {
-                cx.new_res(Button {
+            "order",
+            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>| -> Result<Res<Order>, Error> {
+                cx.new_res(Order {
                     label: String::new(),
                 })
             },
         )
         .func(
-            "[method]Button.label",
+            "[method]Order.label",
             |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>,
-             b: Res<Button>,
+             b: Res<Order>,
              t: Text|
-             -> Result<Res<Button>, Error> {
+             -> Result<Res<Order>, Error> {
                 let label = match t {
                     Text::Value(s) => s,
-                    Text::Signal(r) => format!("<{}>", cx.res(r)?.v),
+                    Text::Cell(r) => format!("<{}>", cx.res(r)?.v),
                 };
                 cx.res(b)?.label = label;
                 Ok(b)
             },
         )
         .func(
-            "[method]Button.text",
-            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, b: Res<Button>| -> Result<String, Error> {
+            "[method]Order.text",
+            |cx: &mut Cx<'_, Vec<tsw_host::Ticket>>, b: Res<Order>| -> Result<String, Error> {
                 Ok(cx.res(b)?.label.clone())
             },
         )

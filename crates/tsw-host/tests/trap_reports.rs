@@ -199,9 +199,9 @@ fn array_callbacks_spend_the_budget() {
 }
 
 const REENTER: &str = r#"
-declare function paintNow(f: () => i64): i64;
+declare function applyNow(f: () => i64): i64;
 function f(): i64 {
-  return paintNow(() => f());
+  return applyNow(() => f());
 }
 export function run(): i64 {
   return f();
@@ -219,7 +219,7 @@ fn reenter_to(e: Engine, budget: Option<u64>, nested: Option<u32>) -> (Result<i6
         h.max_nested(levels);
     }
     h.func(
-        "paintNow",
+        "applyNow",
         |cx: &mut Cx<'_, u32>, g: GuestFn<(), i64>| -> Result<i64, Error> {
             *cx.data_mut() += 1;
             cx.call(&g, ())
@@ -324,7 +324,7 @@ fn calling_back_to_the_limit_fits_a_small_thread() {
                 let out = build(REENTER);
                 let mut h = Host::<u32>::new(e);
                 h.func(
-                    "paintNow",
+                    "applyNow",
                     |cx: &mut Cx<'_, u32>, g: GuestFn<(), i64>| -> Result<i64, Error> {
                         *cx.data_mut() += 1;
                         if *cx.data() > DEFAULT_NESTED {
