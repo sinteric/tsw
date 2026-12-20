@@ -1,4 +1,4 @@
-use oxc_ast::ast::Expression;
+use oxc_ast::ast::{BinaryOperator as B, Expression};
 use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -19,7 +19,7 @@ struct Run {
     el: Ty,
     xs: (u32, u32),
     call: Vec<I<'static>>,
-    gt: [I<'static>; 2],
+    gt: Vec<I<'static>>,
     span: Span,
 }
 
@@ -51,8 +51,14 @@ impl<'s> Cx<'s> {
         let given = [(xs.0, el.clone()), (xs.1, el.clone())];
         let (rt, call) = self.buffered(|s| s.invoke(cb, &given, None, false, span))?;
         let gt = match rt {
-            Ty::I64 => [I::I64Const(0), I::I64GtS],
-            Ty::F64 => [I::F64Const(0.0.into()), I::F64Gt],
+            Ty::Num(n) => {
+                let ((), code) = self.buffered(|s| {
+                    s.num_const_int(n, 0);
+                    s.num_order(n, B::GreaterThan);
+                    Ok(())
+                })?;
+                code
+            }
             t => {
                 return err_rule(
                     args[0].span(),

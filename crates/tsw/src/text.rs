@@ -198,81 +198,83 @@ pub(crate) fn itos(fb: u32) -> WFunction {
             I::LocalGet(0),
             I::I64Const(0),
             I::I64LtS,
-            I::LocalSet(4),
+            I::LocalGet(1),
+            I::I32And,
+            I::LocalSet(5),
             I::I64Const(0),
             I::LocalGet(0),
             I::I64Sub,
             I::LocalGet(0),
-            I::LocalGet(4),
+            I::LocalGet(5),
             I::Select,
-            I::LocalTee(1),
-            I::LocalSet(2),
-            I::I32Const(1),
+            I::LocalTee(2),
             I::LocalSet(3),
+            I::I32Const(1),
+            I::LocalSet(4),
             I::Block(BlockType::Empty),
             I::Loop(BlockType::Empty),
-            I::LocalGet(2),
+            I::LocalGet(3),
             I::I64Const(10),
             I::I64DivU,
-            I::LocalTee(2),
+            I::LocalTee(3),
             I::I64Eqz,
             I::BrIf(1),
-            I::LocalGet(3),
+            I::LocalGet(4),
             I::I32Const(1),
             I::I32Add,
-            I::LocalSet(3),
+            I::LocalSet(4),
             I::Br(0),
             I::End,
             I::End,
-            I::LocalGet(3),
             I::LocalGet(4),
+            I::LocalGet(5),
             I::I32Add,
-            I::LocalTee(3),
+            I::LocalTee(4),
             I::I32Const(STR_HEAD),
             I::I32Add,
             I::I32Const(TID_RAW),
             I::Call(fb + F_ALLOC),
-            I::LocalTee(5),
-            I::LocalGet(3),
+            I::LocalTee(6),
+            I::LocalGet(4),
             I::I32Store(ma(0, 2)),
-            I::LocalGet(5),
-            I::LocalGet(3),
+            I::LocalGet(6),
+            I::LocalGet(4),
             I::I32Store(ma(4, 2)),
-            I::LocalGet(5),
+            I::LocalGet(6),
             I::I32Const(STR_HEAD),
             I::I32Add,
-            I::LocalGet(3),
+            I::LocalGet(4),
             I::I32Add,
-            I::LocalSet(6),
-            I::LocalGet(1),
-            I::LocalSet(2),
+            I::LocalSet(7),
+            I::LocalGet(2),
+            I::LocalSet(3),
             I::Loop(BlockType::Empty),
-            I::LocalGet(6),
+            I::LocalGet(7),
             I::I32Const(1),
             I::I32Sub,
-            I::LocalTee(6),
-            I::LocalGet(2),
+            I::LocalTee(7),
+            I::LocalGet(3),
             I::I64Const(10),
             I::I64RemU,
             I::I32WrapI64,
             I::I32Const(48),
             I::I32Add,
             I::I32Store8(ma(0, 0)),
-            I::LocalGet(2),
+            I::LocalGet(3),
             I::I64Const(10),
             I::I64DivU,
-            I::LocalTee(2),
+            I::LocalTee(3),
             I::I64Eqz,
             I::I32Eqz,
             I::BrIf(0),
             I::End,
-            I::LocalGet(4),
-            I::If(BlockType::Empty),
             I::LocalGet(5),
+            I::If(BlockType::Empty),
+            I::LocalGet(6),
             I::I32Const(45),
             I::I32Store8(ma(8, 0)),
             I::End,
-            I::LocalGet(5),
+            I::LocalGet(6),
             I::End,
         ],
     )
@@ -418,37 +420,38 @@ pub(crate) fn mulshift() -> WFunction {
 }
 
 const X: u32 = 0;
-const BITS_L: u32 = 1;
-const MANT: u32 = 2;
-const M2: u32 = 3;
-const MV: u32 = 4;
-const VR: u32 = 5;
-const VP: u32 = 6;
-const VM: u32 = 7;
-const OUT: u32 = 8;
-const T: u32 = 9;
-const IEXP: u32 = 10;
-const E2: u32 = 11;
-const Q: u32 = 12;
-const E10: u32 = 13;
-const K: u32 = 14;
-const SH: u32 = 15;
-const MMS: u32 = 16;
-const ACC: u32 = 17;
-const VMTZ: u32 = 18;
-const VRTZ: u32 = 19;
-const REMOVED: u32 = 20;
-const LAST: u32 = 21;
-const OLEN: u32 = 22;
-const N: u32 = 23;
-const NEG: u32 = 24;
-const P: u32 = 25;
-const DS: u32 = 26;
-const DOT: u32 = 27;
-const LEN: u32 = 28;
-const J: u32 = 29;
-const EE: u32 = 30;
-const ADDR: u32 = 31;
+const SINGLE: u32 = 1;
+const BITS_L: u32 = 2;
+const MANT: u32 = 3;
+const M2: u32 = 4;
+const MV: u32 = 5;
+const VR: u32 = 6;
+const VP: u32 = 7;
+const VM: u32 = 8;
+const OUT: u32 = 9;
+const T: u32 = 10;
+const IEXP: u32 = 11;
+const E2: u32 = 12;
+const Q: u32 = 13;
+const E10: u32 = 14;
+const K: u32 = 15;
+const SH: u32 = 16;
+const MMS: u32 = 17;
+const ACC: u32 = 18;
+const VMTZ: u32 = 19;
+const VRTZ: u32 = 20;
+const REMOVED: u32 = 21;
+const LAST: u32 = 22;
+const OLEN: u32 = 23;
+const N: u32 = 24;
+const NEG: u32 = 25;
+const P: u32 = 26;
+const DS: u32 = 27;
+const DOT: u32 = 28;
+const LEN: u32 = 29;
+const J: u32 = 30;
+const EE: u32 = 31;
+const ADDR: u32 = 32;
 const NO_DOT: i32 = 1000;
 
 fn ret_if_f64(cmp: I<'static>, c: f64, word: i32) -> Vec<I<'static>> {
@@ -554,7 +557,75 @@ fn while_shorter(inner: Vec<I<'static>>) -> Vec<I<'static>> {
     v
 }
 
+fn decode_single() -> Vec<I<'static>> {
+    vec![
+        I::LocalGet(X),
+        I::F64Const(0.0.into()),
+        I::F64Lt,
+        I::LocalSet(NEG),
+        I::LocalGet(X),
+        I::F32DemoteF64,
+        I::I32ReinterpretF32,
+        I::I64ExtendI32U,
+        I::LocalTee(BITS_L),
+        I::I64Const((1 << 23) - 1),
+        I::I64And,
+        I::LocalSet(MANT),
+        I::LocalGet(BITS_L),
+        I::I64Const(23),
+        I::I64ShrU,
+        I::I32WrapI64,
+        I::I32Const(0xff),
+        I::I32And,
+        I::LocalTee(IEXP),
+        I::I32Eqz,
+        I::If(BlockType::Empty),
+        I::I32Const(-151),
+        I::LocalSet(E2),
+        I::LocalGet(MANT),
+        I::LocalSet(M2),
+        I::Else,
+        I::LocalGet(IEXP),
+        I::I32Const(152),
+        I::I32Sub,
+        I::LocalSet(E2),
+        I::LocalGet(MANT),
+        I::I64Const(1 << 23),
+        I::I64Or,
+        I::LocalSet(M2),
+        I::End,
+    ]
+}
+
 fn decode() -> Vec<I<'static>> {
+    let mut v = vec![I::LocalGet(SINGLE), I::If(BlockType::Empty)];
+    v.extend(decode_single());
+    v.push(I::Else);
+    v.extend(decode_double());
+    v.push(I::End);
+    v.extend([
+        I::LocalGet(M2),
+        I::I64Const(1),
+        I::I64And,
+        I::I64Eqz,
+        I::LocalSet(ACC),
+        I::LocalGet(M2),
+        I::I64Const(2),
+        I::I64Shl,
+        I::LocalSet(MV),
+        I::LocalGet(MANT),
+        I::I64Const(0),
+        I::I64Ne,
+        I::LocalGet(IEXP),
+        I::I32Const(1),
+        I::I32LeU,
+        I::I32Or,
+        I::LocalSet(MMS),
+    ]);
+    v
+}
+
+fn decode_double() -> Vec<I<'static>> {
     vec![
         I::LocalGet(X),
         I::I64ReinterpretF64,
@@ -589,23 +660,6 @@ fn decode() -> Vec<I<'static>> {
         I::I64Or,
         I::LocalSet(M2),
         I::End,
-        I::LocalGet(M2),
-        I::I64Const(1),
-        I::I64And,
-        I::I64Eqz,
-        I::LocalSet(ACC),
-        I::LocalGet(M2),
-        I::I64Const(2),
-        I::I64Shl,
-        I::LocalSet(MV),
-        I::LocalGet(MANT),
-        I::I64Const(0),
-        I::I64Ne,
-        I::LocalGet(IEXP),
-        I::I32Const(1),
-        I::I32LeU,
-        I::I32Or,
-        I::LocalSet(MMS),
     ]
 }
 

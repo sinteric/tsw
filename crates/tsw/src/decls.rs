@@ -78,12 +78,17 @@ struct Reader<'t> {
     locals: Vec<String>,
 }
 
-const PRIMS: [(&str, Wit); 9] = [
-    ("i64", Wit::S64),
-    ("f64", Wit::F64),
+const PRIMS: [(&str, Wit); 14] = [
+    ("i8", Wit::S8),
+    ("i16", Wit::S16),
     ("i32", Wit::S32),
+    ("i64", Wit::S64),
+    ("u8", Wit::U8),
+    ("u16", Wit::U16),
     ("u32", Wit::U32),
+    ("u64", Wit::U64),
     ("f32", Wit::F32),
+    ("f64", Wit::F64),
     ("boolean", Wit::Bool),
     ("string", Wit::String),
     ("decimal", Wit::Decimal),

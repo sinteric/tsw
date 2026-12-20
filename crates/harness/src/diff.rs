@@ -145,7 +145,7 @@ impl Checker {
         };
         let out = tsw::compile_with(src, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
-        let js = to_js(src, &out.float_literals).map_err(|e| fail(format!("printer: {e}"), ""))?;
+        let js = to_js(src, &out.numbers).map_err(|e| fail(format!("printer: {e}"), ""))?;
         self.compare(out, js, args_for, &fail)
     }
 
@@ -171,7 +171,7 @@ impl Checker {
         let mut exports = vec![];
         for m in &out.modules {
             let src = read(&m.path).unwrap_or_default();
-            let js = to_js(&src, &m.float_literals)
+            let js = to_js(&src, &m.numbers)
                 .map_err(|e| fail(format!("printer: {}: {e}", m.path), ""))?;
             code.push_str(&js.code);
             exports = js.exports;

@@ -5,7 +5,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::cx::Cx;
 use crate::handlers::FnTy;
-use crate::types::{Ro, Ty};
+use crate::types::{Num, Ro, Ty};
 use crate::{R, err};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -129,6 +129,15 @@ impl<'s> Cx<'s> {
         Some(t)
     }
 
+    pub(crate) fn note_num(&mut self, span: Span, t: &Ty) {
+        if self.probing == 0
+            && let Ty::Num(n) = t
+            && *n != Num::I64
+        {
+            self.numbers.insert((span.start, span.end), *n);
+        }
+    }
+
     pub(crate) fn walk_done(&mut self, e: &Expression<'_>, exp: Option<&Ty>, t: &Ty) {
         if self.tp.pass == Pass::Check && repeats(e) {
             let key = (self.tp.at, node(e), self.scopes.len(), exp.cloned());
@@ -164,7 +173,9 @@ impl<'s> Cx<'s> {
         }
         let saved = std::mem::take(&mut self.code);
         let saved_locals = self.locals.len();
+        self.probing += 1;
         let r = self.expr(e, None);
+        self.probing -= 1;
         self.code = saved;
         self.drop_locals(saved_locals);
         let t = r?;

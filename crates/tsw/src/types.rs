@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::TSType;
-use wasm_encoder::ValType;
+use wasm_encoder::{Instruction, ValType};
+
+use crate::layout::ma;
 
 use crate::syntax::Waits;
 
@@ -15,8 +17,7 @@ pub(crate) enum Ro {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
-    I64,
-    F64,
+    Num(Num),
     Bool,
     Str,
     Dec,
@@ -36,6 +37,20 @@ pub(crate) enum Ty {
 pub(crate) const MAX_TYPE_DEPTH: usize = 64;
 
 impl Ty {
+    pub(crate) const I64: Ty = Ty::Num(Num::I64);
+    pub(crate) const F64: Ty = Ty::Num(Num::F64);
+
+    pub(crate) fn num(&self) -> Option<Num> {
+        match self {
+            Ty::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn int(&self) -> Option<Num> {
+        self.num().filter(|n| !n.is_float())
+    }
+
     pub(crate) fn too_deep(&self) -> bool {
         let mut t = self;
         for _ in 0..=MAX_TYPE_DEPTH {
@@ -116,8 +131,7 @@ impl Ty {
     }
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {
         match self {
-            Ty::I64 => Some(ValType::I64),
-            Ty::F64 => Some(ValType::F64),
+            Ty::Num(n) => Some(n.val()),
             Ty::Bool | Ty::Res(_) | Ty::Lits(_) | Ty::Places => Some(ValType::I32),
             _ => None,
         }
@@ -142,7 +156,7 @@ impl Ty {
     pub(crate) fn elem_shift(&self) -> u32 {
         match self {
             Ty::Null(t) if !t.is_ptr() => 4,
-            Ty::I64 | Ty::F64 => 3,
+            Ty::Num(n) => n.shift(),
             _ => 2,
         }
     }
@@ -264,48 +278,154 @@ pub(crate) struct ResDef {
     pub(crate) drop_idx: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Num {
-    F32,
+    I8,
+    I16,
     I32,
+    I64,
+    U8,
+    U16,
     U32,
+    U64,
+    F32,
+    F64,
 }
 
 impl Num {
-    pub(crate) fn of(name: &str) -> Option<(Num, Ty)> {
-        Some(match name {
-            "f32" => (Num::F32, Ty::F64),
-            "i32" => (Num::I32, Ty::I64),
-            "u32" => (Num::U32, Ty::I64),
-            _ => return None,
-        })
+    pub(crate) const ALL: [Num; 10] = [
+        Num::I8,
+        Num::I16,
+        Num::I32,
+        Num::I64,
+        Num::U8,
+        Num::U16,
+        Num::U32,
+        Num::U64,
+        Num::F32,
+        Num::F64,
+    ];
+
+    pub(crate) fn of(name: &str) -> Option<Num> {
+        Num::ALL.into_iter().find(|n| n.name() == name)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Num::I8 => "i8",
+            Num::I16 => "i16",
+            Num::I32 => "i32",
+            Num::I64 => "i64",
+            Num::U8 => "u8",
+            Num::U16 => "u16",
+            Num::U32 => "u32",
+            Num::U64 => "u64",
+            Num::F32 => "f32",
+            Num::F64 => "f64",
+        }
+    }
+
+    pub(crate) fn conv(self) -> String {
+        format!("to{}", self.name().to_uppercase())
+    }
+
+    pub(crate) fn is_float(self) -> bool {
+        matches!(self, Num::F32 | Num::F64)
+    }
+
+    pub(crate) fn signed(self) -> bool {
+        matches!(self, Num::I8 | Num::I16 | Num::I32 | Num::I64)
+    }
+
+    pub(crate) fn bits(self) -> u32 {
+        match self {
+            Num::I8 | Num::U8 => 8,
+            Num::I16 | Num::U16 => 16,
+            Num::I32 | Num::U32 | Num::F32 => 32,
+            Num::I64 | Num::U64 | Num::F64 => 64,
+        }
+    }
+
+    pub(crate) fn wide(self) -> bool {
+        self.bits() == 64
+    }
+
+    pub(crate) fn shift(self) -> u32 {
+        match self.bits() {
+            8 => 0,
+            16 => 1,
+            32 => 2,
+            _ => 3,
+        }
+    }
+
+    pub(crate) fn bytes(self) -> u32 {
+        self.bits() / 8
+    }
+
+    pub(crate) fn min(self) -> i128 {
+        if self.signed() {
+            -(1i128 << (self.bits() - 1))
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn max(self) -> i128 {
+        if self.signed() {
+            (1i128 << (self.bits() - 1)) - 1
+        } else {
+            (1i128 << self.bits()) - 1
+        }
     }
 
     pub(crate) fn wit(self) -> crate::wit::Wit {
+        use crate::wit::Wit;
         match self {
-            Num::F32 => crate::wit::Wit::F32,
-            Num::I32 => crate::wit::Wit::S32,
-            Num::U32 => crate::wit::Wit::U32,
+            Num::I8 => Wit::S8,
+            Num::I16 => Wit::S16,
+            Num::I32 => Wit::S32,
+            Num::I64 => Wit::S64,
+            Num::U8 => Wit::U8,
+            Num::U16 => Wit::U16,
+            Num::U32 => Wit::U32,
+            Num::U64 => Wit::U64,
+            Num::F32 => Wit::F32,
+            Num::F64 => Wit::F64,
+        }
+    }
+
+    pub(crate) fn load(self, off: u32) -> Instruction<'static> {
+        match self {
+            Num::I8 => Instruction::I32Load8S(ma(off, 0)),
+            Num::U8 => Instruction::I32Load8U(ma(off, 0)),
+            Num::I16 => Instruction::I32Load16S(ma(off, 1)),
+            Num::U16 => Instruction::I32Load16U(ma(off, 1)),
+            Num::I32 | Num::U32 => Instruction::I32Load(ma(off, 2)),
+            Num::I64 | Num::U64 => Instruction::I64Load(ma(off, 3)),
+            Num::F32 => Instruction::F32Load(ma(off, 2)),
+            Num::F64 => Instruction::F64Load(ma(off, 3)),
+        }
+    }
+
+    pub(crate) fn store(self, off: u32) -> Instruction<'static> {
+        match self {
+            Num::I8 | Num::U8 => Instruction::I32Store8(ma(off, 0)),
+            Num::I16 | Num::U16 => Instruction::I32Store16(ma(off, 1)),
+            Num::I32 | Num::U32 => Instruction::I32Store(ma(off, 2)),
+            Num::I64 | Num::U64 => Instruction::I64Store(ma(off, 3)),
+            Num::F32 => Instruction::F32Store(ma(off, 2)),
+            Num::F64 => Instruction::F64Store(ma(off, 3)),
         }
     }
 
     pub(crate) fn val(self) -> ValType {
         match self {
             Num::F32 => ValType::F32,
-            Num::I32 | Num::U32 => ValType::I32,
+            Num::F64 => ValType::F64,
+            Num::I64 | Num::U64 => ValType::I64,
+            _ => ValType::I32,
         }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Narrow {
-    pub(crate) params: Vec<Option<Num>>,
-    pub(crate) ret: Option<Num>,
-}
-
-impl Narrow {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ret.is_none() && self.params.iter().all(Option::is_none)
     }
 }
 

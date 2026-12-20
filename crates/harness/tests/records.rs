@@ -91,7 +91,7 @@ const PROGRAMS: [&str; 11] = [
   return s + rs.length;
 }",
     "export function f(n: i64): f64 {
-  return snap(1e38) + snap(-3.4e38) + snap(1.3);
+  return toF64(snap(1e38) + snap(-3.4e38) + snap(1.3));
 }",
 ];
 

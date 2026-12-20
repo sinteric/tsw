@@ -117,6 +117,7 @@ impl<'s> Cx<'s> {
         match v {
             ValType::I64 => self.e(I::I64Store(ma(off, 3))),
             ValType::F64 => self.e(I::F64Store(ma(off, 3))),
+            ValType::F32 => self.e(I::F32Store(ma(off, 2))),
             _ => self.e(I::I32Store(ma(off, 2))),
         }
     }
@@ -125,6 +126,7 @@ impl<'s> Cx<'s> {
         match v {
             ValType::I64 => self.e(I::I64Load(ma(off, 3))),
             ValType::F64 => self.e(I::F64Load(ma(off, 3))),
+            ValType::F32 => self.e(I::F32Load(ma(off, 2))),
             _ => self.e(I::I32Load(ma(off, 2))),
         }
     }
@@ -552,7 +554,7 @@ impl<'s> Cx<'s> {
         if let AsyncSig::Host { .. } = asig {
             let mut all: Vec<Ty> = this_obj.iter().map(|(_, t)| t.clone()).collect();
             all.extend(sig.params.iter().cloned());
-            self.lower_import_args(sig.idx, &all);
+            self.lower_args(&all);
         }
         self.e(I::Call(sig.idx));
         match &asig {

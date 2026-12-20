@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use oxc_allocator::Allocator;
@@ -12,7 +13,8 @@ use oxc_ast::ast::{
     UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
-use oxc_span::{GetSpan, SourceType};
+use oxc_span::{GetSpan, SourceType, Span};
+use tsw::{NumberAt, Wit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -37,7 +39,22 @@ pub struct Js {
     pub exports: Vec<Export>,
 }
 
-pub fn to_js(src: &str, floats: &[u32]) -> Result<Js, String> {
+fn tag(w: &Wit) -> &'static str {
+    match w {
+        Wit::S8 => "i8",
+        Wit::S16 => "i16",
+        Wit::S32 => "i32",
+        Wit::U8 => "u8",
+        Wit::U16 => "u16",
+        Wit::U32 => "u32",
+        Wit::U64 => "u64",
+        Wit::F32 => "f32",
+        Wit::F64 => "f64",
+        _ => "i64",
+    }
+}
+
+pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<Js, String> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {
@@ -45,7 +62,10 @@ pub fn to_js(src: &str, floats: &[u32]) -> Result<Js, String> {
     }
     let mut p = Printer {
         src,
-        floats,
+        numbers: numbers
+            .iter()
+            .map(|n| ((n.start, n.end), tag(&n.wit)))
+            .collect(),
         out: String::new(),
         fresh: 0,
     };
@@ -109,7 +129,7 @@ fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
 
 struct Printer<'s> {
     src: &'s str,
-    floats: &'s [u32],
+    numbers: HashMap<(u32, u32), &'static str>,
     out: String,
     fresh: u32,
 }
@@ -117,6 +137,27 @@ struct Printer<'s> {
 type R = Result<(), String>;
 
 impl Printer<'_> {
+    fn ty(&self, span: Span) -> Option<&'static str> {
+        self.numbers.get(&(span.start, span.end)).copied()
+    }
+
+    fn typed(&self, span: Span) -> String {
+        self.ty(span)
+            .map_or_else(String::new, |t| format!(", \"{t}\""))
+    }
+
+    fn literal(&mut self, span: Span, tag: Option<&str>) {
+        let raw = self.src[span.start as usize..span.end as usize].replace('_', "");
+        let float =
+            raw.contains(['.', 'e', 'E']) && !raw.starts_with("0x") && !raw.starts_with("0X");
+        let _ = match tag {
+            Some("f32") => write!(self.out, "Math.fround({raw})"),
+            Some("f64") => write!(self.out, "({raw})"),
+            None if float => write!(self.out, "({raw})"),
+            _ => write!(self.out, "({raw}n)"),
+        };
+    }
+
     fn w(&mut self, s: &str) {
         self.out.push_str(s);
     }
@@ -435,14 +476,18 @@ impl Printer<'_> {
 
     fn expr_stmt(&mut self, e: &Expression) -> R {
         match e {
-            Expression::AssignmentExpression(a) => self.assign(a.operator, &a.left, &a.right),
+            Expression::AssignmentExpression(a) => {
+                let t = self.typed(a.span);
+                self.assign(a.operator, &a.left, &a.right, &t)
+            }
             Expression::UpdateExpression(u) => {
                 let f = if u.operator == UpdateOperator::Increment {
                     "__inc"
                 } else {
                     "__dec"
                 };
-                self.update_target(&u.argument, f, None)
+                let t = self.typed(u.span);
+                self.update_target(&u.argument, f, None, &t)
             }
             Expression::SequenceExpression(s) => {
                 for (k, x) in s.expressions.iter().enumerate() {
@@ -458,7 +503,13 @@ impl Printer<'_> {
         }
     }
 
-    fn assign(&mut self, op: AssignmentOperator, left: &AssignmentTarget, right: &Expression) -> R {
+    fn assign(
+        &mut self,
+        op: AssignmentOperator,
+        left: &AssignmentTarget,
+        right: &Expression,
+        ty: &str,
+    ) -> R {
         let Some(target) = left.as_simple_assignment_target() else {
             return Err("destructuring assignment is not printed".into());
         };
@@ -487,7 +538,7 @@ impl Printer<'_> {
         let Some(helper) = binary_helper(bin) else {
             return Err(format!("cannot print assignment operator {}", op.as_str()));
         };
-        self.update_target(target, helper, Some(right))
+        self.update_target(target, helper, Some(right), ty)
     }
 
     fn update_target(
@@ -495,11 +546,12 @@ impl Printer<'_> {
         target: &SimpleAssignmentTarget,
         helper: &str,
         rhs: Option<&Expression>,
+        ty: &str,
     ) -> R {
         match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let _ = write!(self.out, "{} = {helper}({}", id.name, id.name);
-                self.rhs(rhs)
+                self.rhs(rhs, ty)
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
                 let o = self.name();
@@ -508,7 +560,7 @@ impl Printer<'_> {
                     "(({o}) => {o}.{} = {helper}({o}.{}",
                     m.property.name, m.property.name
                 );
-                self.rhs(rhs)?;
+                self.rhs(rhs, ty)?;
                 self.w(")(");
                 self.expr(&m.object)?;
                 self.w(")");
@@ -521,7 +573,7 @@ impl Printer<'_> {
                 self.w(", ");
                 self.expr(&c.expression)?;
                 let _ = write!(self.out, ", ({x}) => {helper}({x}");
-                self.rhs(rhs)?;
+                self.rhs(rhs, ty)?;
                 self.w(")");
                 Ok(())
             }
@@ -532,11 +584,12 @@ impl Printer<'_> {
         }
     }
 
-    fn rhs(&mut self, rhs: Option<&Expression>) -> R {
+    fn rhs(&mut self, rhs: Option<&Expression>, ty: &str) -> R {
         if let Some(r) = rhs {
             self.w(", ");
             self.expr(r)?;
         }
+        self.w(ty);
         self.w(")");
         Ok(())
     }
@@ -568,6 +621,10 @@ impl Printer<'_> {
     }
 
     fn args(&mut self, args: &[Argument]) -> R {
+        self.args_then(args, "")
+    }
+
+    fn args_then(&mut self, args: &[Argument], tail: &str) -> R {
         self.w("(");
         for (k, a) in args.iter().enumerate() {
             if k > 0 {
@@ -578,6 +635,7 @@ impl Printer<'_> {
             };
             self.expr(e)?;
         }
+        self.w(tail);
         self.w(")");
         Ok(())
     }
@@ -586,13 +644,8 @@ impl Printer<'_> {
         match e {
             Expression::ParenthesizedExpression(p) => self.paren(&p.expression)?,
             Expression::NumericLiteral(n) => {
-                let span = n.span;
-                let raw = self.src[span.start as usize..span.end as usize].replace('_', "");
-                if raw.contains(['.', 'e', 'E']) || self.floats.binary_search(&span.start).is_ok() {
-                    let _ = write!(self.out, "({raw})");
-                } else {
-                    let _ = write!(self.out, "({raw}n)");
-                }
+                let t = self.ty(n.span);
+                self.literal(n.span, t);
             }
             Expression::BooleanLiteral(b) => self.w(if b.value { "true" } else { "false" }),
             Expression::NullLiteral(_) => self.w("null"),
@@ -658,14 +711,18 @@ impl Printer<'_> {
     fn unary(&mut self, u: &UnaryExpression) -> R {
         match u.operator {
             UnaryOperator::UnaryNegation => {
-                if let Expression::NumericLiteral(_) = &u.argument {
+                if let Expression::NumericLiteral(n) = u.argument.get_inner_expression() {
                     self.w("(-");
-                    self.expr(&u.argument)?;
+                    let t = self.ty(u.span);
+                    self.literal(n.span, t);
+                    self.w(")");
                 } else {
                     self.w("__neg(");
                     self.expr(&u.argument)?;
+                    let t = self.typed(u.span);
+                    self.w(&t);
+                    self.w(")");
                 }
-                self.w(")");
             }
             UnaryOperator::LogicalNot => {
                 self.w("(!");
@@ -673,8 +730,10 @@ impl Printer<'_> {
                 self.w(")");
             }
             UnaryOperator::BitwiseNot => {
-                self.w("(~");
-                self.paren(&u.argument)?;
+                self.w("__not(");
+                self.expr(&u.argument)?;
+                let t = self.typed(u.span);
+                self.w(&t);
                 self.w(")");
             }
             other => return Err(format!("cannot print unary {}", other.as_str())),
@@ -688,6 +747,8 @@ impl Printer<'_> {
             self.expr(&b.left)?;
             self.w(", ");
             self.expr(&b.right)?;
+            let t = self.typed(b.span);
+            self.w(&t);
             self.w(")");
             return Ok(());
         }
@@ -754,12 +815,27 @@ impl Printer<'_> {
             self.w("])");
             return Ok(());
         }
+        let ty = self.ty(c.span);
         match &c.callee {
+            Expression::Identifier(id) if id.name == "idiv" => {
+                self.w("idiv");
+                let t = self.typed(c.span);
+                return self.args_then(&c.arguments, &t);
+            }
             Expression::Identifier(id) => self.w(match id.name.as_str() {
                 "parseInt" => "__pint",
                 "parseFloat" | "Number" => "__pnum",
                 n => n,
             }),
+            Expression::StaticMemberExpression(m)
+                if ty == Some("f32")
+                    && matches!(&m.object, Expression::Identifier(o) if o.name == "Math") =>
+            {
+                let _ = write!(self.out, "Math.fround(Math.{}", m.property.name);
+                self.args(&c.arguments)?;
+                self.w(")");
+                return Ok(());
+            }
             Expression::StaticMemberExpression(m) => {
                 self.paren(&m.object)?;
                 self.w(".");
@@ -798,9 +874,10 @@ impl Printer<'_> {
         for (k, q) in t.quasis.iter().enumerate() {
             self.w(q.value.raw.as_str());
             if let Some(e) = t.expressions.get(k) {
-                self.w("${");
+                let single = self.ty(e.span()) == Some("f32");
+                self.w(if single { "${__f32s(" } else { "${" });
                 self.expr(e)?;
-                self.w("}");
+                self.w(if single { ")}" } else { "}" });
             }
         }
         self.w("`");

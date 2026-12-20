@@ -156,8 +156,16 @@ pub(crate) fn always_returns(s: &Statement) -> bool {
 pub(crate) fn builtin(n: &str) -> bool {
     matches!(
         n,
-        "toF64"
+        "toI8"
+            | "toI16"
+            | "toI32"
             | "toI64"
+            | "toU8"
+            | "toU16"
+            | "toU32"
+            | "toU64"
+            | "toF32"
+            | "toF64"
             | "idiv"
             | "drop"
             | "assert"

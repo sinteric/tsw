@@ -132,14 +132,18 @@ impl<'s> Cx<'s> {
         if is_eq(n.operator) && (matches!(lt, Ty::Lits(_)) || matches!(rt, Ty::Lits(_))) {
             return self.lits_eq(n, &lt, &rt);
         }
-        if matches!((&lt, &rt), (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)) {
+        if let (Ty::Num(a), Ty::Num(b)) = (&lt, &rt)
+            && a != b
+        {
             return err_rule(
                 n.span,
                 "no-mixed-numbers",
                 format!(
-                    "cannot mix {} and {}: convert one side with `toF64(...)` or `toI64(...)`; a number written without a type, like `const k = 2`, is i64",
-                    self.ty_name(&lt),
-                    self.ty_name(&rt)
+                    "cannot mix {} and {}: convert one side with `{}(...)` or `{}(...)`; a number written without a type, like `const k = 2`, is i64",
+                    a.name(),
+                    b.name(),
+                    a.conv(),
+                    b.conv()
                 ),
             );
         }
@@ -300,21 +304,17 @@ impl<'s> Cx<'s> {
             return Ok(Ty::Bool);
         }
         if is_eq(b.operator) {
-            let i = match (&t, b.operator) {
-                (Ty::I64, B::StrictEquality) => I::I64Eq,
-                (Ty::I64, _) => I::I64Ne,
-                (Ty::F64, B::StrictEquality) => I::F64Eq,
-                (Ty::F64, _) => I::F64Ne,
-                (Ty::Bool, B::StrictEquality) => I::I32Eq,
-                (Ty::Bool, _) => I::I32Ne,
-                (t, _) => {
+            match &t {
+                Ty::Num(n) => self.num_eq(*n, b.operator == B::StrictEquality),
+                Ty::Bool if b.operator == B::StrictEquality => self.e(I::I32Eq),
+                Ty::Bool => self.e(I::I32Ne),
+                t => {
                     return err(
                         b.span,
                         format!("cannot compare {} with ===", self.ty_name(t)),
                     );
                 }
-            };
-            self.e(i);
+            }
             return Ok(Ty::Bool);
         }
         if is_cmp(b.operator) && t == Ty::Str {
@@ -322,18 +322,10 @@ impl<'s> Cx<'s> {
             return Ok(Ty::Bool);
         }
         if is_cmp(b.operator) {
-            let i = match (&t, b.operator) {
-                (Ty::I64, B::LessThan) => I::I64LtS,
-                (Ty::I64, B::LessEqualThan) => I::I64LeS,
-                (Ty::I64, B::GreaterThan) => I::I64GtS,
-                (Ty::I64, B::GreaterEqualThan) => I::I64GeS,
-                (Ty::F64, B::LessThan) => I::F64Lt,
-                (Ty::F64, B::LessEqualThan) => I::F64Le,
-                (Ty::F64, B::GreaterThan) => I::F64Gt,
-                (Ty::F64, B::GreaterEqualThan) => I::F64Ge,
-                (t, _) => return err(b.span, format!("cannot order {}", self.ty_name(t))),
+            let Ty::Num(n) = t else {
+                return err(b.span, format!("cannot order {}", self.ty_name(&t)));
             };
-            self.e(i);
+            self.num_order(n, b.operator);
             return Ok(Ty::Bool);
         }
         self.arith(b.operator, &t, b.span)?;

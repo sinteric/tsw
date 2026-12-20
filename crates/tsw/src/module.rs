@@ -441,8 +441,8 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32], vec![ValType::I64]),
-        (vec![ValType::I64], vec![ValType::I32]),
-        (vec![ValType::F64], vec![ValType::I32]),
+        (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
+        (vec![ValType::F64, ValType::I32], vec![ValType::I32]),
         (
             vec![ValType::I64, ValType::I32, ValType::I32],
             vec![ValType::I64],

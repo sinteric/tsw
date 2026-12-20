@@ -10,9 +10,14 @@ use crate::error::Error;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Val {
+    S8(i8),
+    S16(i16),
     S32(i32),
-    U32(u32),
     S64(i64),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
     F32(f32),
     F64(f64),
     Bool(bool),
@@ -362,8 +367,13 @@ impl Ret for Option<Val> {
 
 pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
     match (w, v) {
-        (Wit::S32, Val::S32(_))
+        (Wit::S8, Val::S8(_))
+        | (Wit::S16, Val::S16(_))
+        | (Wit::S32, Val::S32(_))
+        | (Wit::U8, Val::U8(_))
+        | (Wit::U16, Val::U16(_))
         | (Wit::U32, Val::U32(_))
+        | (Wit::U64, Val::U64(_))
         | (Wit::F32, Val::F32(_))
         | (Wit::S64, Val::S64(_))
         | (Wit::F64, Val::F64(_))
@@ -446,8 +456,13 @@ macro_rules! scalar {
     };
 }
 
+scalar!(i8, S8, s8);
+scalar!(i16, S16, s16);
 scalar!(i32, S32, s32);
+scalar!(u8, U8, u8);
+scalar!(u16, U16, u16);
 scalar!(u32, U32, u32);
+scalar!(u64, U64, u64);
 scalar!(f32, F32, f32);
 scalar!(i64, S64, s64);
 scalar!(f64, F64, f64);
@@ -515,8 +530,13 @@ fn field<'a>(vs: &'a [(String, Val)], name: &str) -> Result<&'a Val, Error> {
 impl Val {
     pub fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
         Ok(match w {
+            Wit::S8 => Val::S8(r.s8(w)?),
+            Wit::S16 => Val::S16(r.s16(w)?),
             Wit::S32 => Val::S32(r.s32(w)?),
+            Wit::U8 => Val::U8(r.u8(w)?),
+            Wit::U16 => Val::U16(r.u16(w)?),
             Wit::U32 => Val::U32(r.u32(w)?),
+            Wit::U64 => Val::U64(r.u64(w)?),
             Wit::F32 => Val::F32(r.f32(w)?),
             Wit::S64 => Val::S64(r.s64(w)?),
             Wit::F64 => Val::F64(r.f64(w)?),
@@ -548,8 +568,13 @@ impl Val {
 
     pub fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
         match (w, self) {
+            (Wit::S8, Val::S8(x)) => wr.s8(w, *x),
+            (Wit::S16, Val::S16(x)) => wr.s16(w, *x),
             (Wit::S32, Val::S32(x)) => wr.s32(w, *x),
+            (Wit::U8, Val::U8(x)) => wr.u8(w, *x),
+            (Wit::U16, Val::U16(x)) => wr.u16(w, *x),
             (Wit::U32, Val::U32(x)) => wr.u32(w, *x),
+            (Wit::U64, Val::U64(x)) => wr.u64(w, *x),
             (Wit::F32, Val::F32(x)) => wr.f32(w, *x),
             (Wit::S64, Val::S64(x)) => wr.s64(w, *x),
             (Wit::F64, Val::F64(x)) => wr.f64(w, *x),

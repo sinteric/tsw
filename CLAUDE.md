@@ -15,7 +15,7 @@ When a program stops with a trap, the host can say where in the source. The
 module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
-overflow, division by zero, shift count, number to i64, assertion, stopped
+overflow, division by zero, shift count, number conversion, assertion, stopped
 inside a call, budget used up, memory used up). A site's value is its place
 in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
 low four bits name the kind even in a module without the section, and a stop
@@ -307,6 +307,9 @@ call, so the budget covers the work between two awaits.
     `give_result`, `take_result`, `flat`, `size_align`), over any guest
     memory that implements `abi::Memory` (its bytes and `cabi_realloc`).
   - `crates/harness`: the test harness. It prints a program as JavaScript,
+    with the type of each expression whose type is a number other than
+    `i64` from the compiler's `Output::numbers` (each a `tsw::NumberAt`:
+    the expression's start and end and its WIT type),
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs. `harness::canon` is wasmtime
     glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
@@ -373,7 +376,8 @@ call, so the budget covers the work between two awaits.
   answered at once, once with every await suspended, its frame copied out,
   the heap overwritten and the frame copied back.
 - `crates/harness/tests/generated.rs`: the same comparison over random
-  programs; `TSW_GEN_CASES` sets how many (300 by default).
+  programs, with parts in every integer type and in `f32`;
+  `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.
@@ -431,11 +435,15 @@ call, so the budget covers the work between two awaits.
   `TSW_CALL_STACK` set, the harness compiles every program with the option
   and checks that each call that returns leaves `__depth` at zero; CI runs
   the harness that way too.
-- `crates/harness/tests/narrow_numbers.rs`: host functions that take and
-  give `f32`, `i32` and `u32`: `f32` rounds to nearest, `i32` and `u32` stop
-  the program outside their range, results widen by their sign, all alike on
-  wasmi and wasmtime; the imports' wasm and WIT types, resource methods and a
-  host Promise, and that the types stay at the host.
+- `crates/harness/tests/numbers.rs`: host functions that take and give
+  every number type, alike on wasmi and wasmtime: a conversion to `f32`
+  rounds to nearest, one to an integer type stops the program outside its
+  range, a small integer the host gives is cut to its type and a `u64`
+  crosses whole; the imports' wasm and WIT types, resource methods, a host
+  Promise and an export; a world with every number type, and every type
+  used inside the program. `tests/corpus/sized.ts` runs the same types
+  against Node: records, classes, arrays, closures, an await, text and
+  conversions.
 - `crates/harness/tests/namespaces.rs`: host functions in
   `declare namespace` import from a wasm module per namespace, under the
   names `calc.f` in the interface; the same name in two namespaces on wasmi and
@@ -527,8 +535,8 @@ call, so the budget covers the work between two awaits.
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings (records with
   `T | null` fields and lists of `T | null` both ways), values spilled to
-  memory past 16 flat parameters (host functions, narrowed host functions
-  and exports), booleans that come in as values other than 0 or 1, refused
+  memory past 16 flat parameters (host functions, a host function of
+  small integers and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports, async host answers of strings, records, options and
@@ -559,7 +567,10 @@ call, so the budget covers the work between two awaits.
   host function, and an instance or a type that does not fit refused), a
   prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
-  read or does not match the host, `f32`, `i32` and `u32` at the host,
+  read or does not match the host, every number type as an argument and
+  a result, in records, lists and options, as an async answer and as `Val`,
+  and a small type's overflow stopping where it happens (in
+  `crates/tsw-host/tests/numbers.rs`),
   tagged unions both ways
   (whole, in records, lists and options, as an async answer and past 16
   flat values, as `Val::Tagged`, their declarations read back, a case or
@@ -604,9 +615,11 @@ call, so the budget covers the work between two awaits.
   cut into files at each NUL byte; `cargo +nightly fuzz run differential` turns the input
   bytes into a random program and fails on a difference from Node.
 
-The Node side follows the language, not JavaScript: integer literals are
-BigInt, `+ - *` on i64 trap outside the i64 range, mixing i64 and f64 is an
-error, and an index write out of range traps. The test host is defined twice,
+The Node side follows the language, not JavaScript: values of every integer
+type are BigInt, `+ - *`, unary `-`, `<<` and `idiv` trap outside the
+type's range, an `f32` is a Number rounded with `Math.fround` after each
+operation and written with the fewest digits that read back as it, mixing
+two number types is an error, and an index write out of range traps. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)

@@ -74,8 +74,8 @@ fn parse_reads_exports_and_types() {
 fn parse_reports_what_it_cannot_read() {
     for (text, want) in [
         (
-            "world a { export f: func() -> u8; }",
-            "the world uses `u8` before it defines it",
+            "world a { export f: func() -> char; }",
+            "the world uses `char` before it defines it",
         ),
         (
             "world a { export f: func() }",

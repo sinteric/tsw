@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use oxc_allocator::Allocator;
@@ -21,8 +21,8 @@ use crate::sites::{STACK_SLOTS, TrapKind};
 use crate::sitetable::SiteTable;
 use crate::typepass::TypePass;
 use crate::types::{
-    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, Narrow, Num,
-    ResDef, Ro, StructDef, Ty, UnionDef,
+    Alias, AsyncCx, ClassDef, FnSig, Import, Label, LitSet, Local, MAX_TYPE_DEPTH, Num, ResDef, Ro,
+    StructDef, Ty, UnionDef,
 };
 use crate::{R, err, err_rule};
 
@@ -67,7 +67,8 @@ pub(crate) struct Cx<'s> {
     pub(crate) uses_ftos: bool,
     pub(crate) uses_case: bool,
     pub(crate) uses_inbox: bool,
-    pub(crate) float_lits: Vec<u32>,
+    pub(crate) numbers: BTreeMap<(u32, u32), Num>,
+    pub(crate) probing: u32,
     pub(crate) lam_defs: Vec<LamDef<'s>>,
     pub(crate) lam_stack: Vec<LamCx>,
     pub(crate) lam_active: Vec<usize>,
@@ -102,7 +103,6 @@ pub(crate) struct Cx<'s> {
     pub(crate) tp: TypePass<'s>,
     pub(crate) boundary: Rc<HashMap<String, (Vec<Ty>, Ty)>>,
     pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
-    pub(crate) narrow: HashMap<String, Narrow>,
     pub(crate) cur_span: Span,
     pub(crate) sites: Rc<RefCell<SiteTable>>,
     pub(crate) body_span: Option<Span>,
@@ -189,7 +189,8 @@ impl<'s> Cx<'s> {
             uses_ftos: false,
             uses_case: false,
             uses_inbox: false,
-            float_lits: vec![],
+            numbers: BTreeMap::new(),
+            probing: 0,
             lam_defs: vec![],
             lam_stack: vec![],
             lam_active: vec![],
@@ -224,7 +225,6 @@ impl<'s> Cx<'s> {
             tp: TypePass::default(),
             boundary: Rc::default(),
             wit_imports: vec![],
-            narrow: HashMap::new(),
             cur_span: Span::default(),
             sites: Rc::default(),
             body_span: None,
@@ -234,8 +234,7 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn ty_name(&self, t: &Ty) -> String {
         match t {
-            Ty::I64 => "i64".into(),
-            Ty::F64 => "f64".into(),
+            Ty::Num(n) => n.name().into(),
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
             Ty::Dec => "decimal".into(),
@@ -422,6 +421,7 @@ impl<'s> Cx<'s> {
         self.e(match v {
             ValType::I64 => I::I64Const(0),
             ValType::F64 => I::F64Const(0.0.into()),
+            ValType::F32 => I::F32Const(0.0.into()),
             _ => I::I32Const(0),
         });
     }
@@ -558,19 +558,12 @@ impl<'s> Cx<'s> {
             return Ok(t);
         }
         Ok(match n {
-            "i64" => Ty::I64,
-            "f64" => Ty::F64,
             "decimal" => Ty::Dec,
             "Places" => Ty::Places,
-            n if Num::of(n).is_some() && !self.aliases.contains_key(n) => {
-                return err_rule(
-                    r.span,
-                    "narrow-at-host",
-                    format!(
-                        "`{n}` is only for a parameter or the result of a host function: use `{}` here; it converts when it crosses",
-                        if n == "f32" { "f64" } else { "i64" }
-                    ),
-                );
+            n if !self.aliases.contains_key(n)
+                && let Some(k) = Num::of(n) =>
+            {
+                Ty::Num(k)
             }
             n => match self.aliases.get(n) {
                 Some(Alias::Struct(i)) => Ty::Struct(*i, Ro::Mut),

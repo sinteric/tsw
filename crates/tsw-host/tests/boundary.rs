@@ -552,7 +552,7 @@ export function use(c: Counter): i64 { return c.bump(10); }
 }
 
 #[test]
-fn namespaces_and_narrow_numbers() {
+fn namespaces_and_small_numbers() {
     let out = build(
         r#"
 declare namespace calc {
@@ -570,7 +570,7 @@ export function f(k: i64): i64 {
   return calc.scale(k) + app.scale(k) * 10 + scale(k) * 100;
 }
 export function g(x: f64, n: i64): f64 {
-  return half(x) + toF64(wrap(n) + neg(n));
+  return toF64(half(toF32(x))) + toF64(toI64(wrap(toU32(n))) + toI64(neg(toI32(n))));
 }
 export async function h(k: i64): Promise<i64> {
   const v = await calc.load(k);

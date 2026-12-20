@@ -6,7 +6,7 @@ use crate::cx::Cx;
 use crate::layout::{
     F_ALLOC, F_CONCAT, F_DTOS, F_FTOS, F_ITOS, F_SLEN, F_STREQ, F_ULIM, STR_HEAD, TID_RAW, ma,
 };
-use crate::types::Ty;
+use crate::types::{Num, Ty};
 use crate::{R, err, err_rule};
 
 enum Piece {
@@ -43,7 +43,7 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn mixed_add(&self, lt: &Ty, rt: &Ty, span: Span) -> R<()> {
-        let scalar = |t: &Ty| matches!(t, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Dec);
+        let scalar = |t: &Ty| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Dec);
         let mixed = (*lt == Ty::Str && scalar(rt)) || (scalar(lt) && *rt == Ty::Str);
         if !mixed {
             return Ok(());
@@ -59,19 +59,37 @@ impl<'s> Cx<'s> {
         )
     }
 
+    pub(crate) fn num_text(&mut self, n: Num) {
+        if n.is_float() {
+            self.uses_ftos = true;
+            if n == Num::F32 {
+                self.e(I::F64PromoteF32);
+            }
+            self.e(I::I32Const(i32::from(n == Num::F32)));
+            self.e(I::Call(self.fb + F_FTOS));
+            return;
+        }
+        if !n.wide() {
+            self.e(if n.signed() {
+                I::I64ExtendI32S
+            } else {
+                I::I64ExtendI32U
+            });
+        }
+        self.e(I::I32Const(i32::from(n.signed())));
+        self.e(I::Call(self.fb + F_ITOS));
+    }
+
     fn text_of(&mut self, e: &'s Expression<'s>) -> R<()> {
         let t = self.expr(e, None)?;
         match t {
             Ty::Str => {}
             Ty::Lits(set) => self.widen(set),
-            Ty::I64 => self.e(I::Call(self.fb + F_ITOS)),
+            Ty::Num(n) => self.num_text(n),
             Ty::Places => {
                 self.e(I::I64ExtendI32U);
+                self.e(I::I32Const(1));
                 self.e(I::Call(self.fb + F_ITOS));
-            }
-            Ty::F64 => {
-                self.uses_ftos = true;
-                self.e(I::Call(self.fb + F_FTOS));
             }
             Ty::Dec => {
                 self.uses_dec = true;
@@ -101,7 +119,7 @@ impl<'s> Cx<'s> {
                     e.span(),
                     "template-scalars",
                     format!(
-                        "a template takes string, i64, f64, decimal or boolean, not {}: put a field of it in the template",
+                        "a template takes a string, a number, a decimal or a boolean, not {}: put a field of it in the template",
                         self.ty_name(&t)
                     ),
                 );

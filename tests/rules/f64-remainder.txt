@@ -1,1 +1,1 @@
-2:10: `%` is for i64 only [f64-remainder]
+2:10: `%` is for integer types, not f64 [f64-remainder]

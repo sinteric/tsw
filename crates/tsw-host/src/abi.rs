@@ -37,10 +37,12 @@ pub fn flat(w: &Wit, out: &mut Vec<RawTy>) {
 
 fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
     match w {
-        Wit::S64 => out(RawTy::I64),
+        Wit::S64 | Wit::U64 => out(RawTy::I64),
         Wit::F64 => out(RawTy::F64),
         Wit::F32 => out(RawTy::F32),
-        Wit::S32 | Wit::U32 | Wit::Places => out(RawTy::I32),
+        Wit::S8 | Wit::S16 | Wit::S32 | Wit::U8 | Wit::U16 | Wit::U32 | Wit::Places => {
+            out(RawTy::I32)
+        }
         Wit::Decimal => {
             out(RawTy::I64);
             out(RawTy::I64);
@@ -164,9 +166,14 @@ pub fn flat_len(w: &Wit) -> usize {
                 .max()
                 .unwrap_or(0)
         }
-        Wit::S32
-        | Wit::U32
+        Wit::S8
+        | Wit::S16
+        | Wit::S32
         | Wit::S64
+        | Wit::U8
+        | Wit::U16
+        | Wit::U32
+        | Wit::U64
         | Wit::F32
         | Wit::F64
         | Wit::Bool
@@ -179,10 +186,11 @@ pub fn flat_len(w: &Wit) -> usize {
 
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
-        Wit::S64 | Wit::F64 => (8, 8),
+        Wit::S64 | Wit::U64 | Wit::F64 => (8, 8),
         Wit::Decimal => (16, 8),
         Wit::S32 | Wit::U32 | Wit::F32 | Wit::Places => (4, 4),
-        Wit::Bool => (1, 1),
+        Wit::S16 | Wit::U16 => (2, 2),
+        Wit::Bool | Wit::S8 | Wit::U8 => (1, 1),
         Wit::Enum(_, cs) => {
             let n = tag_size(cs.len());
             (n, n)
@@ -424,6 +432,54 @@ impl<'g, 's> Reader<'g, 's> {
         let out = f(self);
         self.func = func;
         out
+    }
+
+    fn small(&mut self, n: u32) -> Result<u32, Error> {
+        match self.src {
+            Src::Flat(_) => self.i32_raw(),
+            Src::Mem(p) => tag(self.g, p, n),
+        }
+    }
+
+    pub fn s8(&mut self, w: &Wit) -> Result<i8, Error> {
+        match w {
+            Wit::S8 => self.small(1).map(|x| x as i8),
+            w => Err(not_wit("s8", w)),
+        }
+    }
+
+    pub fn s16(&mut self, w: &Wit) -> Result<i16, Error> {
+        match w {
+            Wit::S16 => self.small(2).map(|x| x as i16),
+            w => Err(not_wit("s16", w)),
+        }
+    }
+
+    pub fn u8(&mut self, w: &Wit) -> Result<u8, Error> {
+        match w {
+            Wit::U8 => self.small(1).map(|x| x as u8),
+            w => Err(not_wit("u8", w)),
+        }
+    }
+
+    pub fn u16(&mut self, w: &Wit) -> Result<u16, Error> {
+        match w {
+            Wit::U16 => self.small(2).map(|x| x as u16),
+            w => Err(not_wit("u16", w)),
+        }
+    }
+
+    pub fn u64(&mut self, w: &Wit) -> Result<u64, Error> {
+        if *w != Wit::U64 {
+            return Err(not_wit("u64", w));
+        }
+        match self.src {
+            Src::Flat(_) => match self.raw()? {
+                Raw::I64(x) => Ok(x.cast_unsigned()),
+                r => Err(wrong_raw("i64", r)),
+            },
+            Src::Mem(p) => read_i64(self.g, p).map(i64::cast_unsigned),
+        }
     }
 
     pub fn s32(&mut self, w: &Wit) -> Result<i32, Error> {
@@ -795,6 +851,41 @@ impl<'a> Writer<'a> {
             }
         });
         out
+    }
+
+    pub fn s8(&mut self, w: &Wit, x: i8) -> Result<(), Error> {
+        match w {
+            Wit::S8 => self.emit(Raw::I32(i32::from(x)), &x.to_le_bytes()),
+            w => Err(not_wit("s8", w)),
+        }
+    }
+
+    pub fn s16(&mut self, w: &Wit, x: i16) -> Result<(), Error> {
+        match w {
+            Wit::S16 => self.emit(Raw::I32(i32::from(x)), &x.to_le_bytes()),
+            w => Err(not_wit("s16", w)),
+        }
+    }
+
+    pub fn u8(&mut self, w: &Wit, x: u8) -> Result<(), Error> {
+        match w {
+            Wit::U8 => self.emit(Raw::I32(i32::from(x)), &x.to_le_bytes()),
+            w => Err(not_wit("u8", w)),
+        }
+    }
+
+    pub fn u16(&mut self, w: &Wit, x: u16) -> Result<(), Error> {
+        match w {
+            Wit::U16 => self.emit(Raw::I32(i32::from(x)), &x.to_le_bytes()),
+            w => Err(not_wit("u16", w)),
+        }
+    }
+
+    pub fn u64(&mut self, w: &Wit, x: u64) -> Result<(), Error> {
+        match w {
+            Wit::U64 => self.emit(Raw::I64(x.cast_signed()), &x.to_le_bytes()),
+            w => Err(not_wit("u64", w)),
+        }
     }
 
     pub fn s32(&mut self, w: &Wit, x: i32) -> Result<(), Error> {

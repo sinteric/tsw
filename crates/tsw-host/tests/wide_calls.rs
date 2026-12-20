@@ -99,7 +99,7 @@ impl Args for B17 {
 
 fn spilled_import(name: &str, ret: &str) -> (tsw::Output, tsw::Interface) {
     let src = format!(
-        "declare function {name}({}): {ret};\nexport function f(): i64 {{ return {name}({}); }}",
+        "declare function {name}({}): {ret};\nexport function f(): i64 {{ return toI64({name}({})); }}",
         params(17, "i64"),
         args(17)
     );
@@ -131,7 +131,7 @@ fn an_import_with_17_numbers_passes_them_through_memory() {
 }
 
 #[test]
-fn a_narrowed_import_with_17_numbers_passes_them_through_memory() {
+fn a_small_int_import_with_17_numbers_passes_them_through_memory() {
     let (out, iface) = spilled_import("n17", "i32");
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);

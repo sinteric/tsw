@@ -2,11 +2,16 @@ pub(crate) const WIT_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wit {
-    S64,
-    F64,
+    S8,
+    S16,
     S32,
+    S64,
+    U8,
+    U16,
     U32,
+    U64,
     F32,
+    F64,
     Bool,
     String,
     List(Box<Wit>),
