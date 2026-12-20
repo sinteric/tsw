@@ -251,6 +251,7 @@ pub(crate) struct Local {
     pub(crate) idx: u32,
     pub(crate) mutable: bool,
     pub(crate) lam: Option<usize>,
+    pub(crate) cell: bool,
     pub(crate) lit: Option<std::rc::Rc<str>>,
 }
 

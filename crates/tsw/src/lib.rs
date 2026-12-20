@@ -41,6 +41,8 @@ mod expr;
 #[cfg(feature = "compile")]
 mod files;
 #[cfg(feature = "compile")]
+mod fnvals;
+#[cfg(feature = "compile")]
 mod generics;
 #[cfg(feature = "compile")]
 mod handlers;
@@ -48,6 +50,8 @@ mod handlers;
 mod kept;
 #[cfg(feature = "compile")]
 mod layout;
+#[cfg(feature = "compile")]
+mod leaves;
 #[cfg(feature = "compile")]
 mod limits;
 #[cfg(feature = "compile")]

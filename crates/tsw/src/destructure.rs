@@ -65,6 +65,10 @@ impl<'s> Cx<'s> {
             self.e(I::LocalGet(src));
             self.load(&ft, off);
             let ty = if mutable { ft.value() } else { ft };
+            if self.sharing.cells.contains(&b.span.start) {
+                self.bind_cell(b.name.as_str(), ty);
+                continue;
+            }
             let idx = self.new_local(&ty);
             self.set_vals(idx, &ty);
             self.freeze_alias(init, idx, &ty);
@@ -76,6 +80,7 @@ impl<'s> Cx<'s> {
                     idx,
                     mutable,
                     lam: None,
+                    cell: false,
                     lit: None,
                 },
             );

@@ -173,11 +173,16 @@ impl<'s> Cx<'s> {
         }
         let saved = std::mem::take(&mut self.code);
         let saved_locals = self.locals.len();
+        let made = (self.lifts.len(), self.env_ptrs.len(), self.jobs.len());
         self.probing += 1;
         let r = self.expr(e, None);
         self.probing -= 1;
         self.code = saved;
         self.drop_locals(saved_locals);
+        if self.jobs.len() == made.2 {
+            self.lifts.truncate(made.0);
+            self.env_ptrs.truncate(made.1);
+        }
         let t = r?;
         self.record(e, Kind::Probe, &t);
         Ok(t)

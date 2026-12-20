@@ -520,6 +520,9 @@ impl<'s> Cx<'s> {
         let c = self.await_call(a)?;
         let args = plain_args(c)?;
         let callee = unparen(&c.callee);
+        if let Some(k) = self.awaited_value(callee)? {
+            return self.await_fn_value(callee, k, &args, c.span);
+        }
         let (sig, this_obj, name) = self.await_target(c, callee, &args)?;
         let Some(asig) = sig.asy.clone() else {
             return err_rule_fix(

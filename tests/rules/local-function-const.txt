@@ -1,1 +1,1 @@
-2:7: a local function is a const: `const f = (...) => ...` [local-function-const]
+2:7: a `let` that holds a function needs its type, `let f: (x: i64) => i64 = ...`; a local function that does not change is a const, `const f = (...) => ...` [local-function-const]
