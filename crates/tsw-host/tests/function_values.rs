@@ -265,16 +265,16 @@ fn a_nullable_value_is_checked_before_a_call() {
 
 #[test]
 fn an_async_value_does_not_reach_a_host_function_yet() {
-    let msg = refused(&format!(
+    let msg = refused(
         "declare function keepJob(f: () => Promise<i64>): void;
-async function one(): Promise<i64> {{
+async function one(): Promise<i64> {
   return 1;
-}}
-export function go(): void {{
+}
+export function go(): void {
   const f: () => Promise<i64> = one;
   keepJob(f);
-}}
-"
-    ));
+}
+",
+    );
     assert!(msg.contains("as an arrow function or a name"), "{msg}");
 }
