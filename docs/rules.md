@@ -2524,10 +2524,11 @@ a host Promise.
   payload for a kind with none). `Output::interface` gives it as
   `Wit::Tagged`, its name and each kind with its fields. Flat, it is an `i32`
   case position followed by the places of the case's fields, each place the
-  widest of what the cases put there, as for the union below; in memory it is
-  the case position in one byte (two past 256 cases, four past 65,536) and the
-  case's fields after it as a record, aligned to the largest case. A position
-  past the last case stops the program where it comes in.
+  widest of what the cases put there (`i32` with `f32` is `i32`, any other two
+  different types are `i64`) and the places a case does not fill are zero; in
+  memory it is the case position in one byte (two past 256 cases, four past
+  65,536) and the case's fields after it as a record, aligned to the largest
+  case. A position past the last case stops the program where it comes in.
 - A `decimal` crosses as itself, exactly, both ways and wherever a number
   can: `Wit::Decimal`, declared `decimal`. Flat, it is two `i64`: the low 64
   bits of its 96-bit whole number, then the high 32 bits with the flags
@@ -2542,23 +2543,6 @@ a host Promise.
 - A `Places` crosses as its count, an `i32` from 0 to 28: `Wit::Places`,
   declared `Places`, `tsw_host::Places` in a Rust host. A count past 28
   stops the program where it comes in.
-- A host function or resource method can take a union of types that cross,
-  like `string | Cell<string>`, as a whole parameter: WIT `variant` with
-  one case per type in the order written, so the world's
-  `variant textSource { value(string), cell(Cell<string>) }` is
-  `string | Cell<string>`. The program never holds such a value: the
-  argument's own type picks the case, and the compiler passes that case's
-  position and its value, so a `string` goes as case 0 and a
-  `Cell<string>` as case 1. An argument that fits no case or more than one
-  is a compile error. The union is not a result, a field of a record, an
-  element of a list, `| null`, an export parameter or a parameter of a
-  function handed to the host, and a type can be in
-  it once. Flat, it is an `i32` case position followed by the case's flat
-  values; each place holds the widest of what the cases put there (`i32`
-  with `f32` is `i32`, any other two different types are `i64`) and the
-  places a case does not fill are zero. In memory it is the case position
-  in one byte (two past 256 cases) and the case's value after it, aligned
-  to the largest case.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
   host, and the program's value does not change. One the host passes in is a
@@ -2678,9 +2662,8 @@ export function f(n: i64): i64 {
 
 ### `no-unions-across`
 
-A union of types that are not tagged by `kind`, like
-`string | Cell<string>`, can be a whole parameter of a host function, and
-nothing else. To put one in a list, a record or `| null`, tag it.
+A union of types that are not tagged by `kind`, like `string | i64`, does
+not exist, in the program or at the host: tag it, one kind for each type.
 
 ```ts reject no-unions-across
 declare function total(rs: (string | i64)[]): i64;
@@ -3815,10 +3798,11 @@ export function f(): i64 {
   Promise<i64>; }`, and is awaited like an async host function,
   `const n = await w.pick("file");`. It imports `[method]Win.pick`, which
   takes the resource first, and `[result][method]Win.pick`, and in the world
-  it is `pick: async func(kind: string) -> s64;`. When the resource is freed
-  while the call waits, by the host or by `drop(w)` in the program, the call
-  does not go on: the host's answer to it stops the program as a use of a
-  freed handle.
+  it is `pick: async func(kind: string) -> s64;`. Freeing the resource while
+  the call waits, by the host or by `drop(w)` in the program, does not stop
+  the call: the host's answer resumes it, and a later use of the freed
+  handle stops the program there. Only the host dropping the waiting task
+  ends a call that waits.
 - A resource is given back with `drop(x)` once it is no longer needed. A
   resource kept in state or used by a function the host keeps stays valid
   until it is dropped (see
@@ -3866,8 +3850,11 @@ else. The reader takes `export name: func(...) -> T;` and
 `export name: async func(...) -> T;`, the same with `import`, the types
 `s64`, `f64`, `s32`, `u32`, `f32`, `bool`, `string`, `list<T>` and
 `option<T>`, and `record`,
-`enum`, `resource` and `type` definitions. A resource lists its methods,
-`resource Item { price: func() -> s64; }`. WIT has no function types and no
+`enum`, `variant`, `resource` and `type` definitions. A `variant` is a tagged
+union: each case is a kind, and a case with a payload has one field, named
+after the case, so `variant source { text(string), none }` is
+`{ kind: "text"; text: string } | { kind: "none" }`. A resource lists its
+methods, `resource Item { price: func() -> s64; }`. WIT has no function types and no
 generics, so tsw reads two additions: a parameter of an import can be
 `func(...) -> T` or `async func(...) -> T`, a function the host takes, and an
 import or a resource can have type parameters, `resource Cell<T> { get:

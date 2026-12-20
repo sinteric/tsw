@@ -1,1 +1,1 @@
-1:24: string | i64 goes to the host only as a whole parameter of a host function, not inside a list, record or `| null` [no-unions-across]
+1:29: a union of types is tagged by `kind`: `{ kind: "a"; a: A } | { kind: "b"; b: B }`; other unions are only `T | null` [no-unions-across]

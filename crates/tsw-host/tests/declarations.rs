@@ -49,7 +49,6 @@ fn run_async(e: Engine, out: &tsw::Output) -> i64 {
     for _ in 0..10 {
         match run {
             Run::Done(v) => return v,
-            Run::Cancelled => panic!("{e:?}: cancelled"),
             Run::Waiting(task) => {
                 let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
                 p.data_mut().pending.clear();

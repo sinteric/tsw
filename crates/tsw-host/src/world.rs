@@ -380,7 +380,6 @@ fn handles_in(w: &Wit, func: Option<&WorldFunc>, out: &mut Vec<String>) {
         }
         Wit::List(t) | Wit::Option(t) => handles_in(t, None, out),
         Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, None, out)),
-        Wit::Variant(cs) => cs.iter().for_each(|t| handles_in(t, None, out)),
         Wit::Tagged(_, cs) => cs
             .iter()
             .flat_map(|(_, fs)| fs)

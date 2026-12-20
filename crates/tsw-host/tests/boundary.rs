@@ -405,7 +405,6 @@ export function plain(n: i64): i64 { return n + 1; }
                     assert_eq!(v, 3 * (1 + 2 + 3) + 4, "{e:?}");
                     break;
                 }
-                Run::Cancelled => panic!("{e:?}: cancelled"),
                 Run::Waiting(task) => {
                     assert_eq!(task.waiting_on(), "loadNum", "{e:?}");
                     let (t, k) = p.data_mut().tickets.pop().expect("a ticket");
@@ -483,7 +482,6 @@ export function arm(k: i64): void {
                     assert_eq!(v, 5 * 7 + 6 * 7 + 500, "{e:?}");
                     break;
                 }
-                Run::Cancelled => panic!("{e:?}: cancelled"),
                 Run::Waiting(task) => {
                     p.compact().expect("compact while waiting");
                     let (_, k) = p.data_mut().inner.tickets.pop().expect("ticket");

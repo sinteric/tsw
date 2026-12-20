@@ -1,4 +1,4 @@
-use tsw_host::{Answer, Cx, Engine, Error, Host, Program, Res, Resource, Run, Ticket};
+use tsw_host::{Answer, Cx, Engine, Error, Host, Program, Res, Resource, Run, Stop, Ticket};
 
 const SRC: &str = r#"
 declare class Job {
@@ -96,7 +96,6 @@ fn waiting<R>(e: Engine, r: Result<Run<R>, Error>) -> tsw_host::Task<R> {
     match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Waiting(t) => t,
         Run::Done(_) => panic!("{e:?}: done without waiting"),
-        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 
@@ -104,7 +103,6 @@ fn done<R>(e: Engine, r: Result<Run<R>, Error>) -> R {
     match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Done(v) => v,
         Run::Waiting(_) => panic!("{e:?}: still waiting"),
-        Run::Cancelled => panic!("{e:?}: cancelled"),
     }
 }
 
@@ -119,7 +117,6 @@ fn an_async_method_waits_for_the_host_and_resumes() {
         assert_eq!(p.data().asked.len(), 1, "{e:?}");
         assert_eq!(p.data().asked[0].0, "png", "{e:?}");
         assert_eq!(task.ticket(), p.data().asked[0].1, "{e:?}");
-        assert!(task.this().is_some(), "{e:?}: the task names its job");
         assert_eq!(done(*e, p.complete(task, 39_i64)), 42, "{e:?}");
     }
 }
@@ -146,26 +143,33 @@ fn an_async_method_waits_more_than_once() {
     }
 }
 
-fn cancelled<R>(e: Engine, r: Result<Run<R>, Error>) {
-    match r.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
-        Run::Cancelled => {}
-        Run::Done(_) => panic!("{e:?}: resumed after its job was freed"),
-        Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waiting_on()),
+#[test]
+fn a_job_freed_by_the_host_still_resumes_the_waiting_call() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
+        let w = p.data().wins[0];
+        assert!(p.drop_res(w), "{e:?}: the job is live");
+        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(p.data().marks, [1], "{e:?}");
     }
 }
 
 #[test]
-fn a_job_freed_by_the_host_cancels_the_waiting_call() {
+fn a_freed_job_used_after_the_await_stops_the_program() {
     for e in Engine::ALL {
         let mut p = program(*e);
-        let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
-        let h = task.this().expect("the job");
-        assert!(p.drop_handle(h), "{e:?}: the job is live");
-        cancelled(*e, p.complete(task, 1_i64));
-        assert!(
-            p.data().marks.is_empty(),
-            "{e:?}: the code after the await ran"
+        let task = waiting(
+            *e,
+            p.call_async::<(i64, String), i64>("pickOne", (3, "png".to_owned())),
         );
+        let w = p.data().wins[0];
+        assert!(p.drop_res(w), "{e:?}: the job is live");
+        let stop = p
+            .complete(task, 1_i64)
+            .err()
+            .and_then(|err| err.trap().map(|t| t.stop));
+        assert_eq!(stop, Some(Stop::Freed), "{e:?}");
         let again = waiting(
             *e,
             p.call_async::<(i64, String), i64>("pickOne", (5, "png".to_owned())),
@@ -175,33 +179,27 @@ fn a_job_freed_by_the_host_cancels_the_waiting_call() {
 }
 
 #[test]
-fn a_job_dropped_by_the_program_cancels_the_waiting_call() {
+fn a_job_dropped_by_the_program_still_resumes_the_waiting_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
         let w = p.data().wins[0];
         p.call::<(Res<Job>,), ()>("close", (w,))
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
-        cancelled(*e, p.complete(task, 1_i64));
-        assert!(
-            p.data().marks.is_empty(),
-            "{e:?}: the code after the await ran"
-        );
+        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(p.data().marks, [1], "{e:?}");
     }
 }
 
 #[test]
-fn a_cancelled_call_ends_every_async_function_that_awaits_it() {
+fn a_freed_job_resumes_every_async_function_that_awaits_it() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("outer", (3,)));
-        assert!(p.drop_handle(task.this().expect("the job")), "{e:?}");
-        cancelled(*e, p.complete(task, 1_i64));
-        assert!(p.data().marks.is_empty(), "{e:?}: {:?}", p.data().marks);
-        p.compact().unwrap_or_else(|err| panic!("{e:?}: {err}"));
-        let again = waiting(*e, p.call_async::<(i64,), i64>("outer", (4,)));
-        assert_eq!(done(*e, p.complete(again, 7_i64)), 7, "{e:?}");
-        assert_eq!(p.data().marks, [7, 8], "{e:?}");
+        let w = p.data().wins[0];
+        assert!(p.drop_res(w), "{e:?}");
+        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(p.data().marks, [1, 2], "{e:?}");
     }
 }
 

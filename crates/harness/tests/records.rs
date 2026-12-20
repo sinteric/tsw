@@ -154,13 +154,22 @@ impl Memory for Mem {
 }
 
 #[test]
-fn a_variant_crosses_in_memory_and_flat() {
-    let w = Wit::Variant(vec![Wit::String, Wit::S64, Wit::F32]);
+fn a_tagged_union_crosses_in_memory_and_flat() {
+    let case = |k: &str, w: Wit| (k.to_owned(), vec![(k.to_owned(), w)]);
+    let w = Wit::Tagged(
+        "Pick".to_owned(),
+        vec![
+            case("t", Wit::String),
+            case("n", Wit::S64),
+            case("f", Wit::F32),
+        ],
+    );
+    let val = |k: &str, v: Val| Val::Tagged(k.to_owned(), vec![(k.to_owned(), v)]);
     let mut g = Mem(vec![0; 256], 64);
     for v in [
-        Val::Variant(0, Box::new(Val::String("가a".into()))),
-        Val::Variant(1, Box::new(Val::S64(-7))),
-        Val::Variant(2, Box::new(Val::F32(1.5))),
+        val("t", Val::String("가a".into())),
+        val("n", Val::S64(-7)),
+        val("f", Val::F32(1.5)),
     ] {
         canon::store(&mut g, &w, &v, 0).expect("stores");
         assert_eq!(canon::load(&mut g, &w, 0).expect("loads"), v);
@@ -170,8 +179,8 @@ fn a_variant_crosses_in_memory_and_flat() {
         let back = canon::from_flat(&mut g, &w, &flat).expect("lifts");
         assert_eq!(back, v);
     }
-    canon::store(&mut g, &w, &Val::Variant(1, Box::new(Val::S64(9))), 0).expect("stores");
+    canon::store(&mut g, &w, &val("n", Val::S64(9)), 0).expect("stores");
     assert_eq!(g.0[0], 1);
     assert_eq!(&g.0[8..16], &9i64.to_le_bytes());
-    assert!(canon::store(&mut g, &w, &Val::Variant(3, Box::new(Val::S64(1))), 0).is_err());
+    assert!(canon::store(&mut g, &w, &val("x", Val::S64(1)), 0).is_err());
 }

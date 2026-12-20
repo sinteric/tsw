@@ -573,16 +573,17 @@ impl WitText {
         let mut cases = vec![];
         while !self.eat("}") {
             let c = self.next()?;
-            if !self.eat("(") {
-                return Err(format!(
-                    "case `{c}` of variant `{n}` has no type, which tsw does not read yet"
-                ));
+            let mut fields = vec![];
+            if self.eat("(") {
+                fields.push((c.clone(), self.ty()?));
+                self.expect(")")?;
             }
-            cases.push(self.ty()?);
-            self.expect(")")?;
+            cases.push((c, fields));
             self.eat(",");
         }
-        self.types.push((n, Wit::Variant(cases)));
+        let w = Wit::Tagged(n.clone(), cases);
+        self.named.push(WorldType::plain(&n, w.clone()));
+        self.types.push((n, w));
         Ok(())
     }
 
@@ -704,10 +705,5 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
             .unwrap_or_else(|| record_ts(fs, named)),
         Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, _) => n.clone(),
         Wit::Func => "function".to_owned(),
-        Wit::Variant(cs) => cs
-            .iter()
-            .map(|c| wit_ts(c, named))
-            .collect::<Vec<_>>()
-            .join(" | "),
     }
 }

@@ -78,10 +78,6 @@ fn parse_reports_what_it_cannot_read() {
             "the world uses `u8` before it defines it",
         ),
         (
-            "world a { variant v { x } }",
-            "case `x` of variant `v` has no type, which tsw does not read yet",
-        ),
-        (
             "world a { export f: func() }",
             "the world has `}` where `;` goes",
         ),
@@ -497,11 +493,11 @@ fn parse_reports_bad_imports() {
 }
 
 #[test]
-fn a_variant_in_the_world_is_a_union_parameter() {
+fn a_variant_in_the_world_is_a_tagged_union() {
     let w = World::parse(
         "world app {
   resource Cell<T> { get: func() -> T; }
-  variant textSource { value(string), cell(Cell<string>) }
+  variant textSource { value(string), cell(Cell<string>), none }
   import label: func(v: textSource) -> s64;
   export arm: func(k: s64);
 }",
@@ -510,14 +506,30 @@ fn a_variant_in_the_world_is_a_union_parameter() {
     let label = w.import("label").expect("has label");
     assert_eq!(
         label.params[0].ty,
-        Wit::Variant(vec![Wit::String, Wit::Handle("Cell<string>".to_owned())])
+        Wit::Tagged(
+            "textSource".to_owned(),
+            vec![
+                ("value".to_owned(), vec![("value".to_owned(), Wit::String)]),
+                (
+                    "cell".to_owned(),
+                    vec![("cell".to_owned(), Wit::Handle("Cell<string>".to_owned()))]
+                ),
+                ("none".to_owned(), vec![]),
+            ]
+        )
     );
     let d = w.declarations();
     assert!(
-        d.contains("declare function label(v: string | Cell<string>): i64;"),
+        d.contains(
+            "type textSource = { kind: \"value\"; value: string } | { kind: \"cell\"; cell: Cell<string> } | { kind: \"none\" };"
+        ),
         "{d}"
     );
-    let src = "export function arm(k: i64): void {\n  label(\"x\");\n  return;\n}\n";
+    assert!(
+        d.contains("declare function label(v: textSource): i64;"),
+        "{d}"
+    );
+    let src = "export function arm(k: i64): void {\n  label({ kind: \"value\", value: \"x\" });\n  return;\n}\n";
     tsw::compile_for(src, &w).expect("compiles");
     assert_eq!(World::from_declarations(&d).expect("reads back"), w);
 }

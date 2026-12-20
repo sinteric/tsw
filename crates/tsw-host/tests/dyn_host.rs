@@ -56,6 +56,16 @@ fn doc() -> Wit {
     ])
 }
 
+fn hold() -> Wit {
+    Wit::Tagged(
+        "Hold".into(),
+        vec![
+            ("flag".into(), vec![("flag".into(), Wit::Bool)]),
+            ("busy".into(), vec![("why".into(), Wit::String)]),
+        ],
+    )
+}
+
 fn order() -> Wit {
     Wit::Handle("Order".into())
 }
@@ -68,10 +78,10 @@ fn held(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
     };
     let b = cx.res(Res::<Order>::from(*h))?;
     match value {
-        Val::Variant(0, v) => b.held = **v == Val::Bool(true),
-        Val::Variant(1, v) => {
+        Val::Tagged(k, fs) if k == "flag" => b.held = fs[0].1 == Val::Bool(true),
+        Val::Tagged(k, fs) if k == "busy" => {
             b.held = true;
-            if let Val::String(s) = &**v {
+            if let Val::String(s) = &fs[0].1 {
                 b.why.clone_from(s);
             }
         }
@@ -153,10 +163,7 @@ fn host(e: Engine) -> Host<St> {
     h.resource::<Order>()
         .method_dyn(
             "held",
-            vec![
-                param("self", order()),
-                param("value", Wit::Variant(vec![Wit::Bool, Wit::String])),
-            ],
+            vec![param("self", order()), param("value", hold())],
             Some(order()),
             held,
         )
@@ -191,9 +198,10 @@ fn host(e: Engine) -> Host<St> {
 }
 
 const DECLS: &str = "type Doc = { title: string; size: i64 };
+type Hold = { kind: \"flag\"; flag: boolean } | { kind: \"busy\"; why: string };
 type Mode = \"read\" | \"edit\";
 declare class Order {
-  held(value: boolean | string): Order;
+  held(value: Hold): Order;
   why(): string;
 }
 declare function describe(doc: Doc, mode: Mode): string;
@@ -209,7 +217,7 @@ export declare function fetch(a: i64): Promise<string>;
 
 const APP: &str = r#"
 export function run(n: i64): i64 {
-  const b = order().held(true).held("busy");
+  const b = order().held({ kind: "flag", flag: true }).held({ kind: "busy", why: "busy" });
   app.onEvent((times: i64): i64 => times * 7 + n);
   let out = each((k: i64): i64 => k * 10);
   if (describe({ title: "t", size: n }, "edit") === "t/5/edit") {

@@ -188,11 +188,9 @@ call, so the budget covers the work between two awaits.
     from an `Output` (`instantiate`, with the `compile` feature) or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with `complete`
-    (an async resource method's task names its resource, `Task::this`, and
-    `complete` on a task whose resource was freed while it waited gives
-    `Run::Cancelled` and does not resume, so the code after the `await`,
-    and after every `await` on the async functions that led to it, never
-    runs; a task the host drops never resumes),
+    (a task resumes even when a resource it waits on was freed meanwhile, and
+    a use of that handle after the `await` stops the program; a task the host
+    drops never resumes, the one way to cancel a call that waits),
     runs functions the host kept (`Kept`), holds host resources (`Res<R>`) and
     names a trap's source site. `Program::set_budget(Some(n))` gives every
     later call, and every stretch of an async call between two awaits, a
@@ -252,18 +250,15 @@ call, so the budget covers the work between two awaits.
     512 KiB, so a host that raises the limit runs its calls on a thread with
     at least that much stack; on wasmi the thread's own stack is the only
     bound past the limit. Values are the WIT types of the boundary
-    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]`,
-    `#[derive(Variant)]` and `#[derive(Tagged)]` from
+    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
+    `#[derive(Tagged)]` from
     `crates/tsw-host-derive`). Every typed value
     reads and writes itself straight from the flat values or guest memory
     through `abi::Reader` and `abi::Writer` (`abi::Params` and
     `abi::ParamsOut` for a call's parameters, flat or spilled), the crate's
     one copy of the layout; `Val`, for a type known only at run time, is one
     more user of it. An async answer is written out when it is given, and
-    copied to the program when it asks for it. A union parameter of
-    a host function, like `string | Cell<string>`, crosses as a WIT variant
-    (`Val::Variant(case, value)`): the compiler picks the case from the
-    argument's type and writes the tag. A tagged union of the language,
+    copied to the program when it asks for it. A tagged union of the language,
     `{ kind: "edge"; edge: Edge } | { kind: "auto" }`, crosses both ways,
     whole or inside records, lists and `| null`, as `Wit::Tagged(name,
     cases)`, each case a kind and its fields: the tag is the case's place
@@ -329,9 +324,7 @@ call, so the budget covers the work between two awaits.
     (`cargo run --release -p bench --bin money`), of calls through
     `tsw-host` against the same calls made straight on the engine, from
     `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
-    and of host calls that take a union against the same calls without one,
-    from `crates/bench/apps/unions.ts`
-    (`cargo run --release -p bench --bin unions`), of filtering titles made in
+    of filtering titles made in
     wasm with a host `toLowerCase`, an own one and none, against native Rust,
     from `crates/bench/apps/case.ts` (`cargo run --release -p bench --bin case`),
     of strings crossing to and from the host, from
@@ -403,7 +396,7 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
   and from host functions, kept functions and a `Cell<Row[]>`, an `f32` host
   result and an async host function in a namespace, compared with Node; a
-  variant through `harness::canon` in memory and flat.
+  tagged union through `harness::canon` in memory and flat.
   `crates/harness/tests/record_abi.rs` calls exports with records and lists
   through `harness::canon`, the host-side canonical ABI of `tsw-host`, written
   apart from the compiler, and checks that a list or option the program did
@@ -488,7 +481,8 @@ call, so the budget covers the work between two awaits.
   limit stops a program that keeps allocating, without one it grows past
   256 MiB, and a string past the longest length traps.
 - `crates/harness/tests/world.rs`: reading a WIT world's exports, imports,
-  resources and types, what it cannot read, and a program checked against
+  resources and types (a `variant` as a tagged union whose case's field is
+  named after the case), what it cannot read, and a program checked against
   it: a missing or extra export, async against sync, a type mismatch with
   both shapes, records and lists by shape, only the entry file checked; the
   world's declarations as the program's prelude, with lines and trap sites
@@ -511,7 +505,7 @@ call, so the budget covers the work between two awaits.
   give the module's path in `TSW_WEB_PROBE`; without it the test does
   nothing. CI's `web` job does both, for a release and a debug build.
 - `crates/tsw-host/tests/basic.rs`, `crates/tsw-host/tests/boundary.rs`,
-  `crates/tsw-host/tests/unions.rs`, `crates/tsw-host/tests/budget.rs`,
+  `crates/tsw-host/tests/budget.rs`,
   `crates/tsw-host/tests/guest_input.rs`,
   `crates/tsw-host/tests/wide_calls.rs`,
   `crates/tsw-host/tests/prebuilt.rs`,
@@ -543,14 +537,15 @@ call, so the budget covers the work between two awaits.
   functions, resource methods, the program's own functions, exports and kept
   functions, typed and as `Val`), kept async functions and async resource
   methods completed
-  by the host (and cancelled once their resource is freed), resources
+  by the host (and resumed after their resource is freed, a use of it
+  then stopping the program), resources
   (taken and freed by the host, a freed handle stopping the program at its
   use, and the handles kept functions and waiting tasks hold and let go of,
   in `crates/tsw-host/tests/resources.rs`),
   host functions in namespaces, the world a host builds from its
   registrations (its declarations and their reading back, a script compiled
   against it and run, a script that declares a host function itself refused, and wrong registrations
-  refused), functions registered from data (a method taking a union, a
+  refused), functions registered from data (a method taking a tagged union, a
   named record and an enum, a callback called and one kept, an async answer
   now and later, in the world's declarations, run with `Val` lists through
   calls, kept functions, async calls and `complete`, and a count or a value
@@ -564,8 +559,8 @@ call, so the budget covers the work between two awaits.
   host function, and an instance or a type that does not fit refused), a
   prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
-  read or does not match the host, `f32`, `i32` and `u32` at the host, and
-  union parameters that cross as WIT variants, tagged unions both ways
+  read or does not match the host, `f32`, `i32` and `u32` at the host,
+  tagged unions both ways
   (whole, in records, lists and options, as an async answer and past 16
   flat values, as `Val::Tagged`, their declarations read back, a case or
   field that does not fit refused, a host union whose kinds differ not

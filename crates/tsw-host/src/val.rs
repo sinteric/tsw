@@ -23,7 +23,6 @@ pub enum Val {
     Enum(String),
     Handle(u32),
     Func(FuncRef),
-    Variant(u32, Box<Val>),
     Tagged(String, Vec<(String, Val)>),
     Decimal(Decimal),
     Places(Places),
@@ -385,10 +384,6 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
                         .is_some_and(|(_, x)| conforms(x, t))
                 })
         }
-        (Wit::Variant(cs), Val::Variant(i, x)) => usize::try_from(*i)
-            .ok()
-            .and_then(|i| cs.get(i))
-            .is_some_and(|t| conforms(x, t)),
         (Wit::Tagged(_, cs), Val::Tagged(k, vs)) => cs
             .iter()
             .any(|(c, fs)| c == k && conforms(&Val::Record(vs.clone()), &Wit::Record(fs.clone()))),
@@ -542,10 +537,6 @@ impl Val {
             Wit::Option(_) => Val::Option(r.option(w, Val::lift)?.map(Box::new)),
             Wit::Handle(_) => Val::Handle(r.handle(w)?),
             Wit::Func => Val::Func(r.func(w)?),
-            Wit::Variant(_) => {
-                let (i, v) = r.variant(w, |i, w, r| Ok((i, Val::lift(r, w)?)))?;
-                Val::Variant(i, Box::new(v))
-            }
             Wit::Tagged(..) => r.tagged(w, |k, w, r| {
                 let Val::Record(fs) = Val::lift(r, w)? else {
                     return Err(Error::ty("a case's fields are a record"));
@@ -574,7 +565,6 @@ impl Val {
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
             (Wit::Func, Val::Func(f)) => wr.func(w, f),
-            (Wit::Variant(_), Val::Variant(i, x)) => wr.variant(w, *i, |w, wr| x.lower(w, wr)),
             (Wit::Tagged(_, cs), Val::Tagged(k, vs))
                 if cs.iter().any(|(c, fs)| c == k && fs.len() == vs.len()) =>
             {
@@ -611,9 +601,6 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
         (Wit::Enum(_, xs), Wit::Enum(_, ys)) => {
             let (xs, ys) = (names(xs.iter()), names(ys.iter()));
             xs.is_some() && xs == ys
-        }
-        (Wit::Variant(xs), Wit::Variant(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
         }
         (Wit::Tagged(_, xs), Wit::Tagged(_, ys)) => {
             names(xs.iter().map(|(k, _)| k)).is_some()
@@ -652,9 +639,6 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
                         .find(|(m, _)| m == n)
                         .is_some_and(|(_, y)| fit(x, y, args, bound))
                 })
-        }
-        (Wit::Variant(xs), Wit::Variant(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fit(x, y, args, bound))
         }
         (Wit::Tagged(_, xs), Wit::Tagged(_, ys)) => {
             names(xs.iter().map(|(k, _)| k)).is_some()
@@ -706,7 +690,6 @@ pub(crate) fn arity(ws: &[&Wit]) -> usize {
             }
             Wit::List(t) | Wit::Option(t) => walk(t, n),
             Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, n)),
-            Wit::Variant(cs) => cs.iter().for_each(|t| walk(t, n)),
             Wit::Tagged(_, cs) => cs
                 .iter()
                 .flat_map(|(_, fs)| fs)

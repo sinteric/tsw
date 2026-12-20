@@ -117,7 +117,6 @@ fn drive(p: &mut Program<bool>, k: i64) -> String {
     for _ in 0..10 {
         match run {
             Run::Done(v) => return v,
-            Run::Cancelled => panic!("cancelled"),
             Run::Waiting(task) => run = answer(p, task, k, &mut texts),
         }
     }

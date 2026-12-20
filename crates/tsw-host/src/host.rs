@@ -142,7 +142,6 @@ fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
             }
             Wit::List(t) | Wit::Option(t) => walk(t, out),
             Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, out)),
-            Wit::Variant(cs) => cs.iter().for_each(|t| walk(t, out)),
             _ => {}
         }
     }
@@ -1115,8 +1114,6 @@ fn adapter<T: 'static>(
         is_async: hf.is_async,
         targs,
     };
-    let method =
-        site.name.starts_with("[method]") && matches!(site.params.first(), Some(Wit::Handle(_)));
     Ok(Arc::new(
         move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match (
             (hf.f)(g, &site, args, results)?,
@@ -1125,13 +1122,7 @@ fn adapter<T: 'static>(
             (Reply::Given, false) => Ok(()),
             (Reply::Given, true) => set_ready(results, 1),
             (Reply::Later(t), true) => {
-                let this = if method {
-                    let mut p = Params::new(g, &site.params, site.spilled, &site.funcs, args)?;
-                    Some(p.next(handle_of)?)
-                } else {
-                    None
-                };
-                g.state().rt.waiting = Some((site.name.clone(), t.0, this));
+                g.state().rt.waiting = Some((site.name.clone(), t.0));
                 set_ready(results, 0)
             }
             (Reply::Later(_), false) => {
@@ -1139,10 +1130,6 @@ fn adapter<T: 'static>(
             }
         },
     ))
-}
-
-fn handle_of(r: &mut Reader<'_, '_>, w: &Wit) -> Result<u32, Error> {
-    r.handle(w)
 }
 
 fn set_ready(results: &mut [Raw], v: i32) -> Result<(), Error> {

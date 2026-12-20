@@ -88,20 +88,6 @@ fn a_retried_reduce_leaves_no_trap_site() {
 }
 
 #[test]
-fn a_union_argument_keeps_only_the_arm_it_takes() {
-    let src = "type RowF = { a: f64; b: f64 };\ntype RowI = { a: i64; b: string };\ndeclare function put(v: RowF | RowI): void;\nexport function run(): void {\n  put({ a: 1, b: \"x\" });\n}\n";
-    assert!(output_of(src).float_literals.is_empty());
-    let f = src.replace("b: \"x\"", "b: 2.5");
-    let o = output_of(&f);
-    let lits: Vec<&str> = o
-        .float_literals
-        .iter()
-        .map(|&at| &f[at as usize..=at as usize])
-        .collect();
-    assert_eq!(lits, ["1"]);
-}
-
-#[test]
 fn a_fix_outside_the_text_does_not_apply() {
     let fix = |start: usize, end: usize| tsw::Fix {
         start,

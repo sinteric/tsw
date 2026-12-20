@@ -34,7 +34,6 @@ pub(crate) struct Cx<'s> {
     pub(crate) structs: Vec<Rc<StructDef>>,
     pub(crate) unions: Vec<UnionDef>,
     pub(crate) lits: Vec<LitSet>,
-    pub(crate) arms: Vec<Vec<Ty>>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     alias_depth: usize,
     pub(crate) fns: Rc<HashMap<&'s str, FnSig>>,
@@ -157,7 +156,6 @@ impl<'s> Cx<'s> {
             structs: vec![],
             unions: vec![],
             lits: vec![],
-            arms: vec![],
             aliases: HashMap::new(),
             alias_depth: 0,
             fns: Rc::default(),
@@ -282,11 +280,6 @@ impl<'s> Cx<'s> {
                     format!("({}) => {ret}", ps.join(", "))
                 }
             }
-            Ty::Arms(k) => self.arms[*k]
-                .iter()
-                .map(|t| self.ty_name(t))
-                .collect::<Vec<_>>()
-                .join(" | "),
         }
     }
 
@@ -521,9 +514,6 @@ impl<'s> Cx<'s> {
                 _ => rest.push(m),
             }
         }
-        if !has_null && rest.len() > 1 && self.fn_ok {
-            return self.arms_of(u.span, &rest);
-        }
         if has_null && rest.len() == 1 {
             let inner = self.resolve(rest[0])?;
             if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
@@ -533,34 +523,18 @@ impl<'s> Cx<'s> {
                 return err(u.span, "`T | null | null`");
             }
             Ok(Ty::Null(Box::new(inner)))
-        } else {
+        } else if rest.iter().all(|m| matches!(m, TSType::TSTypeLiteral(_))) {
             err(
                 u.span,
-                "a union of object types must be named with `type X = ...`; other unions are only `T | null`",
+                "a union of object types must be named with `type X = ...`",
+            )
+        } else {
+            err_rule(
+                u.span,
+                "no-unions-across",
+                "a union of types is tagged by `kind`: `{ kind: \"a\"; a: A } | { kind: \"b\"; b: B }`; other unions are only `T | null`",
             )
         }
-    }
-
-    fn arms_of(&mut self, span: Span, rest: &[&'s TSType<'s>]) -> R<Ty> {
-        let mut arms: Vec<Ty> = vec![];
-        for m in rest {
-            let t = self.resolve(m)?;
-            if matches!(t, Ty::Fn(_) | Ty::Void | Ty::NullLit | Ty::Arms(_)) {
-                return err(
-                    m.span(),
-                    format!(
-                        "{} cannot be one type of a union that goes to the host",
-                        self.ty_name(&t)
-                    ),
-                );
-            }
-            if arms.iter().any(|a| a.plain() == t.plain()) {
-                return err(span, format!("{} is in this union twice", self.ty_name(&t)));
-            }
-            arms.push(t);
-        }
-        self.arms.push(arms);
-        Ok(Ty::Arms(self.arms.len() - 1))
     }
 
     fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> R<Ty> {
