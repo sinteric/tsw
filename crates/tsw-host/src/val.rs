@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{Wit, World, WorldFunc, WorldParam};
+use tsw::{FuncType, Wit, World, WorldParam, param_name};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
+use crate::engine::{Block, HostCall};
 use crate::error::Error;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,24 +49,90 @@ impl Places {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct FuncRef {
-    pub(crate) prog: u64,
-    pub(crate) call_gen: u64,
-    pub(crate) export: Arc<str>,
-    pub(crate) h: i32,
+    pub(crate) ty: Arc<FuncType>,
+    pub(crate) at: FnAt,
+}
+
+#[derive(Clone)]
+pub(crate) enum FnAt {
+    Guest {
+        prog: u64,
+        call_gen: u64,
+        ptr: u32,
+        block: Option<Arc<Block>>,
+    },
+    Host(HostCall),
+}
+
+impl FuncRef {
+    pub fn func_type(&self) -> &FuncType {
+        &self.ty
+    }
+
+    pub fn is_host(&self) -> bool {
+        matches!(self.at, FnAt::Host(_))
+    }
+
+    pub(crate) fn block(&self) -> Option<&Arc<Block>> {
+        match &self.at {
+            FnAt::Guest { block, .. } => block.as_ref(),
+            FnAt::Host(_) => None,
+        }
+    }
+}
+
+impl PartialEq for FuncRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.ty == other.ty
+            && match (&self.at, &other.at) {
+                (FnAt::Host(a), FnAt::Host(b)) => Arc::ptr_eq(a, b),
+                (
+                    FnAt::Guest {
+                        prog: p,
+                        call_gen: c,
+                        ptr: x,
+                        block: a,
+                    },
+                    FnAt::Guest {
+                        prog: q,
+                        call_gen: d,
+                        ptr: y,
+                        block: b,
+                    },
+                ) => match (a, b) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => p == q && c == d && x == y,
+                    _ => false,
+                },
+                _ => false,
+            }
+    }
+}
+
+impl std::fmt::Debug for FuncRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ts = tsw::call_export_name(&self.ty);
+        let ty = ts.strip_prefix("[call]").unwrap_or(&ts);
+        match &self.at {
+            FnAt::Host(_) => write!(f, "FuncRef(host, {ty})"),
+            FnAt::Guest { ptr, block, .. } => match block.as_ref().and_then(|b| b.get()) {
+                Some(p) => write!(f, "FuncRef(kept {p:#x}, {ty})"),
+                None => write!(f, "FuncRef({ptr:#x}, {ty})"),
+            },
+        }
+    }
 }
 
 pub trait Value: Sized {
+    const AT_RUN_TIME: bool = false;
+
     fn wit() -> Wit;
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error>;
     fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error>;
 
     fn named(_out: &mut Vec<(String, Wit)>) {}
-
-    fn callback() -> Option<WorldFunc> {
-        None
-    }
 }
 
 pub fn name_type(out: &mut Vec<(String, Wit)>, name: &str, w: Wit) {
@@ -200,6 +267,8 @@ pub trait Ret: Sized {
 }
 
 impl<T: Value> Ret for T {
+    const AT_RUN_TIME: bool = T::AT_RUN_TIME;
+
     fn wit() -> Option<Wit> {
         Some(T::wit())
     }
@@ -257,22 +326,18 @@ pub trait Args: Sized {
             .map(|(i, ty)| WorldParam {
                 name: param_name(i),
                 ty,
-                func: None,
             })
             .collect()
     }
 
     fn named(_out: &mut Vec<(String, Wit)>) {}
 
+    fn unknown() -> Vec<bool> {
+        vec![]
+    }
+
     fn fits(&self, _ws: &[Wit]) -> Result<(), Error> {
         Ok(())
-    }
-}
-
-pub(crate) fn param_name(i: usize) -> String {
-    match u8::try_from(i) {
-        Ok(k) if k < 26 => char::from(b'a' + k).to_string(),
-        _ => format!("p{i}"),
     }
 }
 
@@ -280,7 +345,6 @@ pub(crate) fn param<T: Value>(name: &str) -> WorldParam {
     WorldParam {
         name: name.to_owned(),
         ty: T::wit(),
-        func: T::callback().map(Box::new),
     }
 }
 
@@ -381,8 +445,8 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
         | (Wit::String, Val::String(_))
         | (Wit::Handle(_), Val::Handle(_))
         | (Wit::Decimal, Val::Decimal(_))
-        | (Wit::Places, Val::Places(_))
-        | (Wit::Func, Val::Func(_)) => true,
+        | (Wit::Places, Val::Places(_)) => true,
+        (Wit::Func(ft), Val::Func(f)) => **ft == *f.ty,
         (Wit::Enum(_, cases), Val::Enum(c)) => cases.contains(c),
         (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
         (Wit::Option(t), Val::Option(o)) => o.as_deref().is_none_or(|x| conforms(x, t)),
@@ -414,6 +478,10 @@ macro_rules! args {
 
             fn named(out: &mut Vec<(String, Wit)>) {
                 $($t::named(out);)*
+            }
+
+            fn unknown() -> Vec<bool> {
+                vec![$($t::AT_RUN_TIME),*]
             }
 
             fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error> {
@@ -556,7 +624,7 @@ impl Val {
             }
             Wit::Option(_) => Val::Option(r.option(w, Val::lift)?.map(Box::new)),
             Wit::Handle(_) => Val::Handle(r.handle(w)?),
-            Wit::Func => Val::Func(r.func(w)?),
+            Wit::Func(_) => Val::Func(r.func(w)?),
             Wit::Tagged(..) => r.tagged(w, |k, w, r| {
                 let Val::Record(fs) = Val::lift(r, w)? else {
                     return Err(Error::ty("a case's fields are a record"));
@@ -589,7 +657,7 @@ impl Val {
             }
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
-            (Wit::Func, Val::Func(f)) => wr.func(w, f),
+            (Wit::Func(_), Val::Func(f)) => wr.func(w, f),
             (Wit::Tagged(_, cs), Val::Tagged(k, vs))
                 if cs.iter().any(|(c, fs)| c == k && fs.len() == vs.len()) =>
             {
@@ -636,6 +704,19 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
                     })
                 })
         }
+        (Wit::Func(x), Wit::Func(y)) => {
+            x.is_async == y.is_async
+                && x.params.len() == y.params.len()
+                && x.params
+                    .iter()
+                    .zip(&y.params)
+                    .all(|((_, p), (_, q))| same(p, q))
+                && match (&x.result, &y.result) {
+                    (None, None) => true,
+                    (Some(p), Some(q)) => same(p, q),
+                    _ => false,
+                }
+        }
         _ => a == b,
     }
 }
@@ -679,6 +760,19 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
                     })
                 })
         }
+        (Wit::Func(x), Wit::Func(y)) => {
+            x.is_async == y.is_async
+                && x.params.len() == y.params.len()
+                && x.params
+                    .iter()
+                    .zip(&y.params)
+                    .all(|((_, p), (_, q))| fit(p, q, args, bound))
+                && match (&x.result, &y.result) {
+                    (None, None) => true,
+                    (Some(p), Some(q)) => fit(p, q, args, bound),
+                    _ => false,
+                }
+        }
         _ => same(host, prog),
     }
 }
@@ -719,6 +813,12 @@ pub(crate) fn arity(ws: &[&Wit]) -> usize {
                 .iter()
                 .flat_map(|(_, fs)| fs)
                 .for_each(|(_, t)| walk(t, n)),
+            Wit::Func(f) => f
+                .params
+                .iter()
+                .map(|(_, t)| t)
+                .chain(&f.result)
+                .for_each(|t| walk(t, n)),
             _ => {}
         }
     }

@@ -5,7 +5,7 @@ use crate::cx::Cx;
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{Num, Ro, Ty, slot_off, slots_size};
-use crate::wit::{Interface, Item, Wit};
+use crate::wit::{FuncType, Interface, Item, Wit};
 use crate::{R, err, err_rule};
 
 pub(crate) const MAX_FLAT_PARAMS: usize = 16;
@@ -69,7 +69,17 @@ impl<'s> Cx<'s> {
             ),
             Ty::Dec => Wit::Decimal,
             Ty::Places => Wit::Places,
-            Ty::Fn(_) => Wit::Func,
+            Ty::Fn(k) => {
+                let f = &self.fn_types[*k];
+                Wit::Func(Box::new(FuncType::new(
+                    f.params
+                        .iter()
+                        .map(|t| self.wit(t))
+                        .collect::<Option<_>>()?,
+                    self.wit(&f.ret),
+                    f.asy,
+                )))
+            }
         })
     }
 
@@ -94,24 +104,11 @@ impl<'s> Cx<'s> {
             .iter()
             .map(|(n, (p, r))| self.item(n, p, r))
             .collect();
-        for (n, k) in &self.fn_exports {
-            let ft = &self.fn_types[*k];
-            if ft.asy {
-                exports.push(self.item(n, &ft.params, &Ty::Void));
-                exports.push(self.item(&format!("{n}$result"), &[], &ft.ret));
-            } else {
-                exports.push(self.item(n, &ft.params, &ft.ret));
-            }
+        for (n, p, r) in self.call_items() {
+            exports.push(self.item(&n, &p, &r));
         }
         exports.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut fn_params = self.fn_params.clone();
-        fn_params.sort_by(|a, b| (&a.import, a.index).cmp(&(&b.import, b.index)));
-        fn_params.dedup();
-        Interface {
-            imports,
-            exports,
-            fn_params,
-        }
+        Interface { imports, exports }
     }
 
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {
@@ -244,10 +241,13 @@ impl<'s> Cx<'s> {
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
             Ty::Union(u, _) | Ty::Variant(u, _, _) => self.crossing_union(*u, span, seen),
-            Ty::Fn(_) => err(
-                span,
-                "a function crosses to the host only as a parameter of a host function",
-            ),
+            Ty::Fn(k) => {
+                let ft = &self.fn_types[*k];
+                for p in ft.params.iter().chain([&ft.ret]) {
+                    self.crossing_in(p, span, seen)?;
+                }
+                Ok(())
+            }
             Ty::NullLit => err(span, "`null` alone cannot cross to the host"),
         }
     }
@@ -495,6 +495,28 @@ impl<'s> Cx<'s> {
         self.get(v);
     }
 
+    fn check_fn_value(&mut self) {
+        let v = self.tmp(ValType::I32);
+        for i in [
+            I::LocalTee(v),
+            I::I32Const(3),
+            I::I32And,
+            I::I32Const(crate::fncalls::HOST_FN),
+            I::I32Ne,
+            I::LocalGet(v),
+            I::I32Const(7),
+            I::I32And,
+            I::LocalGet(v),
+            I::I32Eqz,
+            I::I32Or,
+            I::I32And,
+        ] {
+            self.e(i);
+        }
+        self.trap_if();
+        self.get(v);
+    }
+
     fn check_places(&mut self) {
         let v = self.tmp(ValType::I32);
         self.e(I::LocalTee(v));
@@ -559,7 +581,7 @@ impl<'s> Cx<'s> {
         b
     }
 
-    fn trap_if(&mut self) {
+    pub(crate) fn trap_if(&mut self) {
         self.e(I::If(BlockType::Empty));
         self.e(I::Unreachable);
         self.e(I::End);
@@ -765,6 +787,11 @@ impl<'s> Cx<'s> {
             Ty::Struct(i, _) => self.lift_record(t, *i, addr, off),
             Ty::Union(u, _) | Ty::Variant(u, _, _) => self.lift_tagged(t, *u, addr, off),
             Ty::Null(x) => self.lift_option(t, x, addr, off),
+            Ty::Fn(_) => {
+                self.get(addr);
+                self.e(I::I32Load(ma(off, 2)));
+                self.check_fn_value();
+            }
             _ => {
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
@@ -1077,6 +1104,7 @@ impl<'s> Cx<'s> {
 
     fn check_scalar(&mut self, t: &Ty) {
         match t {
+            Ty::Fn(_) => self.check_fn_value(),
             Ty::Lits(i) => self.check_enum(*i),
             Ty::Places => self.check_places(),
             Ty::Bool => {

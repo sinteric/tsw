@@ -18,7 +18,7 @@ macro_rules! engine {
             use $e::{Caller, Engine, Extern, Linker, Module, Store, TypedFunc};
 
             type Realloc = TypedFunc<(i32, i32, i32, i32), i32>;
-            type Row = TypedFunc<(i32, i32, i32, i32), i64>;
+            type Row = TypedFunc<(i32, i32, i32), i64>;
 
             pub(crate) struct Host {
                 inbox: bool,
@@ -78,16 +78,11 @@ macro_rules! engine {
 
             fn rows(mut c: Caller<'_, Host>, h: i32) -> i64 {
                 let m = memory(&mut c);
-                let fns = c
-                    .get_export("__fns")
-                    .and_then(Extern::into_global)
-                    .and_then(|g| g.get(&mut c).i32())
-                    .unwrap();
                 let row = match c.data().row.clone() {
                     Some(f) => f,
                     None => {
                         let f: Row = c
-                            .get_export("[fn]rows.f")
+                            .get_export(&super::row_call())
                             .and_then(Extern::into_func)
                             .unwrap()
                             .typed(&c)
@@ -107,7 +102,7 @@ macro_rules! engine {
                     };
                     let at = p as usize;
                     m.data_mut(&mut c)[at..at + n].copy_from_slice(t.as_bytes());
-                    out += row.call(&mut c, (fns, h, p, n as i32)).unwrap();
+                    out += row.call(&mut c, (h, p, n as i32)).unwrap();
                 }
                 c.data_mut().titles = titles;
                 out
@@ -126,6 +121,11 @@ macro_rules! engine {
                 l.func_wrap("host", "lower", lower).unwrap();
                 l.func_wrap("host", "rows", rows).unwrap();
                 l.func_wrap("host", "row", row).unwrap();
+                l.func_wrap("host", "__keep", |_: Caller<'_, Host>, _: i32| {}).unwrap();
+                l.func_wrap("host", &super::row_host(), |_: Caller<'_, Host>, _: i32, _: i32, _: i32| -> i64 {
+                    panic!("the bench gives no function values")
+                })
+                .unwrap();
                 let titles = (0..n).map(|i| super::title(i, k)).collect();
                 let host = Host { inbox, titles, realloc: None, row: None, at: 0 };
                 let mut store = Store::new(&engine, host);
@@ -146,6 +146,18 @@ macro_rules! engine {
             }
         }
     };
+}
+
+fn row_type() -> tsw::FuncType {
+    tsw::FuncType::new(vec![tsw::Wit::String], Some(tsw::Wit::S64), false)
+}
+
+fn row_call() -> String {
+    tsw::call_export_name(&row_type())
+}
+
+fn row_host() -> String {
+    tsw::call_host_name(&row_type())
 }
 
 engine!(jit, wasmtime, instantiate);

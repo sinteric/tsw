@@ -11,6 +11,8 @@ mod abi;
 #[cfg(feature = "compile")]
 mod arrays;
 #[cfg(feature = "compile")]
+mod async_values;
+#[cfg(feature = "compile")]
 mod asyncs;
 #[cfg(feature = "compile")]
 mod budget;
@@ -41,13 +43,13 @@ mod expr;
 #[cfg(feature = "compile")]
 mod files;
 #[cfg(feature = "compile")]
+mod fncalls;
+#[cfg(feature = "compile")]
 mod fnvals;
 #[cfg(feature = "compile")]
 mod generics;
 #[cfg(feature = "compile")]
 mod handlers;
-#[cfg(feature = "compile")]
-mod kept;
 #[cfg(feature = "compile")]
 mod layout;
 #[cfg(feature = "compile")]
@@ -100,7 +102,9 @@ pub use sites::{
     trap_sites,
 };
 pub use version::{ABI_VERSION, abi_version};
-pub use wit::{FnParam, Interface, Item, Wit};
+pub use wit::{
+    FuncType, HOST_FN, Interface, Item, Wit, call_export_name, call_host_name, param_name,
+};
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
 
 #[cfg(feature = "compile")]

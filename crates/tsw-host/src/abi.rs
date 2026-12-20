@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::Wit;
+use tsw::{HOST_FN, Wit};
 
+use crate::engine::{Block, HostCall};
 pub use crate::engine::{Raw, RawTy};
 use crate::error::Error;
-use crate::val::{FuncRef, MAX_PLACES, Places, Ret, Val};
+use crate::val::{FnAt, FuncRef, MAX_PLACES, Places, Ret, Val};
 
 pub const MAX_FLAT_PARAMS: usize = 16;
 
@@ -20,6 +21,26 @@ pub trait Memory {
     fn call_gen(&mut self) -> u64 {
         0
     }
+
+    fn host_fn(&mut self, _h: u32) -> Option<HostCall> {
+        None
+    }
+
+    fn give_fn(&mut self, _f: &HostCall) -> Result<u32, Error> {
+        Err(Error::ty(
+            "a host function value needs a program to hold it",
+        ))
+    }
+
+    fn lifted_fn(&mut self, _ptr: u32) -> Option<HostCall> {
+        None
+    }
+
+    fn keep_fn(&mut self, _ptr: u32) -> Result<HostCall, Error> {
+        Err(Error::ty("a function value needs a program to keep it"))
+    }
+
+    fn held_given(&mut self, _on: bool) {}
 }
 
 fn align_to(n: u32, a: u32) -> u32 {
@@ -60,7 +81,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I32);
             flat_each(x, out);
         }
-        Wit::Bool | Wit::Handle(_) | Wit::Func | Wit::Enum(..) => out(RawTy::I32),
+        Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) => out(RawTy::I32),
         Wit::Tagged(_, cs) => {
             out(RawTy::I32);
             for t in joined(&payloads(cs)) {
@@ -178,7 +199,7 @@ pub fn flat_len(w: &Wit) -> usize {
         | Wit::F64
         | Wit::Bool
         | Wit::Handle(_)
-        | Wit::Func
+        | Wit::Func(_)
         | Wit::Places
         | Wit::Enum(..) => 1,
     }
@@ -207,7 +228,7 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             let (s, a) = size_align(x);
             (align_to(align_to(1, a).saturating_add(s), a), a)
         }
-        Wit::Handle(_) | Wit::Func => (4, 4),
+        Wit::Handle(_) | Wit::Func(_) => (4, 4),
         Wit::Tagged(_, cs) => {
             let (_, _, s, a) = cases_layout(&payloads(cs));
             (s, a)
@@ -371,7 +392,6 @@ enum Src<'s> {
 pub struct Reader<'g, 's> {
     g: &'g mut dyn Memory,
     src: Src<'s>,
-    func: Option<&'s Arc<str>>,
 }
 
 impl<'g, 's> Reader<'g, 's> {
@@ -379,7 +399,6 @@ impl<'g, 's> Reader<'g, 's> {
         Reader {
             g,
             src: Src::Flat(raw),
-            func: None,
         }
     }
 
@@ -387,7 +406,6 @@ impl<'g, 's> Reader<'g, 's> {
         Reader {
             g,
             src: Src::Mem(at),
-            func: None,
         }
     }
 
@@ -428,10 +446,7 @@ impl<'g, 's> Reader<'g, 's> {
     }
 
     fn inner<X>(&mut self, f: impl FnOnce(&mut Self) -> Result<X, Error>) -> Result<X, Error> {
-        let func = self.func.take();
-        let out = f(self);
-        self.func = func;
-        out
+        f(self)
     }
 
     fn small(&mut self, n: u32) -> Result<u32, Error> {
@@ -598,26 +613,38 @@ impl<'g, 's> Reader<'g, 's> {
     }
 
     pub fn func(&mut self, w: &Wit) -> Result<FuncRef, Error> {
-        if *w != Wit::Func {
+        let Wit::Func(ft) = w else {
             return Err(not_wit("func", w));
+        };
+        let v = self.word()?;
+        let ty = Arc::new((**ft).clone());
+        if v & 3 == HOST_FN {
+            let h = v >> 2;
+            let f = self.g.host_fn(h).ok_or_else(|| {
+                Error::ty(format!("function handle {h} was freed or never given"))
+            })?;
+            return Ok(FuncRef {
+                ty,
+                at: FnAt::Host(f),
+            });
         }
-        if let Src::Mem(_) = self.src {
-            return Err(Error::ty("a function cannot sit in memory"));
+        if v == 0 || v & 7 != 0 {
+            return Err(Error::ty(format!("{v:#x} is not a function value")));
         }
-        let export = self
-            .func
-            .cloned()
-            .ok_or_else(|| Error::ty("a function value with no export to run it"))?;
         let prog = self
             .g
             .program()
             .ok_or_else(|| Error::ty("a function value needs a program to run it"))?;
         let call_gen = self.g.call_gen();
+        let block = self.g.lifted_fn(v).and_then(|b| b.downcast::<Block>().ok());
         Ok(FuncRef {
-            prog,
-            call_gen,
-            export,
-            h: self.i32_raw()?.cast_signed(),
+            ty,
+            at: FnAt::Guest {
+                prog,
+                call_gen,
+                ptr: v,
+                block,
+            },
         })
     }
 
@@ -987,19 +1014,49 @@ impl<'a> Writer<'a> {
     }
 
     pub fn func(&mut self, w: &Wit, f: &FuncRef) -> Result<(), Error> {
-        if *w != Wit::Func {
+        let Wit::Func(ft) = w else {
             return Err(not_wit("func", w));
+        };
+        if **ft != *f.ty {
+            return Err(Error::ty(format!(
+                "a function of type {:?} where {:?} goes",
+                f.ty, ft
+            )));
         }
-        if let Dst::Mem(_) = self.dst {
-            return Err(Error::ty("a function cannot sit in memory"));
-        }
-        if self.g.program() != Some(f.prog) {
-            return Err(Error::ty("a function value belongs to another program"));
-        }
-        if self.g.call_gen() != f.call_gen {
-            return Err(Error::ty("a function value belonged to an earlier call"));
-        }
-        self.word(f.h.cast_unsigned())
+        let v = match &f.at {
+            FnAt::Host(c) => {
+                let h = self.g.give_fn(c)?;
+                if h > u32::MAX >> 2 {
+                    return Err(Error::engine("function handles ran out"));
+                }
+                (h << 2) | HOST_FN
+            }
+            FnAt::Guest {
+                prog,
+                call_gen,
+                ptr,
+                block,
+            } => {
+                if self.g.program() != Some(*prog) {
+                    return Err(Error::ty("a function value belongs to another program"));
+                }
+                match block {
+                    Some(b) => {
+                        self.g.held_given(true);
+                        b.get().ok_or_else(|| {
+                            Error::ty("the call that kept this function did not finish")
+                        })?
+                    }
+                    None if self.g.call_gen() == *call_gen => *ptr,
+                    None => {
+                        return Err(Error::ty(
+                            "a function value belonged to an earlier call: keep it with `cx.keep` while that call runs",
+                        ));
+                    }
+                }
+            }
+        };
+        self.word(v)
     }
 
     pub fn list<X>(
@@ -1138,7 +1195,6 @@ enum PSrc<'s> {
 pub struct Params<'g, 's> {
     g: &'g mut dyn Memory,
     params: &'s [Wit],
-    funcs: &'s [Option<Arc<str>>],
     i: usize,
     src: PSrc<'s>,
 }
@@ -1148,7 +1204,6 @@ impl<'g, 's> Params<'g, 's> {
         g: &'g mut dyn Memory,
         params: &'s [Wit],
         spilled: bool,
-        funcs: &'s [Option<Arc<str>>],
         args: &'s [Raw],
     ) -> Result<Self, Error> {
         let src = if spilled {
@@ -1162,7 +1217,6 @@ impl<'g, 's> Params<'g, 's> {
         Ok(Params {
             g,
             params,
-            funcs,
             i: 0,
             src,
         })
@@ -1176,14 +1230,12 @@ impl<'g, 's> Params<'g, 's> {
         let w = params
             .get(self.i)
             .ok_or_else(|| Error::ty("more values than the call takes"))?;
-        let func = self.funcs.get(self.i).and_then(Option::as_ref);
         self.i += 1;
         match &mut self.src {
             PSrc::Flat(rest) => {
                 let mut r = Reader {
                     g: &mut *self.g,
                     src: Src::Flat(rest),
-                    func,
                 };
                 let x = f(&mut r, w)?;
                 if let Src::Flat(left) = r.src {
@@ -1251,6 +1303,10 @@ impl<'a> ParamsOut<'a> {
         })
     }
 
+    pub(crate) fn memory(&mut self) -> &mut dyn Memory {
+        &mut *self.g
+    }
+
     pub fn put(
         &mut self,
         f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
@@ -1293,15 +1349,8 @@ pub fn to_flat(g: &mut dyn Memory, w: &Wit, v: &Val, out: &mut Vec<Raw>) -> Resu
     v.lower(w, &mut Writer::flat(g, out))
 }
 
-pub fn from_flat<'s>(
-    g: &mut dyn Memory,
-    w: &Wit,
-    func: Option<&'s Arc<str>>,
-    raw: &'s [Raw],
-) -> Result<Val, Error> {
-    let mut r = Reader::flat(g, raw);
-    r.func = func;
-    Val::lift(&mut r, w)
+pub fn from_flat(g: &mut dyn Memory, w: &Wit, raw: &[Raw]) -> Result<Val, Error> {
+    Val::lift(&mut Reader::flat(g, raw), w)
 }
 
 pub fn spills(params: &[Wit]) -> bool {
@@ -1312,10 +1361,9 @@ pub fn lift_params(
     g: &mut dyn Memory,
     params: &[Wit],
     spilled: bool,
-    funcs: &[Option<Arc<str>>],
     args: &[Raw],
 ) -> Result<Vec<Val>, Error> {
-    let mut p = Params::new(g, params, spilled, funcs, args)?;
+    let mut p = Params::new(g, params, spilled, args)?;
     let mut out = Vec::with_capacity(params.len());
     for _ in params {
         out.push(p.next(Val::lift)?);

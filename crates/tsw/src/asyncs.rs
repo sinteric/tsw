@@ -8,8 +8,8 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
-use crate::layout::{F_ALLOC, G_FNS, ma};
-use crate::syntax::{Waits, always_returns, plain_args, unparen};
+use crate::layout::{F_ALLOC, ma};
+use crate::syntax::{always_returns, plain_args, unparen};
 use crate::types::{AsyncCx, AsyncSig, FnSig, Label, Ro, Ty};
 use crate::{R, err, err_rule, err_rule_fix};
 
@@ -246,9 +246,6 @@ impl<'s> Cx<'s> {
             rs,
             next: 1,
             slots: HashMap::new(),
-            waits: Rc::new(Waits::of(
-                f.body.as_ref().map_or(&[][..], |b| &b.statements[..]),
-            )),
         });
         let mut plist = vec![];
         if let Some(ci) = this {
@@ -577,10 +574,6 @@ impl<'s> Cx<'s> {
             }
         }
         self.e(I::If(BlockType::Empty));
-        self.e(I::GlobalGet(G_FNS));
-        self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
-        self.e(I::End);
         self.spill(false);
         self.set_state(k);
         self.e(I::Return);

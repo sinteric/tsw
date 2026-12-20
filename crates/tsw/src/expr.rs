@@ -1134,7 +1134,7 @@ impl<'s> Cx<'s> {
             return err(c.span, format!("`{method}` takes {} argument(s)", ps.len()));
         }
         for (a, p) in args.iter().zip(&ps) {
-            self.host_arg(a, p)?;
+            self.expr_as(a, p)?;
         }
         let mut all = vec![Ty::Res(ri)];
         all.extend(ps.iter().cloned());
@@ -1196,7 +1196,7 @@ impl<'s> Cx<'s> {
                 );
             }
             for (a, p) in args.iter().zip(&sig.params) {
-                self.host_arg(a, p)?;
+                self.expr_as(a, p)?;
             }
             self.fill_defaults(None, args.len(), &sig.params, c.span)?;
             self.call_import(sig.idx, &sig.params, &sig.ret);
@@ -1232,11 +1232,7 @@ impl<'s> Cx<'s> {
             );
         }
         for (a, p) in args.iter().zip(&sig.params) {
-            if sig.idx < self.fb {
-                self.host_arg(a, p)?;
-            } else {
-                self.expr_as(a, p)?;
-            }
+            self.expr_as(a, p)?;
         }
         self.fill_defaults(Some(sig.idx), args.len(), &sig.params, c.span)?;
         self.call_import(sig.idx, &sig.params, &sig.ret);

@@ -1,4 +1,4 @@
-use tsw_host::{Answer, Cx, Engine, Error, GuestFn, Host, Kept, Run, Ticket};
+use tsw_host::{Answer, Async, Cx, Engine, Error, GuestFn, Host, Kept, Run, Ticket};
 
 fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e}\n{src}"))
@@ -264,17 +264,45 @@ fn a_nullable_value_is_checked_before_a_call() {
 }
 
 #[test]
-fn an_async_value_does_not_reach_a_host_function_yet() {
-    let msg = refused(
-        "declare function keepJob(f: () => Promise<i64>): void;
+fn an_async_value_in_a_variable_goes_to_the_host() {
+    let src = "declare function keepJob(f: () => Promise<i64>): void;
+declare function fetch(v: i64): Promise<i64>;
 async function one(): Promise<i64> {
-  return 1;
+  const v = await fetch(1);
+  return v + 1;
 }
 export function go(): void {
   const f: () => Promise<i64> = one;
   keepJob(f);
 }
-",
-    );
-    assert!(msg.contains("as an arrow function or a name"), "{msg}");
+";
+    let out = build(src);
+    for e in Engine::ALL {
+        let mut h = Host::<Vec<Kept<(), Async<i64>>>>::new(*e);
+        h.func(
+            "keepJob",
+            |cx: &mut Cx<'_, Vec<Kept<(), Async<i64>>>>,
+             f: GuestFn<(), Async<i64>>|
+             -> Result<(), Error> {
+                let k = cx.keep(&f)?;
+                cx.data_mut().push(k);
+                Ok(())
+            },
+        );
+        h.func_async(
+            "fetch",
+            |cx: &mut Cx<'_, Vec<Kept<(), Async<i64>>>>, _v: i64| -> Result<Answer<i64>, Error> {
+                Ok(Answer::Later(cx.defer()))
+            },
+        );
+        let mut p = h.instantiate(&out, vec![]).expect("instantiates");
+        p.call::<(), ()>("go", ()).expect("runs");
+        let k = p.data()[0].clone();
+        let Run::Waiting(task) = p.start(&k, ()).expect("starts") else {
+            panic!("{e:?}: done before its wait");
+        };
+        assert_eq!(task.waiting_on(), "fetch", "{e:?}");
+        let got = p.complete(task, 41_i64).expect("resumes");
+        assert_eq!(got.done(), Some(42), "{e:?}");
+    }
 }

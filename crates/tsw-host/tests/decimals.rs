@@ -275,7 +275,7 @@ impl Memory for Mem {
 fn the_host_refuses_a_decimal_the_program_does_not_make() {
     let mut g = Mem(vec![0; 32]);
     let read = |g: &mut Mem, lo: i64, hi: i64| {
-        abi::from_flat(g, &Wit::Decimal, None, &[Raw::I64(lo), Raw::I64(hi)])
+        abi::from_flat(g, &Wit::Decimal, &[Raw::I64(lo), Raw::I64(hi)])
     };
     assert_eq!(
         read(&mut g, 5, 2 << 32).expect("reads"),
@@ -285,6 +285,6 @@ fn the_host_refuses_a_decimal_the_program_does_not_make() {
         let bad = read(&mut g, lo, hi);
         assert!(matches!(bad, Err(Error::Type(_))), "{lo} {hi}: {bad:?}");
     }
-    let bad = abi::from_flat(&mut g, &Wit::Places, None, &[Raw::I32(29)]);
+    let bad = abi::from_flat(&mut g, &Wit::Places, &[Raw::I32(29)]);
     assert!(matches!(bad, Err(Error::Type(_))), "{bad:?}");
 }

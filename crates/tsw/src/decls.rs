@@ -1,4 +1,4 @@
-use crate::wit::{WIT_DEPTH, Wit};
+use crate::wit::{FuncType, WIT_DEPTH, Wit};
 use crate::world::{World, WorldFunc, WorldParam, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,12 +226,6 @@ impl Reader<'_> {
         if self.world.exports.iter().any(|e| e.name == f.name) {
             return Err(format!("line {line}: `{}` is declared twice", f.name));
         }
-        if let Some(p) = f.params.iter().find(|p| p.func.is_some()) {
-            return Err(format!(
-                "line {line}: the host calls `{}` with no function for `{}`",
-                f.name, p.name
-            ));
-        }
         self.world.exports.push(crate::world::WorldExport {
             name: f.name,
             params: f.params.into_iter().map(|p| p.ty).collect(),
@@ -442,32 +436,9 @@ impl Reader<'_> {
         while !self.is_punct(')') {
             let name = self.name()?;
             self.punct(':')?;
-            let p = if self.starts_fn() {
-                self.nest()?;
-                let ps = self.params()?;
-                if self.peek() != Some(&Tok::Arrow) {
-                    return self.fail("`=>`");
-                }
-                self.at += 1;
-                let (result, is_async) = self.result()?;
-                self.depth -= 1;
-                WorldParam {
-                    name,
-                    ty: Wit::Func,
-                    func: Some(Box::new(WorldFunc {
-                        name: String::new(),
-                        type_params: vec![],
-                        params: ps,
-                        result,
-                        is_async,
-                    })),
-                }
-            } else {
-                WorldParam {
-                    name,
-                    ty: self.ty()?,
-                    func: None,
-                }
+            let p = WorldParam {
+                name,
+                ty: self.ty()?,
             };
             ps.push(p);
             if self.is_punct(',') {
@@ -478,6 +449,22 @@ impl Reader<'_> {
         }
         self.at += 1;
         Ok(ps)
+    }
+
+    fn func_type(&mut self) -> Result<Wit, String> {
+        self.nest()?;
+        let params = self.params()?;
+        if self.peek() != Some(&Tok::Arrow) {
+            return self.fail("`=>`");
+        }
+        self.at += 1;
+        let (result, is_async) = self.result()?;
+        self.depth -= 1;
+        Ok(Wit::Func(Box::new(FuncType {
+            params: params.into_iter().map(|p| (p.name, p.ty)).collect(),
+            result,
+            is_async,
+        })))
     }
 
     fn starts_fn(&self) -> bool {
@@ -519,6 +506,9 @@ impl Reader<'_> {
     }
 
     fn ty(&mut self) -> Result<Wit, String> {
+        if self.starts_fn() {
+            return self.func_type();
+        }
         self.nest()?;
         let mut arms = vec![self.postfix()?];
         let mut nulls = 0;

@@ -276,10 +276,12 @@ fn parse_reads_imports_and_resources() {
         ["useCell", "getItem", "laterWith", "laterAsync", "loadNum"]
     );
     let later = w.import("laterAsync").expect("has laterAsync");
-    let cb = later.params[0].func.as_ref().expect("a function parameter");
+    let Wit::Func(cb) = &later.params[0].ty else {
+        panic!("a function parameter: {:?}", later.params[0].ty);
+    };
     assert!(cb.is_async);
     assert_eq!(cb.result, Some(Wit::S64));
-    assert_eq!(later.params[0].ty, Wit::Func);
+    assert!(cb.params.is_empty());
     let sig = w.import("useCell").expect("has useCell");
     assert_eq!(sig.type_params, ["T"]);
     assert_eq!(sig.result, Some(Wit::Handle("Cell<T>".to_owned())));
@@ -370,10 +372,6 @@ fn reading_declarations_names_the_line() {
             "line 2: expected `declare`, found `const`",
         ),
         ("type T = \"a\" | \"b;\n", "line 1: a string is not closed"),
-        (
-            "export declare function f(g: () => void): void;\n",
-            "line 1: the host calls `f` with no function for `g`",
-        ),
     ] {
         assert_eq!(
             World::from_declarations(text).expect_err(text),

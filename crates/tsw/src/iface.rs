@@ -1,9 +1,9 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::wit::{FnParam, Interface, Item, WIT_DEPTH, Wit};
+use crate::wit::{FuncType, Interface, Item, WIT_DEPTH, Wit};
 
-pub const INTERFACE_FORMAT: u32 = 1;
+pub const INTERFACE_FORMAT: u32 = 2;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -72,12 +72,6 @@ fn encode(iface: &Interface) -> Vec<u8> {
             }
         }
     }
-    count(iface.fn_params.len(), &mut out);
-    for f in &iface.fn_params {
-        f.import.as_str().encode(&mut out);
-        count(f.index, &mut out);
-        f.export.as_str().encode(&mut out);
-    }
     out
 }
 
@@ -119,7 +113,22 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
             out.push(10);
             n.as_str().encode(out);
         }
-        Wit::Func => out.push(11),
+        Wit::Func(f) => {
+            out.push(11);
+            count(f.params.len(), out);
+            for (n, x) in &f.params {
+                n.as_str().encode(out);
+                wit(x, out);
+            }
+            match &f.result {
+                Some(x) => {
+                    out.push(1);
+                    wit(x, out);
+                }
+                None => out.push(0),
+            }
+            out.push(u8::from(f.is_async));
+        }
         Wit::Enum(n, ms) => {
             out.push(12);
             n.as_str().encode(out);
@@ -153,22 +162,10 @@ fn decode(data: &[u8]) -> Option<Interface> {
     }
     let imports = items(&mut r)?;
     let exports = items(&mut r)?;
-    let mut fn_params = Vec::new();
-    for _ in 0..r.read_var_u32().ok()? {
-        fn_params.push(FnParam {
-            import: text(&mut r)?,
-            index: r.read_var_u32().ok()? as usize,
-            export: text(&mut r)?,
-        });
-    }
     if !r.eof() {
         return None;
     }
-    Some(Interface {
-        imports,
-        exports,
-        fn_params,
-    })
+    Some(Interface { imports, exports })
 }
 
 fn text(r: &mut BinaryReader<'_>) -> Option<String> {
@@ -226,7 +223,28 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         }
         9 => Wit::Option(inner(r)?),
         10 => Wit::Handle(text(r)?),
-        11 => Wit::Func,
+        11 => {
+            let mut params = Vec::new();
+            for _ in 0..r.read_var_u32().ok()? {
+                let n = text(r)?;
+                params.push((n, read_wit(r, depth + 1)?));
+            }
+            let result = match r.read_u8().ok()? {
+                0 => None,
+                1 => Some(read_wit(r, depth + 1)?),
+                _ => return None,
+            };
+            let is_async = match r.read_u8().ok()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            Wit::Func(Box::new(FuncType {
+                params,
+                result,
+                is_async,
+            }))
+        }
         12 => {
             let n = text(r)?;
             let mut ms = Vec::new();

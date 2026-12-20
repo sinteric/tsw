@@ -6,17 +6,17 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::asyncs::frame_head;
 use crate::cx::{Cx, Job};
+use crate::fncalls::{HOST_FN, host_result};
 use crate::handlers::{FnTy, Lift, LiftBody, ValueAsync, kept_in_env, name_span};
-use crate::layout::{ENV_TID, F_ALLOC, F_FPUSH, G_FNS, N_HELPERS, ma};
+use crate::layout::{ENV_TID, F_ALLOC, F_THAW, N_HELPERS, ma};
 use crate::syntax::unparen;
 use crate::types::{AsyncSig, FnSig, Label, Local, Ro, StructDef, Ty};
-use crate::{CompileError, R, err, err_rule};
+use crate::{CompileError, R, err, err_rule, err_rule_fix};
 
 type Sig = (Vec<ValType>, Vec<ValType>);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Way {
-    Host,
     Leaves,
     Shares,
 }
@@ -238,8 +238,24 @@ impl<'s> Cx<'s> {
         } else {
             return err(at, format!("unknown `{n}`"));
         };
-        if sig.asy.is_some() != ft.asy || sig.params != ft.params || sig.ret != ft.ret {
-            return err(at, format!("`{n}` is not {}", self.ty_name(&Ty::Fn(k))));
+        let want = self.ty_name(&Ty::Fn(k));
+        if sig.params != ft.params || sig.ret != ft.ret {
+            return err(at, format!("`{n}` is not {want}"));
+        }
+        if sig.asy.is_some() != ft.asy {
+            return err_rule(
+                at,
+                "async-matches-type",
+                if ft.asy {
+                    format!(
+                        "`{n}` is not async, but this place wants {want}: declare it `async function {n}(...): Promise<...>`, or give `async () => {n}(...)` here"
+                    )
+                } else {
+                    format!(
+                        "`{n}` is async, but this place wants {want}: give the place a type returning `Promise`, or give a function that does not wait"
+                    )
+                },
+            );
         }
         if matches!(body, LiftBody::Host(_)) && ft.asy {
             return err(
@@ -265,16 +281,20 @@ impl<'s> Cx<'s> {
         let ft = self.fn_types[k].clone();
         if f.r#async != ft.asy {
             let want = self.ty_name(&Ty::Fn(k));
+            if ft.asy {
+                return err_rule_fix(
+                    f.span,
+                    "async-matches-type",
+                    format!("this place wants {want}: write `async` before the arrow"),
+                    Some((Span::new(f.span.start, f.span.start), "async ".to_owned())),
+                );
+            }
             return err_rule(
                 f.span,
                 "async-matches-type",
-                if ft.asy {
-                    format!("this place wants {want}: write `async` before the arrow")
-                } else {
-                    format!(
-                        "this function is async, but this place wants {want}: drop `async` and `await`, or give the place a type returning `Promise`"
-                    )
-                },
+                format!(
+                    "this function is async, but this place wants {want}: drop `async` and `await`, or give the place a type returning `Promise`"
+                ),
             );
         }
         self.arrow_form(f)?;
@@ -344,17 +364,10 @@ impl<'s> Cx<'s> {
         let mut out = vec![];
         if let Some(t) = free.this {
             if way != Way::Shares {
-                let who = if way == Way::Host {
-                    "a function the host keeps"
-                } else {
-                    "a function value that leaves its call"
-                };
                 return err_rule(
                     t,
                     "no-capture-this",
-                    format!(
-                        "{who} does not use `this`: copy what it needs first, `const s = this.step;`"
-                    ),
+                    "a function value that leaves its call does not use `this`: copy what it needs first, `const s = this.step;`",
                 );
             }
             if let Some(l) = self.lookup("this") {
@@ -397,16 +410,11 @@ impl<'s> Cx<'s> {
                     });
                     continue;
                 }
-                let who = if way == Way::Host {
-                    "a function the host keeps sees a copy"
-                } else {
-                    "a function value that leaves its call sees a copy"
-                };
                 return err_rule(
                     at,
                     "capture-const",
                     format!(
-                        "`{n}` is a `let` variable: {who}, so copy it into a `const` first, `const now = {n};`"
+                        "`{n}` is a `let` variable: a function value that leaves its call sees a copy, so copy it into a `const` first, `const now = {n};`"
                     ),
                 );
             }
@@ -478,7 +486,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalTee(env));
         self.e(I::I32Const(li as i32));
         self.e(I::I32Store(ma(0, 2)));
-        let value_asy = way != Way::Host && self.fn_types[k].asy;
+        let value_asy = self.fn_types[k].asy;
         if value_asy {
             self.e(I::LocalGet(env));
             self.e(I::I32Const(li as i32 + 1));
@@ -497,15 +505,12 @@ impl<'s> Cx<'s> {
             .any(|c| c.name == "this")
             .then_some(self.cur_class)
             .flatten();
-        let asy =
-            (way == Way::Host && self.fn_types[k].asy).then(|| self.kept_async(li, body, k, &caps));
         let parts = value_asy.then(|| self.value_async(body, k, &caps, way, class));
         self.lifts.push(Rc::new(Lift {
             gcx: self.gcx.clone(),
             body,
             ty: k,
             caps,
-            asy,
             value_asy: parts,
             way,
             class,
@@ -517,7 +522,6 @@ impl<'s> Cx<'s> {
                 body: LiftBody::Resume(p.body),
                 ty: k,
                 caps: vec![],
-                asy: None,
                 value_asy: None,
                 way,
                 class: None,
@@ -573,7 +577,7 @@ impl<'s> Cx<'s> {
                     ret: ft.ret.clone(),
                     asy: Some(AsyncSig::App { body, frame }),
                 };
-                self.jobs.push(Rc::new(Job::KBody {
+                self.jobs.push(Rc::new(Job::ValueBody {
                     f,
                     sig: sig.clone(),
                     caps: caps.to_vec(),
@@ -643,6 +647,11 @@ impl<'s> Cx<'s> {
         let mut pv = vec![ValType::I32];
         pv.extend(ft.params.iter().flat_map(Ty::vals));
         self.n_params = pv.len() as u32;
+        if l.caps.iter().any(|c| kept_in_env(&c.ty)) {
+            self.e(I::LocalGet(0));
+            self.e(I::Call(self.fb + F_THAW));
+            self.e(I::LocalSet(0));
+        }
         let mut off = 8u32;
         for c in &l.caps {
             for v in c.vals() {
@@ -717,36 +726,6 @@ impl<'s> Cx<'s> {
         Ok(((pv, ft.ret.vals()), self.end_fn()))
     }
 
-    pub(crate) fn host_arg(&mut self, a: &'s Expression<'s>, p: &Ty) -> R<()> {
-        let Ty::Fn(k) = p else {
-            return self.expr_as(a, p);
-        };
-        let by_name = match unparen(a) {
-            Expression::ArrowFunctionExpression(_) => true,
-            Expression::Identifier(id) => match self.lookup(id.name.as_str()) {
-                Some(l) => l.lam.is_some(),
-                None => !self.const_names.contains_key(id.name.as_str()),
-            },
-            _ => false,
-        };
-        if by_name {
-            self.escape(a, *k)?;
-            return Ok(());
-        }
-        if self.fn_types[*k].asy {
-            return err(
-                a.span(),
-                format!(
-                    "a function value of type {} goes to the host as an arrow function or a name here",
-                    self.ty_name(p)
-                ),
-            );
-        }
-        self.expr_as(a, p)?;
-        self.e(I::Call(self.fb + F_FPUSH));
-        Ok(())
-    }
-
     pub(crate) fn value_type_of(&mut self, e: &'s Expression<'s>) -> Option<R<usize>> {
         match self.expr_type_of_code(e) {
             Ok(Ty::Fn(k)) => Some(Ok(k)),
@@ -799,19 +778,6 @@ impl<'s> Cx<'s> {
         }
         self.indirect(env, k);
         Ok(ft.ret)
-    }
-
-    pub(crate) fn indirect(&mut self, env: u32, k: usize) {
-        let ft = self.fn_types[k].clone();
-        let mut pv = vec![ValType::I32];
-        pv.extend(ft.params.iter().flat_map(Ty::vals));
-        let ti = self.type_idx(pv, ft.ret.vals());
-        self.e(I::LocalGet(env));
-        self.e(I::I32Load(ma(0, 2)));
-        self.e(I::CallIndirect {
-            type_index: ti,
-            table_index: 0,
-        });
     }
 
     pub(crate) fn awaited_value(&mut self, callee: &'s Expression<'s>) -> R<Option<usize>> {
@@ -896,18 +862,73 @@ impl<'s> Cx<'s> {
             x.next += 1;
             (x.fp, x.rs, kk)
         };
-        let (sub_off, fn_off) = self.await_slots(k, kk);
+        let slots = self.await_slots(k, kk);
+        let host = self.host_value(k);
         self.rs_zero();
         self.e(I::If(BlockType::Empty));
         self.labels.push(Label::Other);
         self.expr_as(callee, &Ty::Fn(k))?;
         let env = self.tmp(ValType::I32);
-        self.e(I::LocalTee(env));
+        self.e(I::LocalSet(env));
+        self.e(I::LocalGet(fp));
+        self.e(I::LocalGet(env));
+        self.e(I::I32Store(ma(slots.1, 2)));
+        let mut held = vec![];
         for (a, p) in args.iter().zip(&ft.params) {
             self.expr_as(a, p)?;
+            let vs = p.vals();
+            let ls: Vec<u32> = vs.iter().map(|v| self.tmp(*v)).collect();
+            for l in ls.iter().rev() {
+                self.e(I::LocalSet(*l));
+            }
+            held.extend(ls);
         }
+        let push = |s: &mut Self| {
+            s.e(I::LocalGet(env));
+            for l in &held {
+                s.e(I::LocalGet(*l));
+            }
+        };
+        if let Some(sig) = &host {
+            self.e(I::LocalGet(env));
+            self.e(I::I32Const(HOST_FN));
+            self.e(I::I32And);
+            self.e(I::If(BlockType::Empty));
+            push(self);
+            self.lower_args(&sig.params);
+            self.e(I::Call(sig.idx));
+            self.e(I::I32Eqz);
+            self.suspend_if(kk);
+            self.e(I::Else);
+        }
+        push(self);
+        self.start_value(k, slots.0, env, kk);
+        if host.is_some() {
+            self.e(I::End);
+        }
+        self.e(I::Else);
+        self.spill(true);
+        self.e(I::I64Const(0));
+        self.e(I::LocalSet(rs));
+        self.resume_value(host.is_some(), slots, kk);
+        self.labels.pop();
+        self.e(I::End);
+        self.value_result(&ft.ret, host.as_ref(), slots);
+        Ok(ft.ret)
+    }
+
+    fn suspend_if(&mut self, kk: i64) {
+        self.e(I::If(BlockType::Empty));
+        self.spill(false);
+        self.set_state(kk);
+        self.e(I::Return);
+        self.e(I::End);
+    }
+
+    fn start_value(&mut self, k: usize, sub_off: u32, env: u32, kk: i64) {
+        let fp = self.asy.as_ref().unwrap().fp;
         let mut pv = vec![ValType::I32];
-        pv.extend(ft.params.iter().flat_map(Ty::vals));
+        pv.extend(self.fn_types[k].params.iter().flat_map(Ty::vals));
         let ti = self.type_idx(pv, vec![ValType::I32]);
         self.e(I::LocalGet(env));
         self.e(I::I32Load(ma(0, 2)));
@@ -920,26 +941,23 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(fp));
         self.e(I::LocalGet(sub));
         self.e(I::I32Store(ma(sub_off, 2)));
-        self.e(I::LocalGet(fp));
-        self.e(I::LocalGet(env));
-        self.e(I::I32Store(ma(fn_off, 2)));
         self.e(I::LocalGet(sub));
         self.e(I::I64Load(ma(0, 3)));
         self.e(I::I64Const(-1));
         self.e(I::I64Ne);
-        self.e(I::If(BlockType::Empty));
-        self.e(I::GlobalGet(G_FNS));
-        self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
-        self.e(I::End);
-        self.spill(false);
-        self.set_state(kk);
-        self.e(I::Return);
-        self.e(I::End);
-        self.e(I::Else);
-        self.spill(true);
-        self.e(I::I64Const(0));
-        self.e(I::LocalSet(rs));
+        self.suspend_if(kk);
+    }
+
+    fn resume_value(&mut self, host: bool, (sub_off, fn_off): (u32, u32), kk: i64) {
+        let fp = self.asy.as_ref().unwrap().fp;
+        if host {
+            self.e(I::LocalGet(fp));
+            self.e(I::I32Load(ma(fn_off, 2)));
+            self.e(I::I32Const(HOST_FN));
+            self.e(I::I32And);
+            self.e(I::I32Eqz);
+            self.e(I::If(BlockType::Empty));
+        }
         let ti = self.type_idx(vec![ValType::I32], vec![]);
         self.e(I::LocalGet(fp));
         self.e(I::I32Load(ma(sub_off, 2)));
@@ -959,17 +977,48 @@ impl<'s> Cx<'s> {
         self.set_state(kk);
         self.e(I::Return);
         self.e(I::End);
-        self.labels.pop();
-        self.e(I::End);
-        if ft.ret != Ty::Void {
-            self.e(I::LocalGet(fp));
-            self.e(I::I32Load(ma(sub_off, 2)));
-            self.load(&ft.ret, 8);
+        if host {
+            self.e(I::End);
         }
-        Ok(ft.ret)
     }
 
-    fn value_frame(&mut self, ret: &Ty) -> usize {
+    fn value_result(&mut self, ret: &Ty, host: Option<&FnSig>, (sub_off, fn_off): (u32, u32)) {
+        if *ret == Ty::Void && host.is_none() {
+            return;
+        }
+        let fp = self.asy.as_ref().unwrap().fp;
+        let app = |s: &mut Self| {
+            if *ret != Ty::Void {
+                s.e(I::LocalGet(fp));
+                s.e(I::I32Load(ma(sub_off, 2)));
+                s.load(ret, 8);
+            }
+        };
+        let Some(sig) = host else {
+            app(self);
+            return;
+        };
+        let Some(result) = host_result(sig) else {
+            unreachable!()
+        };
+        let rv = ret.vals();
+        let bt = match rv.as_slice() {
+            [] => BlockType::Empty,
+            [v] => BlockType::Result(*v),
+            _ => BlockType::FunctionType(self.type_idx(vec![], rv.clone())),
+        };
+        self.e(I::LocalGet(fp));
+        self.e(I::I32Load(ma(fn_off, 2)));
+        self.e(I::I32Const(HOST_FN));
+        self.e(I::I32And);
+        self.e(I::If(bt));
+        self.call_import(result, &[], ret);
+        self.e(I::Else);
+        app(self);
+        self.e(I::End);
+    }
+
+    pub(crate) fn value_frame(&mut self, ret: &Ty) -> usize {
         let name = format!("$frame<{}>", self.ty_name(ret));
         if let Some(i) = self.structs.iter().position(|s| s.name == name) {
             return i;

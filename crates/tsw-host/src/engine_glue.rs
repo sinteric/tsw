@@ -80,6 +80,36 @@ macro_rules! engine_glue {
                     fn call_gen(&mut self) -> u64 {
                         self.data().rt.call_gen
                     }
+
+                    fn host_fn(&mut self, h: u32) -> Option<HostCall> {
+                        self.data().rt.resources.host_fn(h)
+                    }
+
+                    fn give_fn(&mut self, f: &HostCall) -> Result<u32, Error> {
+                        let rt = &mut self.data_mut().rt;
+                        let h = rt
+                            .resources
+                            .insert(FN_NAME.to_owned(), Box::new(Arc::clone(f)))?;
+                        rt.given.push(h);
+                        Ok(h)
+                    }
+
+                    fn lifted_fn(&mut self, ptr: u32) -> Option<HostCall> {
+                        if !self.data().rt.keep_lifted {
+                            return None;
+                        }
+                        self.keep_fn(ptr).ok()
+                    }
+
+                    fn keep_fn(&mut self, ptr: u32) -> Result<HostCall, Error> {
+                        let b = Arc::new(Block::pending());
+                        self.data_mut().rt.pending.push((ptr, Arc::clone(&b)));
+                        Ok(b)
+                    }
+
+                    fn held_given(&mut self, on: bool) {
+                        self.data_mut().rt.gave_held = on;
+                    }
                 }
 
                 impl<T: 'static> Guest<T> for $t {

@@ -38,7 +38,6 @@ impl RawTy {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Global {
-    Fns,
     Site,
     LiveLo,
     LiveHi,
@@ -48,8 +47,7 @@ pub(crate) enum Global {
 }
 
 impl Global {
-    pub(crate) const ALL: [Global; 7] = [
-        Global::Fns,
+    pub(crate) const ALL: [Global; 6] = [
         Global::Site,
         Global::LiveLo,
         Global::LiveHi,
@@ -60,7 +58,6 @@ impl Global {
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Global::Fns => "__fns",
             Global::Site => tsw::SITE_GLOBAL,
             Global::LiveLo => "__live_lo",
             Global::LiveHi => "__live_hi",
@@ -110,7 +107,6 @@ pub(crate) struct Shape {
     pub(crate) sites: Vec<TrapSite>,
     pub(crate) funcs: Vec<FuncInfo>,
     pub(crate) by_name: HashMap<String, usize>,
-    pub(crate) fn_params: HashMap<String, Vec<Option<Arc<str>>>>,
     pub(crate) reset: usize,
 }
 
@@ -136,6 +132,13 @@ impl Shape {
         self.iface
             .import(name)
             .ok_or_else(|| Error::Link(format!("the program imports no function `{name}`")))
+    }
+
+    pub(crate) fn own_fn(&self, f: &crate::val::FuncRef) -> Result<(), Error> {
+        match &f.at {
+            crate::val::FnAt::Guest { prog, .. } => self.own(*prog, "this function"),
+            crate::val::FnAt::Host(_) => Ok(()),
+        }
     }
 
     pub(crate) fn own(&self, prog: u64, what: &str) -> Result<(), Error> {
@@ -222,6 +225,10 @@ impl Block {
     }
 }
 
+pub(crate) const FN_NAME: &str = "(function)";
+
+pub(crate) type HostCall = Arc<dyn Any + Send + Sync>;
+
 pub(crate) struct Resources {
     table: HashMap<u32, (String, Box<dyn Any + Send>)>,
 }
@@ -271,13 +278,28 @@ impl Resources {
     pub(crate) fn len(&self) -> usize {
         self.table.len()
     }
+
+    pub(crate) fn host_fn(&self, h: u32) -> Option<HostCall> {
+        match self.table.get(&h) {
+            Some((n, v)) if n == FN_NAME => v.downcast_ref::<HostCall>().cloned(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_fn(&self, h: u32) -> bool {
+        self.table.get(&h).is_some_and(|(n, _)| n == FN_NAME)
+    }
 }
 
 pub(crate) struct Rt {
     pub(crate) answer: Option<crate::abi::Stash>,
     pub(crate) waiting: Option<(String, u64)>,
     pub(crate) next_ticket: u64,
-    pub(crate) current: Option<Arc<Block>>,
+    pub(crate) pending: Vec<(u32, Arc<Block>)>,
+    pub(crate) keep_lifted: bool,
+    pub(crate) gave_held: bool,
+    pub(crate) given: Vec<u32>,
+    pub(crate) seg_held: Vec<u32>,
     pub(crate) blocks: Vec<Arc<Block>>,
     pub(crate) tasks: Vec<Arc<[u32]>>,
     pub(crate) reports: Option<Vec<u32>>,
@@ -297,7 +319,11 @@ impl Rt {
             answer: None,
             waiting: None,
             next_ticket: 0,
-            current: None,
+            pending: Vec::new(),
+            keep_lifted: false,
+            gave_held: false,
+            given: Vec::new(),
+            seg_held: Vec::new(),
             blocks: Vec::new(),
             tasks: Vec::new(),
             reports: None,

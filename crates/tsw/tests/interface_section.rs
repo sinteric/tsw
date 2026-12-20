@@ -1,4 +1,4 @@
-use tsw::{FnParam, Interface, Item, Wit};
+use tsw::{FuncType, Interface, Item, Wit};
 use wasm_encoder::{CustomSection, Encode, Section};
 
 const SRC: &str = r#"
@@ -45,7 +45,12 @@ fn every_wit() -> Interface {
                 Wit::Handle("Counter".to_owned()),
                 Wit::F32,
                 Wit::Option(Box::new(rec.clone())),
-                Wit::Func,
+                Wit::Func(Box::new(FuncType {
+                    params: vec![("row".to_owned(), rec.clone()), ("at".to_owned(), Wit::U8)],
+                    result: Some(Wit::String),
+                    is_async: true,
+                })),
+                Wit::Func(Box::new(FuncType::new(vec![], None, false))),
             ],
             result: None,
         }],
@@ -78,11 +83,6 @@ fn every_wit() -> Interface {
                 result: Some(Wit::S64),
             },
         ],
-        fn_params: vec![FnParam {
-            import: "each".to_owned(),
-            index: 2,
-            export: "__fn0".to_owned(),
-        }],
     }
 }
 
@@ -195,14 +195,15 @@ fn a_broken_section_reads_as_none() {
     extra.push(0);
     let mut later = good.clone();
     later[0] = u8::try_from(tsw::INTERFACE_FORMAT + 1).expect("format");
-    let mut huge = vec![1];
+    let format = u8::try_from(tsw::INTERFACE_FORMAT).expect("format");
+    let mut huge = vec![format];
     u32::MAX.encode(&mut huge);
     let nested = |n: usize| {
-        let mut d = vec![1, 1];
+        let mut d = vec![format, 1];
         "f".encode(&mut d);
         d.push(1);
         d.extend(std::iter::repeat_n(7, n));
-        d.extend([0, 0, 0, 0]);
+        d.extend([0, 0, 0]);
         d
     };
     let deep = nested(10_000);

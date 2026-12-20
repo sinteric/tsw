@@ -1,1 +1,1 @@
-9:17: a function the host keeps does not use `this`: copy what it needs first, `const s = this.step;` [no-capture-this]
+9:17: a function value that leaves its call does not use `this`: copy what it needs first, `const s = this.step;` (the function leaves its call on line 9) [no-capture-this]

@@ -195,7 +195,6 @@ fn param(name: &str, ty: Wit) -> WorldParam {
     WorldParam {
         name: name.into(),
         ty,
-        func: None,
     }
 }
 

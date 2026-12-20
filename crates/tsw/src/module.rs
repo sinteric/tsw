@@ -10,9 +10,10 @@ use wasm_encoder::{
 use oxc_span::Span;
 
 use crate::cx::Cx;
+use crate::fncalls::HOST_FN;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_UNPACK,
-    G_BUDGET, G_DEPTH, G_FNS, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
+    ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_THAW,
+    F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
     G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_TO, INBOX_LEN, STACK_AT, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
@@ -76,7 +77,7 @@ impl<'s> Cx<'s> {
         }
         module.section(&fsec);
         let n_lifts = self.lifts.len() as u64;
-        let has_table = n_lifts > 0 || !self.fn_exports.is_empty();
+        let has_table = n_lifts > 0 || !self.call_hosts.is_empty();
         if has_table {
             let mut tab = TableSection::new();
             tab.table(TableType {
@@ -143,14 +144,13 @@ impl<'s> Cx<'s> {
     }
 
     fn code_section(
-        &mut self,
+        &self,
         words: Option<&text::Words>,
         cases: Option<&casemap::Tables>,
         scratch: Option<i32>,
         bodies: &[WFunction],
     ) -> CodeSection {
         let fb = self.fb;
-        let fpush = self.fpush_fn();
         let scan = self.scan_fn(false);
         let rscan = self.scan_fn(true);
         let mut code = CodeSection::new();
@@ -161,7 +161,6 @@ impl<'s> Cx<'s> {
         for f in &text::bodies(fb, words) {
             code.function(f);
         }
-        code.function(&fpush);
         for f in &runtime::string_fns(fb) {
             code.function(f);
         }
@@ -240,6 +239,7 @@ impl<'s> Cx<'s> {
                     I::End,
                 ]);
             }
+            t if self.may_be_host(t) => out.extend(self.fn_slot(0, off, reloc)),
             t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
                 out.extend([
                     I::LocalGet(0),
@@ -251,6 +251,45 @@ impl<'s> Cx<'s> {
             }
             _ => {}
         }
+    }
+
+    fn may_be_host(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Fn(k) => self.call_hosts.contains_key(k),
+            Ty::Null(x) => self.may_be_host(x),
+            _ => false,
+        }
+    }
+
+    fn fn_slot(&self, base: u32, off: u32, reloc: bool) -> Vec<I<'static>> {
+        let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
+        let mut c = vec![
+            I::LocalGet(base),
+            I::I32Load(ma(off, 2)),
+            I::LocalTee(SCRATCH),
+            I::I32Const(HOST_FN),
+            I::I32And,
+        ];
+        if reloc {
+            c.extend([I::I32Eqz, I::If(BlockType::Empty)]);
+        } else {
+            c.extend([
+                I::If(BlockType::Empty),
+                I::LocalGet(SCRATCH),
+                I::I32Const(2),
+                I::I32ShrU,
+                I::Call(self.keep_idx.unwrap()),
+                I::Else,
+            ]);
+        }
+        c.extend([
+            I::LocalGet(base),
+            I::LocalGet(SCRATCH),
+            I::Call(fwd),
+            I::I32Store(ma(off, 2)),
+            I::End,
+        ]);
+        c
     }
 
     fn env_scan(&self, f: &mut WFunction, reloc: bool) {
@@ -347,6 +386,7 @@ impl<'s> Cx<'s> {
                 I::Call(self.keep_idx.unwrap()),
                 I::End,
             ],
+            t if self.may_be_host(t) => self.fn_slot(6, 0, reloc),
             t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => vec![
                 I::LocalGet(6),
                 I::LocalGet(6),
@@ -402,7 +442,7 @@ impl<'s> Cx<'s> {
             });
         }
         assert_eq!(cases.len(), total, "one scan case per heap type");
-        let mut f = WFunction::new([(5u32, ValType::I32)]);
+        let mut f = WFunction::new([(SCRATCH - 1, ValType::I32)]);
         self.env_scan(&mut f, reloc);
         let t = total as u32;
         f.instruction(&I::Block(BlockType::Empty));
@@ -424,6 +464,8 @@ impl<'s> Cx<'s> {
         f
     }
 }
+
+const SCRATCH: u32 = 7;
 
 fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     vec![
@@ -448,11 +490,10 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
             vec![ValType::I64],
         ),
         (vec![ValType::I64, ValType::I32], vec![ValType::I32]),
-        (vec![ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32; 4], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![]),
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
@@ -505,7 +546,7 @@ fn globals(heap_base: i32, inbox: i32, inbox_len: i32, stack: Option<i32>) -> Gl
     g.global(gt(true), &ConstExpr::i32_const(0));
     g.global(gt(true), &ConstExpr::i32_const(heap_base));
     g.global(gt(true), &ConstExpr::i32_const(heap_base));
-    for _ in 0..5 {
+    for _ in 0..4 {
         g.global(gt(true), &ConstExpr::i32_const(0));
     }
     g.global(gt(false), &ConstExpr::i32_const(heap_base));
@@ -537,13 +578,13 @@ fn export_section(fb: u32, exports: &[(String, u32)], call_stack: bool) -> Expor
     ex.export("__unpack", ExportKind::Func, fb + F_UNPACK);
     ex.export("__hold", ExportKind::Func, fb + F_HOLD);
     ex.export("__compact", ExportKind::Func, fb + F_COMPACT);
+    ex.export("__thaw", ExportKind::Func, fb + F_THAW);
     ex.export("cabi_realloc", ExportKind::Func, fb + F_REALLOC);
     ex.export("__heap", ExportKind::Global, G_HEAP);
     ex.export("__heap_base", ExportKind::Global, G_HEAP_BASE);
     ex.export("__held_lo", ExportKind::Global, G_HELD_LO);
     ex.export("__live_lo", ExportKind::Global, G_LIVE_LO);
     ex.export("__live_hi", ExportKind::Global, G_LIVE_HI);
-    ex.export("__fns", ExportKind::Global, G_FNS);
     ex.export("__inbox", ExportKind::Global, G_INBOX);
     ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
     ex.export(SITE_GLOBAL, ExportKind::Global, G_SITE);

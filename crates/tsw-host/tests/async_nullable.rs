@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use tsw_host::{
-    Answer, Cx, Decimal, Engine, Enum, Error, GuestFn, Host, Kept, Program, Res, Resource, Run,
-    Task, Val, Wit, WorldParam,
+    Answer, Async, Cx, Decimal, Engine, Enum, Error, GuestFn, Host, Kept, Program, Res, Resource,
+    Run, Task, Val, Wit, WorldParam,
 };
 
 const SRC: &str = r#"
@@ -105,7 +105,7 @@ impl Resource for Win {
 #[derive(Default)]
 struct St {
     now: bool,
-    kept: Vec<Kept<(i64,), Option<i64>>>,
+    kept: Vec<Kept<(i64,), Async<Option<i64>>>>,
 }
 
 fn num(k: i64) -> Option<i64> {
@@ -219,7 +219,6 @@ fn host(e: Engine) -> Host<St> {
         vec![WorldParam {
             name: "k".into(),
             ty: Wit::S64,
-            func: None,
         }],
         Some(Wit::Option(Box::new(Wit::S64))),
         |cx: &mut Cx<'_, St>, args: Vec<Val>| -> Result<Answer<Option<Val>>, Error> {
@@ -235,7 +234,7 @@ fn host(e: Engine) -> Host<St> {
     );
     h.func(
         "keep",
-        |cx: &mut Cx<'_, St>, f: GuestFn<(i64,), Option<i64>>| -> Result<(), Error> {
+        |cx: &mut Cx<'_, St>, f: GuestFn<(i64,), Async<Option<i64>>>| -> Result<(), Error> {
             let k = cx.keep(&f)?;
             cx.data_mut().kept.push(k);
             Ok(())

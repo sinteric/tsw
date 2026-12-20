@@ -145,10 +145,22 @@ fn async_kept_functions_match_node() {
 fn async_kept_functions_are_in_the_interface() {
     let out = tsw::compile(PROGRAMS[0].1).expect("compiles");
     let i = &out.interface;
-    let start = i.export("[fn]laterAsync.f").expect("start export");
+    let ft = tsw::FuncType::new(vec![], Some(tsw::Wit::S64), true);
+    let name = tsw::call_export_name(&ft);
+    assert_eq!(name, "[call]() => Promise<i64>");
+    let start = i.export(&name).expect("start export");
+    assert_eq!(start.params, [tsw::Wit::Func(Box::new(ft))]);
     assert_eq!(start.result, None);
-    let result = i.export("[fn]laterAsync.f$result").expect("result export");
+    let result = i.export(&format!("{name}$result")).expect("result export");
     assert_eq!(result.result, Some(tsw::Wit::S64));
+    let host = i
+        .import(&tsw::call_host_name(&tsw::FuncType::new(
+            vec![],
+            Some(tsw::Wit::S64),
+            true,
+        )))
+        .expect("the import that calls a host function value");
+    assert_eq!(host.result, None);
 }
 
 const HEAD: &str = "declare function later(f: () => i64): void;
@@ -166,7 +178,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
   });
 }
 ",
-        "5:9: this function is async, but the host wants () => i64, a function it runs to the end without waiting: drop `async` and `await` here, or hand it to a host function that takes a function returning `Promise` [async-matches-host]",
+        "5:9: this function is async, but this place wants () => i64: drop `async` and `await`, or give the place a type returning `Promise` [async-matches-type]",
     ),
     (
         "plain arrow to a function the host starts",
@@ -174,7 +186,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
   laterAsync(() => k);
 }
 ",
-        "5:14: the host wants () => Promise<i64>: write `async` before the arrow [async-matches-host]",
+        "5:14: this place wants () => Promise<i64>: write `async` before the arrow [async-matches-type]",
     ),
     (
         "plain top-level function to a function the host starts",
@@ -186,7 +198,7 @@ export function arm(): void {
   laterAsync(plain);
 }
 ",
-        "9:14: `plain` is not async, but the host wants () => Promise<i64>: declare it `async function plain(...): Promise<...>`, or hand over `async () => { plain(...); }` [async-matches-host]",
+        "9:14: `plain` is not async, but this place wants () => Promise<i64>: declare it `async function plain(...): Promise<...>`, or give `async () => plain(...)` here [async-matches-type]",
     ),
 ];
 

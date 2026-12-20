@@ -1,4 +1,4 @@
-use crate::wit::Wit;
+use crate::wit::{FuncType, Wit};
 use crate::world::{WorldType, wit_ts};
 
 impl WorldType {
@@ -99,6 +99,19 @@ fn bind(
                             .all(|((p, x), (q, y))| p == q && bind(x, y, params, binds, names))
                 })
         }
+        (Wit::Func(f), Wit::Func(g)) => {
+            f.is_async == g.is_async
+                && f.params.len() == g.params.len()
+                && f.params
+                    .iter()
+                    .zip(&g.params)
+                    .all(|((_, a), (_, b))| bind(a, b, params, binds, names))
+                && match (&f.result, &g.result) {
+                    (Some(a), Some(b)) => bind(a, b, params, binds, names),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
         _ => t == w,
     }
 }
@@ -114,6 +127,11 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
         Wit::List(w) => Wit::List(Box::new(each(w))),
         Wit::Option(w) => Wit::Option(Box::new(each(w))),
         Wit::Record(fs) => Wit::Record(fields(fs)),
+        Wit::Func(f) => Wit::Func(Box::new(FuncType {
+            params: fields(&f.params),
+            result: f.result.as_ref().map(each),
+            is_async: f.is_async,
+        })),
         Wit::Tagged(n, cs) => Wit::Tagged(
             fill_name(n, params, shown),
             cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
@@ -162,6 +180,10 @@ fn uses(t: &Wit, p: &str) -> bool {
         Wit::List(w) | Wit::Option(w) => uses(w, p),
         Wit::Record(fs) => fs.iter().any(|(_, w)| uses(w, p)),
         Wit::Tagged(_, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
+        Wit::Func(f) => {
+            f.params.iter().any(|(_, w)| uses(w, p))
+                || f.result.as_ref().is_some_and(|w| uses(w, p))
+        }
         _ => false,
     }
 }

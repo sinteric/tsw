@@ -1,17 +1,13 @@
 use oxc_ast::AstKind;
-use oxc_ast::ast::{
-    ArrowFunctionExpression, BindingPattern, Expression, IdentifierReference, TSFunctionType,
-};
+use oxc_ast::ast::{ArrowFunctionExpression, Expression, IdentifierReference, TSFunctionType};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
 use std::collections::HashMap;
-use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
+use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::cx::Cx;
 use crate::fnvals::{Cap, Way};
 use crate::generics::GenCx;
-use crate::kept::ASYNC_RULE;
-use crate::layout::{F_ALLOC, F_FPUSH, F_RESERVE, G_FNS, ma};
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::{R, err, err_rule};
@@ -35,13 +31,6 @@ pub(crate) enum LiftBody<'s> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct KeptAsync {
-    pub(crate) start: u32,
-    pub(crate) body: u32,
-    pub(crate) wrap: usize,
-}
-
-#[derive(Clone, Copy)]
 pub(crate) struct ValueAsync {
     pub(crate) start: u32,
     pub(crate) body: u32,
@@ -53,7 +42,6 @@ pub(crate) struct Lift<'s> {
     pub(crate) body: LiftBody<'s>,
     pub(crate) ty: usize,
     pub(crate) caps: Vec<Cap>,
-    pub(crate) asy: Option<KeptAsync>,
     pub(crate) value_asy: Option<ValueAsync>,
     pub(crate) way: Way,
     pub(crate) class: Option<usize>,
@@ -125,109 +113,6 @@ impl<'s> Cx<'s> {
         Ok(Ty::Fn(self.fn_index(FnTy { params, ret, asy })))
     }
 
-    pub(crate) fn escape(&mut self, e: &'s Expression<'s>, k: usize) -> R<Ty> {
-        if let Some(a) = &self.asy
-            && let Some(w) = a.waits.follows(e.span())
-        {
-            let (line, _) = crate::line_col(self.src, w);
-            return err_rule(
-                e.span(),
-                "no-handler-in-async",
-                format!(
-                    "a function handed to the host here is lost at the `await` on line {line}, because the list of handed functions does not survive a wait: hand it over after the last `await`"
-                ),
-            );
-        }
-        let ft = self.fn_types[k].clone();
-        let (body, caps) = match unparen(e) {
-            Expression::ArrowFunctionExpression(f) => {
-                self.kept_arrow_async(f, k)?;
-                self.arrow_form(f)?;
-                self.arrow_fits(f, &ft.params, &ft.ret)?;
-                let caps = self.capture(f, None, Way::Host)?;
-                (LiftBody::Arrow(f), caps)
-            }
-            Expression::Identifier(id) => {
-                let n = id.name.as_str();
-                match self.lookup(n).map(|l| l.lam) {
-                    Some(Some(j)) => {
-                        let (f, scope) = (self.lam_defs[j].f, self.lam_defs[j].scope);
-                        if ft.asy {
-                            return err_rule(id.span, ASYNC_RULE, self.wrong_kind(n, k, false));
-                        }
-                        if self.lam_defs[j].params != ft.params {
-                            return err(id.span, self.wrong_fn(n, k));
-                        }
-                        if let Some(r) = &self.lam_defs[j].ret
-                            && *r != ft.ret
-                        {
-                            return err(id.span, self.wrong_fn(n, k));
-                        }
-                        let caps = self.capture(f, Some(scope), Way::Host)?;
-                        (LiftBody::Local(f), caps)
-                    }
-                    Some(None) => {
-                        return err_rule(
-                            id.span,
-                            "callback-not-a-value",
-                            format!("`{n}` is a value: pass a function, like `() => ...`"),
-                        );
-                    }
-                    None => match self.fns.get(n) {
-                        Some(sig) if sig.asy.is_some() != ft.asy => {
-                            return err_rule(
-                                id.span,
-                                ASYNC_RULE,
-                                self.wrong_kind(n, k, sig.asy.is_some()),
-                            );
-                        }
-                        Some(sig) if sig.params == ft.params && sig.ret == ft.ret => {
-                            (LiftBody::Top(id.name.as_str()), vec![])
-                        }
-                        Some(_) => return err(id.span, self.wrong_fn(n, k)),
-                        None if self.gfns.contains_key(n) => {
-                            let call = if ft.asy {
-                                format!("async () => {{ await {n}(...); }}")
-                            } else {
-                                format!("() => {n}(...)")
-                            };
-                            return err(
-                                id.span,
-                                format!(
-                                    "`{n}` is generic: hand over an arrow function that calls it, `{call}`"
-                                ),
-                            );
-                        }
-                        None => {
-                            return err(
-                                id.span,
-                                format!("`{n}` is not a function of this program"),
-                            );
-                        }
-                    },
-                }
-            }
-            other => {
-                let shape = if ft.asy {
-                    "an async arrow function like `async () => { ... }`"
-                } else {
-                    "an arrow function like `() => ...`"
-                };
-                return err(
-                    other.span(),
-                    format!("pass a function here: {shape}, or the name of one"),
-                );
-            }
-        };
-        self.make_value(body, k, caps, Way::Host)?;
-        self.e(I::Call(self.fb + F_FPUSH));
-        Ok(Ty::Fn(k))
-    }
-
-    fn wrong_fn(&self, n: &str, k: usize) -> String {
-        format!("`{n}` is not {}", self.ty_name(&Ty::Fn(k)))
-    }
-
     pub(crate) fn arrow_fits(
         &mut self,
         f: &'s ArrowFunctionExpression<'s>,
@@ -279,103 +164,6 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    pub(crate) fn lift_fn(&mut self, li: usize) -> R<(Sig, WFunction)> {
-        if self.lifts[li].way != Way::Host {
-            return self.value_lift_fn(li);
-        }
-        if self.lifts[li].asy.is_some() {
-            return Ok(self.kept_start(li));
-        }
-        let (body, k, caps) = {
-            let l = &self.lifts[li];
-            (l.body, l.ty, l.caps.clone())
-        };
-        let ft = self.fn_types[k].clone();
-        self.begin_fn(&ft.ret, None);
-        let mut pv = vec![ValType::I32];
-        pv.extend(ft.params.iter().flat_map(Ty::vals));
-        self.n_params = pv.len() as u32;
-        self.bind_caps(&caps, Way::Host, 0);
-        let mut given = vec![];
-        let mut at = 1u32;
-        for t in &ft.params {
-            given.push((at, t.clone()));
-            at += t.vals().len() as u32;
-        }
-        match body {
-            LiftBody::Top(name) => {
-                for (idx, t) in &given {
-                    for j in 0..t.vals().len() as u32 {
-                        self.e(I::LocalGet(idx + j));
-                    }
-                }
-                let sig = self.fns[name].clone();
-                self.e(I::Call(sig.idx));
-            }
-            LiftBody::Host(_) | LiftBody::Resume(_) => unreachable!(),
-            LiftBody::Arrow(f) | LiftBody::Local(f) => {
-                self.body_span = Some(f.span);
-                for (p, (idx, t)) in f.params.items.iter().zip(&given) {
-                    let BindingPattern::BindingIdentifier(b) = &p.pattern else {
-                        unreachable!()
-                    };
-                    self.bind(b.name.as_str(), t.clone(), *idx, false);
-                }
-                self.guarded = true;
-                let discard = ft.ret == Ty::Void;
-                self.inline_body(f, Some(ft.ret.clone()), discard)?;
-            }
-        }
-        Ok(((pv, ft.ret.vals()), self.end_fn()))
-    }
-
-    pub(crate) fn call_export(&mut self, k: usize) -> (Sig, WFunction) {
-        let ft = self.fn_types[k].clone();
-        let ret = if ft.asy { Ty::Bool } else { ft.ret.clone() };
-        let mut inner = vec![ValType::I32];
-        inner.extend(ft.params.iter().flat_map(Ty::vals));
-        let ti = self.type_idx(inner, ret.vals());
-        let env = std::cell::Cell::new(0);
-        let pre = |cx: &mut Self| {
-            let l = cx.tmp(ValType::I32);
-            env.set(l);
-            for i in [
-                I::LocalGet(1),
-                I::LocalGet(0),
-                I::I32Load(ma(0, 2)),
-                I::I32GeU,
-                I::If(BlockType::Empty),
-                I::Unreachable,
-                I::End,
-                I::LocalGet(0),
-                I::I32Load(ma(8, 2)),
-                I::LocalGet(1),
-                I::I32Const(2),
-                I::I32Shl,
-                I::I32Add,
-                I::I32Load(ma(0, 2)),
-                I::LocalTee(l),
-            ] {
-                cx.e(i);
-            }
-        };
-        let post = |cx: &mut Self| {
-            cx.e(I::LocalGet(env.get()));
-            cx.e(I::I32Load(ma(0, 2)));
-            cx.e(I::CallIndirect {
-                type_index: ti,
-                table_index: 0,
-            });
-        };
-        self.entry(
-            &[ValType::I32, ValType::I32],
-            &ft.params,
-            &ret,
-            &[],
-            (&pre, &post),
-        )
-    }
-
     pub(crate) fn export_wrapper(
         &mut self,
         inner: u32,
@@ -391,60 +179,6 @@ impl<'s> Cx<'s> {
             return ((p, inner_results), body);
         }
         ((p, r), body)
-    }
-
-    pub(crate) fn fpush_fn(&mut self) -> WFunction {
-        let mut f = WFunction::new([(2u32, ValType::I32)]);
-        if self.lifts.is_empty() {
-            f.instruction(&I::Unreachable);
-            f.instruction(&I::End);
-            return f;
-        }
-        let tid = self.tid_of(&Ty::arr(Ty::Fn(0)));
-        let code = [
-            I::GlobalGet(G_FNS),
-            I::I32Eqz,
-            I::If(BlockType::Empty),
-            I::I32Const(12),
-            I::I32Const(tid),
-            I::Call(self.fb + F_ALLOC),
-            I::LocalTee(1),
-            I::I64Const(0),
-            I::I64Store(ma(0, 3)),
-            I::LocalGet(1),
-            I::I32Const(0),
-            I::I32Store(ma(8, 2)),
-            I::LocalGet(1),
-            I::GlobalSet(G_FNS),
-            I::End,
-            I::GlobalGet(G_FNS),
-            I::I32Const(4),
-            I::Call(self.fb + F_RESERVE),
-            I::GlobalGet(G_FNS),
-            I::I32Load(ma(0, 2)),
-            I::LocalSet(2),
-            I::GlobalGet(G_FNS),
-            I::I32Load(ma(8, 2)),
-            I::LocalGet(2),
-            I::I32Const(2),
-            I::I32Shl,
-            I::I32Add,
-            I::LocalSet(1),
-            I::LocalGet(1),
-            I::LocalGet(0),
-            I::I32Store(ma(0, 2)),
-            I::GlobalGet(G_FNS),
-            I::LocalGet(2),
-            I::I32Const(1),
-            I::I32Add,
-            I::I32Store(ma(0, 2)),
-            I::LocalGet(2),
-            I::End,
-        ];
-        for i in &code {
-            f.instruction(i);
-        }
-        f
     }
 
     pub(crate) fn root_name(e: &'s Expression<'s>) -> Option<(&'s str, Span)> {

@@ -1,6 +1,6 @@
 use tsw_host::{
-    Answer, Cx, Engine, Error, GuestFn, Host, Kept, Res, Resource, Run, Ticket, Val, Wit,
-    WorldFunc, WorldParam,
+    Answer, Cx, Engine, Error, FuncType, GuestFn, Host, Kept, Res, Resource, Run, Ticket, Val, Wit,
+    WorldParam,
 };
 
 struct Order {
@@ -27,18 +27,14 @@ fn param(name: &str, ty: Wit) -> WorldParam {
     WorldParam {
         name: name.into(),
         ty,
-        func: None,
     }
 }
 
 fn callback(name: &str, params: Vec<WorldParam>, result: Option<Wit>) -> WorldParam {
     WorldParam {
         name: name.into(),
-        ty: Wit::Func,
-        func: Some(Box::new(WorldFunc {
-            name: String::new(),
-            type_params: vec![],
-            params,
+        ty: Wit::Func(Box::new(FuncType {
+            params: params.into_iter().map(|p| (p.name, p.ty)).collect(),
             result,
             is_async: false,
         })),

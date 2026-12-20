@@ -1,7 +1,7 @@
 use tsw::{Wit, World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
 
 use crate::error::Error;
-use crate::host::{Answer, Cx, Host, HostFn, IntoAsyncFunc, IntoFunc, Resource};
+use crate::host::{Answer, Cx, Host, IntoAsyncFunc, IntoFunc, Registered, Resource};
 use crate::val::{Args, Ret, Val, arity, is_type_param, type_args, type_param};
 
 pub struct Space<'h, T> {
@@ -17,13 +17,13 @@ pub struct Methods<'h, T> {
 impl<T: 'static> Space<'_, T> {
     pub fn func<A, R>(&mut self, name: &str, f: impl IntoFunc<T, A, R>) -> &mut Self {
         let n = format!("{}.{}", self.name, camel(name));
-        self.host.add(n, f.into_host_fn());
+        self.host.add(n, f.into_registered());
         self
     }
 
     pub fn func_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
         let n = format!("{}.{}", self.name, camel(name));
-        self.host.add(n, f.into_host_fn());
+        self.host.add(n, f.into_registered());
         self
     }
 
@@ -35,7 +35,7 @@ impl<T: 'static> Space<'_, T> {
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
         let n = format!("{}.{}", self.name, camel(name));
-        self.host.add(n, HostFn::of_vals(params, result, f));
+        self.host.add(n, Registered::of_vals(params, result, f));
         self
     }
 
@@ -50,7 +50,8 @@ impl<T: 'static> Space<'_, T> {
         + 'static,
     ) -> &mut Self {
         let n = format!("{}.{}", self.name, camel(name));
-        self.host.add(n, HostFn::of_vals_async(params, result, f));
+        self.host
+            .add(n, Registered::of_vals_async(params, result, f));
         self
     }
 
@@ -63,13 +64,13 @@ impl<T: 'static> Space<'_, T> {
 impl<T: 'static> Methods<'_, T> {
     pub fn method<A, R>(&mut self, name: &str, f: impl IntoFunc<T, A, R>) -> &mut Self {
         let n = format!("[method]{}.{}", self.name, camel(name));
-        self.host.add(n, f.into_host_fn());
+        self.host.add(n, f.into_registered());
         self
     }
 
     pub fn method_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
         let n = format!("[method]{}.{}", self.name, camel(name));
-        self.host.add(n, f.into_host_fn());
+        self.host.add(n, f.into_registered());
         self
     }
 
@@ -81,7 +82,7 @@ impl<T: 'static> Methods<'_, T> {
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
         let n = format!("[method]{}.{}", self.name, camel(name));
-        self.host.add(n, HostFn::of_vals(params, result, f));
+        self.host.add(n, Registered::of_vals(params, result, f));
         self
     }
 
@@ -96,7 +97,8 @@ impl<T: 'static> Methods<'_, T> {
         + 'static,
     ) -> &mut Self {
         let n = format!("[method]{}.{}", self.name, camel(name));
-        self.host.add(n, HostFn::of_vals_async(params, result, f));
+        self.host
+            .add(n, Registered::of_vals_async(params, result, f));
         self
     }
 
@@ -208,17 +210,17 @@ impl<T: 'static> Host<T> {
             for (n, t) in &f.named {
                 add_type(&mut w.types, &mut uses, n, t)?;
             }
-            for p in &f.sig {
-                if p.ty == Wit::Func && p.func.is_none() {
+            for (i, p) in f.sig.iter().enumerate() {
+                if f.unknown.get(i).copied().unwrap_or(false) {
                     return Err(Error::World(format!(
                         "`{name}` takes a function `{}` with no signature: a `GuestFn` of `Vec<Val>` or `Option<Val>` is known only at run time, so register `{name}` with `func_dyn` and give that function's parameters and result",
                         p.name
                     )));
                 }
-                handles_in(&p.ty, p.func.as_deref(), &mut handles);
+                handles_in(&p.ty, &mut handles);
             }
             if let Some(r) = &f.result {
-                handles_in(r, None, &mut handles);
+                handles_in(r, &mut handles);
             }
             let func = WorldFunc {
                 name: name.clone(),
@@ -260,18 +262,8 @@ impl<T: 'static> Host<T> {
     }
 }
 
-fn fn_arity<T>(f: &HostFn<T>) -> usize {
-    fn walk<'w>(ps: &'w [tsw::WorldParam], out: &mut Vec<&'w Wit>) {
-        for p in ps {
-            out.push(&p.ty);
-            if let Some(cb) = &p.func {
-                walk(&cb.params, out);
-                out.extend(cb.result.as_ref());
-            }
-        }
-    }
-    let mut ws = Vec::new();
-    walk(&f.sig, &mut ws);
+fn fn_arity<T>(f: &Registered<T>) -> usize {
+    let mut ws: Vec<&Wit> = f.sig.iter().map(|p| &p.ty).collect();
     ws.extend(f.result.as_ref());
     arity(&ws)
 }
@@ -371,28 +363,26 @@ fn type_uses(types: &[WorldType], uses: &[TypeUse]) -> Result<(), Error> {
     Ok(())
 }
 
-fn handles_in(w: &Wit, func: Option<&WorldFunc>, out: &mut Vec<String>) {
+fn handles_in(w: &Wit, out: &mut Vec<String>) {
     match w {
         Wit::Handle(n) => {
             if !out.contains(n) {
                 out.push(n.clone());
             }
         }
-        Wit::List(t) | Wit::Option(t) => handles_in(t, None, out),
-        Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, None, out)),
+        Wit::List(t) | Wit::Option(t) => handles_in(t, out),
+        Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, out)),
         Wit::Tagged(_, cs) => cs
             .iter()
             .flat_map(|(_, fs)| fs)
-            .for_each(|(_, t)| handles_in(t, None, out)),
+            .for_each(|(_, t)| handles_in(t, out)),
+        Wit::Func(f) => f
+            .params
+            .iter()
+            .map(|(_, t)| t)
+            .chain(&f.result)
+            .for_each(|t| handles_in(t, out)),
         _ => {}
-    }
-    if let Some(f) = func {
-        for p in &f.params {
-            handles_in(&p.ty, p.func.as_deref(), out);
-        }
-        if let Some(r) = &f.result {
-            handles_in(r, None, out);
-        }
     }
 }
 

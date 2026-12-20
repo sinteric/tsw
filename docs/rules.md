@@ -1847,9 +1847,10 @@ const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
   `(x) => first(x)`. A host function that takes a function, or an `async` host
   function, is made into a value the same way. Function values are not
   compared with `===`.
-- A function type is written on a host function's parameter as before (see
-  [Functions the host keeps](#functions-the-host-keeps)); other values that
-  cross to the host, such as an export's parameters, do not hold one.
+- A function value crosses to the host like any other value, both ways:
+  as a parameter or result of a host function, a resource method or an
+  export, and inside a record, a list or `T | null` (see
+  [Functions and the host](#functions-and-the-host)).
 
 A function **stays in its call** when it is only called there, passed straight
 to an array method, or passed to a parameter of a program function that lets
@@ -2189,10 +2190,12 @@ export function count(n: i64): i64 {
 }
 ```
 
-## Functions the host keeps
+## Functions and the host
 
-A declared host function or a method of a host resource can take a function,
-such as one it runs at once or one it keeps for an event:
+A function value crosses to the host like any other value. A host function or
+a method of a host resource can take one, such as one it runs at once or one
+it keeps for an event, and it can give one back; an export can take one from
+the host and give one to it:
 
 ```ts
 declare class Order {
@@ -2209,14 +2212,15 @@ and `applyNow`, are the test host's and exist only for the examples. An app
 calls only the functions its own host gives (see
 [`host-from-world`](#host-from-world)).
 
-- Pass an arrow, a local function, a top-level function's name or a function
-  value that is not `async`. The parameter types come from the declaration,
-  so `(x) => ...` needs no type. A function handed to the host leaves its
-  call (see [Function values](#function-values)).
+- Pass any function value: an arrow, a local function, a top-level function's
+  name, a host function's name, or a value held in a variable, a field or an
+  array. The parameter types come from the declaration, so `(x) => ...` needs
+  no type. A function handed to the host leaves its call (see
+  [Function values](#function-values)).
 - The host may run the function while the call is still running, as
   `applyNow` does, or keep it and run it later, as `onPaid` does.
 - The function keeps a copy of each value it uses from around it, as the value
-  is when the call ends. Every later run starts from those copies.
+  is when the function is made. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it, and local
   functions that use only those: not `let` variables or `this`. It does not
   change what it uses:
@@ -2226,8 +2230,7 @@ calls only the functions its own host gives (see
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
-- A host function or resource method that takes a function is not `async`.
-  The function type's parameters and result are values that can cross to the
+- The function type's parameters and result are values that can cross to the
   host (see [Values that cross to the host](#values-that-cross-to-the-host));
   it can also return `void`.
 - A function type that returns `Promise<T>` or `Promise<void>` takes an
@@ -2235,48 +2238,77 @@ calls only the functions its own host gives (see
   a top-level `async function`. The host starts it, and it can `await` like
   any other `async` function. A function type that does not return a Promise
   takes a function without `async`, which the host runs to the end without
-  waiting (see [`async-matches-host`](#async-matches-host)).
-- An `async` function hands functions to the host after its last `await`.
-  The list of handed functions does not survive a wait, so a hand-off that an
-  `await` can follow, later in the function or in a loop around it, is an
-  error (see [`no-handler-in-async`](#no-handler-in-async)). If a function
-  it calls hands one over and an `await` then waits, the program stops, for
-  the same reason.
+  waiting (see [`async-matches-type`](#async-matches-type)).
+- A function the host gives, as an argument of an export or the result of a
+  host function, is a value like the program's own: the program calls it,
+  stores it, passes it on and hands it back the same way, and a call of it
+  calls the host.
+- An `async` function hands functions to the host before or after an
+  `await` alike.
 
-For the host: a function arrives as an `i32` handle into the module's `__fns`
-list. The export `[fn]<host function>.<parameter>` runs one given to a host
-function, and `[fn][method]<Resource>.<method>.<parameter>` one given to a
-resource method: `(fns, handle, ...arguments)`. During the call, `fns` is the
-`__fns` global. To keep the functions after the call, call `__hold(__fns)`: it
-moves the functions and every value they use to the held area at the bottom of
-the heap, raises `__heap_base` past them, clears the call area and returns a
-pointer that stays valid from then on. To run one later, call `__reset` and
-pass that pointer as `fns`; nothing is copied, so a run costs the same however
-much the program holds. Hold the `__fns` of a later run that hands over
-functions the same way. To let go of functions no longer needed, write the
-pointers still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
+For the host: a function value crosses as one `i32` handle, flat and in
+memory, where it takes 4 bytes aligned to 4. A handle the program gives is the
+address of the function's block in its memory, never 0 and a multiple of 8,
+and it is good while the call that gave it runs. A handle the host gives has
+`2` in its low two bits; the program calls it through the import
+`[call-host]<type>(handle, ...arguments)`. `<type>` is the function type as
+tsw writes it, with its parameters named `a`, `b`, ..., such as
+`[call-host](a: i64) => i64`, and the program imports one for each function
+type that crosses. A handle that is neither stops the program where it comes
+in.
+
+To run a function the program gave, call the export
+`[call]<type>(handle, ...arguments)`, named the same way; the program exports
+one for each function type that crosses. It takes a handle the host gave too,
+and then calls the host back. Its parameters past 16 flat values go to memory
+as any export's do.
+
+To keep functions after the call, write their handles as `i32`s at
+`cabi_realloc(0, 0, 4, 4 * n)` and call `__hold(ptrs, n)`: it moves the
+functions and every value they use to the held area at the bottom of the
+heap, raises `__heap_base` past them, clears the call area and returns the
+address of `n` `i32`s in the held area: each function's new handle, in the
+order given, which stays valid from then on. To run one later, call `__reset`
+and pass its new handle to `[call]<type>`; nothing is copied, so a run costs
+the same however much the program holds. Hold the functions a later run hands
+over the same way. To let go of functions no longer needed, write the handles
+still needed as `i32`s at `cabi_realloc(0, 0, 4, 4 * n)` and call
 `__compact(ptrs, n)`: it keeps only what those reach, moves it down to
-`__held_lo`, writes each pointer's new value over it and clears the call area;
-`__compact(0, 0)` lets go of everything. A handle of the wrong type, or out of
-range, stops the program. `__compact` first needs room past the heap for a
-copy of the whole held area, so a held area larger than half of what the
-memory may still grow to cannot be compacted.
+`__held_lo`, writes each handle's new value over it and clears the call area;
+`__compact(0, 0)` lets go of everything. `__compact` first needs room past the
+heap for a copy of the whole held area, so a held area larger than half of
+what the memory may still grow to cannot be compacted.
 
 Every later run of a kept function shares the values it uses, which stay
 in the held area, so the run copies nothing; this is why they are readonly
 inside it.
 
-A function whose type returns a Promise runs as an `async` export does. The
-export `[fn]<host function>.<parameter>` takes `(fns, handle, ...arguments)`
-as above and returns an `i32` frame pointer instead of the result. The
-frame's first 8 bytes are its state, an `i64`: `-1` when the run is done,
-and otherwise the run waits on the host call it made last. To let it wait,
-call `__pack(frame)` and keep the live block, as for an `async` export; when
-the host call's answer is ready, restore the block, answer and call
-`[fn]<host function>.<parameter>$resume(frame)`. Once the state is `-1`,
-`[fn]<host function>.<parameter>$result(frame)` returns the result, as
-`<name>$result` does. The run copies what it uses out of the held area when
-it starts, so the host may call `__compact` while it waits.
+A function whose type returns a Promise runs as an `async` export does.
+`[call]<type>(handle, ...arguments)` returns an `i32` frame pointer instead of
+the result. The frame's first 8 bytes are its state, an `i64`: `-1` when the
+run is done, and otherwise the run waits on the host call it made last. To let
+it wait, call `__pack(frame)` and keep the live block, as for an `async`
+export; when the host call's answer is ready, restore the block, answer and
+call `[call]<type>$resume(frame)`. Once the state is `-1`,
+`[call]<type>$result(frame)` returns the result, as `<name>$result` does. A
+run of a held function copies the values it uses out of the held area when it
+starts, so its frame does not point there. The
+host calls an `async` function value of its own itself, so `[call]<type>`
+stops the program when it is given one: the program calls such a value
+through `[call-host]<type>` and `[result][call-host]<type>`, as it calls an
+`async` host function.
+
+Two things need more before a waiting call is packed. Functions the call
+handed over in this stretch are not reachable from its frame, and a function
+the host gave it in this stretch from the held area may sit in its frame,
+where a later `__compact` would move it away. In either case the host holds
+the frame with the functions: it passes the frame first, `__hold([frame,
+...handles], n)`, then calls `__thaw` with the frame's new address, which
+copies the frame and what it uses back above `__heap_base` and returns the
+frame's pointer there, and packs that. `__thaw` needs room past the heap for
+a copy of the whole held area, as `__compact` does, so the host does this
+only in those two cases. The host may then call `__compact` while the call
+waits.
 
 Every `string` that crosses between the host and the program crosses the same
 way, as in the WebAssembly component model's canonical ABI: as two `i32`s, a
@@ -2333,9 +2365,10 @@ stops the program.
 A resource handle that the program keeps, in its state or in a function the
 host keeps, stays as it is: the host keeps it valid while the instance lives,
 unless the program drops it. When `__hold`, `__compact` or `__pack` collects,
-it calls the `__keep` import for each handle the program still holds (and with
-`0` for a resource variable of a waiting `async` call that is not set yet), and
-leaves the handle unchanged in the block. `__hold` reports only the handles of
+it calls the `__keep` import for each handle the program still holds, a
+resource's or that of a function the host gave (and with `0` for a resource
+variable of a waiting `async` call that is not set yet), and leaves the
+handle unchanged in the block. `__hold` reports only the handles of
 what it moves, and `__compact` reports every handle still held, so a host that
 frees, right after `__compact`, the handles it did not report keeps every
 handle a later run uses. The host may refuse a handle that is stale when the
@@ -2546,76 +2579,6 @@ export function arm(k: i64): i64 {
 }
 ```
 
-### `async-matches-host`
-
-A function handed to the host is `async` exactly when its type returns a
-Promise. The host runs a function whose type returns a value or `void` to the
-end without waiting, so it cannot wait inside: hand that host function a
-function without `await`, or hand the `async` function to a host function
-whose function type returns `Promise`. A function the host starts and lets
-wait is `async`: write `async` before the arrow, or name a top-level
-`async function`.
-
-```ts reject async-matches-host
-declare function later(f: () => i64): void;
-declare function loadNum(k: i64): Promise<i64>;
-
-async function load(): Promise<i64> {
-  const n = await loadNum(3);
-  return n;
-}
-
-export function arm(): void {
-  later(load);
-}
-```
-
-```ts fix async-matches-host
-declare function laterAsync(f: () => Promise<i64>): void;
-declare function loadNum(k: i64): Promise<i64>;
-
-async function load(): Promise<i64> {
-  const n = await loadNum(3);
-  return n;
-}
-
-export function arm(k: i64): void {
-  laterAsync(load);
-  laterAsync(async () => {
-    const n = await loadNum(k);
-    return n + 1;
-  });
-}
-```
-
-### `no-handler-in-async`
-
-An `async` function hands functions to the host after its last `await`: the
-list of handed functions does not survive a wait. A hand-off that an `await`
-can follow, later in the function or in a loop around it, is an error.
-
-```ts reject no-handler-in-async
-declare function later(f: () => i64): void;
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function arm(k: i64): Promise<i64> {
-  later(() => k);
-  const n = await loadNum(k);
-  return n;
-}
-```
-
-```ts fix no-handler-in-async
-declare function later(f: () => i64): void;
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function arm(k: i64): Promise<i64> {
-  const n = await loadNum(k);
-  later(() => n + k);
-  return n;
-}
-```
-
 ### `no-labels`
 
 Labels are rejected, `stage:` included. `break` and `continue` act on the
@@ -2660,8 +2623,8 @@ export function find(n: i64): i64 {
 Records, lists and `T | null` cross between the program and the host the way
 strings do, as the WebAssembly component model's canonical ABI lays them out.
 That holds for the arguments and the result of an export, of a host function
-or resource method and of a function handed to the host, and for the value of
-a host Promise.
+or resource method and of a function value, and for the value of a host
+Promise.
 
 - Each type is one WIT type: `i64` is `s64`, `f64` is `f64`, `boolean` is
   `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
@@ -2670,6 +2633,10 @@ a host Promise.
   members in order, and a resource is its handle. `Output::interface` lists
   every import and export of the module with these types, and the module
   carries the same list in its `tsw.interface` section.
+- A function type is `Wit::Func`, its parameters, result and `async` as
+  written, and in WIT text `func(n: s64) -> s64` or `async func() -> s64`.
+  It crosses as one `i32` handle, flat and in memory, both ways and wherever
+  a type can go (see [Functions and the host](#functions-and-the-host)).
 - The other number types are their WIT types too: `i8`, `i16`, `i32` are
   `s8`, `s16`, `s32`, `u8` to `u64` are `u8` to `u64`, and `f32` is `f32`,
   wherever a type can go. Flat, a type of 32 bits or less is one wasm `i32`
@@ -2714,9 +2681,7 @@ a host Promise.
   value, followed by the flat values of `T` (zeros for `null`). When a
   function's parameters come to more than 16 flat values, the caller writes
   them to memory as a record of the parameters and passes one `i32` pointer
-  instead, for a host function and an export alike. A function does not go
-  in memory, so a host function that takes a function cannot have more than
-  16 flat values: that is a compile error. A result of more than one flat value goes through memory: a host
+  instead, for a host function and an export alike. A result of more than one flat value goes through memory: a host
   function takes one more `i32` as its last parameter and writes the result
   there; an export returns a pointer to it.
 - In memory, `s64`, `u64` and `f64` take 8 bytes aligned to 8; `s32`,
@@ -3916,7 +3881,7 @@ export function f(): i64 {
 - A resource is given back with `drop(x)` once it is no longer needed. A
   resource kept in state or used by a function the host keeps stays valid
   until it is dropped (see
-  [Functions the host keeps](#functions-the-host-keeps)).
+  [Functions and the host](#functions-and-the-host)).
 - Your own functions and methods can be `async` and return `Promise<T>`.
 - `await` is the whole value of a statement, on a direct call:
   `const a = await loadItem(id);`, `x = await f();`, `await f();`,
