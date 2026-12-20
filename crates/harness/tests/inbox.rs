@@ -95,18 +95,24 @@ fn kept(c: &mut Caller<'_, Host>, name: &str) -> wasmtime::Result<wasmtime::Func
         .ok_or_else(|| wasmtime::Error::msg(format!("no export `{name}`")))
 }
 
+fn call_name(n: usize) -> String {
+    tsw::call_export_name(&tsw::FuncType::new(
+        vec![tsw::Wit::String; n],
+        Some(tsw::Wit::S64),
+        false,
+    ))
+}
+
 fn probe(mut c: Caller<'_, Host>, h: i32) -> wasmtime::Result<i64> {
     let a = place_args(&mut c)?;
-    let fns = global(&mut c, "__fns")?;
-    let f = kept(&mut c, "[fn]probe.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
-    f.call(&mut c, (fns, h, a[0].0, a[0].1))
+    let f = kept(&mut c, &call_name(1))?.typed::<(i32, i32, i32), i64>(&c)?;
+    f.call(&mut c, (h, a[0].0, a[0].1))
 }
 
 fn pair(mut c: Caller<'_, Host>, h: i32) -> wasmtime::Result<i64> {
     let a = place_args(&mut c)?;
-    let fns = global(&mut c, "__fns")?;
-    let f = kept(&mut c, "[fn]pair.f")?.typed::<(i32, i32, i32, i32, i32, i32), i64>(&c)?;
-    f.call(&mut c, (fns, h, a[0].0, a[0].1, a[1].0, a[1].1))
+    let f = kept(&mut c, &call_name(2))?.typed::<(i32, i32, i32, i32, i32), i64>(&c)?;
+    f.call(&mut c, (h, a[0].0, a[0].1, a[1].0, a[1].1))
 }
 
 fn returned(c: &mut Caller<'_, Host>, area: i32) -> wasmtime::Result<()> {
@@ -154,6 +160,7 @@ fn run_with(export: &str, host: Host) -> Result<i64, String> {
     linker
         .func_wrap("host", "__keep", |_: Caller<'_, Host>, _: i32| {})
         .map_err(e)?;
+    linker.define_unknown_imports_as_traps(&module).map_err(e)?;
     let mut store = Store::new(&engine, host);
     let inst = linker
         .instantiate(&mut store, &module)

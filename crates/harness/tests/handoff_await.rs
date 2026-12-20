@@ -15,7 +15,7 @@ export async function arm(k: i64): Promise<i64> {
 ";
 
 #[test]
-fn a_wait_after_a_handoff_stops_the_program() {
+fn a_wait_after_a_handoff_keeps_the_function() {
     let out = tsw::compile(SRC).expect("compiles");
     let runner = Runner::new().expect("wasmtime starts");
     let ex = Export {
@@ -27,6 +27,9 @@ fn a_wait_after_a_handoff_stops_the_program() {
     let mut prog = runner.load(&out.wasm).expect("loads");
     let ready = prog.call(&ex, &[Value::I64(3)], Mode::Ready);
     assert!(matches!(ready, Ok(Outcome::Value(_))), "{ready:?}");
+    let ready_later = prog.take_later();
     let suspended = prog.call(&ex, &[Value::I64(3)], Mode::Suspend);
-    assert!(matches!(suspended, Ok(Outcome::Trap(_))), "{suspended:?}");
+    assert!(matches!(suspended, Ok(Outcome::Value(_))), "{suspended:?}");
+    assert_eq!(prog.take_later(), ready_later);
+    assert_eq!(ready_later, [Outcome::Value(Value::I64(3))]);
 }

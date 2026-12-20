@@ -18,11 +18,67 @@ pub enum Wit {
     Record(Vec<(String, Wit)>),
     Option(Box<Wit>),
     Handle(String),
-    Func,
+    Func(Box<FuncType>),
     Enum(String, Vec<String>),
     Tagged(String, Vec<(String, Vec<(String, Wit)>)>),
     Decimal,
     Places,
+}
+
+#[derive(Clone, Debug, Eq)]
+pub struct FuncType {
+    pub params: Vec<(String, Wit)>,
+    pub result: Option<Wit>,
+    pub is_async: bool,
+}
+
+impl PartialEq for FuncType {
+    fn eq(&self, o: &FuncType) -> bool {
+        self.is_async == o.is_async
+            && self.result == o.result
+            && self.params.len() == o.params.len()
+            && self.params.iter().zip(&o.params).all(|(a, b)| a.1 == b.1)
+    }
+}
+
+impl FuncType {
+    pub fn new(params: Vec<Wit>, result: Option<Wit>, is_async: bool) -> FuncType {
+        FuncType {
+            params: params
+                .into_iter()
+                .enumerate()
+                .map(|(i, w)| (param_name(i), w))
+                .collect(),
+            result,
+            is_async,
+        }
+    }
+}
+
+pub fn call_export_name(f: &FuncType) -> String {
+    format!("[call]{}", plain(f))
+}
+
+pub fn call_host_name(f: &FuncType) -> String {
+    format!("[call-host]{}", plain(f))
+}
+
+fn plain(f: &FuncType) -> String {
+    let f = FuncType::new(
+        f.params.iter().map(|(_, w)| w.clone()).collect(),
+        f.result.clone(),
+        f.is_async,
+    );
+    crate::world::func_type_ts(&f, &[])
+}
+
+pub const HOST_FN: u32 = 2;
+
+pub fn param_name(i: usize) -> String {
+    match u8::try_from(i) {
+        Ok(k) if k < 26 => char::from(b'a' + k).to_string(),
+        _ => format!("p{i}"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,18 +88,10 @@ pub struct Item {
     pub result: Option<Wit>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FnParam {
-    pub import: String,
-    pub index: usize,
-    pub export: String,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Interface {
     pub imports: Vec<Item>,
     pub exports: Vec<Item>,
-    pub fn_params: Vec<FnParam>,
 }
 
 impl Interface {

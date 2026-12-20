@@ -52,19 +52,17 @@ enum Kept {
 }
 
 impl Kept {
-    fn export(self) -> &'static str {
-        match self {
-            Kept::Num => "[fn]later.f",
-            Kept::With => "[fn]laterWith.f",
-            Kept::Text => "[fn]laterText.f",
-            Kept::Void => "[fn]laterVoid.f",
-            Kept::Sold(_) => "[fn][method]Item.onSold.f",
-            Kept::Hear(_) => "[fn]laterHear.f",
-            Kept::AsyncNum => "[fn]laterAsync.f",
-            Kept::AsyncWith => "[fn]laterAsyncWith.f",
-            Kept::AsyncText => "[fn]laterAsyncText.f",
-            Kept::AsyncVoid => "[fn]laterAsyncVoid.f",
-        }
+    fn export(self) -> String {
+        let (params, result) = match self {
+            Kept::Num | Kept::AsyncNum => (vec![], Some(tsw::Wit::S64)),
+            Kept::With | Kept::Sold(_) | Kept::AsyncWith => {
+                (vec![tsw::Wit::S64], Some(tsw::Wit::S64))
+            }
+            Kept::Text | Kept::AsyncText => (vec![], Some(tsw::Wit::String)),
+            Kept::Void | Kept::AsyncVoid => (vec![], None),
+            Kept::Hear(_) => (vec![tsw::Wit::String], Some(tsw::Wit::String)),
+        };
+        call_name(params, result, self.is_async())
     }
 
     fn is_async(self) -> bool {
@@ -363,11 +361,9 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         "[method]Item.apply",
         |mut c: Caller<'_, Host>, it: i32, h: i32| -> wasmtime::Result<i64> {
             let k = c.data_mut().res(Kind::Item, it);
-            let fns = fns_of(&mut c)?;
-            let f =
-                kept_fn(&mut c, "[fn][method]Item.apply.f")?.typed::<(i32, i32, i64), i64>(&c)?;
-            let a = f.call(&mut c, (fns, h, method(Kind::Item, "price", k)))?;
-            let b = f.call(&mut c, (fns, h, method(Kind::Item, "stock", k)))?;
+            let f = export_fn(&mut c, &i64_to_i64())?.typed::<(i32, i64), i64>(&c)?;
+            let a = f.call(&mut c, (h, method(Kind::Item, "price", k)))?;
+            let b = f.call(&mut c, (h, method(Kind::Item, "stock", k)))?;
             Ok(a ^ b)
         },
     )?;
@@ -404,12 +400,12 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         "host",
         "applyText",
         |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
-            let fns = fns_of(&mut c)?;
-            let f = kept_fn(&mut c, "[fn]applyText.f")?.typed::<(i32, i32, i32, i32), i64>(&c)?;
+            let name = call_name(vec![tsw::Wit::String], Some(tsw::Wit::S64), false);
+            let f = export_fn(&mut c, &name)?.typed::<(i32, i32, i32), i64>(&c)?;
             let mut out = 0;
             for text in TEXTS {
                 let (p, len) = put_str(&mut c, text)?;
-                out ^= f.call(&mut c, (fns, h, p, len))?;
+                out ^= f.call(&mut c, (h, p, len))?;
             }
             Ok(out)
         },
@@ -418,10 +414,9 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         "host",
         "applyNow",
         |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
-            let fns = fns_of(&mut c)?;
-            let f = kept_fn(&mut c, "[fn]applyNow.f")?.typed::<(i32, i32, i64), i64>(&c)?;
-            let a = f.call(&mut c, (fns, h, 2))?;
-            let b = f.call(&mut c, (fns, h, 5))?;
+            let f = export_fn(&mut c, &i64_to_i64())?.typed::<(i32, i64), i64>(&c)?;
+            let a = f.call(&mut c, (h, 2))?;
+            let b = f.call(&mut c, (h, 5))?;
             Ok(a ^ b)
         },
     )?;
@@ -429,10 +424,14 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         "host",
         "applyItem",
         |mut c: Caller<'_, Host>, k: i64, h: i32| -> wasmtime::Result<i64> {
-            let fns = fns_of(&mut c)?;
             let it = c.data_mut().new_res(Kind::Item, k);
-            let f = kept_fn(&mut c, "[fn]applyItem.f")?.typed::<(i32, i32, i32), i64>(&c)?;
-            f.call(&mut c, (fns, h, it))
+            let name = call_name(
+                vec![tsw::Wit::Handle("Item".into())],
+                Some(tsw::Wit::S64),
+                false,
+            );
+            let f = export_fn(&mut c, &name)?.typed::<(i32, i32), i64>(&c)?;
+            f.call(&mut c, (h, it))
         },
     )?;
     Ok(())
@@ -440,9 +439,17 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
 
 const TEXTS: [&str; 2] = ["가나 abc", ""];
 
+fn call_name(params: Vec<tsw::Wit>, result: Option<tsw::Wit>, is_async: bool) -> String {
+    tsw::call_export_name(&tsw::FuncType::new(params, result, is_async))
+}
+
+fn i64_to_i64() -> String {
+    call_name(vec![tsw::Wit::S64], Some(tsw::Wit::S64), false)
+}
+
 fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<(i32, i32)> {
     let len = i32::try_from(text.len())?;
-    let p = kept_fn(c, "cabi_realloc")?
+    let p = export_fn(c, "cabi_realloc")?
         .typed::<(i32, i32, i32, i32), i32>(&*c)?
         .call(&mut *c, (0, 0, 1, len))?;
     let m = c
@@ -457,17 +464,29 @@ fn put_str(c: &mut Caller<'_, Host>, text: &str) -> wasmtime::Result<(i32, i32)>
     Ok((p, len))
 }
 
-fn fns_of(c: &mut Caller<'_, Host>) -> wasmtime::Result<i32> {
-    c.get_export("__fns")
-        .and_then(Extern::into_global)
-        .and_then(|g| g.get(&mut *c).i32())
-        .ok_or_else(|| wasmtime::Error::msg("no `__fns` global"))
-}
-
-fn kept_fn(c: &mut Caller<'_, Host>, name: &str) -> wasmtime::Result<wasmtime::Func> {
+fn export_fn(c: &mut Caller<'_, Host>, name: &str) -> wasmtime::Result<wasmtime::Func> {
     c.get_export(name)
         .and_then(Extern::into_func)
         .ok_or_else(|| wasmtime::Error::msg(format!("no export `{name}`")))
+}
+
+fn no_host_values(l: &mut Linker<Host>, module: &Module) -> wasmtime::Result<()> {
+    for imp in module.imports() {
+        let name = imp.name();
+        if !name.starts_with("[call-host]") && !name.starts_with("[result][call-host]") {
+            continue;
+        }
+        let Some(ft) = imp.ty().func().cloned() else {
+            continue;
+        };
+        let what = name.to_owned();
+        l.func_new(imp.module(), name, ft, move |_, _, _| {
+            Err(wasmtime::Error::msg(format!(
+                "the test host gives no function values, but `{what}` was called"
+            )))
+        })?;
+    }
+    Ok(())
 }
 
 pub struct Runner {
@@ -479,6 +498,8 @@ pub struct Program {
     store: Store<Host>,
     inst: Instance,
     later: Vec<Outcome>,
+    held: Vec<i32>,
+    queue: Vec<(usize, Kept)>,
 }
 
 impl Runner {
@@ -503,6 +524,7 @@ impl Runner {
         let mut linker = self.linker.clone();
         shaped::link(&mut linker, &module, &std::sync::Arc::new(iface.clone()))
             .map_err(|e| format!("link: {e}"))?;
+        no_host_values(&mut linker, &module).map_err(|e| format!("link: {e}"))?;
         let inst = linker
             .instantiate(&mut store, &module)
             .map_err(|e| format!("instantiate: {e}"))?;
@@ -510,6 +532,8 @@ impl Runner {
             store,
             inst,
             later: vec![],
+            held: vec![],
+            queue: vec![],
         })
     }
 }
@@ -547,6 +571,8 @@ impl Program {
         h.reported.clear();
         h.kept.clear();
         self.later.clear();
+        self.held.clear();
+        self.queue.clear();
         let mut r = if ex.is_async {
             self.call_async(ex, args)
         } else {
@@ -614,25 +640,22 @@ impl Program {
     }
 
     fn run_later(&mut self) -> Result<(), Fail> {
-        let mut held: Vec<i32> = vec![];
-        let mut queue: Vec<(usize, Kept, i32)> = vec![];
-        self.hold(&mut held, &mut queue)?;
+        self.hold()?;
         let mut i = 0;
-        while i < queue.len() && i < LATER_MAX {
-            let (b, kind, h) = queue[i];
+        while i < self.queue.len() && i < LATER_MAX {
+            let (b, kind) = self.queue[i];
             i += 1;
             let r = if kind.is_async() {
-                let left = queue[i..].to_vec();
-                self.run_kept_async(&mut held, b, (kind, h), i, &left)
+                self.run_kept_async((b, kind), i)
             } else {
-                self.run_kept(held[b], kind, h, i)
+                self.run_kept(self.held[b], kind, i)
             };
             match r {
                 Ok(v) => {
                     self.later.push(Outcome::Value(v));
-                    self.hold(&mut held, &mut queue)?;
+                    self.hold()?;
                     if i % 3 == 0 {
-                        self.compact(&mut held, &queue[i..])?;
+                        self.compact(i)?;
                     }
                 }
                 Err(Fail::Trap(t)) => {
@@ -643,7 +666,7 @@ impl Program {
                 Err(f) => return Err(f),
             }
         }
-        self.compact(&mut held, &[])?;
+        self.compact(self.queue.len())?;
         if self.global("__heap_base")? != self.global("__held_lo")? {
             return Err(Fail::Harness(
                 "`__compact` with no roots left held data".into(),
@@ -652,49 +675,79 @@ impl Program {
         Ok(())
     }
 
-    fn hold(
-        &mut self,
-        held: &mut Vec<i32>,
-        queue: &mut Vec<(usize, Kept, i32)>,
-    ) -> Result<(), Fail> {
-        let kept = std::mem::take(&mut self.store.data_mut().kept);
-        if kept.is_empty() {
-            return Ok(());
-        }
-        let fns = i32::try_from(self.global("__fns")?)
-            .map_err(|_| Fail::Harness("`__fns` out of range".into()))?;
-        self.store.data_mut().strict = true;
-        held.push(self.one_i32("__hold", &[Val::I32(fns)])?);
-        let b = held.len() - 1;
-        queue.extend(kept.into_iter().map(|(k, h)| (b, k, h)));
-        Ok(())
+    fn hold(&mut self) -> Result<(), Fail> {
+        self.hold_with(None).map(|_| ())
     }
 
-    fn compact(&mut self, held: &mut [i32], left: &[(usize, Kept, i32)]) -> Result<(), Fail> {
-        let mut roots: Vec<usize> = left.iter().map(|(b, _, _)| *b).collect();
+    fn hold_with(&mut self, frame: Option<i32>) -> Result<Option<i32>, Fail> {
+        let kept = std::mem::take(&mut self.store.data_mut().kept);
+        if kept.is_empty() {
+            return Ok(frame);
+        }
+        let mut ptrs: Vec<i32> = frame.into_iter().collect();
+        ptrs.extend(kept.iter().map(|(_, f)| *f));
+        let n = i32::try_from(ptrs.len()).map_err(|_| Fail::Harness("too many roots".into()))?;
+        let p = self.put_words(&ptrs)?;
+        self.store.data_mut().strict = true;
+        let at = self.one_i32("__hold", &[Val::I32(p), Val::I32(n)])?;
+        let mut moved = self.words(at, ptrs.len())?.into_iter();
+        let frame = frame.and_then(|_| moved.next());
+        for ((kind, _), f) in kept.into_iter().zip(moved) {
+            self.held.push(f);
+            self.queue.push((self.held.len() - 1, kind));
+        }
+        match frame {
+            Some(fp) => Ok(Some(self.one_i32("__thaw", &[Val::I32(fp)])?)),
+            None => Ok(None),
+        }
+    }
+
+    fn suspend(&mut self, fp: i32) -> Result<(i32, Vec<u8>), Fail> {
+        let fp = self.hold_with(Some(fp))?.unwrap_or(fp);
+        let off = self.one_i32("__pack", &[Val::I32(fp)])?;
+        Ok((off, self.live()?))
+    }
+
+    fn put_words(&mut self, words: &[i32]) -> Result<i32, Fail> {
+        let n =
+            i32::try_from(words.len() * 4).map_err(|_| Fail::Harness("too many roots".into()))?;
+        let p = self.one_i32(
+            "cabi_realloc",
+            &[Val::I32(0), Val::I32(0), Val::I32(4), Val::I32(n)],
+        )?;
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let m = self.memory()?;
+        m.write(&mut self.store, addr(p), &bytes)
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        Ok(p)
+    }
+
+    fn words(&mut self, at: i32, n: usize) -> Result<Vec<i32>, Fail> {
+        let mut out = vec![0u8; n * 4];
+        let m = self.memory()?;
+        m.read(&self.store, addr(at), &mut out)
+            .map_err(|e| Fail::Harness(e.to_string()))?;
+        let (words, _) = out.as_chunks::<4>();
+        Ok(words.iter().map(|w| i32::from_le_bytes(*w)).collect())
+    }
+
+    fn compact(&mut self, from: usize) -> Result<(), Fail> {
+        let mut roots: Vec<usize> = self.queue[from.min(self.queue.len())..]
+            .iter()
+            .map(|(b, _)| *b)
+            .collect();
         roots.sort_unstable();
         roots.dedup();
         let n = i32::try_from(roots.len()).map_err(|_| Fail::Harness("too many roots".into()))?;
-        let p = self.one_i32(
-            "cabi_realloc",
-            &[Val::I32(0), Val::I32(0), Val::I32(4), Val::I32(n * 4)],
-        )?;
-        let at = addr(p);
-        let bytes: Vec<u8> = roots.iter().flat_map(|b| held[*b].to_le_bytes()).collect();
-        let m = self.memory()?;
-        m.write(&mut self.store, at, &bytes)
-            .map_err(|e| Fail::Harness(e.to_string()))?;
+        let ptrs: Vec<i32> = roots.iter().map(|b| self.held[*b]).collect();
+        let p = self.put_words(&ptrs)?;
         self.store.data_mut().reported.clear();
         self.invoke("__compact", &[Val::I32(p), Val::I32(n)])?;
-        let mut out = vec![0u8; bytes.len()];
-        let m = self.memory()?;
-        m.read(&self.store, at, &mut out)
-            .map_err(|e| Fail::Harness(e.to_string()))?;
-        let (words, _) = out.as_chunks::<4>();
-        for (b, w) in roots.iter().zip(words) {
-            held[*b] = i32::from_le_bytes(*w);
+        let moved = self.words(p, roots.len())?;
+        for (b, w) in roots.iter().zip(moved) {
+            self.held[*b] = w;
         }
-        for (b, p) in held.iter_mut().enumerate() {
+        for (b, p) in self.held.iter_mut().enumerate() {
             if !roots.contains(&b) {
                 *p = -1;
             }
@@ -702,7 +755,7 @@ impl Program {
         Ok(())
     }
 
-    fn run_kept(&mut self, fns: i32, kind: Kept, h: i32, round: usize) -> Result<Value, Fail> {
+    fn run_kept(&mut self, f: i32, kind: Kept, round: usize) -> Result<Value, Fail> {
         self.reset()?;
         let scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
         let base = self.global("__heap_base")?;
@@ -710,7 +763,7 @@ impl Program {
         if let Some(rest) = m.data_mut(&mut self.store).get_mut(base..) {
             rest.fill(scramble);
         }
-        let mut args = vec![Val::I32(fns), Val::I32(h)];
+        let mut args = vec![Val::I32(f)];
         match kind {
             Kept::With => args.push(Val::I64(7)),
             Kept::Sold(left) => args.push(Val::I64(left)),
@@ -720,40 +773,26 @@ impl Program {
             }
             _ => {}
         }
-        let out = self.invoke(kind.export(), &args)?;
+        let out = self.invoke(&kind.export(), &args)?;
         self.value_of(&out, kind.ret())
     }
 
-    fn run_kept_async(
-        &mut self,
-        held: &mut [i32],
-        b: usize,
-        (kind, h): (Kept, i32),
-        round: usize,
-        left: &[(usize, Kept, i32)],
-    ) -> Result<Value, Fail> {
+    fn run_kept_async(&mut self, at: (usize, Kept), round: usize) -> Result<Value, Fail> {
         self.reset()?;
         let ready = self.store.data().ready;
         self.store.data_mut().ready = round.is_multiple_of(2);
-        let out = self.drive_kept_async(held, b, (kind, h), round, left);
+        let out = self.drive_kept_async(at, round);
         self.store.data_mut().ready = ready;
         out
     }
 
-    fn drive_kept_async(
-        &mut self,
-        held: &mut [i32],
-        b: usize,
-        (kind, h): (Kept, i32),
-        round: usize,
-        left: &[(usize, Kept, i32)],
-    ) -> Result<Value, Fail> {
-        let mut args = vec![Val::I32(held[b]), Val::I32(h)];
+    fn drive_kept_async(&mut self, (b, kind): (usize, Kept), round: usize) -> Result<Value, Fail> {
+        let mut args = vec![Val::I32(self.held[b])];
         if kind == Kept::AsyncWith {
             args.push(Val::I64(7));
         }
         let start = kind.export();
-        let mut fp = self.one_i32(start, &args)?;
+        let mut fp = self.one_i32(&start, &args)?;
         let mut scramble = u8::try_from(round % 200).unwrap_or(0).wrapping_mul(0x3d);
         loop {
             if self.state(fp)? == -1 {
@@ -765,11 +804,8 @@ impl Program {
                     "a kept async function suspended without a pending host call".into(),
                 ));
             };
-            let off = self.one_i32("__pack", &[Val::I32(fp)])?;
-            let blob = self.live()?;
-            let mut roots = left.to_vec();
-            roots.push((b, kind, h));
-            self.compact(held, &roots)?;
+            let (off, blob) = self.suspend(fp)?;
+            self.compact(round.saturating_sub(1))?;
             let v = self.store.data_mut().answer(p);
             self.store.data_mut().result = v;
             scramble = scramble.wrapping_add(0x5b);
@@ -954,8 +990,7 @@ impl Program {
                     "suspended without a pending host call".into(),
                 ));
             };
-            let off = self.one_i32("__pack", &[Val::I32(fp)])?;
-            let blob = self.live()?;
+            let (off, blob) = self.suspend(fp)?;
             let v = self.store.data_mut().answer(p);
             self.store.data_mut().result = v;
             scramble = scramble.wrapping_add(0x5b);

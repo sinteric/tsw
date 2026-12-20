@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tsw_host::{Answer, Cx, Engine, Error, GuestFn, Host, Kept, Program, Run, Scope};
+use tsw_host::{Answer, Async, Cx, Engine, Error, GuestFn, Host, Kept, Program, Run, Scope};
 
 const SRC: &str = r#"
 declare function note(label: string): void;
@@ -66,7 +66,7 @@ impl Scope for Build {
 
 #[derive(Default)]
 struct St {
-    kept: Option<Kept<(), i64>>,
+    kept: Option<Kept<(), Async<i64>>>,
 }
 
 type Shared = Rc<RefCell<Vec<String>>>;
@@ -82,7 +82,7 @@ fn common(h: &mut Host<St>) {
     );
     h.func(
         "onPress",
-        |cx: &mut Cx<'_, St>, f: GuestFn<(), i64>| -> Result<(), Error> {
+        |cx: &mut Cx<'_, St>, f: GuestFn<(), Async<i64>>| -> Result<(), Error> {
             let k = cx.keep(&f)?;
             cx.data_mut().kept = Some(k);
             Ok(())

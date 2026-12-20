@@ -2,17 +2,19 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{Interface, TrapSite, Wit, WorldExport, WorldFunc, WorldParam};
+use tsw::{FuncType, Interface, TrapSite, Wit, WorldExport, WorldParam};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
-    Block, Engine, FuncInfo, Global, Guest, Import, Limits, Raw, RawFn, RawTy, Shape, stopped,
+    Block, Engine, FuncInfo, Guest, HostCall, Import, Limits, Raw, RawFn, RawTy, Shape, stopped,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::scope::{self, Lent, Scope, Slot};
-use crate::val::{Args, FuncRef, Ret, Val, Value, arity, fit_all, subst, type_args, type_param};
+use crate::val::{
+    Args, FnAt, FuncRef, Ret, Val, Value, arity, fit_all, subst, type_args, type_param,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);
@@ -31,7 +33,7 @@ pub(crate) struct Site {
     params: Vec<Wit>,
     result: Option<Wit>,
     spilled: bool,
-    funcs: Vec<Option<Arc<str>>>,
+    skip: usize,
     name: String,
     is_async: bool,
     targs: Vec<String>,
@@ -40,20 +42,22 @@ pub(crate) struct Site {
 type ErasedFn<T> =
     Arc<dyn Fn(&mut dyn Guest<T>, &Site, &[Raw], &mut [Raw]) -> Result<Reply, Error> + Send + Sync>;
 
-pub struct HostFn<T> {
+pub struct Registered<T> {
     f: ErasedFn<T>,
     params: Vec<Wit>,
+    pub(crate) unknown: Vec<bool>,
     pub(crate) sig: Vec<WorldParam>,
     pub(crate) named: Vec<(String, Wit)>,
     pub(crate) result: Option<Wit>,
     pub(crate) is_async: bool,
 }
 
-impl<T> Clone for HostFn<T> {
+impl<T> Clone for Registered<T> {
     fn clone(&self) -> Self {
-        HostFn {
+        Registered {
             f: Arc::clone(&self.f),
             params: self.params.clone(),
+            unknown: self.unknown.clone(),
             sig: self.sig.clone(),
             named: self.named.clone(),
             result: self.result.clone(),
@@ -70,11 +74,11 @@ fn named_of<A: Args, R: Ret>() -> Vec<(String, Wit)> {
 }
 
 pub trait IntoFunc<T, A, R>: Send + Sync + 'static {
-    fn into_host_fn(self) -> HostFn<T>;
+    fn into_registered(self) -> Registered<T>;
 }
 
 pub trait IntoAsyncFunc<T, A, R>: Send + Sync + 'static {
-    fn into_host_fn(self) -> HostFn<T>;
+    fn into_registered(self) -> Registered<T>;
 }
 
 macro_rules! into_func {
@@ -84,8 +88,8 @@ macro_rules! into_func {
             F: Fn(&mut Cx<'_, T>, $($t),*) -> Result<R, Error> + Send + Sync + 'static,
             R: Ret + 'static,
         {
-            fn into_host_fn(self) -> HostFn<T> {
-                HostFn {
+            fn into_registered(self) -> Registered<T> {
+                Registered {
                     f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], results: &mut [Raw]| {
                         let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
                         let r = self(&mut Cx { g: &mut *g, targs: &site.targs }, $($v),*)?;
@@ -93,6 +97,7 @@ macro_rules! into_func {
                         Ok(Reply::Given)
                     }),
                     params: <($($t,)*) as Args>::wits(),
+                    unknown: <($($t,)*) as Args>::unknown(),
                     sig: <($($t,)*) as Args>::params(),
                     named: named_of::<($($t,)*), R>(),
                     result: R::wit(),
@@ -106,8 +111,8 @@ macro_rules! into_func {
             F: Fn(&mut Cx<'_, T>, $($t),*) -> Result<Answer<R>, Error> + Send + Sync + 'static,
             R: Ret + 'static,
         {
-            fn into_host_fn(self) -> HostFn<T> {
-                HostFn {
+            fn into_registered(self) -> Registered<T> {
+                Registered {
                     f: Arc::new(move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], _: &mut [Raw]| {
                         let ($($v,)*) = lift_args::<T, ($($t,)*)>(g, site, args)?;
                         Ok(match self(&mut Cx { g: &mut *g, targs: &site.targs }, $($v),*)? {
@@ -120,6 +125,7 @@ macro_rules! into_func {
                         })
                     }),
                     params: <($($t,)*) as Args>::wits(),
+                    unknown: <($($t,)*) as Args>::unknown(),
                     sig: <($($t,)*) as Args>::params(),
                     named: named_of::<($($t,)*), R>(),
                     result: R::wit(),
@@ -142,31 +148,31 @@ fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
             }
             Wit::List(t) | Wit::Option(t) => walk(t, out),
             Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, out)),
+            Wit::Func(f) => f
+                .params
+                .iter()
+                .map(|(_, t)| t)
+                .chain(&f.result)
+                .for_each(|t| walk(t, out)),
             _ => {}
         }
     }
-    fn sig(ps: &[WorldParam], r: Option<&Wit>, out: &mut Vec<(String, Wit)>) {
-        for p in ps {
-            walk(&p.ty, out);
-            if let Some(f) = &p.func {
-                sig(&f.params, f.result.as_ref(), out);
-            }
-        }
-        if let Some(r) = r {
-            walk(r, out);
-        }
-    }
     let mut out = Vec::new();
-    sig(params, result, &mut out);
+    for p in params {
+        walk(&p.ty, &mut out);
+    }
+    if let Some(r) = result {
+        walk(r, &mut out);
+    }
     out
 }
 
-impl<T: 'static> HostFn<T> {
-    pub(crate) fn of_vals<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> HostFn<T>
+impl<T: 'static> Registered<T> {
+    pub(crate) fn of_vals<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> Registered<T>
     where
         F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     {
-        HostFn {
+        Registered {
             f: Arc::new(
                 move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], results: &mut [Raw]| {
                     let vals = lift_args::<T, Vec<Val>>(g, site, args)?;
@@ -182,6 +188,7 @@ impl<T: 'static> HostFn<T> {
                 },
             ),
             params: params.iter().map(|p| p.ty.clone()).collect(),
+            unknown: vec![],
             named: named_in(&params, result.as_ref()),
             sig: params,
             result,
@@ -189,14 +196,18 @@ impl<T: 'static> HostFn<T> {
         }
     }
 
-    pub(crate) fn of_vals_async<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> HostFn<T>
+    pub(crate) fn of_vals_async<F>(
+        params: Vec<WorldParam>,
+        result: Option<Wit>,
+        f: F,
+    ) -> Registered<T>
     where
         F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
             + Send
             + Sync
             + 'static,
     {
-        HostFn {
+        Registered {
             f: Arc::new(
                 move |g: &mut dyn Guest<T>, site: &Site, args: &[Raw], _: &mut [Raw]| {
                     let vals = lift_args::<T, Vec<Val>>(g, site, args)?;
@@ -215,6 +226,7 @@ impl<T: 'static> HostFn<T> {
                 },
             ),
             params: params.iter().map(|p| p.ty.clone()).collect(),
+            unknown: vec![],
             named: named_in(&params, result.as_ref()),
             sig: params,
             result,
@@ -224,7 +236,10 @@ impl<T: 'static> HostFn<T> {
 }
 
 fn lift_args<T, A: Args>(g: &mut dyn Guest<T>, site: &Site, args: &[Raw]) -> Result<A, Error> {
-    let mut p = Params::new(g, &site.params, site.spilled, &site.funcs, args)?;
+    let mut p = Params::new(g, &site.params, site.spilled, args)?;
+    for _ in 0..site.skip {
+        p.next(|r, w| r.func(w).map(drop))?;
+    }
     let a = A::lift(&mut p)?;
     p.finish()?;
     Ok(a)
@@ -335,6 +350,73 @@ pub(crate) fn freed<T>(g: &mut dyn Guest<T>, name: &str, h: u32) -> Error {
     )
 }
 
+pub trait FnRet {
+    const ASYNC: bool;
+    const AT_RUN_TIME: bool;
+
+    fn result() -> Option<Wit>;
+    fn named(out: &mut Vec<(String, Wit)>);
+}
+
+impl<R: Ret> FnRet for R {
+    const ASYNC: bool = false;
+    const AT_RUN_TIME: bool = R::AT_RUN_TIME;
+
+    fn result() -> Option<Wit> {
+        R::wit()
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        R::named(out);
+    }
+}
+
+pub struct Async<R>(PhantomData<fn() -> R>);
+
+impl<R: Ret> FnRet for Async<R> {
+    const ASYNC: bool = true;
+    const AT_RUN_TIME: bool = R::AT_RUN_TIME;
+
+    fn result() -> Option<Wit> {
+        R::wit()
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        R::named(out);
+    }
+}
+
+fn fn_type<A: Args, R: FnRet>() -> FuncType {
+    FuncType::new(A::wits(), R::result(), R::ASYNC)
+}
+
+pub(crate) fn value_fits<A: Args, R: FnRet>(ft: &FuncType) -> Result<(), Error> {
+    let params: Vec<Wit> = ft.params.iter().map(|(_, w)| w.clone()).collect();
+    if ft.is_async != R::ASYNC {
+        return Err(Error::ty(format!(
+            "the function is {}async",
+            if ft.is_async { "" } else { "not " }
+        )));
+    }
+    let want = if A::AT_RUN_TIME {
+        params.clone()
+    } else {
+        A::wits()
+    };
+    let ret = if R::AT_RUN_TIME {
+        ft.result.clone()
+    } else {
+        R::result()
+    };
+    if !fit_all(&want, ret.as_ref(), &params, ft.result.as_ref(), &[]) {
+        return Err(Error::ty(format!(
+            "the function takes {params:?} and gives {:?}, not {want:?} and {ret:?}",
+            ft.result
+        )));
+    }
+    Ok(())
+}
+
 pub struct GuestFn<A, R> {
     pub(crate) func: FuncRef,
     _f: PhantomData<fn(A) -> R>,
@@ -351,7 +433,7 @@ impl<A, R> Clone for GuestFn<A, R> {
 
 impl<A, R> std::fmt::Debug for GuestFn<A, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "GuestFn({}, {})", self.func.export, self.func.h)
+        write!(f, "GuestFn({:?})", self.func)
     }
 }
 
@@ -364,27 +446,22 @@ impl<A, R> From<FuncRef> for GuestFn<A, R> {
     }
 }
 
-impl<A: Args, R: Ret> Value for GuestFn<A, R> {
+impl<A, R> GuestFn<A, R> {
+    pub fn func_ref(&self) -> &FuncRef {
+        &self.func
+    }
+}
+
+impl<A: Args, R: FnRet> Value for GuestFn<A, R> {
+    const AT_RUN_TIME: bool = A::AT_RUN_TIME || R::AT_RUN_TIME;
+
     fn wit() -> Wit {
-        Wit::Func
+        Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {
         A::named(out);
         R::named(out);
-    }
-
-    fn callback() -> Option<WorldFunc> {
-        if A::AT_RUN_TIME || R::AT_RUN_TIME {
-            return None;
-        }
-        Some(WorldFunc {
-            name: String::new(),
-            type_params: vec![],
-            params: A::params(),
-            result: R::wit(),
-            is_async: false,
-        })
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -399,8 +476,90 @@ impl<A: Args, R: Ret> Value for GuestFn<A, R> {
     }
 }
 
+pub struct HostFn<A, R> {
+    call: HostCall,
+    _f: PhantomData<fn(A) -> R>,
+}
+
+impl<A, R> Clone for HostFn<A, R> {
+    fn clone(&self) -> Self {
+        HostFn {
+            call: Arc::clone(&self.call),
+            _f: PhantomData,
+        }
+    }
+}
+
+impl<A, R> std::fmt::Debug for HostFn<A, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HostFn")
+    }
+}
+
+impl<A: Args, R: Ret> HostFn<A, R> {
+    pub fn new<T: 'static>(f: impl IntoFunc<T, A, R>) -> Self {
+        HostFn {
+            call: Arc::new(f.into_registered().f),
+            _f: PhantomData,
+        }
+    }
+}
+
+impl<A: Args, R: Ret> HostFn<A, Async<R>> {
+    pub fn new_async<T: 'static>(f: impl IntoAsyncFunc<T, A, R>) -> Self {
+        HostFn {
+            call: Arc::new(f.into_registered().f),
+            _f: PhantomData,
+        }
+    }
+}
+
+impl<A: Args, R: FnRet> From<HostFn<A, R>> for FuncRef {
+    fn from(f: HostFn<A, R>) -> FuncRef {
+        FuncRef {
+            ty: Arc::new(fn_type::<A, R>()),
+            at: FnAt::Host(f.call),
+        }
+    }
+}
+
+impl<A: Args, R: FnRet> Value for HostFn<A, R> {
+    fn wit() -> Wit {
+        Wit::Func(Box::new(fn_type::<A, R>()))
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        A::named(out);
+        R::named(out);
+    }
+
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        match r.func(w)?.at {
+            FnAt::Host(call) => Ok(HostFn {
+                call,
+                _f: PhantomData,
+            }),
+            FnAt::Guest { .. } => Err(Error::ty(
+                "the program gave a function of its own where a `HostFn` goes: take a `GuestFn`",
+            )),
+        }
+    }
+
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        let Wit::Func(ft) = w else {
+            return Err(Error::ty(format!("a function where {w:?} goes")));
+        };
+        wr.func(
+            w,
+            &FuncRef {
+                ty: Arc::new((**ft).clone()),
+                at: FnAt::Host(Arc::clone(&self.call)),
+            },
+        )
+    }
+}
+
 pub struct Kept<A, R> {
-    pub(crate) block: Arc<Block>,
     pub(crate) func: FuncRef,
     _f: PhantomData<fn(A) -> R>,
 }
@@ -408,7 +567,6 @@ pub struct Kept<A, R> {
 impl<A, R> Clone for Kept<A, R> {
     fn clone(&self) -> Self {
         Kept {
-            block: Arc::clone(&self.block),
             func: self.func.clone(),
             _f: PhantomData,
         }
@@ -417,14 +575,126 @@ impl<A, R> Clone for Kept<A, R> {
 
 impl<A, R> Kept<A, R> {
     pub fn holds(&self) -> &[u32] {
-        self.block.held_res()
+        self.func.block().map_or(&[], |b| b.held_res())
+    }
+
+    pub fn func_ref(&self) -> &FuncRef {
+        &self.func
+    }
+
+    pub fn guest_fn(&self) -> GuestFn<A, R> {
+        GuestFn::from(self.func.clone())
     }
 }
 
 impl<A, R> std::fmt::Debug for Kept<A, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Kept({}, {})", self.func.export, self.func.h)
+        write!(f, "Kept({:?})", self.func)
     }
+}
+
+impl<A: Args, R: FnRet> Value for Kept<A, R> {
+    const AT_RUN_TIME: bool = A::AT_RUN_TIME || R::AT_RUN_TIME;
+
+    fn wit() -> Wit {
+        Wit::Func(Box::new(fn_type::<A, R>()))
+    }
+
+    fn named(out: &mut Vec<(String, Wit)>) {
+        A::named(out);
+        R::named(out);
+    }
+
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        let func = r.func(w)?;
+        if let FnAt::Guest { block: None, .. } = func.at {
+            return Err(Error::ty(
+                "a function the program gave in a call is a `GuestFn`: keep it with `cx.keep`",
+            ));
+        }
+        Ok(Kept {
+            func,
+            _f: PhantomData,
+        })
+    }
+
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.func(w, &self.func)
+    }
+}
+
+pub(crate) fn keep_ref(g: &mut dyn abi::Memory, f: &FuncRef) -> Result<FuncRef, Error> {
+    match &f.at {
+        FnAt::Host(_) | FnAt::Guest { block: Some(_), .. } => Ok(f.clone()),
+        FnAt::Guest {
+            prog,
+            call_gen,
+            ptr,
+            block: None,
+        } => {
+            if g.program() != Some(*prog) {
+                return Err(Error::ty("this function belongs to another program"));
+            }
+            if g.call_gen() != *call_gen {
+                return Err(Error::ty(
+                    "this function belonged to an earlier call: keep it with `cx.keep` while that call runs",
+                ));
+            }
+            let block = g
+                .keep_fn(*ptr)?
+                .downcast::<Block>()
+                .map_err(|_| Error::engine("a kept function's block is not a block"))?;
+            Ok(FuncRef {
+                ty: Arc::clone(&f.ty),
+                at: FnAt::Guest {
+                    prog: *prog,
+                    call_gen: *call_gen,
+                    ptr: *ptr,
+                    block: Some(block),
+                },
+            })
+        }
+    }
+}
+
+pub(crate) fn kept<A, R>(func: FuncRef) -> Kept<A, R> {
+    Kept {
+        func,
+        _f: PhantomData,
+    }
+}
+
+pub(crate) fn lower_call<T, A: Args>(
+    g: &mut dyn Guest<T>,
+    params: &[Wit],
+    f: &FuncRef,
+    args: &A,
+    out: &mut Vec<Raw>,
+) -> Result<(), Error> {
+    args.fits(params.get(1..).unwrap_or_default())?;
+    let gave_held = g.state().rt.gave_held;
+    let mut p = ParamsOut::new(g, params, out)?;
+    p.put(|w, wr| wr.func(w, f))?;
+    p.memory().held_given(gave_held);
+    args.lower(&mut p)?;
+    p.finish()
+}
+
+pub(crate) fn call_value<T, A: Args, R: Ret>(
+    g: &mut dyn Guest<T>,
+    f: &FuncRef,
+    args: &A,
+    enter: impl FnOnce(&mut dyn Guest<T>, usize, &[Raw]) -> Result<Vec<Raw>, Error>,
+) -> Result<R, Error> {
+    value_fits::<A, R>(&f.ty)?;
+    let shape = Arc::clone(&g.state().shape);
+    let name = tsw::call_export_name(&f.ty);
+    let item = shape.export(&name)?;
+    let func = shape.func(&name)?;
+    let mut raw = Vec::with_capacity(abi::MAX_FLAT_PARAMS);
+    lower_call(g, &item.params, f, args, &mut raw)?;
+    let out = enter(g, func, &raw)?;
+    abi::take::<R>(g, item.result.as_ref(), &out)
 }
 
 pub(crate) fn check_fn<A: Args, R: Ret>(
@@ -479,6 +749,21 @@ pub(crate) fn lower_args<A: Args>(
 
 pub const DEFAULT_NESTED: u32 = 16;
 
+fn enter<T>(g: &mut dyn Guest<T>, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, Error> {
+    let max = g.state().rt.max_nested;
+    if g.state().rt.nested >= max {
+        return Err(stopped(
+            g,
+            Stop::Nested,
+            format!("the host called back into the program more than {max} levels deep"),
+        ));
+    }
+    g.state().rt.nested += 1;
+    let out = g.invoke(func, raw);
+    g.state().rt.nested -= 1;
+    out
+}
+
 pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
     pub(crate) targs: &'a [String],
@@ -507,35 +792,15 @@ impl<T> Cx<'_, T> {
     }
 
     pub fn call<A: Args, R: Ret>(&mut self, f: &GuestFn<A, R>, args: A) -> Result<R, Error> {
-        let shape = Arc::clone(&self.g.state().shape);
-        shape.own(f.func.prog, "this function")?;
-        self.this_call(&f.func)?;
-        let name = &*f.func.export;
-        check_fn::<A, R>(&shape, name, false)?;
-        let item = shape.export(name)?;
-        let fns = self.g.global(Global::Fns)?;
-        let mut raw = vec![Raw::I32(fns), Raw::I32(f.func.h)];
-        lower_args(self.g, &item.params, &args, &mut raw)?;
-        let func = shape.func(name)?;
-        let out = self.enter(func, &raw)?;
-        abi::take::<R>(self.g, item.result.as_ref(), &out)
+        self.call_ref(&f.func, &args)
     }
 
     pub fn run<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<R, Error> {
-        let shape = Arc::clone(&self.g.state().shape);
-        shape.own(k.func.prog, "this kept function")?;
-        let name = &*k.func.export;
-        check_fn::<A, R>(&shape, name, false)?;
-        let ptr = k
-            .block
-            .get()
-            .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
-        let item = shape.export(name)?;
-        let mut raw = vec![Raw::I32(ptr.cast_signed()), Raw::I32(k.func.h)];
-        lower_args(self.g, &item.params, &args, &mut raw)?;
-        let func = shape.func(name)?;
-        let out = self.enter(func, &raw)?;
-        abi::take::<R>(self.g, item.result.as_ref(), &out)
+        self.call_ref(&k.func, &args)
+    }
+
+    fn call_ref<A: Args, R: Ret>(&mut self, f: &FuncRef, args: &A) -> Result<R, Error> {
+        call_value(self.g, f, args, |g, func, raw| enter(g, func, raw))
     }
 
     pub fn scope<S: 'static>(&mut self) -> Result<&mut S, Error> {
@@ -553,39 +818,8 @@ impl<T> Cx<'_, T> {
         scope::lend::<_, S, _>(self, v, body)
     }
 
-    fn enter(&mut self, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, Error> {
-        let max = self.g.state().rt.max_nested;
-        if self.g.state().rt.nested >= max {
-            return Err(stopped(
-                self.g,
-                Stop::Nested,
-                format!("the host called back into the program more than {max} levels deep"),
-            ));
-        }
-        self.g.state().rt.nested += 1;
-        let out = self.g.invoke(func, raw);
-        self.g.state().rt.nested -= 1;
-        out
-    }
-
     pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Result<Kept<A, R>, Error> {
-        self.this_call(&f.func)?;
-        let rt = &mut self.g.state().rt;
-        let block = Arc::clone(rt.current.get_or_insert_with(|| Arc::new(Block::pending())));
-        Ok(Kept {
-            block,
-            func: f.func.clone(),
-            _f: PhantomData,
-        })
-    }
-
-    fn this_call(&mut self, f: &FuncRef) -> Result<(), Error> {
-        if f.call_gen == self.g.state().rt.call_gen {
-            return Ok(());
-        }
-        Err(Error::ty(
-            "this function belonged to an earlier call: keep it with `cx.keep` while that call runs",
-        ))
+        keep_ref(self.g, &f.func).map(kept)
     }
 
     pub fn defer(&mut self) -> Ticket {
@@ -634,7 +868,7 @@ enum EngineImpl {
 
 pub struct Host<T> {
     engine: EngineImpl,
-    pub(crate) fns: HashMap<String, HostFn<T>>,
+    pub(crate) fns: HashMap<String, Registered<T>>,
     pub(crate) resources: Vec<String>,
     pub(crate) exports: Vec<WorldExport>,
     pub(crate) types: Vec<(String, Wit)>,
@@ -703,12 +937,12 @@ impl<T: 'static> Host<T> {
     }
 
     pub fn func<A, R>(&mut self, name: &str, f: impl IntoFunc<T, A, R>) -> &mut Self {
-        self.add(name.to_owned(), f.into_host_fn());
+        self.add(name.to_owned(), f.into_registered());
         self
     }
 
     pub fn func_async<A, R>(&mut self, name: &str, f: impl IntoAsyncFunc<T, A, R>) -> &mut Self {
-        self.add(name.to_owned(), f.into_host_fn());
+        self.add(name.to_owned(), f.into_registered());
         self
     }
 
@@ -719,7 +953,7 @@ impl<T: 'static> Host<T> {
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
-        self.add(name.to_owned(), HostFn::of_vals(params, result, f));
+        self.add(name.to_owned(), Registered::of_vals(params, result, f));
         self
     }
 
@@ -733,11 +967,14 @@ impl<T: 'static> Host<T> {
         + Sync
         + 'static,
     ) -> &mut Self {
-        self.add(name.to_owned(), HostFn::of_vals_async(params, result, f));
+        self.add(
+            name.to_owned(),
+            Registered::of_vals_async(params, result, f),
+        );
         self
     }
 
-    pub(crate) fn add(&mut self, name: String, f: HostFn<T>) {
+    pub(crate) fn add(&mut self, name: String, f: Registered<T>) {
         self.fns.insert(name.clone(), f);
         self.last = Some(name);
     }
@@ -826,7 +1063,7 @@ impl<T: 'static> Host<T> {
 }
 
 impl<T> Host<T> {
-    fn generic(&self, name: &str) -> Option<(&HostFn<T>, Vec<String>)> {
+    fn generic(&self, name: &str) -> Option<(&Registered<T>, Vec<String>)> {
         let (key, targs) = instance(name)?;
         let hf = self.fns.get(&key)?;
         let mut ws: Vec<&Wit> = hf.params.iter().collect();
@@ -958,14 +1195,6 @@ fn read_module(
             results,
         });
     }
-    let mut fn_params: HashMap<String, Vec<Option<Arc<str>>>> = HashMap::new();
-    for fp in &iface.fn_params {
-        let v = fn_params.entry(fp.import.clone()).or_default();
-        if v.len() <= fp.index {
-            v.resize(fp.index + 1, None);
-        }
-        v[fp.index] = Some(Arc::from(fp.export.as_str()));
-    }
     let reset = by_name
         .get("__reset")
         .copied()
@@ -977,7 +1206,6 @@ fn read_module(
             sites: sites.to_vec(),
             funcs,
             by_name,
-            fn_params,
             reset,
         },
         wanted,
@@ -1035,11 +1263,7 @@ fn export_sig(iface: &Interface, name: &str) -> Option<(Vec<RawTy>, Vec<RawTy>)>
     {
         return Some((vec![RawTy::I32], results(item.result.as_ref())));
     }
-    let mut params = Vec::new();
-    if iface.fn_params.iter().any(|f| f.export == name) {
-        params.extend([RawTy::I32, RawTy::I32]);
-    }
-    params.extend(lowered(&item.params));
+    let params = lowered(&item.params);
     if iface.export(&format!("{name}$result")).is_some() {
         return Some((params, vec![RawTy::I32]));
     }
@@ -1083,7 +1307,7 @@ fn check_sigs(shape: &Shape, wanted: &[Wanted]) -> Result<(), Error> {
 fn adapter<T: 'static>(
     shape: &Shape,
     name: &str,
-    hf: HostFn<T>,
+    hf: Registered<T>,
     targs: Vec<String>,
 ) -> Result<RawFn<T>, Error> {
     let item = shape.import(name)?.clone();
@@ -1106,8 +1330,8 @@ fn adapter<T: 'static>(
         )));
     }
     let site = Site {
-        funcs: shape.fn_params.get(name).cloned().unwrap_or_default(),
         spilled: abi::spills(&item.params),
+        skip: 0,
         result: result.cloned(),
         params: item.params,
         name: name.to_owned(),
@@ -1115,19 +1339,63 @@ fn adapter<T: 'static>(
         targs,
     };
     Ok(Arc::new(
-        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match (
-            (hf.f)(g, &site, args, results)?,
-            site.is_async,
-        ) {
-            (Reply::Given, false) => Ok(()),
-            (Reply::Given, true) => set_ready(results, 1),
-            (Reply::Later(t), true) => {
-                g.state().rt.waiting = Some((site.name.clone(), t.0));
-                set_ready(results, 0)
-            }
-            (Reply::Later(_), false) => {
-                Err(Error::ty("a function that is not async answered later"))
-            }
+        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
+            let reply = (hf.f)(g, &site, args, results)?;
+            answered(g, &site, reply, results)
+        },
+    ))
+}
+
+fn answered<T>(
+    g: &mut dyn Guest<T>,
+    site: &Site,
+    reply: Reply,
+    results: &mut [Raw],
+) -> Result<(), Error> {
+    match (reply, site.is_async) {
+        (Reply::Given, false) => Ok(()),
+        (Reply::Given, true) => set_ready(results, 1),
+        (Reply::Later(t), true) => {
+            g.state().rt.waiting = Some((site.name.clone(), t.0));
+            set_ready(results, 0)
+        }
+        (Reply::Later(_), false) => Err(Error::ty("a function that is not async answered later")),
+    }
+}
+
+fn host_value<T: 'static>(shape: &Shape, name: &str) -> Result<RawFn<T>, Error> {
+    let item = shape.import(name)?.clone();
+    let done = shape.iface.import(&format!("[result]{name}")).cloned();
+    let site = Site {
+        spilled: abi::spills(&item.params),
+        skip: 1,
+        result: match &done {
+            Some(d) => d.result.clone(),
+            None => item.result.clone(),
+        },
+        params: item.params,
+        name: name.to_owned(),
+        is_async: done.is_some(),
+        targs: vec![],
+    };
+    Ok(Arc::new(
+        move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
+            let mut p = Params::new(g, &site.params, site.spilled, args)?;
+            let Val::Func(FuncRef {
+                at: FnAt::Host(call),
+                ..
+            }) = p.next(Val::lift)?
+            else {
+                return Err(Error::ty(
+                    "the program called its own function through the host",
+                ));
+            };
+            let f = call
+                .downcast_ref::<ErasedFn<T>>()
+                .cloned()
+                .ok_or_else(|| Error::ty("a function made for a host of another type"))?;
+            let reply = f(g, &site, args, results)?;
+            answered(g, &site, reply, results)
         },
     ))
 }
@@ -1165,6 +1433,9 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
                 g.state().rt.resources.remove(h, &r).map(drop)
             },
         )));
+    }
+    if name.starts_with("[call-host]") {
+        return host_value(shape, name).map(Some);
     }
     if name.strip_prefix("[result]").is_some() {
         let item = shape.import(name)?.clone();

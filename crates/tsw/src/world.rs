@@ -1,4 +1,4 @@
-use crate::wit::{WIT_DEPTH, Wit};
+use crate::wit::{FuncType, WIT_DEPTH, Wit};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct World {
@@ -36,7 +36,6 @@ pub struct WorldFunc {
 pub struct WorldParam {
     pub name: String,
     pub ty: Wit,
-    pub func: Option<Box<WorldFunc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +43,20 @@ pub struct WorldResource {
     pub name: String,
     pub type_params: Vec<String>,
     pub methods: Vec<WorldFunc>,
+}
+
+impl WorldFunc {
+    pub fn func_type(&self) -> FuncType {
+        FuncType {
+            params: self
+                .params
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
+            result: self.result.clone(),
+            is_async: self.is_async,
+        }
+    }
 }
 
 impl World {
@@ -185,15 +198,26 @@ fn params_ts(f: &WorldFunc, named: &[WorldType]) -> String {
         .join(", ")
 }
 
-fn func_ts(f: &WorldFunc, named: &[WorldType]) -> String {
-    format!("({}) => {}", params_ts(f, named), result_ts(f, named))
+pub(crate) fn param_ts(p: &WorldParam, named: &[WorldType]) -> String {
+    wit_ts(&p.ty, named)
 }
 
-pub(crate) fn param_ts(p: &WorldParam, named: &[WorldType]) -> String {
-    match &p.func {
-        Some(f) => func_ts(f, named),
-        None => wit_ts(&p.ty, named),
-    }
+pub(crate) fn func_type_ts(f: &FuncType, named: &[WorldType]) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|(n, w)| format!("{n}: {}", wit_ts(w, named)))
+        .collect();
+    let r = f
+        .result
+        .as_ref()
+        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
+    let r = if f.is_async {
+        format!("Promise<{r}>")
+    } else {
+        r
+    };
+    format!("({}) => {r}", ps.join(", "))
 }
 
 pub(crate) fn result_ts(f: &WorldFunc, named: &[WorldType]) -> String {
@@ -466,20 +490,10 @@ impl WitText {
         while !self.eat(")") {
             let pname = self.next()?;
             self.expect(":")?;
-            if matches!(self.peek(), Some("func" | "async")) {
-                let inner = self.func(String::new(), vec![])?;
-                params.push(WorldParam {
-                    name: pname,
-                    ty: Wit::Func,
-                    func: Some(Box::new(inner)),
-                });
-            } else {
-                params.push(WorldParam {
-                    name: pname,
-                    ty: self.ty()?,
-                    func: None,
-                });
-            }
+            params.push(WorldParam {
+                name: pname,
+                ty: self.ty()?,
+            });
             self.eat(",");
         }
         let result = if self.eat("->") {
@@ -614,6 +628,11 @@ impl WitText {
             "f64" => Wit::F64,
             "bool" => Wit::Bool,
             "string" => Wit::String,
+            "func" | "async" => {
+                self.at -= 1;
+                let f = self.func(String::new(), vec![])?;
+                Wit::Func(Box::new(f.func_type()))
+            }
             "list" | "option" | "own" | "borrow" => {
                 self.expect("<")?;
                 let inner = self.ty()?;
@@ -699,6 +718,7 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
                 format!("{el}[]")
             }
         }
+        Wit::Option(t) if matches!(**t, Wit::Func(_)) => format!("({}) | null", wit_ts(t, named)),
         Wit::Option(t) => format!("{} | null", wit_ts(t, named)),
         Wit::Record(fs) => named
             .iter()
@@ -714,6 +734,6 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
             })
             .unwrap_or_else(|| record_ts(fs, named)),
         Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, _) => n.clone(),
-        Wit::Func => "function".to_owned(),
+        Wit::Func(f) => func_type_ts(f, named),
     }
 }

@@ -3,9 +3,12 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::abi;
-use crate::engine::{Global, Guest, Raw, State};
+use crate::engine::{Block, Global, Guest, Raw, State};
 use crate::error::Error;
-use crate::host::{Kept, Res, Resource, Ticket, check_fn, lower_args, new_res, res, take_res};
+use crate::host::{
+    Async, GuestFn, Kept, Res, Resource, Ticket, call_value, check_fn, kept, lower_args,
+    lower_call, new_res, res, take_res, value_fits,
+};
 use crate::scope::{self, Lent, Own, Scope, Slot};
 use crate::val::{Args, Ret, fit_all};
 use tsw::Wit;
@@ -118,6 +121,7 @@ fn reported<T, X>(
     g.state().rt.reports = Some(Vec::new());
     let out = body(g);
     let reports = g.state().rt.reports.take().unwrap_or_default();
+    g.state().rt.seg_held.extend(&reports);
     out.map(|x| (x, reports))
 }
 
@@ -129,10 +133,68 @@ fn let_go<T>(g: &mut dyn Guest<T>, gone: HashSet<u32>, held: &HashSet<u32>) {
         .flat_map(|b| b.held_res().iter().copied())
         .chain(rt.tasks.iter().flat_map(|t| t.iter().copied()))
         .collect();
-    rt.unheld.extend(
-        gone.into_iter()
-            .filter(|h| !held.contains(h) && !kept.contains(h)),
-    );
+    for h in gone {
+        if held.contains(&h) || kept.contains(&h) {
+            continue;
+        }
+        if rt.resources.is_fn(h) {
+            rt.resources.free(h);
+        } else {
+            rt.unheld.push(h);
+        }
+    }
+}
+
+fn hold<T>(g: &mut dyn Guest<T>, ptrs: &[u32]) -> Result<(Vec<u32>, Vec<u32>), Error> {
+    let n = u32::try_from(ptrs.len()).map_err(|_| Error::engine("too many functions to hold"))?;
+    let p = abi::realloc(g, 4, n.saturating_mul(4))?;
+    let bytes: Vec<u8> = ptrs.iter().flat_map(|x| x.to_le_bytes()).collect();
+    abi::write(g, p, &bytes)?;
+    let (at, held) = reported(g, |g| {
+        one_i32(
+            g,
+            "__hold",
+            &[Raw::I32(p.cast_signed()), Raw::I32(n.cast_signed())],
+        )
+    })?;
+    let out = abi::read(g, at.cast_unsigned(), n * 4)?;
+    let moved = out
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .collect();
+    Ok((moved, held))
+}
+
+fn place<T>(g: &mut dyn Guest<T>, blocks: Vec<Arc<Block>>, at: &[u32], held: &[u32]) {
+    for (b, p) in blocks.into_iter().zip(at) {
+        b.set(*p);
+        b.set_res(held.to_vec());
+        g.state().rt.blocks.push(b);
+    }
+}
+
+fn flush<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
+    let pending = std::mem::take(&mut g.state().rt.pending);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let (ptrs, blocks): (Vec<u32>, Vec<Arc<Block>>) = pending.into_iter().unzip();
+    let (at, held) = hold(g, &ptrs)?;
+    place(g, blocks, &at, &held);
+    Ok(())
+}
+
+fn free_given<T>(g: &mut dyn Guest<T>, ok: bool) {
+    let rt = &mut g.state().rt;
+    let given = std::mem::take(&mut rt.given);
+    let held: HashSet<u32> = std::mem::take(&mut rt.seg_held).into_iter().collect();
+    for h in given {
+        if !ok || !held.contains(&h) {
+            rt.resources.free(h);
+        }
+    }
 }
 
 fn reset<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
@@ -204,26 +266,31 @@ fn segment<T, X>(
     body: impl FnOnce(&mut dyn Guest<T>) -> Result<X, Error>,
 ) -> Result<X, Error> {
     reset(g)?;
-    g.state().rt.nested = 0;
-    g.state().rt.call_gen += 1;
+    {
+        let rt = &mut g.state().rt;
+        rt.nested = 0;
+        rt.call_gen += 1;
+        rt.pending.clear();
+        rt.given.clear();
+        rt.seg_held.clear();
+        rt.keep_lifted = false;
+        rt.gave_held = false;
+    }
     if dead(g) >= COMPACT_AFTER {
         compact(g)?;
         reset(g)?;
     }
     set_budget(g)?;
     let out = body(g).and_then(|x| {
-        if let Some(b) = g.state().rt.current.take() {
-            let fns = g.global(Global::Fns)?;
-            let (p, held) = reported(g, |g| one_i32(g, "__hold", &[Raw::I32(fns)]))?;
-            b.set(p.cast_unsigned());
-            b.set_res(held);
-            g.state().rt.blocks.push(b);
-        }
+        g.state().rt.keep_lifted = false;
+        flush(g)?;
         Ok(x)
     });
+    free_given(g, out.is_ok());
+    let rt = &mut g.state().rt;
+    rt.keep_lifted = false;
     if out.is_err() {
-        let rt = &mut g.state().rt;
-        rt.current = None;
+        rt.pending.clear();
         rt.waiting = None;
         rt.answer = None;
     }
@@ -254,6 +321,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
     if abi::read_i64(g, at)? == -1 {
         let w = result_wit(g, export)?;
         let out = call(g, &format!("{export}$result"), &[Raw::I32(fp)])?;
+        g.state().rt.keep_lifted = true;
         return abi::take::<R>(g, w.as_ref(), &out).map(Run::Done);
     }
     let Some((import, ticket)) = g.state().rt.waiting.take() else {
@@ -261,6 +329,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
             "the program waited without a pending host call",
         ));
     };
+    let fp = thawed(g, fp)?;
     let (off, held) = reported(g, |g| one_i32(g, "__pack", &[Raw::I32(fp)]))?;
     let holds = Arc::<[u32]>::from(held);
     g.state().rt.tasks.push(Arc::clone(&holds));
@@ -277,6 +346,21 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         holds,
         _r: PhantomData,
     }))
+}
+
+fn thawed<T>(g: &mut dyn Guest<T>, fp: i32) -> Result<i32, Error> {
+    let rt = &mut g.state().rt;
+    if rt.pending.is_empty() && !rt.gave_held {
+        return Ok(fp);
+    }
+    rt.gave_held = false;
+    let pending = std::mem::take(&mut rt.pending);
+    let (ptrs, blocks): (Vec<u32>, Vec<Arc<Block>>) = pending.into_iter().unzip();
+    let mut roots = vec![fp.cast_unsigned()];
+    roots.extend(ptrs);
+    let (at, held) = hold(g, &roots)?;
+    place(g, blocks, &at[1..], &held);
+    one_i32(g, "__thaw", &[Raw::I32(at[0].cast_signed())])
 }
 
 fn first_i32(out: &[Raw]) -> Result<i32, Error> {
@@ -416,6 +500,7 @@ impl<T: 'static> Program<T> {
             let mut raw = Vec::with_capacity(abi::MAX_FLAT_PARAMS);
             lower_args(g, &f.params, &args, &mut raw)?;
             let out = g.invoke(f.f, &raw)?;
+            g.state().rt.keep_lifted = true;
             abi::take::<R>(g, f.result.as_ref(), &out)
         })
     }
@@ -472,17 +557,25 @@ impl<T: 'static> Program<T> {
     }
 
     pub fn run<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<R, Error> {
-        let name = Arc::clone(&k.func.export);
-        self.check_kept(k, false)?;
+        self.g().state().shape.own_fn(&k.func)?;
         segment(self.g(), |g| {
-            let ptr = kept_block(k)?;
-            let item = g.state().shape.export(&name)?.clone();
-            let f = g.state().shape.func(&name)?;
-            let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
-            lower_args(g, &item.params, &args, &mut raw)?;
-            let out = g.invoke(f, &raw)?;
-            abi::take::<R>(g, item.result.as_ref(), &out)
+            call_value(g, &k.func, &args, |g, f, raw| {
+                let out = g.invoke(f, raw);
+                g.state().rt.keep_lifted = true;
+                out
+            })
         })
+    }
+
+    pub fn keep<A, R>(&mut self, f: &GuestFn<A, R>) -> Result<Kept<A, R>, Error> {
+        let func = f.func_ref();
+        self.g().state().shape.own_fn(func)?;
+        if func.is_host() || func.block().is_some() {
+            return Ok(kept(func.clone()));
+        }
+        Err(Error::ty(
+            "a function the program gave a host function is good only in that call: keep it there with `cx.keep`",
+        ))
     }
 
     fn scoped<S: 'static, X>(&mut self, mut scope: S, body: impl FnOnce(&mut Self) -> X) -> (X, S) {
@@ -520,7 +613,7 @@ impl<T: 'static> Program<T> {
     pub fn start_with<S: 'static, A: Args, R: Ret>(
         &mut self,
         scope: S,
-        k: &Kept<A, R>,
+        k: &Kept<A, Async<R>>,
         args: A,
     ) -> (Result<Run<R>, Error>, S) {
         self.scoped(scope, |p| p.start(k, args))
@@ -565,7 +658,7 @@ impl<T: 'static> Program<T> {
     pub fn start_in<S: Scope, A: Args, R: Ret>(
         &mut self,
         v: &mut S::Cx<'_>,
-        k: &Kept<A, R>,
+        k: &Kept<A, Async<R>>,
         args: A,
     ) -> Result<Run<R>, Error> {
         scope::lend::<_, S, _>(self, v, |p| p.start(k, args))
@@ -580,33 +673,28 @@ impl<T: 'static> Program<T> {
         scope::lend::<_, S, _>(self, v, |p| p.complete(task, value))
     }
 
-    pub fn start<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, args: A) -> Result<Run<R>, Error> {
-        let name = Arc::clone(&k.func.export);
-        self.check_kept(k, true)?;
+    pub fn start<A: Args, R: Ret>(
+        &mut self,
+        k: &Kept<A, Async<R>>,
+        args: A,
+    ) -> Result<Run<R>, Error> {
+        let func = &k.func;
+        self.g().state().shape.own_fn(func)?;
+        if func.is_host() {
+            return Err(Error::ty(
+                "an async function the host made runs in the host, not through the program",
+            ));
+        }
+        value_fits::<A, Async<R>>(func.func_type())?;
         segment(self.g(), |g| {
-            let ptr = kept_block(k)?;
-            let item = g.state().shape.export(&name)?.clone();
-            let f = g.state().shape.func(&name)?;
-            let mut raw = vec![Raw::I32(ptr), Raw::I32(k.func.h)];
-            lower_args(g, &item.params, &args, &mut raw)?;
+            let name: Arc<str> = Arc::from(tsw::call_export_name(func.func_type()));
+            let shape = Arc::clone(&g.state().shape);
+            let item = shape.export(&name)?;
+            let f = shape.func(&name)?;
+            let mut raw = Vec::with_capacity(abi::MAX_FLAT_PARAMS);
+            lower_call(g, &item.params, func, &args, &mut raw)?;
             let fp = first_i32(&g.invoke(f, &raw)?)?;
             drive(g, &name, fp)
         })
     }
-
-    fn check_kept<A: Args, R: Ret>(&mut self, k: &Kept<A, R>, is_async: bool) -> Result<(), Error> {
-        let shape = Arc::clone(&self.g().state().shape);
-        shape.own(k.func.prog, "this kept function")?;
-        check_fn::<A, R>(&shape, &k.func.export, is_async)?;
-        kept_block(k)?;
-        Ok(())
-    }
-}
-
-fn kept_block<A, R>(k: &Kept<A, R>) -> Result<i32, Error> {
-    let ptr = k
-        .block
-        .get()
-        .ok_or_else(|| Error::ty("the call that kept this function did not finish"))?;
-    Ok(ptr.cast_signed())
 }

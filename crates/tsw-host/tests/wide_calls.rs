@@ -167,21 +167,49 @@ fn an_export_with_17_numbers_reads_them_from_memory() {
     }
 }
 
+#[derive(Record, Debug, PartialEq, Clone, Copy)]
+struct Quad {
+    a: i64,
+    b: i64,
+    c: f64,
+    d: f64,
+}
+
 #[test]
-fn a_function_cannot_go_with_parameters_in_memory() {
+fn a_function_goes_with_parameters_in_memory() {
     let src = r#"
 type Quad = { a: i64; b: i64; c: f64; d: f64 };
-declare function wide(f: () => i64, p: Quad, q: Quad, r: Quad, s: Quad): i64;
-export function go(): i64 {
+declare function wide(f: (v: i64) => i64, p: Quad, q: Quad, r: Quad, s: Quad): i64;
+export function go(k: i64): i64 {
   const p: Quad = { a: 1, b: 2, c: 0.5, d: 0.25 };
-  return wide(() => 7, p, p, p, p);
+  const q: Quad = { a: 10, b: 20, c: 0.5, d: 0.25 };
+  return wide((v) => v * k, p, q, p, q);
 }
 "#;
-    let err = tsw::compile(src).map(|_| ()).expect_err("must not compile");
-    assert!(
-        format!("{err:?}").contains("passes more than 16 flat values"),
-        "{err:?}"
-    );
+    let out = build(src);
+    for e in Engine::ALL {
+        let mut h = Host::<()>::new(*e);
+        h.func(
+            "wide",
+            |cx: &mut Cx<'_, ()>,
+             f: tsw_host::GuestFn<(i64,), i64>,
+             p: Quad,
+             q: Quad,
+             r: Quad,
+             s: Quad|
+             -> Result<i64, Error> {
+                let v = cx.call(&f, (p.a + q.b + r.b + s.a,))?;
+                Ok(v)
+            },
+        );
+        let mut p = h
+            .instantiate(&out, ())
+            .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+        let r: i64 = p
+            .call("go", (3_i64,))
+            .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+        assert_eq!(r, (1 + 20 + 2 + 10) * 3, "{e:?}");
+    }
 }
 
 #[derive(Record, Debug, PartialEq, Clone, Copy)]

@@ -54,17 +54,17 @@ fn probe(mut c: Caller<'_, Host>, h: i32) -> wasmtime::Result<i64> {
     if c.data().grow_to.is_none() {
         memory(&mut c)?.write(&mut c, usize::try_from(p)?, &bytes)?;
     }
-    let fns = c
-        .get_export("__fns")
-        .and_then(Extern::into_global)
-        .and_then(|g| g.get(&mut c).i32())
-        .ok_or_else(|| wasmtime::Error::msg("no __fns"))?;
+    let name = tsw::call_export_name(&tsw::FuncType::new(
+        vec![tsw::Wit::String],
+        Some(tsw::Wit::S64),
+        false,
+    ));
     let f = c
-        .get_export("[fn]probe.f")
+        .get_export(&name)
         .and_then(Extern::into_func)
-        .ok_or_else(|| wasmtime::Error::msg("no [fn]probe.f"))?
-        .typed::<(i32, i32, i32, i32), i64>(&c)?;
-    f.call(&mut c, (fns, h, p, len))
+        .ok_or_else(|| wasmtime::Error::msg(format!("no {name}")))?
+        .typed::<(i32, i32, i32), i64>(&c)?;
+    f.call(&mut c, (h, p, len))
 }
 
 fn run_with(export: &str, host: Host) -> Result<i64, String> {
@@ -77,6 +77,9 @@ fn run_with(export: &str, host: Host) -> Result<i64, String> {
         .map_err(|e| e.to_string())?;
     linker
         .func_wrap("host", "__keep", |_: Caller<'_, Host>, _: i32| {})
+        .map_err(|e| e.to_string())?;
+    linker
+        .define_unknown_imports_as_traps(&module)
         .map_err(|e| e.to_string())?;
     let mut store = Store::new(&engine, host);
     let inst: Instance = linker

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tsw::{Interface, Item};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
-use super::{Host, Kind, Pending, fns_of, kept_fn, modulo, zero};
+use super::{Host, Kind, Pending, export_fn, modulo, zero};
 use crate::canon::{self, InCaller, Read, Val};
 
 type Out = wasmtime::Result<Option<Val>>;
@@ -119,18 +119,38 @@ fn handle(v: Option<&Val>) -> i32 {
     }
 }
 
-fn call_kept(c: &mut Caller<'_, Host>, iface: &Interface, name: &str, h: i32, args: &[Val]) -> Out {
+fn call_value(
+    c: &mut Caller<'_, Host>,
+    iface: &Interface,
+    ft: &tsw::FuncType,
+    h: i32,
+    args: &[Val],
+) -> Out {
+    let name = tsw::call_export_name(ft);
     let item = iface
-        .export(name)
+        .export(&name)
         .ok_or_else(|| wasmtime::Error::msg(format!("no exported `{name}` in the interface")))?
         .clone();
-    let f = kept_fn(c, name)?;
-    let fns = fns_of(c)?;
-    let mut a = vec![W::I32(fns), W::I32(h)];
-    a.extend(canon::lower_args(&mut InCaller(c), &item.params, args)?);
+    let f = export_fn(c, &name)?;
+    let mut a = vec![W::I32(h)];
+    a.extend(canon::lower_args(
+        &mut InCaller(c),
+        &item.params[1..],
+        args,
+    )?);
     let mut r: Vec<W> = f.ty(&*c).results().map(|t| zero(&t)).collect();
     f.call(&mut *c, &a, &mut r)?;
     canon::take_result(&mut InCaller(c), item.result.as_ref(), &r)
+}
+
+fn func_type(item: &Item) -> wasmtime::Result<&tsw::FuncType> {
+    match item.params.first() {
+        Some(tsw::Wit::Func(ft)) => Ok(ft),
+        _ => Err(wasmtime::Error::msg(format!(
+            "`{}` takes no function",
+            item.name
+        ))),
+    }
 }
 
 fn point(x: i64, y: i64) -> Val {
@@ -179,16 +199,17 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
         "echoRows" => vals.into_iter().next().unwrap_or(Val::List(vec![])),
         "applyAt" => {
             let h = handle(vals.first());
-            let f = "[fn]applyAt.f";
-            let a = call_kept(c, iface, f, h, &[point(3, 4)])?.map_or(0, |v| v.s64());
-            let b = call_kept(c, iface, f, h, &[point(-1, 9)])?.map_or(0, |v| v.s64());
+            let f = func_type(item)?;
+            let a = call_value(c, iface, f, h, &[point(3, 4)])?.map_or(0, |v| v.s64());
+            let b = call_value(c, iface, f, h, &[point(-1, 9)])?.map_or(0, |v| v.s64());
             Val::S64(a ^ b)
         }
         "specOf" => {
             let h = handle(vals.first());
+            let f = func_type(item)?;
             let mut sum = 0;
             for k in [1, 2] {
-                sum += spec_score(call_kept(c, iface, "[fn]specOf.f", h, &[Val::S64(k)])?.as_ref());
+                sum += spec_score(call_value(c, iface, f, h, &[Val::S64(k)])?.as_ref());
             }
             Val::S64(sum)
         }

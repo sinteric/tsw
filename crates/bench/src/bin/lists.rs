@@ -45,13 +45,21 @@ fn linker(engine: &Engine) -> Linker<Host> {
     l
 }
 
+fn link_unknown(l: &mut Linker<Host>, m: &Module) {
+    l.define_unknown_imports_as_traps(m).unwrap();
+}
+
 struct App {
     store: Store<Host>,
     inst: Instance,
     reset: TypedFunc<(), ()>,
     list: TypedFunc<i64, i64>,
-    build: TypedFunc<(i32, i32, i64), i64>,
-    event: TypedFunc<(i32, i32), i64>,
+    build: TypedFunc<(i32, i64), i64>,
+    event: TypedFunc<i32, i64>,
+}
+
+fn call_name(params: Vec<tsw::Wit>) -> String {
+    tsw::call_export_name(&tsw::FuncType::new(params, Some(tsw::Wit::S64), false))
 }
 
 impl App {
@@ -60,8 +68,10 @@ impl App {
         let inst = l.instantiate(&mut store, m).unwrap();
         let reset = inst.get_typed_func(&mut store, "__reset").unwrap();
         let list = inst.get_typed_func(&mut store, "list").unwrap();
-        let build = inst.get_typed_func(&mut store, "[fn]rows.build").unwrap();
-        let event = inst.get_typed_func(&mut store, "[fn]onEvent.f").unwrap();
+        let build = inst
+            .get_typed_func(&mut store, &call_name(vec![tsw::Wit::S64]))
+            .unwrap();
+        let event = inst.get_typed_func(&mut store, &call_name(vec![])).unwrap();
         App {
             store,
             inst,
@@ -88,63 +98,89 @@ impl App {
             .call(&mut self.store, a)
             .unwrap()
     }
+
+    fn memory(&mut self) -> wasmtime::Memory {
+        self.inst.get_memory(&mut self.store, "memory").unwrap()
+    }
 }
 
 trait Kept {
-    fn keep(&mut self, a: &mut App);
-    fn fns(&mut self, a: &mut App) -> i32;
+    fn keep(&mut self, a: &mut App, fns: &[i32]);
+    fn get(&mut self, a: &mut App, i: usize) -> i32;
     fn bytes(&self) -> usize;
 }
 
 #[derive(Default)]
 struct Packed {
-    blob: Vec<u8>,
-    off: i32,
+    blobs: Vec<(Vec<u8>, i32)>,
 }
 
 impl Kept for Packed {
-    fn keep(&mut self, a: &mut App) {
-        let fns = a.global("__fns");
-        self.off = a.i32_fn("__pack", fns);
-        let lo = a.global("__live_lo") as usize;
-        let hi = a.global("__live_hi") as usize;
-        let m = a.inst.get_memory(&mut a.store, "memory").unwrap();
-        self.blob = m.data(&a.store)[lo..hi].to_vec();
+    fn keep(&mut self, a: &mut App, fns: &[i32]) {
+        for f in fns {
+            let off = a.i32_fn("__pack", *f);
+            let lo = a.global("__live_lo") as usize;
+            let hi = a.global("__live_hi") as usize;
+            let m = a.memory();
+            self.blobs.push((m.data(&a.store)[lo..hi].to_vec(), off));
+        }
     }
 
-    fn fns(&mut self, a: &mut App) -> i32 {
-        let len = self.blob.len() as i32;
+    fn get(&mut self, a: &mut App, i: usize) -> i32 {
+        let (blob, off) = &self.blobs[i];
+        let len = blob.len() as i32;
         let base = a.i32_fn("__blob", len) as usize;
-        let m = a.inst.get_memory(&mut a.store, "memory").unwrap();
-        m.data_mut(&mut a.store)[base..base + self.blob.len()].copy_from_slice(&self.blob);
+        let m = a.memory();
+        m.data_mut(&mut a.store)[base..base + blob.len()].copy_from_slice(blob);
         a.inst
             .get_typed_func::<(i32, i32), i32>(&mut a.store, "__unpack")
             .unwrap()
-            .call(&mut a.store, (len, self.off))
+            .call(&mut a.store, (len, *off))
             .unwrap()
     }
 
     fn bytes(&self) -> usize {
-        self.blob.len()
+        self.blobs.iter().map(|(b, _)| b.len()).sum()
     }
 }
 
 #[derive(Default)]
 struct Held {
-    fns: i32,
+    fns: Vec<i32>,
     bytes: usize,
 }
 
 impl Kept for Held {
-    fn keep(&mut self, a: &mut App) {
+    fn keep(&mut self, a: &mut App, fns: &[i32]) {
         let before = a.global("__heap_base");
-        let fns = a.global("__fns");
-        self.fns = a.i32_fn("__hold", fns);
+        let n = fns.len() as i32;
+        let p = a
+            .inst
+            .get_typed_func::<(i32, i32, i32, i32), i32>(&mut a.store, "cabi_realloc")
+            .unwrap()
+            .call(&mut a.store, (0, 0, 4, n * 4))
+            .unwrap() as usize;
+        let bytes: Vec<u8> = fns.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let m = a.memory();
+        m.data_mut(&mut a.store)[p..p + bytes.len()].copy_from_slice(&bytes);
+        let at = a
+            .inst
+            .get_typed_func::<(i32, i32), i32>(&mut a.store, "__hold")
+            .unwrap()
+            .call(&mut a.store, (p as i32, n))
+            .unwrap() as usize;
+        let d = m.data(&a.store);
+        self.fns = d[at..at + bytes.len()]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| i32::from_le_bytes(*w))
+            .collect();
         self.bytes = (a.global("__heap_base") - before) as usize;
     }
 
-    fn fns(&mut self, _a: &mut App) -> i32 {
-        self.fns
+    fn get(&mut self, _a: &mut App, i: usize) -> i32 {
+        self.fns[i]
     }
 
     fn bytes(&self) -> usize {
@@ -161,27 +197,28 @@ fn round<K: Kept + Default>(
     let mut a = App::new(engine, m, l);
     a.reset.call(&mut a.store, ()).unwrap();
     assert_eq!(a.list.call(&mut a.store, n).unwrap(), n, "list returns n");
+    let mut fns = vec![a.store.data().builder.unwrap()];
+    fns.extend(a.store.data().events.iter().copied());
     let mut k = K::default();
-    k.keep(&mut a);
-    let b = a.store.data().builder.unwrap();
+    k.keep(&mut a, &fns);
     let t = Instant::now();
     let mut sum = 0;
     for i in 0..n {
         a.reset.call(&mut a.store, ()).unwrap();
-        let fns = k.fns(&mut a);
-        sum += a.build.call(&mut a.store, (fns, b, i)).unwrap();
+        let b = k.get(&mut a, 0);
+        sum += a.build.call(&mut a.store, (b, i)).unwrap();
     }
     let widen = t.elapsed().as_secs_f64() * 1e3;
     let want: i64 = (0..n).map(|i| i + i64::from(i % 3 == 0)).sum();
     assert_eq!(sum, want, "rows applied as native");
-    let h = a.store.data().events[(n / 2) as usize];
+    let at = 1 + (n / 2) as usize;
     let t = Instant::now();
     let reps = 200;
     for _ in 0..reps {
         a.reset.call(&mut a.store, ()).unwrap();
-        let fns = k.fns(&mut a);
+        let h = k.get(&mut a, at);
         assert_eq!(
-            a.event.call(&mut a.store, (fns, h)).unwrap(),
+            a.event.call(&mut a.store, h).unwrap(),
             n / 2 * 2,
             "event result"
         );
@@ -203,8 +240,9 @@ fn main() {
     };
     let wasm = tsw::compile_with(&src, &opts).unwrap().wasm;
     let engine = Engine::default();
-    let l = linker(&engine);
+    let mut l = linker(&engine);
     let m = Module::new(&engine, &wasm).unwrap();
+    link_unknown(&mut l, &m);
     let held = m.exports().any(|e| e.name() == "__hold");
     println!("rows   way      widen ms   one event us   kept bytes");
     for n in [1000, 3000] {

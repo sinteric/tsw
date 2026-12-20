@@ -414,7 +414,7 @@ impl<'s> Cx<'s> {
             }
             let (params, ret, promise) = self.decl_sig(&m.value)?;
             let iname = format!("[method]{rname}.{}", k.name);
-            self.host_fn_params(&m.value, &iname, &params, &ret, promise)?;
+            self.host_fn_params(&m.value, &params, &ret)?;
             let mut all = vec![Ty::Res(ri)];
             all.extend(params.iter().cloned());
             if promise {
@@ -451,7 +451,7 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
         let (params, ret, promise) = self.decl_sig(f)?;
-        self.host_fn_params(f, name, &params, &ret, promise)?;
+        self.host_fn_params(f, &params, &ret)?;
         if !promise {
             let (pv, rv) = self.host_sig(&params, &ret);
             self.wit_imports
@@ -471,7 +471,21 @@ impl<'s> Cx<'s> {
         Ok(self.async_import(name, &params, &ret))
     }
 
-    fn async_import(&mut self, name: &str, params: &[Ty], ret: &Ty) -> FnSig {
+    fn export_types(&mut self, d: &Decls<'s>) -> Vec<Ty> {
+        let mut out = vec![];
+        for (f, exported) in &d.funcs {
+            if !*exported || f.type_parameters.is_some() {
+                continue;
+            }
+            if let Ok((ps, r, _)) = self.fn_sig(f) {
+                out.extend(ps);
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn async_import(&mut self, name: &str, params: &[Ty], ret: &Ty) -> FnSig {
         let (pv, _) = self.host_sig(params, &Ty::Void);
         self.wit_imports
             .push((name.to_owned(), params.to_vec(), Ty::Void));
@@ -603,13 +617,11 @@ impl<'s> Cx<'s> {
             .values()
             .any(|g| matches!(g.kind, GenKind::Res(_)));
         if !self.resources.is_empty() || generic_res {
-            self.keep_idx = Some(self.imports.len() as u32);
-            self.imports.push(Import {
-                name: "__keep".into(),
-                params: vec![ValType::I32],
-                results: vec![],
-            });
+            self.need_keep();
         }
+        let more = self.export_types(&d);
+        let ks = self.crossing_fns(&more);
+        self.host_fns_for(&ks);
         self.module_consts(&d.consts)?;
         self.fb = self.imports.len() as u32;
         self.fb_ready = true;
@@ -639,15 +651,16 @@ impl<'s> Cx<'s> {
             } else if li < self.lifts.len() {
                 let g = self.lifts[li].gcx.clone();
                 self.made = None;
-                let (t, b) = self.unit(|s| s.in_gen(g.clone(), |s| s.lift_fn(li)))?;
+                let (t, b) = self.unit(|s| s.in_gen(g.clone(), |s| s.value_lift_fn(li)))?;
                 li += 1;
                 ltypes.push(t);
                 lbodies.push(b);
                 lmade.push(self.made.take());
-            } else {
+            } else if !self.crossing_jobs() {
                 break;
             }
         }
+        self.late_crossing();
         if !self.late.is_empty() {
             return Ok(vec![]);
         }
@@ -658,18 +671,11 @@ impl<'s> Cx<'s> {
         made.extend(lmade);
         self.spend_on_entry(base, lifts_from, made, &mut bodies);
         let mut next = lift_base + self.lifts.len() as u32;
-        for (name, k) in self.fn_exports.clone() {
-            let mut made = vec![(name.clone(), self.call_export(k))];
-            if self.fn_types[k].asy {
-                made.push((format!("{name}$resume"), self.kept_resume(k)));
-                made.push((format!("{name}$result"), self.kept_result(k)));
-            }
-            for (n, (t, b)) in made {
-                types.push(t);
-                bodies.push(b);
-                exports.push((n, next));
-                next += 1;
-            }
+        for (n, t, b) in self.call_exports() {
+            types.push(t);
+            bodies.push(b);
+            exports.push((n, next));
+            next += 1;
         }
         for ex in &mut exports {
             let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
@@ -728,7 +734,9 @@ impl<'s> Cx<'s> {
                 p.extend(sig.params.iter().flat_map(Ty::vals));
                 ((p, vec![ValType::I32]), self.async_start(&sig, frame, this))
             }
-            Job::KBody {
+            Job::CallFn(k) => self.call_fn(k),
+            Job::StartFn(k) => self.start_fn(k),
+            Job::ValueBody {
                 f,
                 sig,
                 caps,
@@ -737,8 +745,9 @@ impl<'s> Cx<'s> {
                 way,
                 class,
             } => {
-                let body =
-                    self.in_gen(gcx, |s| s.kept_body(f, &sig, &caps, frame, (way, class)))?;
+                let body = self.in_gen(gcx, |s| {
+                    s.async_value_body(f, &sig, &caps, frame, (way, class))
+                })?;
                 ((vec![ValType::I32], vec![]), body)
             }
             Job::AResult { ret, frame } => {
@@ -1132,53 +1141,12 @@ impl<'s> Cx<'s> {
         Ok(())
     }
 
-    fn host_fn_params(
-        &mut self,
-        f: &'s Function<'s>,
-        name: &str,
-        params: &[Ty],
-        ret: &Ty,
-        promise: bool,
-    ) -> R<()> {
+    fn host_fn_params(&self, f: &'s Function<'s>, params: &[Ty], ret: &Ty) -> R<()> {
         if let Some(rt) = &f.return_type {
             self.crossing_ok(ret, rt.span)?;
         }
-        let lead = usize::from(name.starts_with("[method]"));
-        let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
-        for (i, (prm, t)) in f.params.items.iter().zip(params).enumerate() {
-            let Ty::Fn(k) = t else {
-                self.crossing_ok(t, prm.span)?;
-                continue;
-            };
-            let ft = self.fn_types[*k].clone();
-            for p in &ft.params {
-                self.crossing_ok(p, prm.span)?;
-            }
-            self.crossing_ok(&ft.ret, prm.span)?;
-            if flat > MAX_FLAT_PARAMS {
-                return err(
-                    prm.span,
-                    format!(
-                        "`{name}` passes more than {MAX_FLAT_PARAMS} flat values, so its parameters go through memory, where a function does not go: pass fewer or smaller values with the function"
-                    ),
-                );
-            }
-            if promise {
-                return err(
-                    prm.span,
-                    "an async host function does not take a function yet: declare a host function without `Promise`",
-                );
-            }
-            let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
-                return err(prm.span, "destructuring is not supported");
-            };
-            let export = format!("[fn]{name}.{}", b.name);
-            self.fn_params.push(crate::wit::FnParam {
-                import: name.to_owned(),
-                index: lead + i,
-                export: export.clone(),
-            });
-            self.fn_exports.push((export, *k));
+        for (prm, t) in f.params.items.iter().zip(params) {
+            self.crossing_ok(t, prm.span)?;
         }
         Ok(())
     }

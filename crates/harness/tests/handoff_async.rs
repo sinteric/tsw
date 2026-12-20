@@ -110,37 +110,23 @@ export async function arm(k: i64): Promise<i64> {
   return n;
 }",
     ),
-];
-
-#[test]
-fn handing_over_after_the_last_wait_matches_node() {
-    let mut c = Checker::new().expect("node and wasmtime start");
-    for (name, src) in PROGRAMS {
-        match c.check(src) {
-            Ok(r) => assert!(r.calls > 0, "{name}: no calls"),
-            Err(m) => panic!("{name}: {m}"),
-        }
-    }
-}
-
-const HEAD: &str = "declare function later(f: () => i64): void;
-declare function loadNum(k: i64): Promise<i64>;
-";
-
-const ERRORS: &[(&str, &str, &str)] = &[
     (
-        "a later await",
-        "export async function arm(k: i64): Promise<i64> {
+        "before a later await",
+        "declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function arm(k: i64): Promise<i64> {
   later(() => k);
   const n = await loadNum(k);
   return n;
-}
-",
-        "4:9: a function handed to the host here is lost at the `await` on line 5, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
+}",
     ),
     (
-        "a loop that waits",
-        "export async function arm(k: i64): Promise<i64> {
+        "in a loop that waits",
+        "declare function later(f: () => i64): void;
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function arm(k: i64): Promise<i64> {
   let i = 0;
   let s = 0;
   while (i < k) {
@@ -150,45 +136,31 @@ const ERRORS: &[(&str, &str, &str)] = &[
     i = i + 1;
   }
   return s;
-}
-",
-        "8:11: a function handed to the host here is lost at the `await` on line 6, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
+}",
     ),
     (
         "a kept async function before its wait",
-        "declare function laterAsync(f: () => Promise<i64>): void;
+        "declare function later(f: () => i64): void;
+declare function laterAsync(f: () => Promise<i64>): void;
+declare function loadNum(k: i64): Promise<i64>;
+
 export function arm(k: i64): void {
   laterAsync(async () => {
     later(() => k);
     const n = await loadNum(k);
     return n;
   });
-}
-",
-        "6:11: a function handed to the host here is lost at the `await` on line 7, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
-    ),
-    (
-        "an if test before a wait in its branch",
-        "declare function handed(f: () => i64): boolean;
-export async function arm(k: i64): Promise<i64> {
-  if (handed(() => k)) {
-    const n = await loadNum(k);
-    return n;
-  }
-  return k;
-}
-",
-        "5:14: a function handed to the host here is lost at the `await` on line 6, because the list of handed functions does not survive a wait: hand it over after the last `await` [no-handler-in-async]",
+}",
     ),
 ];
 
 #[test]
-fn a_hand_off_before_a_wait_names_its_rule() {
-    for (name, body, want) in ERRORS {
-        let src = format!("{HEAD}{body}");
-        match tsw::compile(&src) {
-            Ok(_) => panic!("{name}: compiled"),
-            Err(e) => assert_eq!(&e.to_string(), want, "{name}"),
+fn handing_over_before_or_after_a_wait_matches_node() {
+    let mut c = Checker::new().expect("node and wasmtime start");
+    for (name, src) in PROGRAMS {
+        match c.check(src) {
+            Ok(r) => assert!(r.calls > 0, "{name}: no calls"),
+            Err(m) => panic!("{name}: {m}"),
         }
     }
 }

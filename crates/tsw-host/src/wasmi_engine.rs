@@ -5,8 +5,8 @@ use wasmi::{AsContextMut, Func, FuncType, Val as WVal};
 
 use crate::abi::Memory as GuestMemory;
 use crate::engine::{
-    Global, Guest, Handles as AnyHandles, Import, Limits, Raw, RawTy, Shape, State, guarded,
-    trapped,
+    Block, FN_NAME, Global, Guest, Handles as AnyHandles, HostCall, Import, Limits, Raw, RawTy,
+    Shape, State, guarded, trapped,
 };
 use crate::engine_glue::engine_glue;
 use crate::error::Error;

@@ -199,12 +199,12 @@ pub fn from_flat<'a>(
     it: impl IntoIterator<Item = &'a W>,
 ) -> Res<Val> {
     let rs = raws(it)?;
-    lifted(abi::from_flat(g, w, None, &rs))
+    lifted(abi::from_flat(g, w, &rs))
 }
 
 fn func_as_handle(w: &Wit) -> Wit {
     match w {
-        Wit::Func => Wit::Handle("func".into()),
+        Wit::Func(_) => Wit::Handle("func".into()),
         w => w.clone(),
     }
 }
@@ -212,7 +212,7 @@ fn func_as_handle(w: &Wit) -> Wit {
 pub fn lift_args(g: &mut impl Memory, params: &[Wit], args: &[W]) -> Res<Vec<Val>> {
     let params: Vec<Wit> = params.iter().map(func_as_handle).collect();
     let rs = raws(args)?;
-    lifted(abi::lift_params(g, &params, abi::spills(&params), &[], &rs))
+    lifted(abi::lift_params(g, &params, abi::spills(&params), &rs))
 }
 
 pub fn lower_args(g: &mut impl Memory, params: &[Wit], vals: &[Val]) -> Res<Vec<W>> {

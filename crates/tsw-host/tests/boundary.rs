@@ -1,5 +1,5 @@
 use tsw_host::{
-    Answer, Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Res, Resource, Run, Ticket,
+    Answer, Async, Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Res, Resource, Run, Ticket,
 };
 
 fn build(src: &str) -> tsw::Output {
@@ -432,7 +432,7 @@ export function plain(n: i64): i64 { return n + 1; }
 #[derive(Default)]
 struct AsyncKeeper {
     inner: Pending,
-    kept: Vec<Kept<(), i64>>,
+    kept: Vec<Kept<(), Async<i64>>>,
 }
 
 #[test]
@@ -455,7 +455,7 @@ export function arm(k: i64): void {
         let mut h = Host::<AsyncKeeper>::new(*e);
         h.func(
             "laterAsync",
-            |cx: &mut Cx<'_, AsyncKeeper>, f: GuestFn<(), i64>| -> Result<(), Error> {
+            |cx: &mut Cx<'_, AsyncKeeper>, f: GuestFn<(), Async<i64>>| -> Result<(), Error> {
                 let k = cx.keep(&f)?;
                 cx.data_mut().kept.push(k);
                 Ok(())
@@ -677,7 +677,7 @@ export function armAsync(tag: string): void {
     #[derive(Default)]
     struct St {
         syncs: Vec<Kept<(String,), String>>,
-        asyncs: Vec<Kept<(String,), String>>,
+        asyncs: Vec<Kept<(String,), Async<String>>>,
         tickets: Vec<Ticket>,
     }
     for e in Engine::ALL {
@@ -692,7 +692,7 @@ export function armAsync(tag: string): void {
         )
         .func(
             "keepAsync",
-            |cx: &mut Cx<'_, St>, f: GuestFn<(String,), String>| -> Result<(), Error> {
+            |cx: &mut Cx<'_, St>, f: GuestFn<(String,), Async<String>>| -> Result<(), Error> {
                 let k = cx.keep(&f)?;
                 cx.data_mut().asyncs.push(k);
                 Ok(())

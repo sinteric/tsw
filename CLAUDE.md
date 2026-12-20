@@ -131,8 +131,8 @@ call, so the budget covers the work between two awaits.
     host calls. A function whose types are known only at run time, from
     data, is registered with `func_dyn(name, params, result, f)` and
     `func_dyn_async` (and `Space::func_dyn`, `Methods::method_dyn`): its
-    parameters are `tsw::WorldParam`s, each with its name and, for a
-    function, the function's signature, its result an `Option<Wit>`, and `f`
+    parameters are `tsw::WorldParam`s, each with its name and its type (a
+    function's signature is its `Wit::Func`), its result an `Option<Wit>`, and `f`
     takes a `Vec<Val>` and gives an `Option<Val>` (async: an
     `Answer<Option<Val>>`); such a registration goes in the same table as a
     typed one. `Vec<Val>` is an `Args` and `Option<Val>` a `Ret` whose types
@@ -227,18 +227,38 @@ call, so the budget covers the work between two awaits.
     function (`GuestFn`) is good only while that call or stretch of an async
     call runs: `Cx::call` and `Cx::keep`, which returns a `Result`, refuse
     one from an earlier call with `Error::Type`, so a host that wants it later
-    keeps it with `cx.keep` while the call runs.
+    keeps it with `cx.keep` while the call runs. A function value is a
+    `Value` like any other, so it crosses both ways wherever a type can go:
+    as a parameter or result of a host function, a resource method or an
+    export, and inside records, lists and options. The program's own crosses
+    as a `GuestFn<A, R>` (`GuestFn<A, Async<R>>` for one whose type returns a
+    Promise); `Program::keep` keeps one that an export gave, since a result
+    function is held when its call ends. The host's own is a `HostFn<A, R>`
+    (`HostFn::new` from a closure like `func`'s, `HostFn::new_async` from one
+    like `func_async`'s), which the program calls like its own; a `Kept`
+    crosses back too. `Val::Func(FuncRef)` is the run-time form of either,
+    and `FuncRef::from(host_fn)` makes one. Inside, a program's function is
+    the address of its block and a host function a handle with `2` in its
+    low bits: the host runs the program's through the module's
+    `[call]<type>` export and the program the host's through the
+    `[call-host]<type>` import, one of each for every function type that
+    crosses, and `__hold(ptrs, n)` holds kept functions after their call
+    (see docs/rules.md, "Functions and the host").
     Resources live in the program's handle table until the program calls
     `drop(x)` or the host frees them: `Program::take_res` and `Cx::take_res`
     take the value out (`None` when the handle is not a live resource of that
     type), `drop_res` and `Program::drop_handle` free it. A program that uses a
     freed handle, in a method call or a `drop`, stops with a trap at that use.
-    tsw-host never frees a handle by itself: `Kept::holds` and `Task::holds`
+    tsw-host never frees a resource handle by itself: `Kept::holds` and `Task::holds`
     list the handles a kept function's block or a waiting task holds, as the
     program reported them with `__keep`, and after a compaction
     `Program::unheld` gives, once, the live handles that a block or task the
     host let go of held and that no block or task still holding them reports,
-    for the host to free those it does not keep itself.
+    for the host to free those it does not keep itself. A host function value
+    the host gives lives in the same table: tsw-host frees it itself, when
+    the call that gave it ends unless a kept function or a waiting task holds
+    it, and otherwise at the compaction after the last one that holds it
+    is let go, so `Program::unheld` never lists one.
     A host function may call back into the program at most
     `DEFAULT_NESTED` (16) levels deep, or as many as the host sets with
     `Host::max_nested(levels)`; a deeper call stops the program, with or
@@ -451,7 +471,7 @@ call, so the budget covers the work between two awaits.
   declarations and checks; what a namespace may not hold; merged namespaces
   and one imported from another file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
-  function was handed to the host stops the program.
+  function was handed to the host keeps the function, ready or suspended.
 - `crates/harness/tests/world_types.rs`: a world's records and enums in its
   printed declarations, by their world names, and read back; a program
   compiled against the world using them; a generic handle named with a
@@ -464,8 +484,8 @@ call, so the budget covers the work between two awaits.
   async exports that take strings, lists and records, compared with Node.
   `crates/harness/tests/kept_async.rs`: async kept functions compared with
   Node, in the interface, their mismatch errors, and `async` added to a plain
-  arrow. `crates/harness/tests/handoff_async.rs`: a hand-off after the last
-  wait matches Node, one before a wait names its rule.
+  arrow. `crates/harness/tests/handoff_async.rs`: a hand-off before or after
+  a wait, in an `async` export, method or kept function, matches Node.
 - `crates/harness/tests/budget.rs`: the run budget: one unit each time round
   a loop and per recursive call, every loop form and recursion through two
   functions stopped, calls that do not recur free, and one unit per callback
@@ -535,8 +555,8 @@ call, so the budget covers the work between two awaits.
   every test runs on wasmi and on wasmtime. They cover typed exports and host
   functions with records, enums, options, lists and strings (records with
   `T | null` fields and lists of `T | null` both ways), values spilled to
-  memory past 16 flat parameters (host functions, a host function of
-  small integers and exports), booleans that come in as values other than 0 or 1, refused
+  memory past 16 flat parameters (host functions, one that also takes a
+  function, a host function of small integers and exports), booleans that come in as values other than 0 or 1, refused
   types and imports, the ABI version
   check, trap places, the memory cap, functions the host keeps and runs later,
   async exports, async host answers of strings, records, options and
@@ -598,8 +618,16 @@ call, so the budget covers the work between two awaits.
   they copied, a staying function sharing a `let`, a value held in a
   variable handed to the host and run later, async values awaited while the
   host answers later, and the errors for a `let` used by a function that
-  leaves, a nullable value called unchecked and an async value given to a
-  host function.
+  leaves and a nullable value called unchecked; an async value held in a
+  variable is handed to the host, kept, started and completed.
+- `crates/tsw-host/tests/host_fn_values.rs`: on wasmi and on wasmtime, a
+  `HostFn` given to an export, one a host function gives, one handed back
+  to the host, one held by a kept function (run before and after a
+  compaction, and freed with the block that held it), an async one awaited
+  and answered later, a held function given to an async export that waits
+  while the host compacts, a function an export gives kept and given back, both
+  kinds as `Val::Func` (and one of another type refused), and function
+  values inside records, lists and options both ways.
   `tests/corpus/fn_values.ts` and `tests/corpus/fn_values_async.ts` run
   function values against Node.
 - `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
@@ -646,10 +674,15 @@ returns its item) keep it, and after a sync call both hosts run the kept
 functions, oldest first, and the results are compared. `applyText` and
 `laterHear` pass the function each of the strings `"가나 abc"` and `""`, which
 the wasm host writes with `cabi_realloc` and passes as a pointer and a length.
-In `wasm.rs`, kept functions are held with `__hold`, the free memory is
+In `wasm.rs`, the hosts run a function through the module's `[call]<type>`
+export, kept functions are held with `__hold`, each by its handle, a waiting
+call that handed functions over is held with them and thawed (`__thaw`)
+before it is packed, the free memory is
 filled with a different byte before each later run, every third later run is
-followed by `__compact` with the pointers still queued, and the test ends with
-`__compact(0, 0)`, which must empty the held area. A later run may use only the
+followed by `__compact` with the handles still queued, and the test ends with
+`__compact(0, 0)`, which must empty the held area. The test host gives the
+program no function values: its `[call-host]` imports refuse, and
+`crates/tsw-host/tests/host_fn_values.rs` covers those. A later run may use only the
 resource handles that `__hold` or `__compact` reported with `__keep`, or that
 the run got itself.
 

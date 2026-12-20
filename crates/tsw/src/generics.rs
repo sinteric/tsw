@@ -191,6 +191,9 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn add_import(&mut self, imp: Import) -> u32 {
         if !self.fb_ready {
+            if let Some(p) = self.imports.iter().position(|x| x.name == imp.name) {
+                return p as u32;
+            }
             self.imports.push(imp);
             return (self.imports.len() - 1) as u32;
         }
