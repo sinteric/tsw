@@ -123,13 +123,6 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
                 m.as_str().encode(out);
             }
         }
-        Wit::Variant(cs) => {
-            out.push(13);
-            count(cs.len(), out);
-            for c in cs {
-                wit(c, out);
-            }
-        }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
         Wit::Tagged(n, cs) => {
@@ -231,13 +224,6 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
                 ms.push(text(r)?);
             }
             Wit::Enum(n, ms)
-        }
-        13 => {
-            let mut cs = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                cs.push(read_wit(r, depth + 1)?);
-            }
-            Wit::Variant(cs)
         }
         14 => {
             let n = text(r)?;

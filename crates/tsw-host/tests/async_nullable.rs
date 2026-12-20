@@ -281,7 +281,6 @@ fn finish<R: tsw_host::Ret>(p: &mut Program<St>, mut run: Run<R>, k: i64) -> R {
     for _ in 0..20 {
         match run {
             Run::Done(v) => return v,
-            Run::Cancelled => panic!("cancelled"),
             Run::Waiting(task) => {
                 p.compact().expect("compact while waiting");
                 run = answer(p, task, k);

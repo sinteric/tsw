@@ -54,7 +54,6 @@ fn drive(e: Engine, out: &tsw::Output) -> (Result<i64, String>, u32, u32) {
         }
         match run {
             Run::Done(v) => break Ok(v),
-            Run::Cancelled => break Err("cancelled".to_owned()),
             Run::Waiting(task) => {
                 let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
                 p.data_mut().pending.clear();
@@ -284,7 +283,6 @@ fn an_async_for_loop_without_a_test_resumes_past_the_loop() {
         let res = loop {
             match run {
                 Run::Done(v) => break v,
-                Run::Cancelled => panic!("{e:?}: cancelled"),
                 Run::Waiting(task) => {
                     let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
                     p.data_mut().pending.clear();

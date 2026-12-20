@@ -53,12 +53,6 @@ impl<'s> Cx<'s> {
             ),
             Ty::Res(i) => Wit::Handle(self.resources[*i].name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits_name(*i), self.lits[*i].members.clone()),
-            Ty::Arms(k) => Wit::Variant(
-                self.arms[*k]
-                    .iter()
-                    .map(|a| self.wit(a))
-                    .collect::<Option<_>>()?,
-            ),
             Ty::Union(u, _) | Ty::Variant(u, _, _) => Wit::Tagged(
                 self.unions[*u].name.clone(),
                 self.unions[*u]
@@ -161,11 +155,6 @@ impl<'s> Cx<'s> {
                 v.extend(self.cflat(x));
                 v
             }
-            Ty::Arms(k) => {
-                let mut v = vec![ValType::I32];
-                v.extend(self.arm_join(*k));
-                v
-            }
             Ty::Union(u, _) | Ty::Variant(u, _, _) => {
                 let mut v = vec![ValType::I32];
                 v.extend(self.tagged_join(*u));
@@ -218,39 +207,6 @@ impl<'s> Cx<'s> {
         (tag, off, align_to(off + ps, align), align)
     }
 
-    fn arm_join(&self, k: usize) -> Vec<ValType> {
-        let mut out: Vec<ValType> = vec![];
-        for t in &self.arms[k] {
-            for (j, v) in self.cflat(t).into_iter().enumerate() {
-                match out.get(j) {
-                    None => out.push(v),
-                    Some(w) => out[j] = join_flat(*w, v),
-                }
-            }
-        }
-        out
-    }
-
-    fn arm_layout(&self, k: usize) -> (u32, u32, u32, u32) {
-        let n = self.arms[k].len();
-        let tag = if n <= 256 {
-            1
-        } else if n <= 65536 {
-            2
-        } else {
-            4
-        };
-        let (mut ps, mut pa) = (0, 1);
-        for t in &self.arms[k] {
-            let (s, a) = self.size_align(t);
-            ps = ps.max(s);
-            pa = pa.max(a);
-        }
-        let align = pa.max(tag);
-        let off = align_to(tag, pa);
-        (tag, off, align_to(off + ps, align), align)
-    }
-
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
         match t {
             Ty::Void | Ty::NullLit => (0, 1),
@@ -273,10 +229,6 @@ impl<'s> Cx<'s> {
             Ty::Null(x) => {
                 let (s, a) = self.size_align(x);
                 (align_to(align_to(1, a) + s, a), a)
-            }
-            Ty::Arms(k) => {
-                let (_, _, s, a) = self.arm_layout(*k);
-                (s, a)
             }
             _ => (4, 4),
         }
@@ -304,12 +256,6 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn crossing_ok(&self, t: &Ty, span: Span) -> R<()> {
-        if let Ty::Arms(k) = t {
-            for a in &self.arms[*k] {
-                self.crossing_in(a, span, &mut vec![])?;
-            }
-            return Ok(());
-        }
         self.crossing_in(t, span, &mut vec![])
     }
 
@@ -327,14 +273,6 @@ impl<'s> Cx<'s> {
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
-            Ty::Arms(_) => err_rule(
-                span,
-                "no-unions-across",
-                format!(
-                    "{} goes to the host only as a whole parameter of a host function, not inside a list, record or `| null`",
-                    self.ty_name(t)
-                ),
-            ),
             Ty::Union(u, _) | Ty::Variant(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(_) => err(
                 span,
@@ -667,10 +605,7 @@ impl<'s> Cx<'s> {
     }
 
     fn spill_to(&mut self, t: &Ty) -> u32 {
-        let vals = match t {
-            Ty::Arms(_) => self.cflat(t),
-            _ => t.vals(),
-        };
+        let vals = t.vals();
         let l = self.n_params + self.locals.len() as u32;
         self.locals.extend(vals.iter().copied());
         for j in (0..vals.len() as u32).rev() {
@@ -681,7 +616,6 @@ impl<'s> Cx<'s> {
 
     fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
         match t {
-            Ty::Arms(k) => self.arm_to_mem(*k, v, addr, off),
             Ty::I64 => {
                 self.get(addr);
                 self.get(v);
@@ -1137,11 +1071,7 @@ impl<'s> Cx<'s> {
     }
 
     fn lower_flat(&mut self, t: &Ty, v: u32) {
-        if let Ty::Arms(_) = t {
-            for j in 0..self.cflat(t).len() as u32 {
-                self.get(v + j);
-            }
-        } else if *t == Ty::Str {
+        if *t == Ty::Str {
             self.get(v);
             self.e(I::I32Const(STR_HEAD));
             self.e(I::I32Add);
@@ -1342,123 +1272,6 @@ impl<'s> Cx<'s> {
         }
         self.flat_from_mem(ret, blk, 0);
         rf
-    }
-}
-
-impl<'s> Cx<'s> {
-    pub(crate) fn arm_arg(&mut self, e: &'s oxc_ast::ast::Expression<'s>, k: usize) -> R<()> {
-        use oxc_span::GetSpan;
-        let arms = self.arms[k].clone();
-        let snap = self.snapshot();
-        let first = self.buffered(|cx| cx.expr(e, None));
-        if let Ok((got, code)) = &first {
-            let fits: Vec<usize> = (0..arms.len())
-                .filter(|&i| self.assignable(got, &arms[i]))
-                .collect();
-            if let [i] = fits[..] {
-                self.code.extend(code.iter().cloned());
-                self.fit(got, &arms[i], e.span())?;
-                self.build_arm(k, i, &arms[i]);
-                return Ok(());
-            }
-            if fits.len() > 1 {
-                return err(
-                    e.span(),
-                    format!(
-                        "{} fits more than one type of {}: give it one of them",
-                        self.ty_name(got),
-                        self.ty_name(&Ty::Arms(k))
-                    ),
-                );
-            }
-        }
-        let first = first.map(|(got, _)| self.ty_name(&got));
-        let mut hits = vec![];
-        for (i, arm) in arms.iter().enumerate() {
-            self.restore(snap.clone());
-            if let Ok((got, _)) = self.buffered(|cx| cx.expr(e, Some(arm)))
-                && self.assignable(&got, arm)
-            {
-                hits.push(i);
-            }
-        }
-        self.restore(snap);
-        match hits[..] {
-            [i] => {
-                let (got, code) = self.buffered(|cx| cx.expr(e, Some(&arms[i])))?;
-                self.code.extend(code);
-                self.fit(&got, &arms[i], e.span())?;
-                self.build_arm(k, i, &arms[i]);
-                Ok(())
-            }
-            [] => match first {
-                Ok(got) => err(
-                    e.span(),
-                    format!("expected {}, got {got}", self.ty_name(&Ty::Arms(k))),
-                ),
-                Err(x) => Err(x),
-            },
-            _ => err(
-                e.span(),
-                format!(
-                    "this value fits more than one type of {}: give it one of them",
-                    self.ty_name(&Ty::Arms(k))
-                ),
-            ),
-        }
-    }
-
-    fn build_arm(&mut self, k: usize, i: usize, arm: &Ty) {
-        let v = self.spill_to(arm);
-        let flat = self.cflat(&Ty::Arms(k));
-        let case = self.cflat(arm);
-        self.lower_flat(arm, v);
-        let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
-        for l in ls.iter().rev() {
-            self.e(I::LocalSet(*l));
-        }
-        self.e(I::I32Const(i as i32));
-        for (j, want) in flat[1..].iter().enumerate() {
-            match case.get(j) {
-                Some(have) => {
-                    self.get(ls[j]);
-                    join_from(self, *have, *want);
-                }
-                None => self.e(match want {
-                    ValType::I64 => I::I64Const(0),
-                    ValType::F64 => I::F64Const(0.0.into()),
-                    ValType::F32 => I::F32Const(0.0.into()),
-                    _ => I::I32Const(0),
-                }),
-            }
-        }
-    }
-
-    fn arm_to_mem(&mut self, k: usize, v: u32, addr: u32, off: u32) {
-        let (tag, po, _, _) = self.arm_layout(k);
-        self.get(addr);
-        self.get(v);
-        self.e(match tag {
-            1 => I::I32Store8(ma(off, 0)),
-            2 => I::I32Store16(ma(off, 1)),
-            _ => I::I32Store(ma(off, 2)),
-        });
-        let flat = self.cflat(&Ty::Arms(k));
-        for (i, arm) in self.arms[k].clone().iter().enumerate() {
-            self.get(v);
-            self.e(I::I32Const(i as i32));
-            self.e(I::I32Eq);
-            self.e(I::If(BlockType::Empty));
-            let case = self.cflat(arm);
-            let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
-            for (j, (have, l)) in case.iter().zip(&ls).enumerate() {
-                self.get(v + 1 + j as u32);
-                split_from(self, flat[1 + j], *have);
-                self.e(I::LocalSet(*l));
-            }
-            self.flat_to_mem(arm, &mut ls.into_iter(), addr, off + po);
-            self.e(I::End);
-        }
     }
 }
 

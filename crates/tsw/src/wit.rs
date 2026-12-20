@@ -15,7 +15,6 @@ pub enum Wit {
     Handle(String),
     Func,
     Enum(String, Vec<String>),
-    Variant(Vec<Wit>),
     Tagged(String, Vec<(String, Vec<(String, Wit)>)>),
     Decimal,
     Places,

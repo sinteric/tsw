@@ -57,7 +57,6 @@ fn every_wit() -> Interface {
                         "Color".to_owned(),
                         vec!["red".to_owned(), "blue".to_owned()],
                     ),
-                    Wit::Variant(vec![Wit::String, Wit::Bool, rec.clone()]),
                     Wit::Tagged(
                         "Pick".to_owned(),
                         vec![

@@ -84,13 +84,6 @@ fn bind(
                     .zip(ys)
                     .all(|((m, a), (n, b))| m == n && bind(a, b, params, binds, names))
         }
-        (Wit::Variant(xs), Wit::Variant(ys)) => {
-            xs.len() == ys.len()
-                && xs
-                    .iter()
-                    .zip(ys)
-                    .all(|(a, b)| bind(a, b, params, binds, names))
-        }
         (Wit::Tagged(m, xs), Wit::Tagged(n, ys)) => {
             if mentions(m, params) {
                 names.push((m.clone(), n.clone()));
@@ -121,7 +114,6 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
         Wit::List(w) => Wit::List(Box::new(each(w))),
         Wit::Option(w) => Wit::Option(Box::new(each(w))),
         Wit::Record(fs) => Wit::Record(fields(fs)),
-        Wit::Variant(ws) => Wit::Variant(ws.iter().map(each).collect()),
         Wit::Tagged(n, cs) => Wit::Tagged(
             fill_name(n, params, shown),
             cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
@@ -169,7 +161,6 @@ fn uses(t: &Wit, p: &str) -> bool {
         Wit::Handle(h) | Wit::Enum(h, _) => mentions(h, &one),
         Wit::List(w) | Wit::Option(w) => uses(w, p),
         Wit::Record(fs) => fs.iter().any(|(_, w)| uses(w, p)),
-        Wit::Variant(ws) => ws.iter().any(|w| uses(w, p)),
         Wit::Tagged(_, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
         _ => false,
     }

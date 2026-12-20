@@ -56,14 +56,13 @@ impl<A, R> Export<A, R> {
 pub enum Run<R> {
     Done(R),
     Waiting(Task<R>),
-    Cancelled,
 }
 
 impl<R> Run<R> {
     pub fn done(self) -> Option<R> {
         match self {
             Run::Done(r) => Some(r),
-            Run::Waiting(_) | Run::Cancelled => None,
+            Run::Waiting(_) => None,
         }
     }
 }
@@ -76,17 +75,12 @@ pub struct Task<R> {
     import: String,
     ticket: Ticket,
     holds: Arc<[u32]>,
-    this: Option<u32>,
     _r: PhantomData<fn() -> R>,
 }
 
 impl<R> Task<R> {
     pub fn ticket(&self) -> Ticket {
         self.ticket
-    }
-
-    pub fn this(&self) -> Option<u32> {
-        self.this
     }
 
     pub fn waiting_on(&self) -> &str {
@@ -262,7 +256,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         let out = call(g, &format!("{export}$result"), &[Raw::I32(fp)])?;
         return abi::take::<R>(g, w.as_ref(), &out).map(Run::Done);
     }
-    let Some((import, ticket, this)) = g.state().rt.waiting.take() else {
+    let Some((import, ticket)) = g.state().rt.waiting.take() else {
         return Err(Error::engine(
             "the program waited without a pending host call",
         ));
@@ -281,7 +275,6 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         import,
         ticket: Ticket(ticket),
         holds,
-        this,
         _r: PhantomData,
     }))
 }
@@ -461,11 +454,6 @@ impl<T: 'static> Program<T> {
             )));
         }
         value.fits(want.as_ref())?;
-        if let Some(h) = task.this
-            && !g.state().rt.resources.is_live(h)
-        {
-            return Ok(Run::Cancelled);
-        }
         segment(g, |g| {
             let len =
                 u32::try_from(task.blob.len()).map_err(|_| Error::engine("frame over 4 GiB"))?;

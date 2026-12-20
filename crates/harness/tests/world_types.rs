@@ -91,14 +91,14 @@ fn a_generic_handle_names_its_record() {
 }
 
 #[test]
-fn a_list_of_unions_is_written_in_parentheses() {
+fn a_list_of_options_is_written_in_parentheses() {
     let w = parse(
         "world app { variant src { value(string), num(s64) } import srcs: func() -> list<option<string>>; import one: func(x: src); import many: func(xs: list<src>); export run: func(); }",
     );
     let d = w.declarations();
     assert!(d.contains("srcs(): (string | null)[]"), "{d}");
-    assert!(d.contains("one(x: string | i64)"), "{d}");
-    assert!(d.contains("many(xs: (string | i64)[])"), "{d}");
+    assert!(d.contains("one(x: src)"), "{d}");
+    assert!(d.contains("many(xs: src[])"), "{d}");
     assert_eq!(
         World::from_declarations(&d)
             .expect("reads back")

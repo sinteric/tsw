@@ -529,11 +529,10 @@ impl Reader<'_> {
             }
             arms.push(self.postfix()?);
         }
-        let mut w = if arms.len() == 1 {
-            arms.remove(0)
-        } else {
-            Wit::Variant(arms)
-        };
+        if arms.len() > 1 {
+            return self.fail("a tagged union with `kind` instead of a union of types");
+        }
+        let mut w = arms.remove(0);
         for _ in 0..nulls {
             w = Wit::Option(Box::new(w));
         }
