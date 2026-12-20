@@ -12,6 +12,7 @@ use oxc_span::{GetSpan, Span};
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::abi::{MAX_FLAT_PARAMS, is_compound};
+use crate::asyncs::frame_head;
 use crate::budget::Made;
 use crate::cx::{Cx, Job};
 use crate::files::EXPORT_FORM;
@@ -760,19 +761,15 @@ impl<'s> Cx<'s> {
             }
             Job::AResult { ret, frame } => {
                 let _ = frame;
-                self.code.clear();
+                self.begin_fn(&ret, None);
+                self.n_params = 1;
                 self.e(I::LocalGet(0));
                 if ret != Ty::Void {
                     self.load(&ret, 8);
                 } else {
                     self.e(I::Drop);
                 }
-                self.e(I::End);
-                let mut func = WFunction::new([]);
-                for i in &self.code {
-                    func.instruction(i);
-                }
-                ((vec![ValType::I32], ret.vals()), func)
+                ((vec![ValType::I32], ret.vals()), self.end_fn())
             }
         })
     }
@@ -931,17 +928,7 @@ impl<'s> Cx<'s> {
         if is_async {
             self.structs.push(Rc::new(StructDef {
                 name: format!("{name}$frame"),
-                fields: vec![
-                    ("$state".into(), Ty::I64),
-                    (
-                        "$ret".into(),
-                        if ret == Ty::Void {
-                            Ty::I64
-                        } else {
-                            ret.clone()
-                        },
-                    ),
-                ],
+                fields: frame_head(&ret),
                 cls: None,
                 ro: vec![],
             }));
@@ -1107,17 +1094,7 @@ impl<'s> Cx<'s> {
             if ta.params.len() != 1 {
                 return err(r.span, "write `Promise<T>`");
             }
-            let inner = self.resolve(&ta.params[0])?;
-            if let Ty::Null(x) = &inner
-                && !x.is_ptr()
-            {
-                return err_rule(
-                    r.span,
-                    "async-nullable-number",
-                    "an async result cannot be a nullable number yet: return a record, like `Promise<{ v: i64 } | null>`",
-                );
-            }
-            return Ok(Some(inner));
+            return Ok(Some(self.resolve(&ta.params[0])?));
         }
         Ok(None)
     }

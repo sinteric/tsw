@@ -4332,45 +4332,6 @@ export async function f(k: i64): Promise<i64> {
 }
 ```
 
-### `async-nullable-number`
-
-An async function does not return `i64 | null`, `f64 | null` or
-`boolean | null` yet. Return a record that holds the number, or `null`.
-
-```ts reject async-nullable-number
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function f(k: i64): Promise<i64 | null> {
-  const v = await loadNum(k);
-  if (v < 0) {
-    return null;
-  }
-  return v;
-}
-```
-
-```ts fix async-nullable-number
-declare function loadNum(k: i64): Promise<i64>;
-
-type Found = { v: i64 };
-
-async function find(k: i64): Promise<Found | null> {
-  const v = await loadNum(k);
-  if (v < 0) {
-    return null;
-  }
-  return { v: v };
-}
-
-export async function f(k: i64): Promise<i64> {
-  const r = await find(k);
-  if (r === null) {
-    return -1;
-  }
-  return r.v;
-}
-```
-
 ### `no-async-callback`
 
 An array method runs its callback to the end without waiting, so an async

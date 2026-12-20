@@ -96,3 +96,43 @@ export async function failing(n: i64): Promise<i64> {
   xs[n] = 0;
   return xs[0] ?? 0;
 }
+
+async function maybeNum(k: i64): Promise<i64 | null> {
+  const a = await loadNum(k);
+  if (a % 3 === 0) {
+    return null;
+  }
+  return a;
+}
+
+async function maybeHalf(k: i64): Promise<f64 | null> {
+  const a = await loadNum(k);
+  if (a % 4 === 1) {
+    return null;
+  }
+  return 0.5;
+}
+
+async function maybeOdd(k: i64): Promise<boolean | null> {
+  const a = await loadNum(k);
+  if (a % 5 === 0) {
+    return null;
+  }
+  return a % 2 === 1;
+}
+
+export async function maybes(n: i64): Promise<i64> {
+  let t = 0;
+  let h = 0.0;
+  for (let i = 0; i < n; i++) {
+    const v = await maybeNum(i + n);
+    const o = await maybeOdd(i);
+    const f = await maybeHalf(i * 3);
+    t += (v ?? 7) % 1000;
+    if (o !== null) {
+      t += o ? 1 : 2;
+    }
+    h += f ?? 0.25;
+  }
+  return t * 100 + toI64(h * 4.0);
+}
