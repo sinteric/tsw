@@ -17,13 +17,12 @@ pub enum TrapKind {
     Assert,
     Call,
     Stop,
-    Narrow,
     Budget,
     Memory,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 10] = [
+    const ALL: [TrapKind; 9] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -31,7 +30,6 @@ impl TrapKind {
         TrapKind::Assert,
         TrapKind::Call,
         TrapKind::Stop,
-        TrapKind::Narrow,
         TrapKind::Budget,
         TrapKind::Memory,
     ];
@@ -40,12 +38,11 @@ impl TrapKind {
         match self {
             TrapKind::Overflow => "integer overflow",
             TrapKind::Divide => "division by zero",
-            TrapKind::Shift => "shift count outside 0 to 63",
-            TrapKind::Convert => "number is NaN or outside the i64 range",
+            TrapKind::Shift => "shift count outside the bits of its type",
+            TrapKind::Convert => "number is NaN or outside the range of the type it converts to",
             TrapKind::Assert => "assertion failed",
             TrapKind::Call => "stopped inside this call",
             TrapKind::Stop => "stopped here",
-            TrapKind::Narrow => "integer outside the range of the host's i32 or u32",
             TrapKind::Budget => "the call used up the budget the host set",
             TrapKind::Memory => "the program used up the memory the host allows",
         }

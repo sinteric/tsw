@@ -5,7 +5,7 @@ use oxc_span::{SourceType, Span};
 
 use crate::cx::Cx;
 use crate::sites::TrapSite;
-use crate::wit::Interface;
+use crate::wit::{Interface, Wit};
 use crate::world::World;
 use crate::{files, handlers, iface, layout, limits, sitetable, version, worldcheck};
 
@@ -53,9 +53,16 @@ impl std::fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberAt {
+    pub start: u32,
+    pub end: u32,
+    pub wit: Wit,
+}
+
 pub struct Output {
     pub wasm: Vec<u8>,
-    pub float_literals: Vec<u32>,
+    pub numbers: Vec<NumberAt>,
     pub interface: Interface,
     pub modules: Vec<Module>,
     pub sites: Vec<TrapSite>,
@@ -63,7 +70,7 @@ pub struct Output {
 
 pub struct Module {
     pub path: String,
-    pub float_literals: Vec<u32>,
+    pub numbers: Vec<NumberAt>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -132,11 +139,12 @@ impl Prelude {
 
     fn shift(&self, out: &mut Output) {
         let bytes = self.text.len();
-        for f in &mut out.float_literals {
-            *f -= bytes as u32;
+        for n in &mut out.numbers {
+            n.start -= bytes as u32;
+            n.end -= bytes as u32;
         }
         for m in &mut out.modules {
-            m.float_literals.clone_from(&out.float_literals);
+            m.numbers.clone_from(&out.numbers);
         }
         for s in &mut out.sites {
             s.start -= bytes;
@@ -201,19 +209,22 @@ pub fn compile_files_with(
         .iter()
         .map(|u| Module {
             path: u.path.clone(),
-            float_literals: vec![],
+            numbers: vec![],
         })
         .collect();
-    for &f in &out.float_literals {
+    for n in &out.numbers {
         let i = b
             .units
-            .partition_point(|u| u.start <= f as usize)
+            .partition_point(|u| u.start <= n.start as usize)
             .saturating_sub(1);
-        modules[i].float_literals.push(f - b.units[i].start as u32);
+        let base = b.units[i].start as u32;
+        modules[i].numbers.push(NumberAt {
+            start: n.start - base,
+            end: n.end - base,
+            wit: n.wit.clone(),
+        });
     }
-    out.float_literals = modules
-        .last()
-        .map_or_else(Vec::new, |m| m.float_literals.clone());
+    out.numbers = modules.last().map_or_else(Vec::new, |m| m.numbers.clone());
     out.modules = modules;
     b.relocate_sites(&mut out.sites);
     Ok(with_sites(out))
@@ -345,23 +356,28 @@ fn compile_here(
             rule: None,
             file: None,
         })?;
-    let mut float_literals = std::mem::take(&mut cx.float_lits);
-    float_literals.sort_unstable();
-    float_literals.dedup();
+    let numbers: Vec<NumberAt> = std::mem::take(&mut cx.numbers)
+        .into_iter()
+        .map(|((start, end), n)| NumberAt {
+            start,
+            end,
+            wit: n.wit(),
+        })
+        .collect();
     let interface = cx.interface();
     if let Some(w) = opts.world {
         worldcheck::check(&ret.program, from as u32, &interface, w).map_err(at)?;
     }
     let modules = vec![Module {
         path: String::new(),
-        float_literals: float_literals.clone(),
+        numbers: numbers.clone(),
     }];
     let sites = cx.sites.borrow().resolve(src);
     Ok(Output {
         sites,
         interface,
         modules,
-        float_literals,
+        numbers,
         wasm,
     })
 }

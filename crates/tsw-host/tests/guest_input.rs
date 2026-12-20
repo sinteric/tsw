@@ -113,7 +113,7 @@ fn a_null_ignores_stale_payload() {
 
 const RAW_OPT: &str = r#"
 declare function opt(d: u32, x: i64): i64;
-export function go(d: i64, x: i64): i64 { return opt(d, x); }
+export function go(d: i64, x: i64): i64 { return opt(toU32(d), x); }
 "#;
 
 #[test]
@@ -159,8 +159,8 @@ impl Value for Empty {
 const RAW_PN: &str = r#"
 declare function take(p: u32, n: u32): i64;
 declare function sink(p: u32): void;
-export function go(p: i64, n: i64): i64 { return take(p, n); }
-export function put(p: i64): i64 { sink(p); return 0; }
+export function go(p: i64, n: i64): i64 { return take(toU32(p), toU32(n)); }
+export function put(p: i64): i64 { sink(toU32(p)); return 0; }
 "#;
 
 #[test]

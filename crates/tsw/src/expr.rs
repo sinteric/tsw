@@ -15,7 +15,7 @@ use crate::cx::{Cx, too_deep_msg};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ZERO_ADDR, ma};
 use crate::sites::TrapKind;
 use crate::syntax::{and_nonnull, flexible, ident_of, or_isnull, plain_args, unparen};
-use crate::types::{Label, Ro, Ty, slot_off, slots_size};
+use crate::types::{Label, Num, Ro, Ty, slot_off, slots_size};
 use crate::{R, err, err_rule, err_rule_fix};
 
 type Shape = (Vec<(String, Ty)>, u32, Ty, Option<usize>);
@@ -60,8 +60,7 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalGet(a));
                 self.e(I::I32Load(ma(off + 8, 2)));
             }
-            Ty::I64 => self.e(I::I64Load(ma(off, 3))),
-            Ty::F64 => self.e(I::F64Load(ma(off, 3))),
+            Ty::Num(n) => self.e(n.load(off)),
             _ => self.e(I::I32Load(ma(off, 2))),
         }
     }
@@ -81,8 +80,7 @@ impl<'s> Cx<'s> {
                 self.e(I::LocalGet(f));
                 self.e(I::I32Store(ma(off + 8, 2)));
             }
-            Ty::I64 => self.e(I::I64Store(ma(off, 3))),
-            Ty::F64 => self.e(I::F64Store(ma(off, 3))),
+            Ty::Num(n) => self.e(n.store(off)),
             _ => self.e(I::I32Store(ma(off, 2))),
         }
     }
@@ -194,13 +192,15 @@ impl<'s> Cx<'s> {
             }
             let hint = match (&got, want) {
                 (Ty::Null(inner), w) if self.assignable(inner, w) => {
-                    " (check `!== null` first, or use `??`)"
+                    " (check `!== null` first, or use `??`)".to_owned()
                 }
-                (Ty::I64, Ty::F64) => {
-                    " (convert with `toF64(...)`; a number written without a type, like `const k = 2`, is i64, so write `const k: number = 2`)"
-                }
-                (Ty::F64, Ty::I64) => " (convert with `toI64(...)`)",
-                _ => "",
+                (Ty::Num(Num::I64), Ty::Num(k)) => format!(
+                    " (convert with `{}(...)`; a number written without a type, like `const k = 2`, is i64, so write `const k: {} = 2`)",
+                    k.conv(),
+                    if *k == Num::F64 { "number" } else { k.name() }
+                ),
+                (Ty::Num(_), Ty::Num(k)) => format!(" (convert with `{}(...)`)", k.conv()),
+                _ => String::new(),
             };
             return err(
                 span,
@@ -280,7 +280,7 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(r));
     }
 
-    fn idiv(&mut self) {
+    pub(crate) fn idiv(&mut self) {
         let [a, b, _] = self.ck_locals();
         self.e(I::LocalSet(b));
         self.e(I::LocalSet(a));
@@ -299,7 +299,7 @@ impl<'s> Cx<'s> {
         self.marked(TrapKind::Divide, I::I64DivS);
     }
 
-    fn shift(&mut self, op: BinaryOperator) {
+    pub(crate) fn shift(&mut self, op: BinaryOperator) {
         if let Some(&I::I64Const(k)) = self.code.last()
             && (0..64).contains(&k)
         {
@@ -356,70 +356,33 @@ impl<'s> Cx<'s> {
 
     pub(crate) fn arith(&mut self, op: BinaryOperator, t: &Ty, span: Span) -> R<()> {
         use BinaryOperator as B;
-        let i = match (op, t) {
-            (B::Addition | B::Subtraction | B::Multiplication, Ty::I64) => {
-                self.checked(op);
-                return Ok(());
-            }
-            (B::Remainder, Ty::I64) => I::I64RemS,
-            (B::BitwiseAnd, Ty::I64) => I::I64And,
-            (B::BitwiseOR, Ty::I64) => I::I64Or,
-            (B::BitwiseXOR, Ty::I64) => I::I64Xor,
-            (B::ShiftLeft | B::ShiftRight, Ty::I64) => {
-                self.shift(op);
-                return Ok(());
-            }
+        match (op, t) {
+            (_, Ty::Num(n)) => self.num_arith(op, *n, span),
             (B::Addition, Ty::Str) => {
                 self.concat();
-                return Ok(());
+                Ok(())
             }
-            (B::Addition, Ty::F64) => I::F64Add,
-            (B::Subtraction, Ty::F64) => I::F64Sub,
-            (B::Multiplication, Ty::F64) => I::F64Mul,
-            (B::Division, Ty::F64) => I::F64Div,
-            (B::Division, Ty::I64) => {
-                return err_rule(
-                    span,
-                    "int-division",
-                    "`/` is for f64; for i64 use idiv(a, b)",
-                );
-            }
-            (B::Remainder, Ty::F64) => {
-                return err_rule(span, "f64-remainder", "`%` is for i64 only");
-            }
-            (_, Ty::Dec) => {
-                return err_rule(
-                    span,
-                    "decimal-methods",
-                    format!(
-                        "`{}` does not work on decimal: assign the result of a method, like `total = total.add(x)`",
-                        op.as_str()
-                    ),
-                );
-            }
-            (_, t @ Ty::Null(_)) => {
-                return err_rule(
-                    span,
-                    "index-is-nullable",
-                    format!(
-                        "{} may be null: check `!== null` or use `??`",
-                        self.ty_name(t)
-                    ),
-                );
-            }
-            (_, t) => {
-                return err(
-                    span,
-                    format!("operator not defined for {}", self.ty_name(t)),
-                );
-            }
-        };
-        if matches!(i, I::I64RemS) {
-            self.marked(TrapKind::Divide, i);
-        } else {
-            self.e(i);
+            (_, Ty::Dec) => err_rule(
+                span,
+                "decimal-methods",
+                format!(
+                    "`{}` does not work on decimal: assign the result of a method, like `total = total.add(x)`",
+                    op.as_str()
+                ),
+            ),
+            (_, t @ Ty::Null(_)) => err_rule(
+                span,
+                "index-is-nullable",
+                format!(
+                    "{} may be null: check `!== null` or use `??`",
+                    self.ty_name(t)
+                ),
+            ),
+            (_, t) => err(
+                span,
+                format!("operator not defined for {}", self.ty_name(t)),
+            ),
         }
-        Ok(())
     }
 
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> R<Ty> {
@@ -434,6 +397,7 @@ impl<'s> Cx<'s> {
             return err(e.span(), too_deep_msg());
         }
         self.walk_done(e, exp, &t);
+        self.note_num(e.span(), &t);
         Ok(t)
     }
 
@@ -441,30 +405,71 @@ impl<'s> Cx<'s> {
         if matches!(exp, Some(Ty::Dec)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::Dec) {
             return self.dec_number(n.span);
         }
+        self.signed_lit(n, exp, false, n.span)
+    }
+
+    fn signed_lit(
+        &mut self,
+        n: &'s NumericLiteral<'s>,
+        exp: Option<&Ty>,
+        neg: bool,
+        span: Span,
+    ) -> R<Ty> {
         let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
         let is_float = crate::syntax::float_text(raw);
-        let want_f =
-            matches!(exp, Some(Ty::F64)) || matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64);
-        if is_float || want_f {
-            if is_float && matches!(exp, Some(Ty::I64)) {
-                return err(n.span, format!("{raw} is not an i64"));
-            }
-            if !is_float {
-                self.float_lits.push(n.span.start);
-            }
-            self.e(I::F64Const(n.value.into()));
-            Ok(Ty::F64)
+        let place = match exp {
+            Some(Ty::Num(k)) => Some(*k),
+            Some(Ty::Null(t)) => t.num(),
+            _ => None,
+        };
+        let k = place.unwrap_or(if is_float { Num::F64 } else { Num::I64 });
+        let shown = if neg {
+            format!("-{raw}")
         } else {
-            let Some(v) = crate::syntax::int_text(raw).and_then(|v| i64::try_from(v).ok()) else {
+            raw.to_owned()
+        };
+        let a = if k.name().starts_with('u') { "a" } else { "an" };
+        if k.is_float() {
+            let v = if neg { -n.value } else { n.value };
+            if k == Num::F64 {
+                self.e(I::F64Const(v.into()));
+            } else if (v as f32).is_infinite() {
                 return err(
-                    n.span,
-                    format!(
-                        "{raw} does not fit in an i64, whose largest value is 9223372036854775807"
-                    ),
+                    span,
+                    format!("{shown} does not fit in an f32, whose largest value is 3.4028235e38"),
                 );
-            };
-            self.e(I::I64Const(v));
-            Ok(Ty::I64)
+            } else {
+                self.e(I::F32Const((v as f32).into()));
+            }
+            return Ok(Ty::Num(k));
+        }
+        if is_float {
+            return err(span, format!("{shown} is not {a} {}", k.name()));
+        }
+        let v = crate::syntax::int_text(raw)
+            .map(i128::from)
+            .map(|m| if neg { -m } else { m });
+        match v {
+            Some(v) if (k.min()..=k.max()).contains(&v) => {
+                self.num_const_int(k, v);
+                Ok(Ty::Num(k))
+            }
+            Some(v) if v < k.min() => err(
+                span,
+                format!(
+                    "{shown} does not fit in {a} {}, whose smallest value is {}",
+                    k.name(),
+                    k.min()
+                ),
+            ),
+            _ => err(
+                span,
+                format!(
+                    "{shown} does not fit in {a} {}, whose largest value is {}",
+                    k.name(),
+                    k.max()
+                ),
+            ),
         }
     }
 
@@ -730,33 +735,13 @@ impl<'s> Cx<'s> {
                     {
                         return self.dec_number(u.span);
                     }
-                    if let Expression::NumericLiteral(n) = unparen(&u.argument)
-                        && let Some(raw) = n.raw.as_ref().map(oxc_ast::ast::Str::as_str)
-                        && crate::syntax::int_text(raw) == Some(i64::MIN.unsigned_abs())
-                        && !matches!(exp, Some(Ty::F64))
-                        && !matches!(exp, Some(Ty::Null(t)) if **t == Ty::F64)
-                    {
-                        self.e(I::I64Const(i64::MIN));
-                        return Ok(Ty::I64);
+                    if let Expression::NumericLiteral(n) = unparen(&u.argument) {
+                        return self.signed_lit(n, exp, true, u.span);
                     }
-                    let t = self.expr(&u.argument, exp)?;
-                    match self.code.pop().unwrap() {
-                        I::I64Const(v) => self.e(I::I64Const(-v)),
-                        I::F64Const(v) => self.e(I::F64Const((-f64::from(v)).into())),
-                        _ => unreachable!(),
-                    }
-                    return Ok(t);
                 }
                 let t = self.expr(&u.argument, exp)?;
                 match t {
-                    Ty::I64 => {
-                        let x = self.tmp(ValType::I64);
-                        self.e(I::LocalSet(x));
-                        self.e(I::I64Const(0));
-                        self.e(I::LocalGet(x));
-                        self.checked(BinaryOperator::Subtraction);
-                    }
-                    Ty::F64 => self.e(I::F64Neg),
+                    Ty::Num(n) => self.num_neg(n),
                     Ty::Dec => {
                         let a = self.text(u.argument.span());
                         let fix = format!("({a}).neg()");
@@ -777,10 +762,17 @@ impl<'s> Cx<'s> {
                 Ok(Ty::Bool)
             }
             UnaryOperator::BitwiseNot => {
-                self.expr_as(&u.argument, &Ty::I64)?;
-                self.e(I::I64Const(-1));
-                self.e(I::I64Xor);
-                Ok(Ty::I64)
+                let hint = exp.filter(|t| t.int().is_some());
+                let t = self.expr(&u.argument, hint)?;
+                let Some(n) = t.int() else {
+                    return err(
+                        u.span,
+                        format!("`~` is for integer types, not {}", self.ty_name(&t)),
+                    );
+                };
+                self.num_const_int(n, if n.signed() { -1 } else { n.max() });
+                self.e(if n.wide() { I::I64Xor } else { I::I32Xor });
+                Ok(t)
             }
             UnaryOperator::Typeof => err(
                 u.span,
@@ -911,7 +903,7 @@ impl<'s> Cx<'s> {
         let args = plain_args(c)?;
         let callee = unparen(&c.callee);
         if let Some(name) = self.space_fn(callee) {
-            return self.fn_call(c, name, &args);
+            return self.fn_call(c, name, &args, None);
         }
         if let Expression::StaticMemberExpression(m) = callee {
             return self.method_call(c, m, &args, exp);
@@ -919,7 +911,7 @@ impl<'s> Cx<'s> {
         let Some(name) = ident_of(callee) else {
             return err(c.span, "only named functions can be called");
         };
-        self.fn_call(c, name, &args)
+        self.fn_call(c, name, &args, exp)
     }
 
     fn method_call(
@@ -957,7 +949,7 @@ impl<'s> Cx<'s> {
             );
         }
         if ident_of(&m.object) == Some("Math") {
-            return self.math_call(c, m, args);
+            return self.math_call(c, m.property.name.as_str(), m.span, args, exp);
         }
         if method == "push"
             && let at @ Ty::Array(..) = self.expr_type_of_code(&m.object)?
@@ -965,7 +957,7 @@ impl<'s> Cx<'s> {
             return self.push_call(c, m, &at, args);
         }
         let ot = self.expr_type_of_code(&m.object)?;
-        if method == "toFixed" && matches!(ot, Ty::F64 | Ty::I64 | Ty::Dec) {
+        if method == "toFixed" && matches!(ot, Ty::Num(_) | Ty::Dec) {
             return self.fixed_call(&m.object, &ot, args, c.span);
         }
         if ot == Ty::Dec {
@@ -990,38 +982,6 @@ impl<'s> Cx<'s> {
             return self.res_method_call(c, m, ri, args);
         }
         err(m.span, format!("method `{method}` is not supported"))
-    }
-
-    fn math_call(
-        &mut self,
-        c: &'s CallExpression<'s>,
-        m: &'s StaticMemberExpression<'s>,
-        args: &[&'s Expression<'s>],
-    ) -> R<Ty> {
-        let method = m.property.name.as_str();
-        let (n, i) = match method {
-            "sqrt" => (1, I::F64Sqrt),
-            "floor" => (1, I::F64Floor),
-            "ceil" => (1, I::F64Ceil),
-            "abs" => (1, I::F64Abs),
-            "trunc" => (1, I::F64Trunc),
-            "min" => (2, I::F64Min),
-            "max" => (2, I::F64Max),
-            "round" => (1, I::Nop),
-            _ => return err(m.span, format!("Math.{method} is not supported")),
-        };
-        if args.len() != n {
-            return err(c.span, format!("Math.{method} takes {n} argument(s)"));
-        }
-        for a in args {
-            self.expr_as(a, &Ty::F64)?;
-        }
-        if method == "round" {
-            self.js_round();
-        } else {
-            self.e(i);
-        }
-        Ok(Ty::F64)
     }
 
     fn push_call(
@@ -1162,6 +1122,7 @@ impl<'s> Cx<'s> {
         c: &'s CallExpression<'s>,
         name: &'s str,
         args: &[&'s Expression<'s>],
+        exp: Option<&Ty>,
     ) -> R<Ty> {
         if self.lookup(name).is_none() && self.gfns.contains_key(name) {
             return self.generic_fn_call(c, name, args);
@@ -1181,7 +1142,7 @@ impl<'s> Cx<'s> {
                 ),
             };
         }
-        if let Some(r) = self.builtin_call(c, name, args) {
+        if let Some(r) = self.builtin_call(c, name, args, exp) {
             return r;
         }
         if let Some(sig) = self
@@ -1257,8 +1218,6 @@ impl<'s> Cx<'s> {
         self.fill_defaults(fid, args.len(), ps, c.span)?;
         for i in ins {
             match i {
-                I::I64TruncF64S => self.marked(TrapKind::Convert, i),
-                I::I64DivS => self.idiv(),
                 I::Unreachable => self.trap(TrapKind::Assert),
                 _ => self.e(i),
             }
@@ -1271,11 +1230,13 @@ impl<'s> Cx<'s> {
         c: &'s CallExpression<'s>,
         name: &str,
         args: &[&'s Expression<'s>],
+        exp: Option<&Ty>,
     ) -> Option<R<Ty>> {
+        if let Some(to) = Num::ALL.into_iter().find(|k| k.conv() == name) {
+            return Some(self.convert_call(c, to, args));
+        }
         let (ps, r, ins): (&[Ty], Ty, Vec<I<'static>>) = match name {
-            "toF64" => (&[Ty::I64], Ty::F64, vec![I::F64ConvertI64S]),
-            "toI64" => (&[Ty::F64], Ty::I64, vec![I::I64TruncF64S]),
-            "idiv" => (&[Ty::I64, Ty::I64], Ty::I64, vec![I::I64DivS]),
+            "idiv" => return Some(self.idiv_call(c, args, exp)),
             "assert" => (
                 &[Ty::Bool],
                 Ty::Void,

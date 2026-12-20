@@ -16,23 +16,41 @@ below the code's `###` heading, and their errors carry the code above.
 
 ## Types
 
-- Numbers are `i64` (integer) and `f64`. `number` is `f64`, as in
-  TypeScript. Money is `decimal`, see [Decimals](#decimals). `boolean`.
-  `string`, see [Strings](#strings).
+- Numbers are the number types of WIT: the integers `i8`, `i16`, `i32`,
+  `i64`, `u8`, `u16`, `u32` and `u64`, and the floats `f32` and `f64`.
+  `number` is `f64`, as in TypeScript. Money is `decimal`, see
+  [Decimals](#decimals). `boolean`. `string`, see [Strings](#strings).
 - A number literal takes the type of its place: `let x: number = 0` and
-  `x * 2` make `0` and `2` f64. With no place to say, `const k = 2` is
-  `i64`, and `1.5` is always `f64`. `0x1F`, `0o17` and `0b101` are integers
-  like `31`, `_` may group digits, and `-9223372036854775808` is the
-  smallest `i64`.
-- `+ - *`, unary `-` and `<<` on `i64` stop the program on overflow, and
-  so does `idiv` of the smallest `i64` by `-1`. `<<` and `>>` take a shift
-  count from 0 to 63 and stop the program on any other. `toI64` stops the
-  program when the `f64` is NaN or outside the `i64` range. `%` is for `i64`
-  only.
+  `x * 2` make `0` and `2` f64, and `const b: u8 = 200` makes `200` a `u8`.
+  With no place to say, `const k = 2` is `i64`, and `1.5` is `f64`. A
+  literal that does not fit its type is an error: `256` is not a `u8`, and
+  `1.5` is not an integer. `0x1F`, `0o17` and `0b101` are integers like
+  `31`, `_` may group digits, and `-9223372036854775808` is the smallest
+  `i64`.
+- Two number types never mix by themselves, see
+  [`no-mixed-numbers`](#no-mixed-numbers). `toI8`, `toI16`, `toI32`,
+  `toI64`, `toU8`, `toU16`, `toU32`, `toU64`, `toF32` and `toF64` convert
+  any number to their type. A conversion to an integer type cuts a float
+  toward zero and stops the program when the value is NaN or outside the
+  type's range: `toU8(255.9)` is `255`, and `toU8(256)` and `toU8(-1)`
+  stop. A conversion to `f32` rounds to the nearest `f32`, and one past its
+  range gives infinity.
+- On an integer type, `+ - *`, unary `-` and `<<` stop the program when the
+  result is outside the type's range, and so does `idiv` of the smallest
+  value of a signed type by `-1`. `<<` and `>>` take a shift count from 0 to
+  one less than the type's bits and stop the program on any other; `>>` on
+  an unsigned type shifts in zeros. `~` flips the bits within the type.
+  `%` and `idiv` are for integer types, and `/` for `f64` and `f32`.
+- `f32` arithmetic rounds each result to the nearest `f32`, as
+  `Math.fround` does in JavaScript.
 - `Math.sqrt`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round`,
-  `Math.abs`, `Math.min` and `Math.max` work on `f64` and give `f64`.
-  `Math.round` rounds as JavaScript does: a half goes up, so `-2.5` gives
-  `-2`.
+  `Math.abs`, `Math.min` and `Math.max` work on `f64` or `f32` and give the
+  same type. `Math.round` rounds as JavaScript does: a half goes up, so
+  `-2.5` gives `-2`.
+- `${x}` writes an integer in decimal and an `f64` as JavaScript does. An
+  `f32` is written with the fewest digits that read back as the same `f32`,
+  laid out as JavaScript lays out a number, so an `f32` of `0.1` is written
+  `0.1`.
 - `parseInt(s)` reads a whole `i64` from a string and gives `i64 | null`;
   `parseInt(s, 10)` is the same. `parseFloat(s)` and `Number(s)` read an
   `f64` and give `f64 | null`. They are stricter than JavaScript: the whole
@@ -52,7 +70,8 @@ below the code's `###` heading, and their errors carry the code above.
   `(0.1).toFixed(20)` is `"0.10000000000000000555"`. A value of `1e21` or
   more is written as `${x}` would write it.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
-  `a[i] ?? 0`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
+  `a[i] ?? 0`. An array of a number type keeps each element at its own size,
+  so a `u8[]` holds one byte per element. An index and `a.length` are `i64`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
 - `xs.includes(x)` tells whether an array holds `x`, and `xs.indexOf(x)`
   gives its first position as `i64`, or `-1`. They compare numbers, strings,
@@ -101,8 +120,8 @@ below the code's `###` heading, and their errors carry the code above.
 
 ### `int-division`
 
-`/` is for `f64`. Integer division is spelled out, so that rounding is
-always visible.
+`/` is for `f64` and `f32`. Integer division is spelled out, so that
+rounding is always visible.
 
 ```ts reject int-division
 export function half(n: i64): i64 {
@@ -118,7 +137,7 @@ export function half(n: i64): i64 {
 
 ### `f64-remainder`
 
-`%` is for `i64` only.
+`%` is for integer types, not `f64` or `f32`.
 
 ```ts reject f64-remainder
 export function frac(x: f64): f64 {
@@ -134,7 +153,9 @@ export function frac(x: f64): f64 {
 
 ### `no-mixed-numbers`
 
-`i64` and `f64` never mix by themselves. Convert with `toF64` and `toI64`.
+Two number types never mix by themselves: `i64` and `f64`, `u8` and `i64`,
+`f32` and `f64`. Convert one side with `toF64`, `toI64` or the conversion to
+the other type.
 
 ```ts reject no-mixed-numbers
 export function scale(n: i64, x: f64): f64 {
@@ -145,6 +166,25 @@ export function scale(n: i64, x: f64): f64 {
 ```ts fix no-mixed-numbers
 export function scale(n: i64, x: f64): f64 {
   return toF64(n) * x;
+}
+```
+
+Each number type keeps its own range, and a conversion says where a value
+changes type.
+
+```ts example
+export function bytes(n: i64): string {
+  const xs: u8[] = [];
+  for (let i = 0; i < n; i++) {
+    xs.push(toU8(idiv(i * 255, n)));
+  }
+  let sum: u32 = 0;
+  for (const x of xs) {
+    sum += toU32(x);
+  }
+  const mean: f32 = toF32(sum) / toF32(n);
+  const top: u8 = 255;
+  return `${sum} ${mean} ${~top} ${toI8(-128.9)} ${toU64(sum) << 33}`;
 }
 ```
 
@@ -2506,17 +2546,12 @@ a host Promise.
   members in order, and a resource is its handle. `Output::interface` lists
   every import and export of the module with these types, and the module
   carries the same list in its `tsw.interface` section.
-- A host function or resource method can also take or give `f32`, `i32` or
-  `u32`, which are WIT `f32`, `s32` and `u32`, each one wasm `f32` or `i32`
-  in the import. Only there: a parameter or the result of a host function,
-  a resource method or a host Promise. In the program they are `f64` and
-  `i64`, and they convert when they cross. An `f64` passed as `f32` rounds
-  to the nearest `f32`, and one past the `f32` range becomes infinity. An
-  `i64` passed as `i32` or `u32` stops the program at that call when it is
-  outside the type's range. An `f32` result widens exactly, `i32` by its
-  sign and `u32` as unsigned. They are not part of a record, a list, an
-  export or a function handed to the host, and a function that takes one
-  cannot have parameters that go through memory.
+- The other number types are their WIT types too: `i8`, `i16`, `i32` are
+  `s8`, `s16`, `s32`, `u8` to `u64` are `u8` to `u64`, and `f32` is `f32`,
+  wherever a type can go. Flat, a type of 32 bits or less is one wasm `i32`
+  (`f32` is an `f32`) and a 64-bit one an `i64`. A small integer that comes
+  in is cut to its type, as the canonical ABI does: a `u8` keeps its low 8
+  bits and an `s8` takes them with their sign.
 - A tagged union, `{ kind: "a"; ... } | { kind: "b"; ... }`, crosses like a
   record does, as a parameter or result, inside a record or list and as
   `T | null`, both ways: a WIT `variant` with one case per kind, in the order
@@ -2560,8 +2595,9 @@ a host Promise.
   16 flat values: that is a compile error. A result of more than one flat value goes through memory: a host
   function takes one more `i32` as its last parameter and writes the result
   there; an export returns a pointer to it.
-- In memory, `s64` and `f64` take 8 bytes aligned to 8; `s32`, `u32` and
-  `f32` 4 bytes aligned to 4; `bool` one byte; a
+- In memory, `s64`, `u64` and `f64` take 8 bytes aligned to 8; `s32`,
+  `u32` and `f32` 4 bytes aligned to 4; `s16` and `u16` 2 bytes aligned to
+  2; `s8`, `u8` and `bool` one byte; a
   `string` or `list` two little-endian `u32`, the pointer and the count
   (bytes for a string, elements for a list), aligned to 4; a handle 4 bytes; a
   record its fields in order, each at its own alignment, the record aligned to
@@ -2686,30 +2722,6 @@ export function total(rs: Pick[]): i64 {
     }
   }
   return out;
-}
-```
-
-### `narrow-at-host`
-
-`f32`, `i32` and `u32` name what a host function takes or gives, not a value
-the program keeps. Use `f64` or `i64` everywhere else; the value converts
-when it crosses.
-
-```ts reject narrow-at-host
-declare function snap(v: f32): f32;
-
-export function f(x: f64): f64 {
-  const v: f32 = x / 2;
-  return snap(v);
-}
-```
-
-```ts fix narrow-at-host
-declare function snap(v: f32): f32;
-
-export function f(x: f64): f64 {
-  const v = x / 2;
-  return snap(v);
 }
 ```
 
@@ -3848,7 +3860,8 @@ the world names is there, with the same parameters and result, `async` exactly
 when the world's function is an `async func`, and the program exports nothing
 else. The reader takes `export name: func(...) -> T;` and
 `export name: async func(...) -> T;`, the same with `import`, the types
-`s64`, `f64`, `s32`, `u32`, `f32`, `bool`, `string`, `list<T>` and
+`s8`, `s16`, `s32`, `s64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`,
+`bool`, `string`, `list<T>` and
 `option<T>`, and `record`,
 `enum`, `variant`, `resource` and `type` definitions. A `variant` is a tagged
 union: each case is a kind, and a case with a payload has one field, named

@@ -18,40 +18,95 @@ function __same(a, b, op) {
   }
   return typeof a === "bigint";
 }
-function __chk(r) {
-  if (r < __MIN || r > __MAX) __trap("integer overflow");
+const __BITS = { i8: 8, i16: 16, i32: 32, i64: 64, u8: 8, u16: 16, u32: 32, u64: 64 };
+function __lo(t) { t = t ?? "i64"; return t[0] === "u" ? 0n : -(2n ** BigInt(__BITS[t] - 1)); }
+function __hi(t) { t = t ?? "i64"; return t[0] === "u" ? 2n ** BigInt(__BITS[t]) - 1n : 2n ** BigInt(__BITS[t] - 1) - 1n; }
+function __chk(r, t) {
+  if (r < __lo(t) || r > __hi(t)) __trap("integer overflow");
   return r;
 }
-function __add(a, b) {
+function __fl(r, t) { return t === "f32" ? Math.fround(r) : r; }
+function __add(a, b, t) {
   if (typeof a === "string" || typeof b === "string") {
     if (typeof a !== "string" || typeof b !== "string") throw new __Mixed("+ on " + typeof a + " and " + typeof b);
     return a + b;
   }
-  return __same(a, b, "+") ? __chk(a + b) : a + b; }
-function __sub(a, b) { return __same(a, b, "-") ? __chk(a - b) : a - b; }
-function __mul(a, b) { return __same(a, b, "*") ? __chk(a * b) : a * b; }
-function __div(a, b) {
-  if (__same(a, b, "/")) throw new __Mixed("/ on i64");
-  return a / b;
+  return __same(a, b, "+") ? __chk(a + b, t) : __fl(a + b, t); }
+function __sub(a, b, t) { return __same(a, b, "-") ? __chk(a - b, t) : __fl(a - b, t); }
+function __mul(a, b, t) { return __same(a, b, "*") ? __chk(a * b, t) : __fl(a * b, t); }
+function __div(a, b, t) {
+  if (__same(a, b, "/")) throw new __Mixed("/ on an integer type");
+  return __fl(a / b, t);
 }
 function __rem(a, b) {
   __int(a, b, "%");
   if (b === 0n) __trap("division by zero");
   return a % b;
 }
-function __count(b) { if (b < 0n || b > 63n) __trap("shift count out of range"); }
-function __shl(a, b) { __int(a, b, "<<"); __count(b); return __chk(a << b); }
-function __shr(a, b) { __int(a, b, ">>"); __count(b); return a >> b; }
+function __count(b, t) { if (b < 0n || b >= BigInt(__BITS[t ?? "i64"])) __trap("shift count out of range"); }
+function __shl(a, b, t) { __int(a, b, "<<"); __count(b, t); return __chk(a << b, t); }
+function __shr(a, b, t) { __int(a, b, ">>"); __count(b, t); return a >> b; }
 function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
-function __neg(a) {
-  if (typeof a === "bigint") return __chk(-a);
+function __not(a, t) { __int(a, 0n, "~"); return (t ?? "i64")[0] === "u" ? __hi(t) ^ a : ~a; }
+function __neg(a, t) {
+  if (typeof a === "bigint") return __chk(-a, t);
   if (typeof a === "number") return -a;
   throw new __Mixed("- on " + typeof a);
 }
-function __inc(a) { return typeof a === "bigint" ? __chk(a + 1n) : __add(a, 1); }
-function __dec(a) { return typeof a === "bigint" ? __chk(a - 1n) : __sub(a, 1); }
+function __inc(a, t) { return typeof a === "bigint" ? __chk(a + 1n, t) : __add(a, 1, t); }
+function __dec(a, t) { return typeof a === "bigint" ? __chk(a - 1n, t) : __sub(a, 1, t); }
+function __f32s(x) {
+  if (!Number.isFinite(x) || x === 0) return String(x);
+  for (let p = 1; p < 9; p++) {
+    const s = x.toPrecision(p);
+    if (Math.fround(Number(s)) === x) return String(Number(s));
+  }
+  return String(Number(x.toPrecision(9)));
+}
+function __bigF32(v) {
+  const a = v < 0n ? -v : v;
+  if (a < 2n ** 53n) return Math.fround(Number(v));
+  const sh = BigInt(a.toString(2).length - 24);
+  let top = a >> sh;
+  const rest = a - (top << sh);
+  const half = 1n << (sh - 1n);
+  if (rest > half || (rest === half && (top & 1n) === 1n)) top += 1n;
+  const r = Number(top) * 2 ** Number(sh);
+  return v < 0n ? -r : r;
+}
+function __toInt(x, t) {
+  if (typeof x === "number") {
+    if (Number.isNaN(x)) __trap("conversion of NaN");
+    const w = Math.trunc(x);
+    if (w < Number(__lo(t)) || w > Number(__hi(t)) || !Number.isFinite(w)) __trap("conversion out of range");
+    const r = BigInt(w);
+    if (r < __lo(t) || r > __hi(t)) __trap("conversion out of range");
+    return r;
+  }
+  if (typeof x !== "bigint") throw new __Mixed("conversion of " + typeof x);
+  if (x < __lo(t) || x > __hi(t)) __trap("conversion out of range");
+  return x;
+}
+function toI8(x) { return __toInt(x, "i8"); }
+function toI16(x) { return __toInt(x, "i16"); }
+function toI32(x) { return __toInt(x, "i32"); }
+function toI64(x) { return __toInt(x, "i64"); }
+function toU8(x) { return __toInt(x, "u8"); }
+function toU16(x) { return __toInt(x, "u16"); }
+function toU32(x) { return __toInt(x, "u32"); }
+function toU64(x) { return __toInt(x, "u64"); }
+function toF32(x) {
+  if (typeof x === "number") return Math.fround(x);
+  if (typeof x !== "bigint") throw new __Mixed("toF32 of " + typeof x);
+  return __bigF32(x);
+}
+function toF64(x) {
+  if (typeof x === "number") return x;
+  if (typeof x !== "bigint") throw new __Mixed("toF64 of " + typeof x);
+  return Number(x);
+}
 function __order(r) { return typeof r === "bigint" ? (r > 0n ? 1 : r < 0n ? -1 : 0) : r; }
 function __len(a) { return BigInt(a.length); }
 function __arr(o, m, args) {
@@ -107,11 +162,10 @@ function __upd(a, i, f) {
   const j = Number(i);
   a[j] = f(a[j]);
 }
-function idiv(a, b) {
+function idiv(a, b, t) {
   __int(a, b, "idiv");
   if (b === 0n) __trap("division by zero");
-  if (a === __MIN && b === -1n) __trap("integer overflow");
-  return a / b;
+  return __chk(a / b, t);
 }
 const __M96 = 2n ** 96n;
 const __P10 = (k) => 10n ** BigInt(k);
@@ -276,12 +330,7 @@ function __pnum(t) {
 }
 function places(n) { __int(n, 0n, "places"); return n >= 0n && n <= 28n ? n : null; }
 function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }
-function toF64(a) { __int(a, 0n, "toF64"); return Number(a); }
-function toI64(x) {
-  if (typeof x !== "number") throw new __Mixed("toI64 of " + typeof x);
-  if (Number.isNaN(x) || x >= 9223372036854775808 || x < -9223372036854775808) __trap("toI64 out of range");
-  return BigInt(Math.trunc(x));
-}
+
 function assert(c) { if (c !== true) { if (c !== false) throw new __Mixed("assert of " + typeof c); __trap("assert"); } }
 function drop(x) {}
 function __mod(a, m) { return ((a % m) + m) % m; }

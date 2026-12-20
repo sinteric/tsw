@@ -49,7 +49,7 @@ impl<'s> Cx<'s> {
             unreachable!()
         };
         let el = (**el).clone();
-        if !matches!(el, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::Lits(_)) {
+        if !matches!(el, Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_)) {
             let text = self.text(object.span());
             return err_rule(
                 span,
@@ -118,20 +118,20 @@ impl<'s> Cx<'s> {
         self.e(I::LocalGet(x));
         self.e(I::LocalGet(y));
         match el {
-            Ty::I64 => self.e(I::I64Eq),
-            Ty::F64 => {
-                self.e(I::F64Eq);
+            Ty::Num(n) if n.is_float() => {
+                self.num_eq(*n, true);
                 if nan_is_nan {
                     self.e(I::LocalGet(x));
                     self.e(I::LocalGet(x));
-                    self.e(I::F64Ne);
+                    self.num_eq(*n, false);
                     self.e(I::LocalGet(y));
                     self.e(I::LocalGet(y));
-                    self.e(I::F64Ne);
+                    self.num_eq(*n, false);
                     self.e(I::I32And);
                     self.e(I::I32Or);
                 }
             }
+            Ty::Num(n) => self.num_eq(*n, true),
             Ty::Str => self.e(I::Call(self.fb + F_STREQ)),
             _ => self.e(I::I32Eq),
         }

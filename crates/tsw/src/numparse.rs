@@ -349,7 +349,7 @@ fn to_fixed(fb: u32) -> WFunction {
         .i(I::F64Const(1e21.into()))
         .i(I::F64Lt)
         .i(I::I32Eqz);
-    f.when().g(0).call(fb, F_FTOS).i(I::Return).end();
+    f.when().g(0).k(0).call(fb, F_FTOS).i(I::Return).end();
     f.g(0).i(I::F64Const(0.0.into())).i(I::F64Lt).s(l.neg);
     f.g(0).i(I::F64Abs).s(l.ax);
     f.k64(0).s(l.n).k64(0).s(l.nhi);

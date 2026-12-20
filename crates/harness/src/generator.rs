@@ -66,6 +66,20 @@ const FLOATS: [&str; 11] = [
     "0.0", "1.5", "-2.25", "10.0", "0.1", "1e300", "3.0", "-0.5", "0", "2", "100",
 ];
 
+const SINGLES: [&str; 11] = [
+    "0.0", "1.5", "-2.25", "10.0", "0.1", "3e38", "3.0", "-0.5", "0", "2", "1e-40",
+];
+
+const WIDE_INTS: [(&str, u32, &str, &str); 7] = [
+    ("i8", 8, "-128", "127"),
+    ("i16", 16, "-32768", "32767"),
+    ("i32", 32, "-2147483648", "2147483647"),
+    ("u8", 8, "0", "255"),
+    ("u16", 16, "0", "65535"),
+    ("u32", 32, "0", "4294967295"),
+    ("u64", 64, "0", "18446744073709551615"),
+];
+
 const SIZES: &str = "type Size = \"s\" | \"m\" | \"l\";
 
 function sizeOf(n: i64): Size {
@@ -688,7 +702,7 @@ impl Gen<'_> {
     }
 
     fn int_expr(&mut self, d: u32) {
-        match self.pick(20) {
+        match self.pick(21) {
             0 => self.binary(Ty::I64, "+", d),
             1 => self.binary(Ty::I64, "-", d),
             2 => self.binary(Ty::I64, "*", d),
@@ -777,6 +791,7 @@ impl Gen<'_> {
                 self.size_expr(d + 1);
                 self.w(")");
             }
+            20 => self.sized_int(d),
             19 => {
                 self.w("total(echoRows([{ id: ");
                 self.expr(Ty::I64, d + 1);
@@ -789,7 +804,7 @@ impl Gen<'_> {
     }
 
     fn float_expr(&mut self, d: u32) {
-        match self.pick(9) {
+        match self.pick(10) {
             0 => self.binary(Ty::F64, "+", d),
             1 => self.binary(Ty::F64, "-", d),
             2 => self.binary(Ty::F64, "*", d),
@@ -810,7 +825,131 @@ impl Gen<'_> {
                 }
             }
             7 => self.cond(Ty::F64, d),
+            8 => {
+                self.w("toF64(");
+                self.single(d + 1);
+                self.w(")");
+            }
             _ => self.leaf(Ty::F64),
+        }
+    }
+
+    fn single(&mut self, d: u32) {
+        if d >= 4 || self.chance(30) {
+            match self.pick(4) {
+                0 => {
+                    let k = self.pick(SINGLES.len());
+                    let _ = write!(self.out, "unbox<f32>({{ v: {} }})", SINGLES[k]);
+                }
+                1 => {
+                    self.w("toF32(");
+                    self.expr(Ty::I64, d + 1);
+                    self.w(")");
+                }
+                _ => {
+                    self.w("toF32(");
+                    self.expr(Ty::F64, d + 1);
+                    self.w(")");
+                }
+            }
+            return;
+        }
+        match self.pick(7) {
+            k @ 0..=3 => {
+                self.w("(");
+                self.single(d + 1);
+                let _ = write!(self.out, " {} ", ["+", "-", "*", "/"][k]);
+                self.single(d + 1);
+                self.w(")");
+            }
+            4 => {
+                let m = ["sqrt", "floor", "abs", "round", "trunc"][self.pick(5)];
+                let _ = write!(self.out, "Math.{m}(");
+                self.single(d + 1);
+                self.w(")");
+            }
+            5 => {
+                self.w("-(");
+                self.single(d + 1);
+                self.w(")");
+            }
+            _ => {
+                self.w("(");
+                self.single(d + 1);
+                let k = self.pick(SINGLES.len());
+                let _ = write!(self.out, " * {})", SINGLES[k]);
+            }
+        }
+    }
+
+    fn sized_int(&mut self, d: u32) {
+        let t = self.pick(WIDE_INTS.len());
+        self.w("toI64(");
+        self.sized(t, d + 1);
+        self.w(")");
+    }
+
+    fn sized(&mut self, t: usize, d: u32) {
+        let (name, bits, lo, hi) = WIDE_INTS[t];
+        if d >= 4 || self.chance(30) {
+            match self.pick(4) {
+                0 => {
+                    let lit = [lo, hi, "0", "1", "7", "100"][self.pick(6)];
+                    let _ = write!(self.out, "unbox<{name}>({{ v: {lit} }})");
+                }
+                1 => {
+                    let _ = write!(self.out, "to{}(", name.to_uppercase());
+                    self.expr(Ty::F64, d + 1);
+                    self.w(")");
+                }
+                _ => {
+                    let _ = write!(self.out, "to{}(", name.to_uppercase());
+                    self.expr(Ty::I64, d + 1);
+                    self.w(")");
+                }
+            }
+            return;
+        }
+        match self.pick(9) {
+            k @ 0..=5 => {
+                self.w("(");
+                self.sized(t, d + 1);
+                let _ = write!(self.out, " {} ", ["+", "-", "*", "&", "|", "^"][k]);
+                self.sized(t, d + 1);
+                self.w(")");
+            }
+            6 => {
+                self.w("(");
+                self.sized(t, d + 1);
+                let op = if self.chance(50) { "<<" } else { ">>" };
+                let k = self.pick(bits as usize + 2);
+                let _ = write!(self.out, " {op} {k})");
+            }
+            7 => {
+                if self.chance(50) {
+                    self.w("idiv(");
+                    self.sized(t, d + 1);
+                    self.w(", ");
+                    self.sized(t, d + 1);
+                    self.w(")");
+                } else {
+                    self.w("(");
+                    self.sized(t, d + 1);
+                    self.w(" % ");
+                    self.sized(t, d + 1);
+                    self.w(")");
+                }
+            }
+            _ => {
+                let op = if lo.starts_with('-') && self.chance(50) {
+                    "-"
+                } else {
+                    "~"
+                };
+                let _ = write!(self.out, "{op}(");
+                self.sized(t, d + 1);
+                self.w(")");
+            }
         }
     }
 
@@ -954,6 +1093,11 @@ impl Gen<'_> {
                 self.w("sizeOf(");
                 self.expr(Ty::I64, d + 1);
                 self.w(")");
+            } else if self.chance(10) {
+                self.single(d + 1);
+            } else if self.chance(10) {
+                let t = self.pick(WIDE_INTS.len());
+                self.sized(t, d + 1);
             } else {
                 let t = self.ty();
                 self.expr(t, d + 1);

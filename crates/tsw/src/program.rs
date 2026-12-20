@@ -20,8 +20,8 @@ use crate::generics::{GenDecl, GenFn, GenKind};
 use crate::layout::{F_ALLOC, N_HELPERS};
 use crate::syntax::{always_returns, builtin};
 use crate::types::{
-    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, Narrow, Num, ResDef, Ro, StructDef,
-    Ty, Variant, slots_size,
+    Alias, AsyncSig, ClassDef, FnSig, Import, Local, Method, ResDef, Ro, StructDef, Ty, Variant,
+    slots_size,
 };
 use crate::{R, err, err_rule};
 
@@ -412,21 +412,19 @@ impl<'s> Cx<'s> {
                     "generic methods are not supported yet: give the resource the type parameter, `declare class R<T>`",
                 );
             }
-            let (params, ret, promise, mut narrow) = self.decl_sig(&m.value, true)?;
+            let (params, ret, promise) = self.decl_sig(&m.value, true)?;
             let iname = format!("[method]{rname}.{}", k.name);
             self.host_fn_params(&m.value, &iname, &params, &ret, promise)?;
             let mut all = vec![Ty::Res(ri)];
             all.extend(params.iter().cloned());
-            narrow.params.insert(0, None);
             if promise {
-                let sig = self.async_import(m.span, &iname, &all, &ret, narrow)?;
+                let sig = self.async_import(&iname, &all, &ret);
                 self.resources[ri]
                     .asy_methods
                     .push((k.name.to_string(), FnSig { params, ..sig }));
                 continue;
             }
-            let (mut pv, mut rv) = self.host_sig(&all, &ret);
-            self.narrow_sig(m.span, &iname, &all, narrow, &mut pv, &mut rv)?;
+            let (pv, rv) = self.host_sig(&all, &ret);
             self.wit_imports.push((iname.clone(), all, ret.clone()));
             let idx = self.add_import(Import {
                 name: iname,
@@ -452,11 +450,10 @@ impl<'s> Cx<'s> {
     }
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> R<FnSig> {
-        let (params, ret, promise, narrow) = self.decl_sig(f, true)?;
+        let (params, ret, promise) = self.decl_sig(f, true)?;
         self.host_fn_params(f, name, &params, &ret, promise)?;
         if !promise {
-            let (mut pv, mut rv) = self.host_sig(&params, &ret);
-            self.narrow_sig(f.span, name, &params, narrow, &mut pv, &mut rv)?;
+            let (pv, rv) = self.host_sig(&params, &ret);
             self.wit_imports
                 .push((name.to_owned(), params.clone(), ret.clone()));
             let idx = self.add_import(Import {
@@ -471,34 +468,16 @@ impl<'s> Cx<'s> {
                 asy: None,
             });
         }
-        self.async_import(f.span, name, &params, &ret, narrow)
+        Ok(self.async_import(name, &params, &ret))
     }
 
-    fn async_import(
-        &mut self,
-        span: Span,
-        name: &str,
-        params: &[Ty],
-        ret: &Ty,
-        narrow: Narrow,
-    ) -> R<FnSig> {
-        let (mut pv, mut none) = self.host_sig(params, &Ty::Void);
-        let at_result = Narrow {
-            params: vec![],
-            ret: narrow.ret,
-        };
-        let at_call = Narrow {
-            params: narrow.params,
-            ret: None,
-        };
-        self.narrow_sig(span, name, params, at_call, &mut pv, &mut none)?;
+    fn async_import(&mut self, name: &str, params: &[Ty], ret: &Ty) -> FnSig {
+        let (pv, _) = self.host_sig(params, &Ty::Void);
         self.wit_imports
             .push((name.to_owned(), params.to_vec(), Ty::Void));
         self.wit_imports
             .push((format!("[result]{name}"), vec![], ret.clone()));
-        let (rp, mut rv) = self.host_sig(&[], ret);
-        let rname = format!("[result]{name}");
-        self.narrow_sig(span, &rname, &[], at_result, &mut [], &mut rv)?;
+        let (rp, rv) = self.host_sig(&[], ret);
         let idx = self.add_import(Import {
             name: name.to_owned(),
             params: pv,
@@ -509,12 +488,12 @@ impl<'s> Cx<'s> {
             params: rp,
             results: rv,
         });
-        Ok(FnSig {
+        FnSig {
             idx,
             params: params.to_vec(),
             ret: ret.clone(),
             asy: Some(AsyncSig::Host { result: ridx }),
-        })
+        }
     }
 
     fn taken(&self, name: &str) -> bool {
@@ -1135,96 +1114,26 @@ impl<'s> Cx<'s> {
         &mut self,
         f: &'s Function<'s>,
         allow_fn: bool,
-    ) -> R<(Vec<Ty>, Ty, bool, Narrow)> {
+    ) -> R<(Vec<Ty>, Ty, bool)> {
         self.host_params(f)?;
         let mut params = vec![];
-        let mut narrow = Narrow::default();
         for prm in &f.params.items {
             let Some(ta) = &prm.type_annotation else {
                 return err(prm.span, "parameter needs a type");
             };
-            if let Some((n, t)) = self.narrow_of(&ta.type_annotation) {
-                params.push(t);
-                narrow.params.push(Some(n));
-                continue;
-            }
             self.fn_ok = allow_fn;
             let t = self.resolve(&ta.type_annotation);
             self.fn_ok = false;
             params.push(t?);
-            narrow.params.push(None);
         }
         let Some(rt) = &f.return_type else {
             return err(f.span, "host function needs a return type");
         };
-        if let TSType::TSTypeReference(r) = &rt.type_annotation
-            && let Some(ta) = &r.type_arguments
-            && let TSTypeName::IdentifierReference(id) = &r.type_name
-            && id.name == "Promise"
-            && let [inner] = ta.params.as_slice()
-            && let Some((n, t)) = self.narrow_of(inner)
-        {
-            narrow.ret = Some(n);
-            return Ok((params, t, true, narrow));
-        }
         if let Some(t) = self.promise_of(&rt.type_annotation)? {
-            return Ok((params, t, true, narrow));
-        }
-        if let Some((n, t)) = self.narrow_of(&rt.type_annotation) {
-            narrow.ret = Some(n);
-            return Ok((params, t, false, narrow));
+            return Ok((params, t, true));
         }
         let ret = self.resolve(&rt.type_annotation)?;
-        Ok((params, ret, false, narrow))
-    }
-
-    fn narrow_of(&self, t: &TSType<'_>) -> Option<(Num, Ty)> {
-        let TSType::TSTypeReference(r) = t else {
-            return None;
-        };
-        let TSTypeName::IdentifierReference(id) = &r.type_name else {
-            return None;
-        };
-        if r.type_arguments.is_some() || self.aliases.contains_key(id.name.as_str()) {
-            return None;
-        }
-        Num::of(id.name.as_str())
-    }
-
-    fn narrow_sig(
-        &mut self,
-        span: Span,
-        name: &str,
-        params: &[Ty],
-        narrow: Narrow,
-        pv: &mut [ValType],
-        rv: &mut Vec<ValType>,
-    ) -> R<()> {
-        if narrow.is_empty() {
-            return Ok(());
-        }
-        let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
-        if total > MAX_FLAT_PARAMS && narrow.params.iter().any(Option::is_some) {
-            return err_rule(
-                span,
-                "narrow-at-host",
-                format!(
-                    "`{name}` passes more than {MAX_FLAT_PARAMS} flat values, so its parameters go through memory, where `f32`, `i32` and `u32` do not go yet: declare them `f64` or `i64`"
-                ),
-            );
-        }
-        let mut k = 0;
-        for (t, n) in params.iter().zip(&narrow.params) {
-            if let Some(n) = n {
-                pv[k] = n.val();
-            }
-            k += self.cflat(t).len();
-        }
-        if let Some(n) = narrow.ret {
-            *rv = vec![n.val()];
-        }
-        self.narrow.insert(name.to_owned(), narrow);
-        Ok(())
+        Ok((params, ret, false))
     }
 
     fn export_crossing(&self, f: &'s Function<'s>, params: &[Ty], ret: &Ty) -> R<()> {

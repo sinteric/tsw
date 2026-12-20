@@ -4,8 +4,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
-use crate::sites::TrapKind;
-use crate::types::{Narrow, Num, Ro, Ty, slot_off, slots_size};
+use crate::types::{Num, Ro, Ty, slot_off, slots_size};
 use crate::wit::{Interface, Item, Wit};
 use crate::{R, err, err_rule};
 
@@ -38,8 +37,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
             Ty::Void | Ty::NullLit => return None,
-            Ty::I64 => Wit::S64,
-            Ty::F64 => Wit::F64,
+            Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
             Ty::Array(el, _) => Wit::List(Box::new(self.wit(el)?)),
@@ -83,33 +81,11 @@ impl<'s> Cx<'s> {
         }
     }
 
-    fn narrow_item(&self, it: &mut Item, params: &[Ty], w: &Narrow) {
-        let mut j = 0;
-        for (t, n) in params.iter().zip(&w.params) {
-            if self.wit(t).is_none() {
-                continue;
-            }
-            if let Some(n) = n {
-                it.params[j] = n.wit();
-            }
-            j += 1;
-        }
-        if let Some(n) = w.ret {
-            it.result = Some(n.wit());
-        }
-    }
-
     pub(crate) fn interface(&self) -> Interface {
         let mut imports: Vec<Item> = self
             .wit_imports
             .iter()
-            .map(|(n, p, r)| {
-                let mut it = self.item(n, p, r);
-                if let Some(w) = self.narrow.get(n) {
-                    self.narrow_item(&mut it, p, w);
-                }
-                it
-            })
+            .map(|(n, p, r)| self.item(n, p, r))
             .collect();
         imports.sort_by(|a, b| a.name.cmp(&b.name));
         imports.dedup_by(|a, b| a.name == b.name);
@@ -141,8 +117,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {
         match t {
             Ty::Void | Ty::NullLit => vec![],
-            Ty::I64 => vec![ValType::I64],
-            Ty::F64 => vec![ValType::F64],
+            Ty::Num(n) => vec![n.val()],
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
             Ty::Struct(i, _) => self.structs[*i]
@@ -210,7 +185,7 @@ impl<'s> Cx<'s> {
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
         match t {
             Ty::Void | Ty::NullLit => (0, 1),
-            Ty::I64 | Ty::F64 => (8, 8),
+            Ty::Num(n) => (n.bytes(), n.bytes()),
             Ty::Dec => (16, 8),
             Ty::Bool => (1, 1),
             Ty::Lits(i) => {
@@ -261,14 +236,9 @@ impl<'s> Cx<'s> {
 
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> R<()> {
         match t {
-            Ty::I64
-            | Ty::F64
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Res(_)
-            | Ty::Void
-            | Ty::Dec
-            | Ty::Places => Ok(()),
+            Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void | Ty::Dec | Ty::Places => {
+                Ok(())
+            }
             Ty::Array(el, _) => self.crossing_in(el, span, seen),
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
@@ -616,15 +586,10 @@ impl<'s> Cx<'s> {
 
     fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
         match t {
-            Ty::I64 => {
+            Ty::Num(n) => {
                 self.get(addr);
                 self.get(v);
-                self.e(I::I64Store(ma(off, 3)));
-            }
-            Ty::F64 => {
-                self.get(addr);
-                self.get(v);
-                self.e(I::F64Store(ma(off, 3)));
+                self.e(n.store(off));
             }
             Ty::Bool => {
                 self.get(addr);
@@ -764,13 +729,9 @@ impl<'s> Cx<'s> {
 
     fn lift_mem(&mut self, t: &Ty, addr: u32, off: u32) {
         match t {
-            Ty::I64 => {
+            Ty::Num(n) => {
                 self.get(addr);
-                self.e(I::I64Load(ma(off, 3)));
-            }
-            Ty::F64 => {
-                self.get(addr);
-                self.e(I::F64Load(ma(off, 3)));
+                self.e(n.load(off));
             }
             Ty::Bool => {
                 self.get(addr);
@@ -854,6 +815,7 @@ impl<'s> Cx<'s> {
             self.e(match v {
                 ValType::I64 => I::I64Const(0),
                 ValType::F64 => I::F64Const(0.0.into()),
+                ValType::F32 => I::F32Const(0.0.into()),
                 _ => I::I32Const(0),
             });
             self.e(I::LocalSet(r + j as u32));
@@ -923,13 +885,9 @@ impl<'s> Cx<'s> {
 
     fn flat_from_mem(&mut self, t: &Ty, addr: u32, off: u32) {
         match t {
-            Ty::I64 => {
+            Ty::Num(n) => {
                 self.get(addr);
-                self.e(I::I64Load(ma(off, 3)));
-            }
-            Ty::F64 => {
-                self.get(addr);
-                self.e(I::F64Load(ma(off, 3)));
+                self.e(n.load(off));
             }
             Ty::Bool => {
                 self.get(addr);
@@ -1020,8 +978,7 @@ impl<'s> Cx<'s> {
             self.e(I::I32Ne);
         }
         self.e(match t {
-            Ty::I64 => I::I64Store(ma(off, 3)),
-            Ty::F64 => I::F64Store(ma(off, 3)),
+            Ty::Num(n) => n.store(off),
             Ty::Bool => I::I32Store8(ma(off, 0)),
             _ => I::I32Store(ma(off, 2)),
         });
@@ -1045,7 +1002,7 @@ impl<'s> Cx<'s> {
             && params.iter().all(|t| {
                 matches!(
                     t,
-                    Ty::I64 | Ty::F64 | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
+                    Ty::Num(_) | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
                 )
             })
         {
@@ -1093,16 +1050,7 @@ impl<'s> Cx<'s> {
             self.e(I::Call(idx));
             return;
         }
-        let narrow = self.lower_import_args(idx, params);
-        if let Some(n) = narrow.and_then(|w| w.ret) {
-            self.e(I::Call(idx));
-            self.e(match n {
-                Num::F32 => I::F64PromoteF32,
-                Num::I32 => I::I64ExtendI32S,
-                Num::U32 => I::I64ExtendI32U,
-            });
-            return;
-        }
+        self.lower_args(params);
         let rf = self.cflat(ret);
         if *ret == Ty::Str {
             self.e(I::I32Const(RET_AREA));
@@ -1135,50 +1083,17 @@ impl<'s> Cx<'s> {
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);
             }
+            Ty::Num(Num::I8) => self.e(I::I32Extend8S),
+            Ty::Num(Num::I16) => self.e(I::I32Extend16S),
+            Ty::Num(Num::U8) => {
+                self.e(I::I32Const(0xff));
+                self.e(I::I32And);
+            }
+            Ty::Num(Num::U16) => {
+                self.e(I::I32Const(0xffff));
+                self.e(I::I32And);
+            }
             _ => {}
-        }
-    }
-
-    pub(crate) fn lower_import_args(&mut self, idx: u32, params: &[Ty]) -> Option<Narrow> {
-        let narrow = self
-            .imports
-            .get(idx as usize)
-            .and_then(|i| self.narrow.get(&i.name))
-            .cloned();
-        match &narrow {
-            Some(w) if w.params.iter().any(Option::is_some) => self.lower_narrow(params, w),
-            _ => self.lower_args(params),
-        }
-        narrow
-    }
-
-    fn lower_narrow(&mut self, params: &[Ty], w: &Narrow) {
-        let mut spilled = vec![];
-        for t in params.iter().rev() {
-            spilled.push(self.spill_to(t));
-        }
-        spilled.reverse();
-        for ((t, v), n) in params.iter().zip(spilled).zip(&w.params) {
-            let Some(n) = n else {
-                self.lower_flat(t, v);
-                continue;
-            };
-            self.get(v);
-            if *n == Num::F32 {
-                self.e(I::F32DemoteF64);
-                continue;
-            }
-            if *n == Num::I32 {
-                self.e(I::I64Const(1 << 31));
-                self.e(I::I64Add);
-            }
-            self.e(I::I64Const(0xffff_ffff));
-            self.e(I::I64GtU);
-            self.e(I::If(BlockType::Empty));
-            self.trap(TrapKind::Narrow);
-            self.e(I::End);
-            self.get(v);
-            self.e(I::I32WrapI64);
         }
     }
 

@@ -59,8 +59,9 @@ impl<'s> Cx<'s> {
         let t = self.expr_type_of_code(args[0])?;
         if t != Ty::Str && !matches!(t, Ty::Lits(_)) {
             let hint = match t {
-                Ty::I64 => "for an i64 use `toF64(n)`",
-                Ty::F64 => "an f64 needs no conversion; for an i64 use `toI64(x)`",
+                Ty::Num(_) => {
+                    "a number needs no reading; to change its type use a conversion like `toF64(n)` or `toI64(x)`"
+                }
                 _ => "turn the value into text first",
             };
             let tn = self.ty_name(&t);

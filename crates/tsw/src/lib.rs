@@ -57,6 +57,8 @@ mod module;
 #[cfg(feature = "compile")]
 mod numbers;
 #[cfg(feature = "compile")]
+mod numops;
+#[cfg(feature = "compile")]
 mod numparse;
 #[cfg(feature = "compile")]
 mod optional;
@@ -99,7 +101,7 @@ pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldT
 
 #[cfg(feature = "compile")]
 pub use compiler::{
-    CompileError, Fix, Module, Options, Output, RUNTIME_HELPERS, compile, compile_files,
+    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, compile, compile_files,
     compile_files_for, compile_files_with, compile_for, compile_with,
 };
 #[cfg(feature = "compile")]

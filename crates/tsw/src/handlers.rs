@@ -351,6 +351,7 @@ impl<'s> Cx<'s> {
             self.e(match v {
                 ValType::I64 => I::I64Store(ma(off, 3)),
                 ValType::F64 => I::F64Store(ma(off, 3)),
+                ValType::F32 => I::F32Store(ma(off, 2)),
                 _ => I::I32Store(ma(off, 2)),
             });
         }
@@ -390,6 +391,7 @@ impl<'s> Cx<'s> {
                 self.e(match v {
                     ValType::I64 => I::I64Load(ma(off, 3)),
                     ValType::F64 => I::F64Load(ma(off, 3)),
+                    ValType::F32 => I::F32Load(ma(off, 2)),
                     _ => I::I32Load(ma(off, 2)),
                 });
                 self.e(I::LocalSet(idx + j as u32));

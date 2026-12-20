@@ -1,1 +1,1 @@
-5:16: a template takes string, i64, f64, decimal or boolean, not Point: put a field of it in the template [template-scalars]
+5:16: a template takes a string, a number, a decimal or a boolean, not Point: put a field of it in the template [template-scalars]

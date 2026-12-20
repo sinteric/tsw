@@ -1171,11 +1171,11 @@ impl<'s> Cx<'s> {
             }
             Some(r) => self.expr_as(r, t)?,
             None => match t {
-                Ty::I64 => self.e(I::I64Const(1)),
-                Ty::F64 => self.e(I::F64Const(1.0.into())),
+                Ty::Num(n) => self.num_const_int(*n, 1),
                 _ => return err(span, "++/-- needs a number"),
             },
         }
+        self.note_num(span, t);
         self.arith(op, t, span)
     }
 }

@@ -7,7 +7,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 use crate::cx::Cx;
 use crate::layout::{F_ALLOC, F_SIZE, TID_RAW, ma};
 use crate::syntax::{always_returns, flexible, unparen};
-use crate::types::{Label, Local, Ty};
+use crate::types::{Label, Local, Num, Ty};
 use crate::{R, err, err_rule};
 
 #[derive(Clone)]
@@ -754,7 +754,11 @@ impl<'s> Cx<'s> {
             let t = value_ty(self.expr_type_of_code(start)?);
             return self.reduce_as(object, cb, start, &t, span);
         }
-        self.decided(start, &Ty::I64, &Ty::F64, |s, t| {
+        let then = match self.expr_type_of_code(object)? {
+            Ty::Array(el, _) if matches!(*el, Ty::Num(n) if n != Num::I64) => *el,
+            _ => Ty::F64,
+        };
+        self.decided(start, &Ty::I64, &then, |s, t| {
             s.reduce_as(object, cb, start, t, span)
         })
     }
