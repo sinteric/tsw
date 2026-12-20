@@ -286,12 +286,13 @@ pub(crate) struct Rt {
     pub(crate) budget: Option<i64>,
     pub(crate) budget_set: bool,
     pub(crate) nested: u32,
+    pub(crate) max_nested: u32,
     pub(crate) call_gen: u64,
     pub(crate) lent: Option<Lent>,
 }
 
 impl Rt {
-    fn new() -> Rt {
+    fn new(max_nested: u32) -> Rt {
         Rt {
             answer: None,
             waiting: None,
@@ -307,6 +308,7 @@ impl Rt {
             budget: None,
             budget_set: false,
             nested: 0,
+            max_nested,
             call_gen: 0,
             lent: None,
         }
@@ -324,17 +326,19 @@ pub(crate) struct State<T> {
     pub(crate) wasmtime_limits: wasmtime::StoreLimits,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    pub(crate) memory: Option<usize>,
+    pub(crate) nested: u32,
+}
+
 impl<T> State<T> {
-    pub(crate) fn new(
-        data: T,
-        shape: Arc<Shape>,
-        handles: Handles,
-        max_memory: Option<usize>,
-    ) -> State<T> {
+    pub(crate) fn new(data: T, shape: Arc<Shape>, handles: Handles, limits: Limits) -> State<T> {
+        let max_memory = limits.memory;
         State {
             data,
             shape,
-            rt: Rt::new(),
+            rt: Rt::new(limits.nested),
             handles,
             #[cfg(feature = "wasmi")]
             wasmi_limits: max_memory

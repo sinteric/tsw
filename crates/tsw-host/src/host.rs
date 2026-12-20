@@ -7,7 +7,7 @@ use tsw::{Interface, TrapSite, Wit, WorldExport, WorldFunc, WorldParam};
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
-    Block, Engine, FuncInfo, Global, Guest, Import, Raw, RawFn, RawTy, Shape, stopped,
+    Block, Engine, FuncInfo, Global, Guest, Import, Limits, Raw, RawFn, RawTy, Shape, stopped,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
@@ -478,7 +478,7 @@ pub(crate) fn lower_args<A: Args>(
     p.finish()
 }
 
-pub const MAX_NESTED: u32 = 16;
+pub const DEFAULT_NESTED: u32 = 16;
 
 pub struct Cx<'a, T> {
     pub(crate) g: &'a mut dyn Guest<T>,
@@ -555,8 +555,13 @@ impl<T> Cx<'_, T> {
     }
 
     fn enter(&mut self, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, Error> {
-        if self.g.state().rt.nested >= MAX_NESTED {
-            return Err(stopped(self.g, Stop::Nested, Stop::Nested.message()));
+        let max = self.g.state().rt.max_nested;
+        if self.g.state().rt.nested >= max {
+            return Err(stopped(
+                self.g,
+                Stop::Nested,
+                format!("the host called back into the program more than {max} levels deep"),
+            ));
         }
         self.g.state().rt.nested += 1;
         let out = self.g.invoke(func, raw);
@@ -636,7 +641,8 @@ pub struct Host<T> {
     pub(crate) types: Vec<(String, Wit)>,
     pub(crate) last: Option<String>,
     pub(crate) misnamed: Vec<String>,
-    max_memory: Option<usize>,
+    limits: Limits,
+    unbuilt: Option<String>,
 }
 
 const HOST_MODULE: &str = "host";
@@ -667,12 +673,33 @@ impl<T: 'static> Host<T> {
             types: Vec::new(),
             last: None,
             misnamed: Vec::new(),
-            max_memory: None,
+            limits: Limits {
+                memory: None,
+                nested: DEFAULT_NESTED,
+            },
+            unbuilt: None,
         }
     }
 
     pub fn max_memory(&mut self, bytes: usize) -> &mut Self {
-        self.max_memory = Some(bytes);
+        self.limits.memory = Some(bytes);
+        self
+    }
+
+    pub fn max_nested(&mut self, levels: u32) -> &mut Self {
+        self.limits.nested = levels;
+        match &mut self.engine {
+            #[cfg(feature = "wasmi")]
+            EngineImpl::Wasmi(_) => {}
+            #[cfg(feature = "wasmtime")]
+            EngineImpl::Wasmtime(e) => match crate::wasmtime_engine::engine_for(levels, e) {
+                Ok(built) => {
+                    *e = built;
+                    self.unbuilt = None;
+                }
+                Err(m) => self.unbuilt = Some(m),
+            },
+        }
         self
     }
 
@@ -739,6 +766,9 @@ impl<T: 'static> Host<T> {
         check_sigs(&shape, &wanted)?;
         let shape = Arc::new(shape);
         let imports = self.link(&shape, wanted)?;
+        if let Some(m) = &self.unbuilt {
+            return Err(Error::engine(m));
+        }
         let store = match &self.engine {
             #[cfg(feature = "wasmi")]
             EngineImpl::Wasmi(e) => Store::Wasmi(Box::new(crate::wasmi_engine::instantiate(
@@ -747,19 +777,12 @@ impl<T: 'static> Host<T> {
                 shape,
                 imports,
                 data,
-                self.max_memory,
+                self.limits,
             )?)),
             #[cfg(feature = "wasmtime")]
-            EngineImpl::Wasmtime(e) => {
-                Store::Wasmtime(Box::new(crate::wasmtime_engine::instantiate(
-                    e,
-                    wasm,
-                    shape,
-                    imports,
-                    data,
-                    self.max_memory,
-                )?))
-            }
+            EngineImpl::Wasmtime(e) => Store::Wasmtime(Box::new(
+                crate::wasmtime_engine::instantiate(e, wasm, shape, imports, data, self.limits)?,
+            )),
         };
         Ok(Program::new(store))
     }

@@ -4,7 +4,8 @@ use wasmtime::{AsContextMut, Func, FuncType, Val as WVal, ValRaw};
 
 use crate::abi::Memory as GuestMemory;
 use crate::engine::{
-    Global, Guest, Handles as AnyHandles, Import, Raw, RawTy, Shape, State, guarded, trapped,
+    Global, Guest, Handles as AnyHandles, Import, Limits, Raw, RawTy, Shape, State, guarded,
+    trapped,
 };
 use crate::engine_glue::engine_glue;
 use crate::error::Error;
@@ -15,6 +16,23 @@ impl std::error::Error for Fail {}
 
 fn fail(e: Error) -> wasmtime::Error {
     wasmtime::Error::new(Fail(e))
+}
+
+const STACK_PER_LEVEL: usize = 32 * 1024;
+
+const DEFAULT_WASM_STACK: usize = 512 * 1024;
+
+pub(crate) fn engine_for(levels: u32, was: &wasmtime::Engine) -> Result<wasmtime::Engine, String> {
+    let stack = usize::try_from(levels)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(STACK_PER_LEVEL)
+        .max(DEFAULT_WASM_STACK);
+    let mut config = wasmtime::Config::new();
+    config
+        .max_wasm_stack(stack)
+        .async_stack_size(stack.max(was.get_async_stack_size()));
+    wasmtime::Engine::new(&config)
+        .map_err(|err| format!("wasmtime cannot run {levels} nested levels: {err}"))
 }
 
 fn engine_error(e: wasmtime::Error) -> Error {
