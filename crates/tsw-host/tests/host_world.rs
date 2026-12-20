@@ -25,13 +25,13 @@ impl Resource for Counter {
     }
 }
 
-struct Signal<V> {
+struct Cell<V> {
     v: V,
 }
 
-impl<V: Value + Send + 'static> Resource for Signal<V> {
+impl<V: Value + Send + 'static> Resource for Cell<V> {
     fn name() -> String {
-        format!("Signal<{}>", ts_name::<V>())
+        format!("Cell<{}>", ts_name::<V>())
     }
 }
 
@@ -43,7 +43,7 @@ struct St {
 
 fn get<V: Value + Clone + Send + 'static>(
     cx: &mut Cx<'_, St>,
-    s: Res<Signal<V>>,
+    s: Res<Cell<V>>,
 ) -> Result<V, Error> {
     Ok(cx.res(s)?.v.clone())
 }
@@ -97,15 +97,15 @@ fn host(e: Engine) -> Host<St> {
     )
     .params(&["f"]);
     h.func(
-        "signal",
-        |cx: &mut Cx<'_, St>, v: String| -> Result<Res<Signal<String>>, Error> {
-            cx.new_res(Signal { v })
+        "cell",
+        |cx: &mut Cx<'_, St>, v: String| -> Result<Res<Cell<String>>, Error> {
+            cx.new_res(Cell { v })
         },
     )
     .params(&["v"]);
-    h.resource::<Signal<Generic<0>>>()
+    h.resource::<Cell<Generic<0>>>()
         .method("get", get::<Generic<0>>);
-    h.resource::<Signal<String>>().method("get", get::<String>);
+    h.resource::<Cell<String>>().method("get", get::<String>);
     h.export::<(i64,), i64>("run")
         .export_async::<(i64,), String>("fetch");
     h
@@ -113,15 +113,15 @@ fn host(e: Engine) -> Host<St> {
 
 const DECLS: &str = "type Doc = { title: string; pageCount: i64 };
 type Mode = \"read\" | \"edit\";
+declare class Cell<T> {
+  get(): T;
+}
 declare class Counter {
   bumpBy(by: i64): i64;
 }
-declare class Signal<T> {
-  get(): T;
-}
+declare function cell(v: string): Cell<string>;
 declare function counter(start: i64): Counter;
 declare function each(f: (a: i64) => i64): i64;
-declare function signal(v: string): Signal<string>;
 declare namespace app {
   function loadDoc(id: i64): Promise<Doc>;
   function saveDoc(doc: Doc, mode: Mode): boolean;
@@ -134,7 +134,7 @@ const APP: &str = r#"
 export function run(n: i64): i64 {
   const c = counter(n);
   const d: Doc = { title: "t", pageCount: c.bumpBy(2) };
-  const s = signal("abc");
+  const s = cell("abc");
   let out = each((k: i64): i64 => k * 10) + d.pageCount;
   if (app.saveDoc(d, "edit")) {
     out = out + 1000;
@@ -233,9 +233,9 @@ fn world_err(h: &Host<St>) -> String {
 #[test]
 fn a_generic_resource_needs_its_generic_methods() {
     let mut h = Host::<St>::new(Engine::Wasmi);
-    h.resource::<Signal<String>>().method("get", get::<String>);
+    h.resource::<Cell<String>>().method("get", get::<String>);
     assert!(
-        world_err(&h).contains("register `Signal`'s methods for `Signal<Generic<0>>` too"),
+        world_err(&h).contains("register `Cell`'s methods for `Cell<Generic<0>>` too"),
         "{}",
         world_err(&h)
     );

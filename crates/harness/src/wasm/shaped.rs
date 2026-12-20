@@ -9,16 +9,16 @@ use crate::canon::{self, InCaller, Read, Val};
 type Out = wasmtime::Result<Option<Val>>;
 
 const FIXED: [&str; 10] = [
-    "point", "rows", "total", "half", "orZero", "many", "paintAt", "styleOf", "echoRows", "snap",
+    "point", "rows", "total", "half", "orZero", "many", "applyAt", "specOf", "echoRows", "snap",
 ];
 
-const SCALAR_SIGNALS: [&str; 3] = ["i64", "f64", "boolean"];
+const SCALAR_CELLS: [&str; 3] = ["i64", "f64", "boolean"];
 
-fn signal_of(name: &str) -> Option<&str> {
+fn cell_of(name: &str) -> Option<&str> {
     let rest = name
-        .strip_prefix("signal<")
-        .or_else(|| name.strip_prefix("[method]Signal<"))
-        .or_else(|| name.strip_prefix("[resource-drop]Signal<"))?;
+        .strip_prefix("cell<")
+        .or_else(|| name.strip_prefix("[method]Cell<"))
+        .or_else(|| name.strip_prefix("[resource-drop]Cell<"))?;
     let end = rest.rfind('>')?;
     Some(&rest[..end])
 }
@@ -27,7 +27,7 @@ fn shaped(name: &str) -> bool {
     FIXED.contains(&name)
         || name == "loadRows"
         || name == "[result]loadRows"
-        || signal_of(name).is_some_and(|t| !SCALAR_SIGNALS.contains(&t))
+        || cell_of(name).is_some_and(|t| !SCALAR_CELLS.contains(&t))
 }
 
 pub(super) fn link(
@@ -137,22 +137,22 @@ fn point(x: i64, y: i64) -> Val {
     Val::Record(vec![("x".into(), Val::S64(x)), ("y".into(), Val::S64(y))])
 }
 
-fn style_score(v: Option<&Val>) -> i64 {
+fn spec_score(v: Option<&Val>) -> i64 {
     let Some(st) = v else {
         return 0;
     };
     let size = st.field("size").map_or(0, Val::s64);
-    let color = st
-        .field("color")
+    let code = st
+        .field("code")
         .map_or(0, |s| s.text().encode_utf16().count());
-    let bold = matches!(st.field("bold"), Some(Val::Bool(true)));
+    let urgent = matches!(st.field("urgent"), Some(Val::Bool(true)));
     let tag = match st.field("tag") {
         Some(Val::Option(Some(t))) => {
             i64::try_from(t.text().encode_utf16().count()).unwrap_or(0) * 100
         }
         _ => 7,
     };
-    size + i64::try_from(color).unwrap_or(0) * 10 + if bold { 1000 } else { 0 } + tag
+    size + i64::try_from(code).unwrap_or(0) * 10 + if urgent { 1000 } else { 0 } + tag
 }
 
 fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Val>) -> Out {
@@ -177,43 +177,42 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Va
                 .fold(0i64, i64::wrapping_add),
         ),
         "echoRows" => vals.into_iter().next().unwrap_or(Val::List(vec![])),
-        "paintAt" => {
+        "applyAt" => {
             let h = handle(vals.first());
-            let f = "[fn]paintAt.f";
+            let f = "[fn]applyAt.f";
             let a = call_kept(c, iface, f, h, &[point(3, 4)])?.map_or(0, |v| v.s64());
             let b = call_kept(c, iface, f, h, &[point(-1, 9)])?.map_or(0, |v| v.s64());
             Val::S64(a ^ b)
         }
-        "styleOf" => {
+        "specOf" => {
             let h = handle(vals.first());
             let mut sum = 0;
             for k in [1, 2] {
-                sum +=
-                    style_score(call_kept(c, iface, "[fn]styleOf.f", h, &[Val::S64(k)])?.as_ref());
+                sum += spec_score(call_kept(c, iface, "[fn]specOf.f", h, &[Val::S64(k)])?.as_ref());
             }
             Val::S64(sum)
         }
         "[result]loadRows" => c.data_mut().reply.take().unwrap_or(Val::List(vec![])),
-        _ => return signal(c, name, vals),
+        _ => return cell(c, name, vals),
     }))
 }
 
-fn signal(c: &mut Caller<'_, Host>, name: &str, vals: Vec<Val>) -> Out {
+fn cell(c: &mut Caller<'_, Host>, name: &str, vals: Vec<Val>) -> Out {
     let h = handle(vals.first());
     let host = c.data_mut();
-    if name.starts_with("signal<") {
+    if name.starts_with("cell<") {
         let at = i64::try_from(host.anys.len())?;
         host.anys
             .push(vals.into_iter().next().unwrap_or(Val::S64(0)));
         return Ok(Some(Val::Handle(
-            host.new_res(Kind::SignalAny, at).cast_unsigned(),
+            host.new_res(Kind::CellAny, at).cast_unsigned(),
         )));
     }
     if name.starts_with("[resource-drop]") {
-        host.drop_res(Kind::SignalAny, h);
+        host.drop_res(Kind::CellAny, h);
         return Ok(None);
     }
-    let at = usize::try_from(host.res(Kind::SignalAny, h)).unwrap_or(0);
+    let at = usize::try_from(host.res(Kind::CellAny, h)).unwrap_or(0);
     if name.ends_with(".get") {
         return Ok(host.anys.get(at).cloned());
     }

@@ -2008,27 +2008,27 @@ export function count(n: i64): i64 {
 ## Functions the host keeps
 
 A declared host function or a method of a host resource can take a function,
-such as a click handler or a painter:
+such as one it runs at once or one it keeps for an event:
 
 ```ts
-declare class Button {
-  label(text: string): Button;
-  onClick(f: () => void): Button;
+declare class Order {
+  note(text: string): Order;
+  onPaid(f: () => void): Order;
 }
-declare function button(key: i64): Button;
+declare function order(key: i64): Order;
 
-button(k).label("Add").onClick(() => add(item));
+order(k).note("Gift").onPaid(() => ship(item));
 ```
 
 The host functions in this section's examples, such as `later`, `laterAsync`
-and `paintNow`, are the test host's and exist only for the examples. An app
+and `applyNow`, are the test host's and exist only for the examples. An app
 calls only the functions its own host gives (see
 [`host-from-world`](#host-from-world)).
 
 - Pass an arrow, a local function or a top-level function's name. The
   parameter types come from the declaration, so `(x) => ...` needs no type.
-- The host may run the function while the call is still running, as a painter
-  is, or keep it and run it later, as a click handler is.
+- The host may run the function while the call is still running, as
+  `applyNow` does, or keep it and run it later, as `onPaid` does.
 - The function keeps a copy of each value it uses from around it, as the value
   is when the call ends. Every later run starts from those copies.
 - It uses only `const` variables and parameters from around it: not `let`
@@ -2158,12 +2158,12 @@ program uses it.
 ```ts example
 declare class Item {
   price(): i64;
-  paint(f: (x: i64) => i64): i64;
+  apply(f: (x: i64) => i64): i64;
   onSold(f: (left: i64) => i64): Item;
 }
 declare function getItem(k: i64): Item;
 declare function later(f: () => i64): void;
-declare function paintNow(f: (x: i64) => i64): i64;
+declare function applyNow(f: (x: i64) => i64): i64;
 declare function laterHear(f: (s: string) => string): void;
 
 function bonus(x: i64): i64 {
@@ -2179,7 +2179,7 @@ export function show(n: i64): i64 {
   getItem(n)
     .onSold((left) => bonus(left + base))
     .onSold(bonus);
-  return paintNow((x) => x + base) + getItem(n).paint((x) => x * base);
+  return applyNow((x) => x + base) + getItem(n).apply((x) => x * base);
 }
 ```
 
@@ -2543,13 +2543,13 @@ a host Promise.
   declared `Places`, `tsw_host::Places` in a Rust host. A count past 28
   stops the program where it comes in.
 - A host function or resource method can take a union of types that cross,
-  like `string | Signal<string>`, as a whole parameter: WIT `variant` with
+  like `string | Cell<string>`, as a whole parameter: WIT `variant` with
   one case per type in the order written, so the world's
-  `variant textSource { value(string), signal(Signal<string>) }` is
-  `string | Signal<string>`. The program never holds such a value: the
+  `variant textSource { value(string), cell(Cell<string>) }` is
+  `string | Cell<string>`. The program never holds such a value: the
   argument's own type picks the case, and the compiler passes that case's
   position and its value, so a `string` goes as case 0 and a
-  `Signal<string>` as case 1. An argument that fits no case or more than one
+  `Cell<string>` as case 1. An argument that fits no case or more than one
   is a compile error. The union is not a result, a field of a record, an
   element of a list, `| null`, an export parameter or a parameter of a
   function handed to the host, and a type can be in
@@ -2562,9 +2562,9 @@ a host Promise.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
   host, and the program's value does not change. One the host passes in is a
-  new value in the program. So a `Signal<Row[]>` holds its own copy:
+  new value in the program. So a `Cell<Row[]>` holds its own copy:
   `s.get()` gives a new copy each time, and changing that copy changes nothing
-  in the signal until `s.set(...)`.
+  in the cell until `s.set(...)`.
 - Flat values: a record is its fields' flat values in order, a list is a
   pointer and a count, an `enum` is one `i32`, the position of its case, and
   `T | null` is an `i32`, 0 for `null` and 1 for a
@@ -2607,13 +2607,13 @@ declare function point(k: i64): Point;
 declare function rows(n: i64): Row[];
 declare function total(rs: Row[]): i64;
 declare function half(k: i64): i64 | null;
-declare function paintAt(f: (p: Point) => i64): i64;
+declare function applyAt(f: (p: Point) => i64): i64;
 
 export function f(n: i64): i64 {
   const p = point(n);
   const rs = rows(n);
   rs.push({ id: p.x, name: "새", done: false });
-  return total(rs) + (half(n) ?? -1) + paintAt((q) => q.x * q.y);
+  return total(rs) + (half(n) ?? -1) + applyAt((q) => q.x * q.y);
 }
 ```
 
@@ -2679,7 +2679,7 @@ export function f(n: i64): i64 {
 ### `no-unions-across`
 
 A union of types that are not tagged by `kind`, like
-`string | Signal<string>`, can be a whole parameter of a host function, and
+`string | Cell<string>`, can be a whole parameter of a host function, and
 nothing else. To put one in a list, a record or `| null`, tag it.
 
 ```ts reject no-unions-across
@@ -3799,7 +3799,7 @@ export function f(): i64 {
 ## Host resources and async
 
 - The host functions and resources in this document, such as `later`,
-  `laterAsync`, `paintNow`, `loadNum`, `getItem` and `Item`, are the test
+  `laterAsync`, `applyNow`, `loadNum`, `getItem` and `Item`, are the test
   host's, named only for the examples. An app's host gives its own, in its
   world (see [`export-matches-world`](#export-matches-world)), and an app
   declares and calls only those, as the world writes them (see
@@ -3831,29 +3831,29 @@ export function f(): i64 {
   `for` header. A Promise is never stored, passed or `.then`-ed.
 - Awaits can be inside `if`, `for`, `while` and `switch`.
 - A resource and a host function can take type parameters,
-  `declare class Signal<T> { get(): T; set(v: T): void; }` and
-  `declare function signal<T>(v: T): Signal<T>;`. The host has no generics,
+  `declare class Cell<T> { get(): T; set(v: T): void; }` and
+  `declare function cell<T>(v: T): Cell<T>;`. The host has no generics,
   so each use with its own type arguments is its own set of imports, named
-  with the type arguments written as in error messages: `Signal<i64>` imports
-  `[method]Signal<i64>.get`, `[method]Signal<i64>.set` and
-  `[resource-drop]Signal<i64>`, and `signal<i64>` imports `signal<i64>`.
-  Nested types are spelled the same way, `signal<Box<string>[]>`, and
+  with the type arguments written as in error messages: `Cell<i64>` imports
+  `[method]Cell<i64>.get`, `[method]Cell<i64>.set` and
+  `[resource-drop]Cell<i64>`, and `cell<i64>` imports `cell<i64>`.
+  Nested types are spelled the same way, `cell<Box<string>[]>`, and
   several type arguments are separated by `, `. The host provides each set
   the program uses.
 - Host functions can be grouped in a namespace,
-  `declare namespace ui { function scale(k: i64): i64; }`, and called as
-  `ui.scale(k)`. A namespace holds only bodiless functions: plain, async and
+  `declare namespace app { function scale(k: i64): i64; }`, and called as
+  `app.scale(k)`. A namespace holds only bodiless functions: plain, async and
   generic ones (see [`namespace-for-host`](#namespace-for-host)). Each
-  namespace is its own wasm import module: `ui.scale` imports `scale` from
-  module `ui`, an async one `[result]load` from it, and a generic one
+  namespace is its own wasm import module: `app.scale` imports `scale` from
+  module `app`, an async one `[result]load` from it, and a generic one
   `same<i64>`. Functions outside a namespace stay in module `host`. Two
   namespaces can hold functions of the same name. A namespace's name is not
   also the name of a function, type, interface or class. A namespace written
   twice in one file is one namespace. A namespace exported from a file is
-  imported by name, `import { ui } from "./ui.ts";`, and is not declared again
+  imported by name, `import { app } from "./app.ts";`, and is not declared again
   in the file that imports it
   (see [`one-name-per-program`](#one-name-per-program)). In error messages and in the world a
-  namespaced function is named `ui.scale`.
+  namespaced function is named `app.scale`.
 
 ### `export-matches-world`
 
@@ -3870,18 +3870,18 @@ else. The reader takes `export name: func(...) -> T;` and
 `resource Item { price: func() -> s64; }`. WIT has no function types and no
 generics, so tsw reads two additions: a parameter of an import can be
 `func(...) -> T` or `async func(...) -> T`, a function the host takes, and an
-import or a resource can have type parameters, `resource Signal<T> { get:
-func() -> T; }` and `import signal<T>: func(v: T) -> Signal<T>;`.
-An interface import, `import ui: interface { scale: func(k: s64) -> s64; }`,
-gives its functions to the namespace `ui`, and the program declares them in
-`declare namespace ui { ... }`.
+import or a resource can have type parameters, `resource Cell<T> { get:
+func() -> T; }` and `import cell<T>: func(v: T) -> Cell<T>;`.
+An interface import, `import app: interface { scale: func(k: s64) -> s64; }`,
+gives its functions to the namespace `app`, and the program declares them in
+`declare namespace app { ... }`.
 `World::declarations` writes the world as text: each `record` and `enum`
 first as a `type` under its world name, `type row = { id: i64; name: string };`
 and `type tone = "quiet" | "loud";`, then each resource as a `declare class`,
 each import as a `declare function` (one `declare namespace` block for each
 interface), and last each export as `export declare function`, the function
 the host calls and the app defines. The lines after a type use its name, as in
-`Signal<row>` for the world's `Signal<row>`. A world built by a host can also
+`Cell<row>` for the world's `Cell<row>`. A world built by a host can also
 hold generic records and tagged unions, written once with their type
 parameters, `type Sides<T> = { top: T; end: T; bottom: T; start: T };`, and
 used with their arguments, `declare function padding(value: Sides<f64>):

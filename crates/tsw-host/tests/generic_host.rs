@@ -3,17 +3,17 @@ use tsw_host::{
     ts_name,
 };
 
-struct Signal<V> {
+struct Cell<V> {
     v: V,
 }
 
-impl<V: Value + Send + 'static> Resource for Signal<V> {
+impl<V: Value + Send + 'static> Resource for Cell<V> {
     fn name() -> String {
-        format!("Signal<{}>", ts_name::<V>())
+        format!("Cell<{}>", ts_name::<V>())
     }
 }
 
-type Sig = Signal<Generic<0>>;
+type Sig = Cell<Generic<0>>;
 
 #[derive(Default)]
 struct St {
@@ -25,19 +25,19 @@ struct St {
 fn host(e: Engine) -> Host<St> {
     let mut h = Host::<St>::new(e);
     h.func(
-        "signal",
+        "cell",
         |cx: &mut Cx<'_, St>, v: Generic<0>| -> Result<Res<Sig>, Error> {
             let made = cx.res_name::<Sig>();
             cx.data_mut().seen.push(made);
-            cx.new_res(Signal { v })
+            cx.new_res(Cell { v })
         },
     )
     .params(&["v"]);
     h.func(
-        "signal<i64>",
+        "cell<i64>",
         |cx: &mut Cx<'_, St>, v: i64| -> Result<Res<Sig>, Error> {
             cx.data_mut().fast += 1;
-            cx.new_res(Signal {
+            cx.new_res(Cell {
                 v: Generic(Val::S64(v)),
             })
         },
@@ -87,14 +87,14 @@ fn host(e: Engine) -> Host<St> {
     h
 }
 
-const DECLS: &str = "declare class Signal<T> {
+const DECLS: &str = "declare class Cell<T> {
   get(): T;
   set(v: T): void;
 }
 declare function apply<T>(v: T, f: (a: T) => T): T;
+declare function cell<T>(v: T): Cell<T>;
 declare function later<T>(v: T): Promise<T>;
 declare function pair<T, U>(a: T, b: U): U;
-declare function signal<T>(v: T): Signal<T>;
 export declare function run(): i64;
 export declare function wait(): Promise<i64>;
 ";
@@ -102,10 +102,10 @@ export declare function wait(): Promise<i64>;
 const APP: &str = r#"
 type Pt = { x: i64; y: i64 };
 export function run(): i64 {
-  const a = signal<i64>(1);
-  const p = signal<Pt>({ x: 1, y: 2 });
+  const a = cell<i64>(1);
+  const p = cell<Pt>({ x: 1, y: 2 });
   p.set({ x: 3, y: 4 });
-  const n = signal<Pt[]>([{ x: 5, y: 6 }]);
+  const n = cell<Pt[]>([{ x: 5, y: 6 }]);
   const s = pair<string, Pt>("a", { x: 10, y: 0 });
   const k = apply<Pt>({ x: 7, y: 0 }, (v: Pt): Pt => ({ x: v.x * 2, y: v.y }));
   let y: i64 = 0;
@@ -148,7 +148,7 @@ fn a_generic_registration_serves_every_type_the_script_uses() {
         );
         assert_eq!(
             p.data_mut().seen,
-            ["Signal<Pt>", "Signal<Pt[]>", "pair<string, Pt>"],
+            ["Cell<Pt>", "Cell<Pt[]>", "pair<string, Pt>"],
             "{e:?}"
         );
         assert_eq!(p.data_mut().fast, 1, "{e:?}");

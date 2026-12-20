@@ -1,24 +1,24 @@
 use tsw_host::{Cx, Engine, Error, GuestFn, Host, Kept, Program, Stop};
 
 const SRC: &str = r#"
-declare function button(label: string): void;
+declare function note(label: string): void;
 declare function later(f: () => i64): void;
 declare function readNow(): i64;
 declare function keepAndRead(f: () => i64): i64;
 export function build(): void {
-  button("Save");
-  button("Open");
+  note("Save");
+  note("Open");
 }
 export function buildThenStop(n: i64): void {
-  button("Save");
+  note("Save");
   assert(n > 0);
 }
 export function arm(n: i64): void {
   later(() => n * 2);
 }
-export function armButton(): void {
+export function armNote(): void {
   later(() => {
-    button("Late");
+    note("Late");
     return 7;
   });
 }
@@ -47,7 +47,7 @@ fn program(e: Engine) -> Program<St> {
     let out = tsw::compile(SRC).unwrap_or_else(|err| panic!("compile: {err:?}"));
     let mut h = Host::<St>::new(e);
     h.func(
-        "button",
+        "note",
         |cx: &mut Cx<'_, St>, label: String| -> Result<(), Error> {
             cx.scope::<Build>()?.labels.push(label);
             Ok(())
@@ -94,16 +94,16 @@ fn a_host_function_works_on_the_scope_of_its_call() {
 fn an_embedder_lends_its_own_state_for_one_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
-        let mut ui = Build {
+        let mut log = Build {
             labels: vec!["Title".to_owned()],
         };
         for _ in 0..2 {
-            let (r, back) = p.call_with::<_, (), ()>(std::mem::take(&mut ui), "build", ());
-            ui = back;
+            let (r, back) = p.call_with::<_, (), ()>(std::mem::take(&mut log), "build", ());
+            log = back;
             r.unwrap_or_else(|err| panic!("{e:?}: {err}"));
         }
         assert_eq!(
-            ui.labels,
+            log.labels,
             ["Title", "Save", "Open", "Save", "Open"],
             "{e:?}"
         );
@@ -163,7 +163,7 @@ fn a_host_function_runs_a_kept_function() {
 fn a_kept_function_runs_with_the_scope() {
     for e in Engine::ALL {
         let mut p = program(*e);
-        p.call::<(), ()>("armButton", ())
+        p.call::<(), ()>("armNote", ())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         let k = p.data().kept.clone().expect("kept");
         let (r, scope) = p.run_with(Build::default(), &k, ());

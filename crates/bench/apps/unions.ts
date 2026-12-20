@@ -1,6 +1,6 @@
-declare class Signal<T> { get(): T; }
+declare class Cell<T> { get(): T; }
 declare function plain(v: string): i64;
-declare function either(v: string | Signal<string>): i64;
+declare function either(v: string | Cell<string>): i64;
 declare function plainNum(v: i64): i64;
 declare function eitherNum(v: i64 | string): i64;
 

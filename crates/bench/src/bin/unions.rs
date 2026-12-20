@@ -6,20 +6,20 @@ const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/unions.ts");
 const CALLS: i64 = 20_000;
 const ROUNDS: usize = 9;
 
-struct Signal {
+struct Cell {
     v: String,
 }
 
-impl Resource for Signal {
+impl Resource for Cell {
     fn name() -> String {
-        "Signal<string>".to_owned()
+        "Cell<string>".to_owned()
     }
 }
 
 #[derive(Variant)]
 enum Text {
     Value(String),
-    Signal(Res<Signal>),
+    Cell(Res<Cell>),
 }
 
 #[derive(Variant)]
@@ -31,8 +31,8 @@ enum Num {
 fn host(e: Engine) -> Host<()> {
     let mut h = Host::<()>::new(e);
     h.func(
-        "[method]Signal<string>.get",
-        |cx: &mut Cx<'_, ()>, s: Res<Signal>| -> Result<String, Error> { Ok(cx.res(s)?.v.clone()) },
+        "[method]Cell<string>.get",
+        |cx: &mut Cx<'_, ()>, s: Res<Cell>| -> Result<String, Error> { Ok(cx.res(s)?.v.clone()) },
     );
     h.func(
         "plain",
@@ -45,7 +45,7 @@ fn host(e: Engine) -> Host<()> {
         |cx: &mut Cx<'_, ()>, t: Text| -> Result<i64, Error> {
             let n = match t {
                 Text::Value(s) => s.len(),
-                Text::Signal(r) => cx.res(r)?.v.len(),
+                Text::Cell(r) => cx.res(r)?.v.len(),
             };
             Ok(i64::try_from(n).unwrap_or(0))
         },
@@ -85,7 +85,7 @@ fn main() {
     println!("ns per host call through tsw-host, median of {ROUNDS} rounds of {CALLS} calls");
     println!(
         "{:<9} {:>12} {:>19} {:>10} {:>16}",
-        "engine", "string", "string | Signal", "i64", "i64 | string"
+        "engine", "string", "string | Cell", "i64", "i64 | string"
     );
     for e in Engine::ALL {
         let mut p = host(*e).instantiate(&out, ()).unwrap();

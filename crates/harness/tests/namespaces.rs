@@ -1,7 +1,7 @@
 use tsw::World;
 use wasmparser::{Parser, Payload, TypeRef};
 
-const SRC: &str = "declare namespace ui {
+const SRC: &str = "declare namespace calc {
   function scale(k: i64): i64;
   function same<T>(v: T): T;
   function load(k: i64): Promise<i64>;
@@ -12,11 +12,11 @@ declare namespace app {
 declare function scale(k: i64): i64;
 
 export function f(k: i64): i64 {
-  return ui.scale(k) + app.scale(k) * 10 + scale(k) * 100 + ui.same(k) * 1000;
+  return calc.scale(k) + app.scale(k) * 10 + scale(k) * 100 + calc.same(k) * 1000;
 }
 
 export async function g(k: i64): Promise<i64> {
-  const v = await ui.load(k);
+  const v = await calc.load(k);
   return v + app.scale(1);
 }
 ";
@@ -51,10 +51,10 @@ fn compiled() -> tsw::Output {
 fn each_namespace_imports_from_its_own_module() {
     let got = imports(&compiled().wasm);
     for want in [
-        ("ui", "scale"),
-        ("ui", "same<i64>"),
-        ("ui", "load"),
-        ("ui", "[result]load"),
+        ("calc", "scale"),
+        ("calc", "same<i64>"),
+        ("calc", "load"),
+        ("calc", "[result]load"),
         ("app", "scale"),
         ("host", "scale"),
     ] {
@@ -69,10 +69,10 @@ fn each_namespace_imports_from_its_own_module() {
 fn the_interface_names_functions_by_namespace() {
     let out = compiled();
     for n in [
-        "ui.scale",
-        "ui.same<i64>",
-        "ui.load",
-        "[result]ui.load",
+        "calc.scale",
+        "calc.same<i64>",
+        "calc.load",
+        "[result]calc.load",
         "app.scale",
         "scale",
     ] {
@@ -89,10 +89,11 @@ fn on_wasmtime(wasm: &[u8], k: i64) -> i64 {
     let module = Module::new(&engine, wasm).expect("valid module");
     let mut store = Store::new(&engine, ());
     let mut l = Linker::new(&engine);
-    l.func_wrap("ui", "scale", |k: i64| k * 2).expect("ui");
-    l.func_wrap("ui", "same<i64>", |k: i64| k).expect("same");
-    l.func_wrap("ui", "load", |_k: i64| 0i32).expect("load");
-    l.func_wrap("ui", "[result]load", || 0i64).expect("result");
+    l.func_wrap("calc", "scale", |k: i64| k * 2).expect("calc");
+    l.func_wrap("calc", "same<i64>", |k: i64| k).expect("same");
+    l.func_wrap("calc", "load", |_k: i64| 0i32).expect("load");
+    l.func_wrap("calc", "[result]load", || 0i64)
+        .expect("result");
     l.func_wrap("app", "scale", |k: i64| k * 3).expect("app");
     l.func_wrap("host", "scale", |k: i64| k * 5).expect("host");
     let inst = l.instantiate(&mut store, &module).expect("instantiates");
@@ -108,10 +109,11 @@ fn on_wasmi(wasm: &[u8], k: i64) -> i64 {
     let module = Module::new(&engine, wasm).expect("valid module");
     let mut store = Store::new(&engine, ());
     let mut l = Linker::<()>::new(&engine);
-    l.func_wrap("ui", "scale", |k: i64| k * 2).expect("ui");
-    l.func_wrap("ui", "same<i64>", |k: i64| k).expect("same");
-    l.func_wrap("ui", "load", |_k: i64| 0i32).expect("load");
-    l.func_wrap("ui", "[result]load", || 0i64).expect("result");
+    l.func_wrap("calc", "scale", |k: i64| k * 2).expect("calc");
+    l.func_wrap("calc", "same<i64>", |k: i64| k).expect("same");
+    l.func_wrap("calc", "load", |_k: i64| 0i32).expect("load");
+    l.func_wrap("calc", "[result]load", || 0i64)
+        .expect("result");
     l.func_wrap("app", "scale", |k: i64| k * 3).expect("app");
     l.func_wrap("host", "scale", |k: i64| k * 5).expect("host");
     let inst = l
@@ -132,7 +134,7 @@ fn the_same_name_in_two_namespaces_calls_two_functions() {
 }
 
 const WORLD: &str = "world app {
-  import ui: interface {
+  import calc: interface {
     scale: func(k: s64) -> s64;
     same<T>: func(v: T) -> T;
     load: async func(k: s64) -> s64;
@@ -148,14 +150,14 @@ const WORLD: &str = "world app {
 #[test]
 fn a_world_interface_is_a_namespace() {
     let w = World::parse(WORLD).expect("parses");
-    assert!(w.import("ui.scale").is_some());
+    assert!(w.import("calc.scale").is_some());
     assert!(w.import("app.scale").is_some());
     let body = &SRC[SRC.find("export ").expect("an export")..];
     tsw::compile_for(body, &w).unwrap_or_else(|e| panic!("fits the world: {e}"));
     assert_eq!(
         w.declarations(),
         "declare function scale(k: i64): i64;\n\
-         declare namespace ui {\n  \
+         declare namespace calc {\n  \
          function scale(k: i64): i64;\n  \
          function same<T>(v: T): T;\n  \
          function load(k: i64): Promise<i64>;\n\
@@ -173,10 +175,13 @@ fn a_world_interface_is_a_namespace() {
 #[test]
 fn the_world_checks_namespaced_functions() {
     let w = World::parse(WORLD).expect("parses");
-    let missing = "declare namespace ui {\n  function scal(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return ui.scal(k);\n}\n";
-    let e = fails(tsw::compile_for(missing, &w), "ui.scal is not in the world");
+    let missing = "declare namespace calc {\n  function scal(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return calc.scal(k);\n}\n";
+    let e = fails(
+        tsw::compile_for(missing, &w),
+        "calc.scal is not in the world",
+    );
     assert_eq!(e.rule, Some("host-from-world"), "{e}");
-    assert!(e.msg.contains("`ui.scal`"), "{e}");
+    assert!(e.msg.contains("`calc.scal`"), "{e}");
     let again = "declare namespace app {\n  function scale(k: i64): f64;\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n";
     let e = fails(tsw::compile_for(again, &w), "app.scale is the world's");
     assert_eq!(e.rule, Some("host-from-world"), "{e}");
@@ -191,9 +196,9 @@ fn the_world_checks_namespaced_functions() {
 #[test]
 fn namespaces_hold_only_host_functions() {
     for src in [
-        "namespace ui {\n  function scale(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return ui.scale(k);\n}\n",
-        "declare namespace ui {\n  class Node {}\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n",
-        "declare namespace ui {\n  const n: i64;\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n",
+        "namespace calc {\n  function scale(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return calc.scale(k);\n}\n",
+        "declare namespace calc {\n  class Node {}\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n",
+        "declare namespace calc {\n  const n: i64;\n}\n\nexport function f(k: i64): i64 {\n  return k;\n}\n",
     ] {
         match tsw::compile(src) {
             Ok(_) => panic!("compiled:\n{src}"),
@@ -204,29 +209,29 @@ fn namespaces_hold_only_host_functions() {
 
 #[test]
 fn a_namespace_name_is_taken() {
-    let src = "declare namespace ui {\n  function scale(k: i64): i64;\n}\n\nfunction ui(k: i64): i64 {\n  return k;\n}\n\nexport function f(k: i64): i64 {\n  return ui.scale(k) + ui(k);\n}\n";
-    let e = fails(tsw::compile(src), "ui is defined twice");
+    let src = "declare namespace calc {\n  function scale(k: i64): i64;\n}\n\nfunction calc(k: i64): i64 {\n  return k;\n}\n\nexport function f(k: i64): i64 {\n  return calc.scale(k) + calc(k);\n}\n";
+    let e = fails(tsw::compile(src), "calc is defined twice");
     assert!(e.msg.contains("already defined"), "{e}");
-    let src = "declare namespace ui {\n  function scale(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return ui.scal(k);\n}\n";
-    let e = fails(tsw::compile(src), "no ui.scal");
-    assert!(e.msg.contains("`ui.scal`"), "{e}");
+    let src = "declare namespace calc {\n  function scale(k: i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return calc.scal(k);\n}\n";
+    let e = fails(tsw::compile(src), "no calc.scal");
+    assert!(e.msg.contains("`calc.scal`"), "{e}");
 }
 
 #[test]
 fn namespaces_merge_and_reach_closures_and_files() {
-    let src = "declare namespace ui {\n  function scale(k: i64): i64;\n}\ndeclare namespace ui {\n  function each(f: (v: i64) => i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return ui.each((v) => ui.scale(v) + k);\n}\n";
+    let src = "declare namespace calc {\n  function scale(k: i64): i64;\n}\ndeclare namespace calc {\n  function each(f: (v: i64) => i64): i64;\n}\n\nexport function f(k: i64): i64 {\n  return calc.each((v) => calc.scale(v) + k);\n}\n";
     let out = tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e}"));
     wasmparser::validate(&out.wasm).expect("validates");
     let got = imports(&out.wasm);
-    assert!(got.contains(&("ui".into(), "each".into())), "{got:?}");
+    assert!(got.contains(&("calc".into(), "each".into())), "{got:?}");
     let files = [
         (
             "main.ts",
-            "import { ui } from \"./ui.ts\";\n\nexport function f(k: i64): i64 {\n  return ui.scale(k);\n}\n",
+            "import { calc } from \"./calc.ts\";\n\nexport function f(k: i64): i64 {\n  return calc.scale(k);\n}\n",
         ),
         (
-            "ui.ts",
-            "export declare namespace ui {\n  function scale(k: i64): i64;\n}\n",
+            "calc.ts",
+            "export declare namespace calc {\n  function scale(k: i64): i64;\n}\n",
         ),
     ];
     let read = |p: &str| {
@@ -236,5 +241,5 @@ fn namespaces_merge_and_reach_closures_and_files() {
             .map(|(_, s)| s.to_string())
     };
     let out = tsw::compile_files("main.ts", &read).unwrap_or_else(|e| panic!("files: {e}"));
-    assert!(imports(&out.wasm).contains(&("ui".into(), "scale".into())));
+    assert!(imports(&out.wasm).contains(&("calc".into(), "scale".into())));
 }

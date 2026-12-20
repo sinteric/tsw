@@ -10,7 +10,7 @@ declare class Order {
 
 declare function getItem(k: i64): Item;
 declare function getOrder(k: i64): Order;
-declare function paintNow(f: (x: i64) => i64): i64;
+declare function applyNow(f: (x: i64) => i64): i64;
 declare function later(f: () => i64): void;
 declare function laterWith(f: (x: i64) => i64): void;
 declare function laterText(f: () => string): void;
@@ -18,9 +18,9 @@ declare function laterVoid(f: () => void): void;
 
 type Pair = { item: Item; qty: i64 };
 
-export function paintWithItem(n: i64): i64 {
+export function applyWithItem(n: i64): i64 {
   const it = getItem(n);
-  return paintNow((x) => it.price() * x + it.stock());
+  return applyNow((x) => it.price() * x + it.stock());
 }
 
 export function keepItem(n: i64): i64 {
@@ -83,9 +83,9 @@ export function keepChained(n: i64): i64 {
   return 0;
 }
 
-export function keepFromPainter(n: i64): i64 {
+export function keepFromApplier(n: i64): i64 {
   const it = getItem(n);
-  return paintNow((x) => {
+  return applyNow((x) => {
     later(() => it.stock() + x);
     return x;
   });

@@ -7,7 +7,7 @@ const SRC: &str = r#"
 declare function scale(x: i64): i64;
 declare function greet(name: string): string;
 declare function later(f: () => i64): void;
-declare function paintNow(f: () => i64): i64;
+declare function applyNow(f: () => i64): i64;
 declare function load(k: i64): Promise<i64>;
 export function useHost(a: i64): i64 {
   return scale(a) + greet("web").length;
@@ -25,7 +25,7 @@ export function spin(n: i64): i64 {
   return x;
 }
 function f(): i64 {
-  return paintNow(() => f());
+  return applyNow(() => f());
 }
 export function reenter(): i64 {
   return f();
@@ -76,7 +76,7 @@ fn program() -> Option<Program<St>> {
         },
     );
     h.func(
-        "paintNow",
+        "applyNow",
         |cx: &mut Cx<'_, St>, g: GuestFn<(), i64>| -> Result<i64, Error> {
             cx.data_mut().entries += 1;
             cx.call(&g, ())

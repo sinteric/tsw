@@ -169,7 +169,7 @@ impl Gen<'_> {
     fn program(&mut self) {
         self.w("declare function getNum(k: i64): i64;\n");
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
-        self.w("declare function paintNow(f: (x: i64) => i64): i64;\n");
+        self.w("declare function applyNow(f: (x: i64) => i64): i64;\n");
         self.w("declare function later(f: () => i64): void;\n");
         self.w("type Row = { id: i64; name: string; done: boolean };\n");
         self.w("type Point = { x: i64; y: i64 };\n");
@@ -750,7 +750,7 @@ impl Gen<'_> {
             }
             13 if self.readable() > 0 => self.array_method(d),
             14 if self.hands => {
-                self.w("paintNow(");
+                self.w("applyNow(");
                 self.kept(&[Ty::I64], d);
                 self.w(")");
             }

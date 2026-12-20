@@ -4,7 +4,7 @@ use std::rc::Rc;
 use tsw_host::{Answer, Cx, Engine, Error, GuestFn, Host, Kept, Program, Run, Scope};
 
 const SRC: &str = r#"
-declare function button(label: string): void;
+declare function note(label: string): void;
 declare function busy(on: boolean): void;
 declare function pick(): Promise<i64>;
 declare function onPress(f: () => Promise<i64>): void;
@@ -12,34 +12,34 @@ declare function relend(f: () => i64): i64;
 declare function holdAndCall(f: () => i64): i64;
 declare function boom(): void;
 export function build(): void {
-  button("Save");
+  note("Save");
   busy(true);
 }
 export async function onOpen(): Promise<i64> {
   busy(true);
-  button("Before");
+  note("Before");
   const v = await pick();
   busy(false);
-  button("After");
+  note("After");
   return v;
 }
 export function arm(): void {
   onPress(async () => {
-    button("Pressed");
+    note("Pressed");
     const v = await pick();
-    button("Picked");
+    note("Picked");
     return v + 1;
   });
 }
 export function nested(): i64 {
   return relend(() => {
-    button("Inner");
+    note("Inner");
     return 3;
   });
 }
 export function hidden(): i64 {
   return holdAndCall(() => {
-    button("Hidden");
+    note("Hidden");
     return 4;
   });
 }
@@ -48,7 +48,7 @@ export function explode(): void {
 }
 "#;
 
-struct Ui<'a> {
+struct Notes<'a> {
     labels: &'a mut Vec<String>,
 }
 
@@ -61,7 +61,7 @@ struct App {
 struct Build;
 
 impl Scope for Build {
-    type Cx<'a> = (&'a mut Ui<'a>, &'a mut App);
+    type Cx<'a> = (&'a mut Notes<'a>, &'a mut App);
 }
 
 #[derive(Default)]
@@ -94,9 +94,9 @@ fn lent_program(e: Engine) -> Program<St> {
     let mut h = Host::<St>::new(e);
     common(&mut h);
     h.func(
-        "button",
+        "note",
         |cx: &mut Cx<'_, St>, label: String| -> Result<(), Error> {
-            cx.lent::<Build, _>(|(ui, _), _| ui.labels.push(label))
+            cx.lent::<Build, _>(|(log, _), _| log.labels.push(label))
         },
     );
     h.func(
@@ -131,7 +131,7 @@ fn owned_program(e: Engine) -> Program<St> {
     let mut h = Host::<St>::new(e);
     common(&mut h);
     h.func(
-        "button",
+        "note",
         |cx: &mut Cx<'_, St>, label: String| -> Result<(), Error> {
             cx.scope::<Shared>()?.borrow_mut().push(label);
             Ok(())
@@ -162,8 +162,8 @@ fn with_ui<R>(
     app: &mut App,
     f: impl FnOnce(&mut <Build as Scope>::Cx<'_>) -> R,
 ) -> R {
-    let mut ui = Ui { labels };
-    let mut v = (&mut ui, &mut *app);
+    let mut log = Notes { labels };
+    let mut v = (&mut log, &mut *app);
     f(&mut v)
 }
 

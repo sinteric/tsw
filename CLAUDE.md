@@ -121,8 +121,8 @@ call, so the budget covers the work between two awaits.
     API (`Engine::Wasmi`, `Engine::Wasmtime`). A `Host<T>` registers host
     functions as typed Rust closures checked against `Output::interface`
     (`func`, `func_async` answering `Answer::Now` or `Answer::Later(ticket)`,
-    each by its name in the interface, `ui.scale` for a function in
-    `declare namespace ui`). `namespace("app").func("save_doc", f)` and
+    each by its name in the interface, `app.scale` for a function in
+    `declare namespace app`). `namespace("app").func("save_doc", f)` and
     `resource::<R>().method("bump_by", f)` register `app.saveDoc` and
     `[method]R.bumpBy` (snake_case to camelCase, the same mapping as record
     fields, `tsw::camel`; `func` keeps the exact name), `.params(&[..])`
@@ -165,19 +165,19 @@ call, so the budget covers the work between two awaits.
     `.d.ts`), `tsw::compile_for(src, &world)` and the linked closures come
     from one source. A generic function or resource is registered once with
     `Generic<N>` (type parameter `T`, `U`, .., holding the value as a `Val`)
-    where its type parameters go: `signal` taking `Generic<0>` and giving
-    `Res<Signal<Generic<0>>>`, and the methods of `Signal<Generic<0>>`
+    where its type parameters go: `cell` taking `Generic<0>` and giving
+    `Res<Cell<Generic<0>>>`, and the methods of `Cell<Generic<0>>`
     (`ts_name::<V>()` names a type the way the compiler does, for
-    `Resource::name`). It declares `signal<T>` and `Signal<T>` in the world
-    and serves every instance the program imports, `signal<Pt>` and
-    `[method]Signal<Pt[]>.get` for a record the script declares too: at link
+    `Resource::name`). It declares `cell<T>` and `Cell<T>` in the world
+    and serves every instance the program imports, `cell<Pt>` and
+    `[method]Cell<Pt[]>.get` for a record the script declares too: at link
     the registration is fitted to the import, each type parameter standing
     for one type and a handle's name filled in with the type arguments, and
     while the call runs `Cx::type_args` gives them (`["Pt"]`) and
     `Cx::res_name`, `new_res`, `res` and `take_res` fill them into the
-    resource's name, so a handle is checked against `Signal<Pt>`. A value the
+    resource's name, so a handle is checked against `Cell<Pt>`. A value the
     host gives back is checked against the type the program imports. An
-    exact registration (`signal<i64>`, `[method]Signal<i64>.get`) wins over
+    exact registration (`cell<i64>`, `[method]Cell<i64>.get`) wins over
     the generic one, and the world declares only the generic one;
     `world()` refuses, with `Error::World`, an instance with no generic
     registration, a method whose first parameter is not its
@@ -261,7 +261,7 @@ call, so the budget covers the work between two awaits.
     one copy of the layout; `Val`, for a type known only at run time, is one
     more user of it. An async answer is written out when it is given, and
     copied to the program when it asks for it. A union parameter of
-    a host function, like `string | Signal<string>`, crosses as a WIT variant
+    a host function, like `string | Cell<string>`, crosses as a WIT variant
     (`Val::Variant(case, value)`): the compiler picks the case from the
     argument's type and writes the tag. A tagged union of the language,
     `{ kind: "edge"; edge: Edge } | { kind: "auto" }`, crosses both ways,
@@ -401,7 +401,7 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
 - `crates/harness/tests/records.rs`: records, lists and `T | null` passed to
-  and from host functions, kept functions and a `Signal<Row[]>`, an `f32` host
+  and from host functions, kept functions and a `Cell<Row[]>`, an `f32` host
   result and an async host function in a namespace, compared with Node; a
   variant through `harness::canon` in memory and flat.
   `crates/harness/tests/record_abi.rs` calls exports with records and lists
@@ -445,8 +445,8 @@ call, so the budget covers the work between two awaits.
   host Promise, and that the types stay at the host.
 - `crates/harness/tests/namespaces.rs`: host functions in
   `declare namespace` import from a wasm module per namespace, under the
-  names `ui.f` in the interface; the same name in two namespaces on wasmi and
-  wasmtime; a world's `import ui: interface { ... }`, its printed
+  names `calc.f` in the interface; the same name in two namespaces on wasmi and
+  wasmtime; a world's `import calc: interface { ... }`, its printed
   declarations and checks; what a namespace may not hold; merged namespaces
   and one imported from another file.
 - `crates/harness/tests/handoff_await.rs`: an `await` that waits after a
@@ -616,16 +616,16 @@ in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), the generic resource
-`Signal<T>` (`signal<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`
-and `boolean`, imported as `signal<i64>`, `[method]Signal<i64>.get` and so
+`Cell<T>` (`cell<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`
+and `boolean`, imported as `cell<i64>`, `[method]Cell<i64>.get` and so
 on, and any other `T` from the module's `Output::interface`, holding a copy),
 the hosts of records and lists in `crates/harness/src/wasm/shaped.rs`
 (`point`, `rows`, `loadRows`, `total`, `half`, `orZero`, `many`, `echoRows`,
-and `paintAt` and `styleOf`, which run the function they get), and the hosts that take a function: `paintNow`, `paintItem`, `paintText`
-and the method `Item.paint` run it during the call; `later`, `laterWith`,
+and `applyAt` and `specOf`, which run the function they get), and the hosts that take a function: `applyNow`, `applyItem`, `applyText`
+and the method `Item.apply` run it during the call; `later`, `laterWith`,
 `laterText`, `laterVoid`, `laterHear` and the method `Item.onSold` (which
 returns its item) keep it, and after a sync call both hosts run the kept
-functions, oldest first, and the results are compared. `paintText` and
+functions, oldest first, and the results are compared. `applyText` and
 `laterHear` pass the function each of the strings `"가나 abc"` and `""`, which
 the wasm host writes with `cabi_realloc` and passes as a pointer and a length.
 In `wasm.rs`, kept functions are held with `__hold`, the free memory is

@@ -254,8 +254,8 @@ fn only_the_entry_file_is_checked() {
 
 const HOST: &str = "
 world app {
-  resource Signal<T> { get: func() -> T; set: func(v: T); }
-  import useSignal<T>: func(key: string, init: T) -> Signal<T>;
+  resource Cell<T> { get: func() -> T; set: func(v: T); }
+  import useCell<T>: func(key: string, init: T) -> Cell<T>;
   resource Item { price: func() -> s64; onSold: func(f: func()) -> Item; }
   import getItem: func(k: s64) -> Item;
   import laterWith: func(f: func(n: s64) -> s64);
@@ -277,24 +277,24 @@ fn parse_reads_imports_and_resources() {
     let names: Vec<&str> = w.imports.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(
         names,
-        ["useSignal", "getItem", "laterWith", "laterAsync", "loadNum"]
+        ["useCell", "getItem", "laterWith", "laterAsync", "loadNum"]
     );
     let later = w.import("laterAsync").expect("has laterAsync");
     let cb = later.params[0].func.as_ref().expect("a function parameter");
     assert!(cb.is_async);
     assert_eq!(cb.result, Some(Wit::S64));
     assert_eq!(later.params[0].ty, Wit::Func);
-    let sig = w.import("useSignal").expect("has useSignal");
+    let sig = w.import("useCell").expect("has useCell");
     assert_eq!(sig.type_params, ["T"]);
-    assert_eq!(sig.result, Some(Wit::Handle("Signal<T>".to_owned())));
+    assert_eq!(sig.result, Some(Wit::Handle("Cell<T>".to_owned())));
     let item = w.resource("Item").expect("has Item");
     assert_eq!(item.methods.len(), 2);
     assert!(w.import("loadNum").expect("has loadNum").is_async);
 }
 
-const HOST_TEXT: &str = "declare class Signal<T> {\n  get(): T;\n  set(v: T): void;\n}\ndeclare class Item {\n  price(): i64;\n  onSold(f: () => void): Item;\n}\ndeclare function useSignal<T>(key: string, init: T): Signal<T>;\ndeclare function getItem(k: i64): Item;\ndeclare function laterWith(f: (n: i64) => i64): void;\ndeclare function laterAsync(f: () => Promise<i64>): void;\ndeclare function loadNum(k: i64): Promise<i64>;\nexport declare function arm(a: i64): void;\n";
+const HOST_TEXT: &str = "declare class Cell<T> {\n  get(): T;\n  set(v: T): void;\n}\ndeclare class Item {\n  price(): i64;\n  onSold(f: () => void): Item;\n}\ndeclare function useCell<T>(key: string, init: T): Cell<T>;\ndeclare function getItem(k: i64): Item;\ndeclare function laterWith(f: (n: i64) => i64): void;\ndeclare function laterAsync(f: () => Promise<i64>): void;\ndeclare function loadNum(k: i64): Promise<i64>;\nexport declare function arm(a: i64): void;\n";
 
-const USES: &str = "export function arm(k: i64): void {\n  const s = useSignal<i64>(\"n\", k);\n  s.set(s.get() + 1);\n  laterWith((n) => n + k);\n  laterAsync(async () => {\n    const v = await loadNum(k);\n    return v;\n  });\n  const it = getItem(k).onSold(() => {});\n  drop(it);\n}\n";
+const USES: &str = "export function arm(k: i64): void {\n  const s = useCell<i64>(\"n\", k);\n  s.set(s.get() + 1);\n  laterWith((n) => n + k);\n  laterAsync(async () => {\n    const v = await loadNum(k);\n    return v;\n  });\n  const it = getItem(k).onSold(() => {});\n  drop(it);\n}\n";
 
 #[test]
 fn the_world_declarations_are_the_prelude() {
@@ -396,8 +396,8 @@ fn a_declaration_the_world_has_is_dropped() {
         ),
         ("declare class Item {\n  price(): i64;\n}", "class `Item`"),
         (
-            "declare function useSignal<T>(key: string, init: T): Signal<T>;",
-            "function `useSignal`",
+            "declare function useCell<T>(key: string, init: T): Cell<T>;",
+            "function `useCell`",
         ),
     ] {
         let src = format!("{decl}\n\n{ARM}");
@@ -426,15 +426,15 @@ fn a_declaration_the_world_has_is_dropped() {
         "{}",
         e.msg
     );
-    let w = World::parse("world app { import ui: interface { scale: func(n: s64) -> s64; } export arm: func(k: s64); }")
+    let w = World::parse("world app { import app: interface { scale: func(n: s64) -> s64; } export arm: func(k: s64); }")
         .expect("parses");
     let e = fails(
-        &format!("declare namespace ui {{\n  function scale(n: i64): i64;\n}}\n\n{ARM}"),
+        &format!("declare namespace app {{\n  function scale(n: i64): i64;\n}}\n\n{ARM}"),
         &w,
     );
     assert!(
         e.msg
-            .starts_with("the host's world already declares function `ui.scale`"),
+            .starts_with("the host's world already declares function `app.scale`"),
         "{}",
         e.msg
     );
@@ -448,7 +448,7 @@ fn a_function_the_world_lacks_is_named_with_choices() {
     assert_eq!((e.line, e.col), (1, 18));
     assert_eq!(
         e.msg,
-        "the host gives no function `runAsync`: an app calls only the functions its host's world gives, so call one of those or write this step in the app. It gives `laterAsync`, `loadNum`, `useSignal`, `getItem`, `laterWith`."
+        "the host gives no function `runAsync`: an app calls only the functions its host's world gives, so call one of those or write this step in the app. It gives `laterAsync`, `loadNum`, `useCell`, `getItem`, `laterWith`."
     );
     assert!(e.fix.is_none());
 }
@@ -468,7 +468,7 @@ fn a_resource_the_world_lacks_is_named() {
     let e = fails(&src, &host());
     assert_eq!(
         e.msg,
-        "the host gives no resource `Order`: an app uses only the resources its host's world gives. It gives `Item`, `Signal`."
+        "the host gives no resource `Order`: an app uses only the resources its host's world gives. It gives `Item`, `Cell`."
     );
 }
 
@@ -500,8 +500,8 @@ fn parse_reports_bad_imports() {
 fn a_variant_in_the_world_is_a_union_parameter() {
     let w = World::parse(
         "world app {
-  resource Signal<T> { get: func() -> T; }
-  variant textSource { value(string), signal(Signal<string>) }
+  resource Cell<T> { get: func() -> T; }
+  variant textSource { value(string), cell(Cell<string>) }
   import label: func(v: textSource) -> s64;
   export arm: func(k: s64);
 }",
@@ -510,11 +510,11 @@ fn a_variant_in_the_world_is_a_union_parameter() {
     let label = w.import("label").expect("has label");
     assert_eq!(
         label.params[0].ty,
-        Wit::Variant(vec![Wit::String, Wit::Handle("Signal<string>".to_owned())])
+        Wit::Variant(vec![Wit::String, Wit::Handle("Cell<string>".to_owned())])
     );
     let d = w.declarations();
     assert!(
-        d.contains("declare function label(v: string | Signal<string>): i64;"),
+        d.contains("declare function label(v: string | Cell<string>): i64;"),
         "{d}"
     );
     let src = "export function arm(k: i64): void {\n  label(\"x\");\n  return;\n}\n";

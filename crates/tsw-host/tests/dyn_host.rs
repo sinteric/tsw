@@ -3,14 +3,14 @@ use tsw_host::{
     WorldFunc, WorldParam,
 };
 
-struct Button {
-    disabled: bool,
+struct Order {
+    held: bool,
     why: String,
 }
 
-impl Resource for Button {
+impl Resource for Order {
     fn name() -> String {
-        "Button".into()
+        "Order".into()
     }
 }
 
@@ -56,37 +56,33 @@ fn doc() -> Wit {
     ])
 }
 
-fn button() -> Wit {
-    Wit::Handle("Button".into())
+fn order() -> Wit {
+    Wit::Handle("Order".into())
 }
 
 type Out = Result<Option<Val>, Error>;
 
-fn disabled(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
+fn held(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
     let [Val::Handle(h), value] = args.as_slice() else {
-        return Err(Error::host(format!("disabled got {args:?}")));
+        return Err(Error::host(format!("held got {args:?}")));
     };
-    let b = cx.res(Res::<Button>::from(*h))?;
+    let b = cx.res(Res::<Order>::from(*h))?;
     match value {
-        Val::Variant(0, v) => b.disabled = **v == Val::Bool(true),
+        Val::Variant(0, v) => b.held = **v == Val::Bool(true),
         Val::Variant(1, v) => {
-            b.disabled = true;
+            b.held = true;
             if let Val::String(s) = &**v {
                 b.why.clone_from(s);
             }
         }
-        v => return Err(Error::host(format!("disabled got {v:?}"))),
+        v => return Err(Error::host(format!("held got {v:?}"))),
     }
     Ok(Some(Val::Handle(*h)))
 }
 
-fn why(cx: &mut Cx<'_, St>, b: Res<Button>) -> Result<String, Error> {
+fn why(cx: &mut Cx<'_, St>, b: Res<Order>) -> Result<String, Error> {
     let b = cx.res(b)?;
-    Ok(if b.disabled {
-        b.why.clone()
-    } else {
-        "on".into()
-    })
+    Ok(if b.held { b.why.clone() } else { "on".into() })
 }
 
 fn describe(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
@@ -122,9 +118,9 @@ fn each(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
     Ok(Some(Val::S64(sum)))
 }
 
-fn on_click(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
+fn on_event(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Out {
     let Some(Val::Func(f)) = args.into_iter().next() else {
-        return Err(Error::host("onClick got no function"));
+        return Err(Error::host("onEvent got no function"));
     };
     let k = cx.keep(&GuestFn::<Vec<Val>, Option<Val>>::from(f))?;
     cx.data_mut().handlers.push(k);
@@ -146,23 +142,23 @@ fn load(cx: &mut Cx<'_, St>, args: Vec<Val>) -> Result<Answer<Option<Val>>, Erro
 fn host(e: Engine) -> Host<St> {
     let mut h = Host::<St>::new(e);
     h.func(
-        "button",
-        |cx: &mut Cx<'_, St>| -> Result<Res<Button>, Error> {
-            cx.new_res(Button {
-                disabled: false,
+        "order",
+        |cx: &mut Cx<'_, St>| -> Result<Res<Order>, Error> {
+            cx.new_res(Order {
+                held: false,
                 why: String::new(),
             })
         },
     );
-    h.resource::<Button>()
+    h.resource::<Order>()
         .method_dyn(
-            "disabled",
+            "held",
             vec![
-                param("self", button()),
+                param("self", order()),
                 param("value", Wit::Variant(vec![Wit::Bool, Wit::String])),
             ],
-            Some(button()),
-            disabled,
+            Some(order()),
+            held,
         )
         .method("why", why);
     h.func_dyn(
@@ -177,15 +173,15 @@ fn host(e: Engine) -> Host<St> {
         Some(Wit::S64),
         each,
     );
-    h.namespace("ui").func_dyn(
-        "on_click",
+    h.namespace("app").func_dyn(
+        "on_event",
         vec![callback(
             "handler",
             vec![param("times", Wit::S64)],
             Some(Wit::S64),
         )],
         None,
-        on_click,
+        on_event,
     );
     h.func_dyn_async("load", vec![param("id", Wit::S64)], Some(Wit::String), load);
     h.export::<(i64,), i64>("run")
@@ -196,16 +192,16 @@ fn host(e: Engine) -> Host<St> {
 
 const DECLS: &str = "type Doc = { title: string; size: i64 };
 type Mode = \"read\" | \"edit\";
-declare class Button {
-  disabled(value: boolean | string): Button;
+declare class Order {
+  held(value: boolean | string): Order;
   why(): string;
 }
-declare function button(): Button;
 declare function describe(doc: Doc, mode: Mode): string;
 declare function each(f: (k: i64) => i64): i64;
 declare function load(id: i64): Promise<string>;
-declare namespace ui {
-  function onClick(handler: (times: i64) => i64): void;
+declare function order(): Order;
+declare namespace app {
+  function onEvent(handler: (times: i64) => i64): void;
 }
 export declare function run(a: i64): i64;
 export declare function fetch(a: i64): Promise<string>;
@@ -213,8 +209,8 @@ export declare function fetch(a: i64): Promise<string>;
 
 const APP: &str = r#"
 export function run(n: i64): i64 {
-  const b = button().disabled(true).disabled("busy");
-  ui.onClick((times: i64): i64 => times * 7 + n);
+  const b = order().held(true).held("busy");
+  app.onEvent((times: i64): i64 => times * 7 + n);
   let out = each((k: i64): i64 => k * 10);
   if (describe({ title: "t", size: n }, "edit") === "t/5/edit") {
     out = out + 1000;

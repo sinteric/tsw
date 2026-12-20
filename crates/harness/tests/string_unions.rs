@@ -161,7 +161,7 @@ export function f(n: i64): string {
         "type Light = \"red\" | \"amber\" | \"green\";
 type Go = \"green\" | \"go\";
 
-class Signal {
+class Cell {
   light: Light = \"red\";
   step(): void {
     if (this.light === \"red\") {
@@ -175,7 +175,7 @@ class Signal {
 }
 
 export function f(n: i64): i64 {
-  const s = new Signal();
+  const s = new Cell();
   let i = 0;
   let greens = 0;
   const g: Go = n % 2 === 0 ? \"green\" : \"go\";
