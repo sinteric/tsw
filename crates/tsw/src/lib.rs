@@ -1,6 +1,7 @@
 mod decls;
 mod iface;
 mod sites;
+mod templates;
 mod version;
 mod wit;
 mod world;
@@ -94,7 +95,7 @@ pub use sites::{
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{FnParam, Interface, Item, Wit};
-pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, camel};
+pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
 
 #[cfg(feature = "compile")]
 pub use compiler::{

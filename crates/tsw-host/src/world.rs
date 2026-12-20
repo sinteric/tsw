@@ -1,4 +1,4 @@
-use tsw::{Wit, World, WorldExport, WorldFunc, WorldParam, WorldResource, camel};
+use tsw::{Wit, World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
 
 use crate::error::Error;
 use crate::host::{Answer, Cx, Host, HostFn, IntoAsyncFunc, IntoFunc, Resource};
@@ -185,23 +185,28 @@ impl<T: 'static> Host<T> {
         let mut names: Vec<&String> = self.fns.keys().collect();
         names.sort();
         let mut w = World::default();
+        let mut uses = Vec::new();
         for (n, t) in &self.types {
-            match t {
-                Wit::Record(_) => add_type(&mut w.types, n, t)?,
-                Wit::Enum(e, _) | Wit::Tagged(e, _) if e == n => add_type(&mut w.types, n, t)?,
-                t => {
-                    return Err(Error::World(format!(
-                        "`name_type` names `{n}` {t:?}, and only a record, or an enum or a tagged union of that name, takes a name"
-                    )));
+            let fits = match t {
+                Wit::Record(_) => true,
+                Wit::Enum(e, _) | Wit::Tagged(e, _) => {
+                    e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
+                _ => false,
+            };
+            if !fits {
+                return Err(Error::World(format!(
+                    "`name_type` names `{n}` {t:?}, and only a record, or an enum or a tagged union of that name, takes a name"
+                )));
             }
+            add_type(&mut w.types, &mut uses, n, t)?;
         }
         let mut methods: Vec<(String, Vec<WorldFunc>)> = Vec::new();
         let mut handles = self.resources.clone();
         for name in names {
             let f = &self.fns[name];
             for (n, t) in &f.named {
-                add_type(&mut w.types, n, t)?;
+                add_type(&mut w.types, &mut uses, n, t)?;
             }
             for p in &f.sig {
                 if p.ty == Wit::Func && p.func.is_none() {
@@ -248,6 +253,7 @@ impl<T: 'static> Host<T> {
                 w.imports.push(func);
             }
         }
+        type_uses(&w.types, &uses)?;
         w.resources = resources(handles, &methods)?;
         w.exports.clone_from(&self.exports);
         Ok(w)
@@ -286,17 +292,83 @@ fn method_of<'a>(
     Ok((res, m))
 }
 
-fn add_type(types: &mut Vec<(String, Wit)>, name: &str, t: &Wit) -> Result<(), Error> {
-    match types.iter().find(|(n, _)| n == name) {
-        Some((_, have)) if have == t => Ok(()),
+pub(crate) struct TypeUse {
+    base: String,
+    full: String,
+    count: usize,
+}
+
+pub(crate) fn add_type(
+    types: &mut Vec<WorldType>,
+    uses: &mut Vec<TypeUse>,
+    name: &str,
+    t: &Wit,
+) -> Result<(), Error> {
+    let (name, type_params) = match t {
+        Wit::Enum(e, _) | Wit::Tagged(e, _) => match type_args(e) {
+            Some((base, args)) if base == name || e == name => {
+                if !args.iter().all(|a| is_type_param(a)) {
+                    uses.push(TypeUse {
+                        base: base.to_owned(),
+                        full: e.clone(),
+                        count: args.len(),
+                    });
+                    return Ok(());
+                }
+                (base, args)
+            }
+            None if e == name => (name, vec![]),
+            _ => {
+                return Err(Error::World(format!(
+                    "`{name}` names a type that calls itself `{e}`: give both one name"
+                )));
+            }
+        },
+        _ => (name, (0..arity(&[t])).map(type_param).collect()),
+    };
+    let wt = WorldType {
+        name: name.to_owned(),
+        type_params,
+        ty: t.clone(),
+    };
+    if let Some(p) = wt.unused_param() {
+        return Err(Error::World(format!(
+            "`{name}` does not use its type parameter `{p}`: a generic type uses every `Generic<N>` from 0 up"
+        )));
+    }
+    match types.iter().find(|have| have.name == wt.name) {
+        Some(have) if *have == wt => Ok(()),
         Some(_) => Err(Error::World(format!(
             "two different types are both named `{name}`: rename one with `#[tsw(name = \"...\")]`"
         ))),
         None => {
-            types.push((name.to_owned(), t.clone()));
+            types.push(wt);
             Ok(())
         }
     }
+}
+
+fn type_uses(types: &[WorldType], uses: &[TypeUse]) -> Result<(), Error> {
+    for u in uses {
+        let Some(t) = types
+            .iter()
+            .find(|t| t.name == u.base && !t.type_params.is_empty())
+        else {
+            return Err(Error::World(format!(
+                "the host gives `{}`, but no `{}` with type parameters: name `{}` with `Generic` in its place too, so the world declares it once",
+                u.full, u.base, u.base
+            )));
+        };
+        if t.type_params.len() != u.count {
+            return Err(Error::World(format!(
+                "the host gives `{}`, and `{}` takes {} type arguments",
+                u.full,
+                u.base,
+                t.type_params.len()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn handles_in(w: &Wit, func: Option<&WorldFunc>, out: &mut Vec<String>) {

@@ -1,5 +1,5 @@
 use crate::wit::{WIT_DEPTH, Wit};
-use crate::world::{World, WorldFunc, WorldParam, WorldResource};
+use crate::world::{World, WorldFunc, WorldParam, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -75,6 +75,7 @@ struct Reader<'t> {
     at: usize,
     world: World,
     depth: usize,
+    locals: Vec<String>,
 }
 
 const PRIMS: [(&str, Wit); 9] = [
@@ -97,6 +98,7 @@ pub(crate) fn read(text: &str) -> Result<World, String> {
         at: 0,
         world: World::default(),
         depth: 0,
+        locals: vec![],
     };
     while r.at < r.toks.len() {
         r.item()?;
@@ -238,8 +240,33 @@ impl Reader<'_> {
         self.word("type")?;
         let line = self.line();
         let n = self.name()?;
+        let type_params = self.type_params()?;
         self.punct('=')?;
-        let w = if matches!(self.peek(), Some(Tok::Text(_))) {
+        self.locals.clone_from(&type_params);
+        let w = self.alias_body(&n, &type_params, line);
+        self.locals.clear();
+        let w = w?;
+        self.punct(';')?;
+        if self.world.named_type(&n).is_some() {
+            return Err(format!("line {line}: `{n}` is declared twice"));
+        }
+        let t = WorldType {
+            name: n,
+            type_params,
+            ty: w,
+        };
+        if let Some(p) = t.unused_param() {
+            return Err(format!(
+                "line {line}: `{}` does not use its type parameter `{p}`",
+                t.name
+            ));
+        }
+        self.world.types.push(t);
+        Ok(())
+    }
+
+    fn alias_body(&mut self, n: &str, type_params: &[String], line: usize) -> Result<Wit, String> {
+        Ok(if matches!(self.peek(), Some(Tok::Text(_))) {
             let mut cases = vec![];
             loop {
                 match self.peek() {
@@ -254,7 +281,12 @@ impl Reader<'_> {
                 }
                 self.at += 1;
             }
-            Wit::Enum(n.clone(), cases)
+            if !type_params.is_empty() {
+                return Err(format!(
+                    "line {line}: `{n}` is a set of names and takes no type parameters"
+                ));
+            }
+            Wit::Enum(n.to_owned(), cases)
         } else if self.starts_case() {
             let mut cases = vec![self.case()?];
             while self.is_punct('|') {
@@ -268,18 +300,17 @@ impl Reader<'_> {
                 }
                 cases.push((k, fs));
             }
-            Wit::Tagged(n.clone(), cases)
+            let name = if type_params.is_empty() {
+                n.to_owned()
+            } else {
+                format!("{n}<{}>", type_params.join(", "))
+            };
+            Wit::Tagged(name, cases)
         } else if self.is_punct('{') {
             self.record()?
         } else {
             return self.fail("a record `{ ... }` or cases in quotes");
-        };
-        self.punct(';')?;
-        if self.world.types.iter().any(|(k, _)| *k == n) {
-            return Err(format!("line {line}: `{n}` is declared twice"));
-        }
-        self.world.types.push((n, w));
-        Ok(())
+        })
     }
 
     fn starts_case(&self) -> bool {
@@ -548,15 +579,43 @@ impl Reader<'_> {
         if let Some((_, w)) = PRIMS.iter().find(|(p, _)| *p == n) {
             return Ok(w.clone());
         }
+        if self.locals.contains(&n) {
+            return Ok(Wit::Handle(n));
+        }
+        let line = self.line();
+        let generic = self
+            .world
+            .named_type(&n)
+            .filter(|t| !t.type_params.is_empty())
+            .cloned();
+        if let Some(t) = generic {
+            if !self.is_punct('<') {
+                return Err(format!(
+                    "line {line}: `{n}` takes {} type arguments: write `{n}<...>`",
+                    t.type_params.len()
+                ));
+            }
+            self.at += 1;
+            let mut args = vec![self.ty()?];
+            while self.is_punct(',') {
+                self.at += 1;
+                args.push(self.ty()?);
+            }
+            self.punct('>')?;
+            return t
+                .instance(&args, &self.world.types)
+                .map_err(|e| format!("line {line}: {e}"));
+        }
         if self.is_punct('<') {
+            if self.world.named_type(&n).is_some() {
+                return Err(format!("line {line}: `{n}` takes no type arguments"));
+            }
             let end = self.close_angle()?;
             return Ok(Wit::Handle(self.text[start..end].to_owned()));
         }
         Ok(self
             .world
-            .types
-            .iter()
-            .find(|(k, _)| *k == n)
-            .map_or_else(|| Wit::Handle(n.clone()), |(_, w)| w.clone()))
+            .named_type(&n)
+            .map_or_else(|| Wit::Handle(n.clone()), |t| t.ty.clone()))
     }
 }

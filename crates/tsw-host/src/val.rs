@@ -71,8 +71,13 @@ pub fn name_type(out: &mut Vec<(String, Wit)>, name: &str, w: Wit) {
 }
 
 pub fn ts_name<V: Value>() -> String {
+    let mut named = Vec::new();
+    V::named(&mut named);
     let mut types = Vec::new();
-    V::named(&mut types);
+    let mut uses = Vec::new();
+    for (n, t) in &named {
+        let _ignored = crate::world::add_type(&mut types, &mut uses, n, t);
+    }
     World {
         types,
         ..World::default()

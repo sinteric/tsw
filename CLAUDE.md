@@ -143,7 +143,21 @@ call, so the budget covers the work between two awaits.
     `Error::Type`, before anything is written to the program.
     `name_type(name, wit)` names a record (or an enum), so the world declares
     `type Name = { ... }` and every signature with that record writes its name, since a
-    script uses an object type only by its name. `Res::from(handle)` reaches
+    script uses an object type only by its name. A generic record or tagged
+    union is named once with `Generic<N>` where its type parameters go
+    (`Sides<Generic<0>>`), and `#[derive(Record)]` and `#[derive(Tagged)]` on
+    a generic Rust type do that themselves: the world holds it as a
+    `tsw::WorldType` with its `type_params` (`World::types`, the body's
+    `Wit::Handle("T")` standing for `T`), declares `type Sides<T> = { ... }`
+    once and writes each use with its arguments, `Sides<f64>` or
+    `Sides<Length>`, by fitting the record to it (a type named without
+    parameters wins), and a tagged instance carries its arguments in its
+    name, `Maybe<i64>`, as the compiler names it. `WorldType::instance` fills
+    in the arguments and `WorldType::fit` finds them. `world()` refuses an
+    instance with no generic type of that name, one with another count of
+    arguments and a generic type that does not use one of its parameters, and
+    `World::from_declarations` refuses the same, a generic type used without
+    its arguments and arguments given to a type that takes none. `Res::from(handle)` reaches
     a resource that came in as a `Val::Handle`. `Host::world()` builds the `tsw::World` from those
     registrations: functions, namespaces, resources with their methods
     (every resource a signature names, too), callbacks (`GuestFn`), and the
@@ -508,6 +522,7 @@ call, so the budget covers the work between two awaits.
   `crates/tsw-host/tests/tagged.rs`,
   `crates/tsw-host/tests/decimals.rs`,
   `crates/tsw-host/tests/generic_host.rs`,
+  `crates/tsw-host/tests/generic_types.rs`,
   `crates/tsw-host/tests/nullable_parts.rs` and
   `crates/tsw-host/tests/control_flow.rs`:
   every test runs on wasmi and on wasmtime. They cover typed exports and host
@@ -538,7 +553,11 @@ call, so the budget covers the work between two awaits.
   `i64`, a record the script declares, a list of it, two type arguments, a
   generic callback and a generic async answer, an exact registration
   winning, their generic declarations, and a registration or a value that
-  does not fit refused), a prebuilt module run from its bytes alone,
+  does not fit refused), generic world types (`Sides<T>`, a generic
+  tagged union and one generic type inside another, declared once, used with
+  their arguments, read back, compiled against and run, taken by a generic
+  host function, and an instance or a type that does not fit refused), a
+  prebuilt module run from its bytes alone,
   with or without its sites, and refused when its interface section does not
   read or does not match the host, `f32`, `i32` and `u32` at the host, and
   union parameters that cross as WIT variants, tagged unions both ways

@@ -5,7 +5,14 @@ pub struct World {
     pub exports: Vec<WorldExport>,
     pub imports: Vec<WorldFunc>,
     pub resources: Vec<WorldResource>,
-    pub types: Vec<(String, Wit)>,
+    pub types: Vec<WorldType>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldType {
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub ty: Wit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +72,10 @@ impl World {
         self.resources.iter().find(|r| r.name == name)
     }
 
+    pub fn named_type(&self, name: &str) -> Option<&WorldType> {
+        self.types.iter().find(|t| t.name == name)
+    }
+
     fn add_imports(&mut self, fs: Vec<WorldFunc>) -> Result<(), String> {
         for f in fs {
             if self.import(&f.name).is_some() {
@@ -90,8 +101,8 @@ impl World {
 
     pub(crate) fn prelude(&self) -> String {
         let mut out = String::new();
-        for (n, w) in &self.types {
-            let body = match w {
+        for t in &self.types {
+            let body = match &t.ty {
                 Wit::Enum(_, cases) => cases
                     .iter()
                     .map(|c| format!("\"{c}\""))
@@ -102,7 +113,8 @@ impl World {
                 _ => continue,
             };
             out.push_str("type ");
-            out.push_str(n);
+            out.push_str(&t.name);
+            out.push_str(&type_params(&t.type_params));
             out.push_str(" = ");
             out.push_str(&body);
             out.push_str(";\n");
@@ -165,7 +177,7 @@ fn type_params(ps: &[String]) -> String {
     }
 }
 
-fn params_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+fn params_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     f.params
         .iter()
         .map(|p| format!("{}: {}", p.name, param_ts(p, named)))
@@ -173,18 +185,18 @@ fn params_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
         .join(", ")
 }
 
-fn func_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+fn func_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     format!("({}) => {}", params_ts(f, named), result_ts(f, named))
 }
 
-pub(crate) fn param_ts(p: &WorldParam, named: &[(String, Wit)]) -> String {
+pub(crate) fn param_ts(p: &WorldParam, named: &[WorldType]) -> String {
     match &p.func {
         Some(f) => func_ts(f, named),
         None => wit_ts(&p.ty, named),
     }
 }
 
-pub(crate) fn result_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+pub(crate) fn result_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     let r = f
         .result
         .as_ref()
@@ -196,7 +208,7 @@ pub(crate) fn result_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
     }
 }
 
-fn sig_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+fn sig_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     format!(
         "{}{}({}): {}",
         f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, n)| n),
@@ -206,15 +218,15 @@ fn sig_ts(f: &WorldFunc, named: &[(String, Wit)]) -> String {
     )
 }
 
-pub(crate) fn declare_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+pub(crate) fn declare_fn(f: &WorldFunc, named: &[WorldType]) -> String {
     format!("declare function {};", sig_ts(f, named))
 }
 
-pub(crate) fn space_fn(f: &WorldFunc, named: &[(String, Wit)]) -> String {
+pub(crate) fn space_fn(f: &WorldFunc, named: &[WorldType]) -> String {
     format!("function {};", sig_ts(f, named))
 }
 
-fn declare_export(e: &WorldExport, named: &[(String, Wit)]) -> String {
+fn declare_export(e: &WorldExport, named: &[WorldType]) -> String {
     let ps: Vec<String> = e
         .params
         .iter()
@@ -244,7 +256,7 @@ fn export_param(i: usize) -> String {
     }
 }
 
-pub(crate) fn declare_class(r: &WorldResource, named: &[(String, Wit)]) -> String {
+pub(crate) fn declare_class(r: &WorldResource, named: &[WorldType]) -> String {
     let mut out = format!("declare class {}{} {{", r.name, type_params(&r.type_params));
     for m in &r.methods {
         out.push_str("\n  ");
@@ -293,7 +305,7 @@ struct WitText {
     toks: Vec<String>,
     at: usize,
     types: Vec<(String, Wit)>,
-    named: Vec<(String, Wit)>,
+    named: Vec<WorldType>,
     generics: Vec<(String, usize)>,
     locals: Vec<String>,
     depth: usize,
@@ -536,7 +548,7 @@ impl WitText {
             self.eat(",");
         }
         let w = Wit::Record(fields);
-        self.named.push((n.clone(), w.clone()));
+        self.named.push(WorldType::plain(&n, w.clone()));
         self.types.push((n, w));
         Ok(())
     }
@@ -550,7 +562,7 @@ impl WitText {
             self.eat(",");
         }
         let w = Wit::Enum(n.clone(), cases);
-        self.named.push((n.clone(), w.clone()));
+        self.named.push(WorldType::plain(&n, w.clone()));
         self.types.push((n, w));
         Ok(())
     }
@@ -638,7 +650,7 @@ impl WitText {
     }
 }
 
-fn record_ts(fs: &[(String, Wit)], named: &[(String, Wit)]) -> String {
+fn record_ts(fs: &[(String, Wit)], named: &[WorldType]) -> String {
     let fs: Vec<String> = fs
         .iter()
         .map(|(n, t)| format!("{n}: {}", wit_ts(t, named)))
@@ -646,7 +658,7 @@ fn record_ts(fs: &[(String, Wit)], named: &[(String, Wit)]) -> String {
     format!("{{ {} }}", fs.join("; "))
 }
 
-fn tagged_ts(cs: &[(String, Vec<(String, Wit)>)], named: &[(String, Wit)]) -> String {
+fn tagged_ts(cs: &[(String, Vec<(String, Wit)>)], named: &[WorldType]) -> String {
     cs.iter()
         .map(|(k, fs)| {
             let mut parts = vec![format!("kind: \"{k}\"")];
@@ -657,7 +669,7 @@ fn tagged_ts(cs: &[(String, Vec<(String, Wit)>)], named: &[(String, Wit)]) -> St
         .join(" | ")
 }
 
-pub(crate) fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
+pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
     match w {
         Wit::S64 => "i64".to_owned(),
         Wit::F64 => "f64".to_owned(),
@@ -679,8 +691,17 @@ pub(crate) fn wit_ts(w: &Wit, named: &[(String, Wit)]) -> String {
         Wit::Option(t) => format!("{} | null", wit_ts(t, named)),
         Wit::Record(fs) => named
             .iter()
-            .find(|(_, k)| k == w)
-            .map_or_else(|| record_ts(fs, named), |(n, _)| n.clone()),
+            .find(|t| t.type_params.is_empty() && t.ty == *w)
+            .map(|t| t.name.clone())
+            .or_else(|| {
+                named.iter().find_map(|t| {
+                    t.fit(w, named).map(|args| {
+                        let args: Vec<String> = args.iter().map(|a| wit_ts(a, named)).collect();
+                        format!("{}<{}>", t.name, args.join(", "))
+                    })
+                })
+            })
+            .unwrap_or_else(|| record_ts(fs, named)),
         Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, _) => n.clone(),
         Wit::Func => "function".to_owned(),
         Wit::Variant(cs) => cs
