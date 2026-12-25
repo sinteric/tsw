@@ -185,6 +185,7 @@ impl<'s> Check<'s> {
         if let Some(f) = own {
             self.f().flow.learn(&path, f);
         }
+        self.changed(root);
         Ok(())
     }
 
@@ -419,6 +420,7 @@ impl<'s> Check<'s> {
             if let Some(f) = own.or(spot.element.then_some(spot.to)) {
                 flow.learn(&p, f);
             }
+            self.changed(p.root);
         }
         Ok(())
     }
@@ -518,7 +520,7 @@ impl<'s> Check<'s> {
             return Ok(());
         };
         let fr = self.fr();
-        if class.readonly[p] && !(fr.ctor && on_this && fr.class == Some(ci)) {
+        if class.readonly[p] && !(fr.ctor && on_this && fr.class == Some(class.owner[p])) {
             return fail(
                 m.span,
                 "readonly-set-once",

@@ -28,6 +28,7 @@ pub struct Checker {
 pub struct Report {
     pub calls: usize,
     pub traps: usize,
+    pub thrown: usize,
     pub out_of_fuel: usize,
 }
 
@@ -206,8 +207,10 @@ impl Checker {
                 return Err(fail(what, &js));
             }
             report.calls += 1 + c.later.len();
-            if matches!(c.wasm, Outcome::Trap(_)) {
-                report.traps += 1;
+            match c.wasm {
+                Outcome::Trap(_) => report.traps += 1,
+                Outcome::Thrown(_) => report.thrown += 1,
+                Outcome::Value(_) => {}
             }
         }
         Ok(report)
@@ -218,6 +221,7 @@ fn same(a: &Answer, w: &Outcome) -> bool {
     match (a, w) {
         (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
         (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
+        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => n == w,
         _ => false,
     }
 }

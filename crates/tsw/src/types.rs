@@ -56,6 +56,7 @@ pub(crate) enum Ty {
     Lits(usize),
     Is(bool),
     Places,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -174,6 +175,7 @@ impl Ty {
                 | Ty::Cases(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
+                | Ty::Unknown
         )
     }
 
@@ -329,12 +331,15 @@ pub(crate) struct Method {
 
 #[derive(Clone)]
 pub(crate) struct ClassDef {
+    pub(crate) base: Option<usize>,
+    pub(crate) init: Option<usize>,
     pub(crate) st: usize,
     pub(crate) methods: Vec<Method>,
     pub(crate) ctor: usize,
     pub(crate) ctor_params: Vec<Ty>,
     pub(crate) readonly: Vec<bool>,
     pub(crate) private: Vec<bool>,
+    pub(crate) owner: Vec<usize>,
 }
 
 #[derive(Clone)]

@@ -101,6 +101,22 @@ pub(crate) enum StmtKind {
     Continue,
     Return(Option<Expr>),
     Block(Vec<Stmt>),
+    Throw(Expr),
+    Catch(Box<Catch>),
+    Finally(Box<Finally>),
+}
+
+pub(crate) struct Catch {
+    pub(crate) body: Vec<Stmt>,
+    pub(crate) err: Option<LocalId>,
+    pub(crate) handler: Vec<Stmt>,
+}
+
+pub(crate) struct Finally {
+    pub(crate) body: Vec<Stmt>,
+    pub(crate) how: LocalId,
+    pub(crate) err: LocalId,
+    pub(crate) last: Vec<Stmt>,
 }
 
 pub(crate) enum Wait {
@@ -250,6 +266,8 @@ pub(crate) enum Kind {
     Lib(Lib, Vec<Expr>),
     Each(Box<Each>),
     Closure(FuncId),
+    IsA(Box<Expr>, usize),
+    ErrorText(Box<Expr>),
 }
 
 pub(crate) enum Bit {

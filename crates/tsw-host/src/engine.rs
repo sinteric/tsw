@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use tsw::{Interface, Item, TrapKind, TrapSite};
 
 use crate::abi::Memory;
-use crate::error::{Error, Stop, Trap};
+use crate::error::{Error, Stop, Thrown, Trap};
 use crate::scope::Lent;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,16 +44,18 @@ pub(crate) enum Global {
     Budget,
     Depth,
     Stack,
+    Thrown,
 }
 
 impl Global {
-    pub(crate) const ALL: [Global; 6] = [
+    pub(crate) const ALL: [Global; 7] = [
         Global::Site,
         Global::LiveLo,
         Global::LiveHi,
         Global::Budget,
         Global::Depth,
         Global::Stack,
+        Global::Thrown,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -64,6 +66,7 @@ impl Global {
             Global::Budget => tsw::BUDGET_GLOBAL,
             Global::Depth => tsw::DEPTH_GLOBAL,
             Global::Stack => tsw::STACK_GLOBAL,
+            Global::Thrown => tsw::THROWN_GLOBAL,
         }
     }
 }
@@ -158,6 +161,12 @@ impl Shape {
 
 pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> Error {
     let site = g.global(Global::Site).unwrap_or(0).cast_unsigned();
+    if !overflow
+        && tsw::site_kind(site) == Some(TrapKind::Thrown)
+        && let Some(e) = thrown(g)
+    {
+        return e;
+    }
     let stop = if overflow {
         Stop::Stack
     } else {
@@ -174,6 +183,18 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> 
         stop.message()
     };
     stopped(g, stop, message)
+}
+
+fn thrown<T>(g: &mut dyn Guest<T>) -> Option<Error> {
+    let at = g.global(Global::Thrown).ok()?;
+    let tsw::Thrown { name, message } = tsw::thrown(g.memory(), at.cast_unsigned())?;
+    let (site, stack) = place(g);
+    Some(Error::Thrown(Box::new(Thrown {
+        name,
+        message,
+        site,
+        stack,
+    })))
 }
 
 fn place<T>(g: &mut dyn Guest<T>) -> (Option<TrapSite>, Vec<TrapSite>) {

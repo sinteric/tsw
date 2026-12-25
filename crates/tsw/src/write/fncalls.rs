@@ -172,7 +172,7 @@ impl Out<'_> {
             if self.t.fns[k].asy {
                 let (s, f) = self.call_start(k);
                 out.push((name.clone(), s, f));
-                let (s, f) = self.call_resume();
+                let (s, f) = self.call_resume(k);
                 out.push((format!("{name}$resume"), s, f));
                 let (s, f) = self.call_result(k);
                 out.push((format!("{name}$result"), s, f));
@@ -205,8 +205,11 @@ impl Out<'_> {
         let ft = Rc::clone(&self.t.fns[k]);
         let mut params = vec![Ty::Fn(k)];
         params.extend(ft.params.iter().cloned());
-        let idx = self.call_fns[&k];
-        let post = |cx: &mut Self| cx.e(I::Call(idx));
+        let (idx, throws) = (self.call_fns[&k], self.throws.value(k));
+        let post = |cx: &mut Self| {
+            cx.e(I::Call(idx));
+            cx.raised_out(throws);
+        };
         self.entry(&[], &params, &ft.ret, &[], (&|_| {}, &post))
     }
 
@@ -230,8 +233,11 @@ impl Out<'_> {
         let ft = Rc::clone(&self.t.fns[k]);
         let mut params = vec![Ty::Fn(k)];
         params.extend(ft.params.iter().cloned());
-        let idx = self.call_fns[&k];
-        let post = |cx: &mut Self| cx.e(I::Call(idx));
+        let (idx, throws) = (self.call_fns[&k], self.throws.value(k));
+        let post = |cx: &mut Self| {
+            cx.e(I::Call(idx));
+            cx.raised_out(throws);
+        };
         self.entry(&[], &params, &Ty::Num(Num::I32), &[], (&|_| {}, &post))
     }
 
@@ -295,9 +301,10 @@ impl Out<'_> {
         self.entry(&[ValType::I32], &[], &ret, &[], (&|_| {}, &post))
     }
 
-    fn call_resume(&mut self) -> (Sig, WFunction) {
+    fn call_resume(&mut self, k: usize) -> (Sig, WFunction) {
         let ti = self.type_idx(vec![ValType::I32], vec![]);
-        let mut f = WFunction::new([]);
+        self.begin_fn(&Ty::Void);
+        self.n_params = 1;
         for i in [
             I::LocalGet(0),
             I::I32Load(ma(WRAP_SUB, 2)),
@@ -308,15 +315,19 @@ impl Out<'_> {
                 type_index: ti,
                 table_index: 0,
             },
+        ] {
+            self.e(i);
+        }
+        self.raised_out(self.throws.value(k));
+        for i in [
             I::LocalGet(0),
             I::LocalGet(0),
             I::I32Load(ma(WRAP_SUB, 2)),
             I::I64Load(ma(0, 3)),
             I::I64Store(ma(0, 3)),
-            I::End,
         ] {
-            f.instruction(&i);
+            self.e(i);
         }
-        ((vec![ValType::I32], vec![]), f)
+        ((vec![ValType::I32], vec![]), self.end_fn())
     }
 }

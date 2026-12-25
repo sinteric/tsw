@@ -1,0 +1,2 @@
+3:11: only an `Error`, or an object of a class made from it, can be thrown, and this is string: write `throw new Error("below zero");` [throw-errors-only]
+fix 3:11: `"below zero"` -> `new Error("below zero")`

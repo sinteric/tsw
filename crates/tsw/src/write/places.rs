@@ -134,10 +134,15 @@ impl Places {
             for l in &f.locals {
                 links.unions_in(&l.ty);
             }
-            each_expr(f, &mut |x| {
+            each_expr(f, |x| {
                 links.seen_in(x);
                 widenings::note(t, x, &mut widenings);
             });
+        }
+        for c in &t.classes {
+            if let Some(base) = c.base {
+                links.structs(c.st, t.classes[base].st);
+            }
         }
         for u in 0..t.unions.len() {
             links.unions_in(&Ty::Union(u, crate::types::Ro::Mut));

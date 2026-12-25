@@ -84,7 +84,10 @@ impl<'s> Code<'s> {
 
     pub(crate) fn gives_nothing(self) -> bool {
         match self.body() {
-            Body::Block(ss) => !ss.iter().any(returns_value),
+            Body::Block(ss) => {
+                let throws = matches!(self, Code::Arrow(..)) && ss.iter().any(throws);
+                !throws && !ss.iter().any(returns_value)
+            }
             Body::Value(_) => false,
         }
     }
@@ -126,6 +129,20 @@ fn returns_value(s: &Statement<'_>) -> bool {
             .cases
             .iter()
             .any(|c| c.consequent.iter().any(returns_value)),
+        Statement::TryStatement(t) => {
+            let parts = [Some(&t.block), t.handler.as_ref().map(|h| &h.body)];
+            let parts = parts.into_iter().chain([t.finalizer.as_ref()]).flatten();
+            parts.flat_map(|b| &b.body).any(returns_value)
+        }
+        _ => false,
+    }
+}
+
+fn throws(s: &Statement<'_>) -> bool {
+    match s {
+        Statement::ThrowStatement(_) => true,
+        Statement::BlockStatement(b) => b.body.iter().any(throws),
+        Statement::IfStatement(i) => i.alternate.as_ref().is_some_and(throws),
         _ => false,
     }
 }
@@ -269,7 +286,10 @@ impl<'s> Check<'s> {
         want: Option<&Ty>,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
         match code.body() {
-            Body::Block(ss) => self.fn_body(ss, want, code.span()),
+            Body::Block(ss) => {
+                let returns = self.returns(want, matches!(code, Code::Arrow(..)));
+                self.body_of(ss, returns, code.span())
+            }
             Body::Value(e) => self.expr_body(e, want),
         }
     }
@@ -324,7 +344,8 @@ impl<'s> Check<'s> {
             self.every_path(&ret, span)?;
             return Ok((body, ret.clone(), Fact::bare(ret)));
         }
-        let ret = r.found.unwrap_or(Ty::Void);
+        let ends = r.arrow && !self.live();
+        let ret = r.found.unwrap_or(if ends { Ty::Never } else { Ty::Void });
         if ret == Ty::NullLit {
             return only_null(span);
         }
@@ -343,7 +364,12 @@ impl<'s> Check<'s> {
 
     fn every_path(&self, ret: &Ty, span: Span) -> C<()> {
         if *ret != Ty::Void && self.live() {
-            return fail(span, "every-path-returns", "not every path returns a value");
+            let msg = if *ret == Ty::Never {
+                "a function that returns `never` does not reach its end: end each path with `throw`, or with a call that returns `never`"
+            } else {
+                "not every path returns a value"
+            };
+            return fail(span, "every-path-returns", msg);
         }
         Ok(())
     }
@@ -377,6 +403,14 @@ impl<'s> Check<'s> {
                     }
                 }
                 StmtKind::Block(b) => self.fit_returns(b, ret)?,
+                StmtKind::Catch(c) => {
+                    self.fit_returns(&mut c.body, ret)?;
+                    self.fit_returns(&mut c.handler, ret)?;
+                }
+                StmtKind::Finally(f) => {
+                    self.fit_returns(&mut f.body, ret)?;
+                    self.fit_returns(&mut f.last, ret)?;
+                }
                 _ => {}
             }
         }

@@ -87,6 +87,7 @@ impl<'c> Out<'c> {
                 }
                 self.exprs(args);
                 self.e(I::Call(self.fn_at[*f].idx));
+                self.after_call(self.throws.func(*f), &self.func(*f).ret);
             }
             Kind::Host(h, args) => {
                 self.exprs(args);
@@ -105,6 +106,8 @@ impl<'c> Out<'c> {
                 self.lam_body(lam);
             }
             Kind::Closure(f) => self.closure(*f),
+            Kind::IsA(on, class) => self.is_a(on, *class),
+            Kind::ErrorText(on) => self.error_text(on),
         }
     }
 
@@ -246,6 +249,9 @@ impl<'c> Out<'c> {
             (Ty::Union(u, _) | Ty::Cases(u, ..), Ty::Struct(..) | Ty::Cases(..)) if check => {
                 self.one_of_kinds(*u, to);
             }
+            (Ty::Unknown | Ty::Struct(..), Ty::Struct(st, _)) if check && from != to => {
+                self.still_a(*st);
+            }
             _ => {}
         }
     }
@@ -323,11 +329,10 @@ impl<'c> Out<'c> {
             LamBody::Block(ss) => {
                 let bt = self.block_type(&lam.ret);
                 self.e(I::Block(bt));
-                self.labels.push(Label::Ret);
+                self.label(Label::Ret);
                 self.in_lams += 1;
                 self.stmts(ss);
                 self.in_lams -= 1;
-                self.labels.pop();
                 if lam.ret != Ty::Void {
                     self.e(I::Unreachable);
                 }

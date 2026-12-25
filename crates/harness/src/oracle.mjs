@@ -6,7 +6,13 @@ const __MIN = -(2n ** 63n);
 const __MAX = 2n ** 63n - 1n;
 class __Trap extends Error {}
 class __Mixed extends Error {}
-function __trap(m) { throw new __Trap(m); }
+class __Error extends Error {}
+let __stopped = false;
+function __trap(m) { __stopped = true; throw new __Trap(m); }
+function __caught(e) {
+  if (!(e instanceof __Error)) { __stopped = true; throw e; }
+  return e;
+}
 function __int(a, b, op) {
   if (typeof a !== "bigint" || typeof b !== "bigint") {
     throw new __Mixed(op + " needs i64 on both sides, got " + typeof a + " and " + typeof b);
@@ -498,6 +504,8 @@ function __out(v) {
   return { t: "error", m: "unsupported result " + typeof v };
 }
 function __fail(e) {
+  __stopped = false;
+  if (e instanceof __Error) return { t: "thrown", m: e.name + ": " + e.message };
   if (e instanceof __Trap) return { t: "trap", m: e.message };
   if (e instanceof RangeError) return { t: "trap", m: e.message };
   return { t: "error", m: String(e && e.stack || e) };

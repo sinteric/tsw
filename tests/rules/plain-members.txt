@@ -1,1 +1,1 @@
-2:3: `protected` needs inheritance, which is not supported: use `private` [plain-members]
+2:3: `protected` is not supported: use `private` [plain-members]

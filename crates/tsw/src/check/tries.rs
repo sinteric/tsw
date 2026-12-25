@@ -1,0 +1,325 @@
+use oxc_ast::ast::{
+    BinaryExpression, BindingPattern, CallExpression, CatchClause, Expression, TSType,
+    ThrowStatement, TryStatement,
+};
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{self, Expr, FuncId, Kind, LocalId, Stmt, StmtKind};
+use crate::syntax::unparen;
+use crate::types::{Ro, Ty};
+use crate::typetab::ERROR_MESSAGE;
+
+use super::calls::{Args, takes};
+use super::cond::Test;
+use super::decl::Work;
+use super::flow::{Fact, Flow, owner};
+use super::infer::Code;
+use super::members::not_null;
+use super::stmt::NewVar;
+use super::{C, Check, Name, fail, fail_fix};
+
+const ERRORS_ONLY: &str = "throw-errors-only";
+const CLASSES_ONLY: &str = "instanceof-errors";
+
+struct Held {
+    breaks: Flow,
+    continues: Flow,
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn changed(&mut self, root: LocalId) {
+        self.f().touched.push(root);
+        for i in 0..self.fr().thrown.len() {
+            let now = self.fr().flow.clone();
+            let before = std::mem::take(&mut self.f().thrown[i]);
+            self.f().thrown[i] = self.join(before, now);
+        }
+    }
+
+    fn guarded<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> (T, Flow) {
+        let start = self.fr().flow.clone();
+        self.f().thrown.push(start);
+        let made = body(self);
+        let thrown = self.f().thrown.pop().expect("the flow pushed above");
+        (made, thrown)
+    }
+
+    pub(crate) fn throw_stmt(&mut self, t: &'s ThrowStatement<'s>) -> C<StmtKind> {
+        let x = self.expr(&t.argument, None);
+        let done = x.and_then(|x| self.thrown_value(x, &t.argument));
+        self.stop_here();
+        done.map(StmtKind::Throw)
+    }
+
+    fn thrown_value(&self, x: Expr, e: &'s Expression<'s>) -> C<Expr> {
+        if self.t.assignable(&x.ty, &Ty::Unknown) {
+            return Ok(x);
+        }
+        let text = self.text(e.span());
+        let fix =
+            matches!(x.ty, Ty::Str | Ty::Lits(_)).then(|| (e.span(), format!("new Error({text})")));
+        let hint = match (&fix, &x.ty) {
+            (Some((_, say)), _) => format!("write `throw {say};`"),
+            (None, Ty::NullLit) => "write `throw new Error(\"...\");`".to_owned(),
+            (None, Ty::Null(..)) => format!("check `{text} {}` first", not_null(&x.ty)),
+            _ => "put it in a field of a class made from `Error`".to_owned(),
+        };
+        fail_fix(
+            e.span(),
+            ERRORS_ONLY,
+            format!(
+                "only an `Error`, or an object of a class made from it, can be thrown, and this is {}: {hint}",
+                self.name(&x.ty)
+            ),
+            fix,
+        )
+    }
+
+    pub(crate) fn try_stmt(&mut self, t: &'s TryStatement<'s>) -> C<StmtKind> {
+        let Some(last) = &t.finalizer else {
+            let Some(h) = &t.handler else {
+                return fail(
+                    t.span,
+                    "valid-syntax",
+                    "a `try` needs a `catch` or a `finally`",
+                );
+            };
+            return Ok(self.try_catch(t, h));
+        };
+        let held: Vec<Held> = self
+            .f()
+            .loops
+            .iter_mut()
+            .map(|l| Held {
+                breaks: std::mem::take(&mut l.breaks),
+                continues: std::mem::take(&mut l.continues),
+            })
+            .collect();
+        let (body, thrown) = self.guarded(|s| match &t.handler {
+            Some(h) => {
+                let kind = s.try_catch(t, h);
+                vec![Stmt { kind, span: t.span }]
+            }
+            None => s.stmts(&t.block.body),
+        });
+        let end = self.take_flow();
+        let mut left = vec![];
+        for (k, was) in held.into_iter().enumerate() {
+            let own = &mut self.f().loops[k];
+            left.push(Held {
+                breaks: std::mem::replace(&mut own.breaks, was.breaks),
+                continues: std::mem::replace(&mut own.continues, was.continues),
+            });
+        }
+        self.f().flow = self.join(end.clone(), thrown);
+        let how = self.new_local(Ty::Num(crate::types::Num::I32));
+        let err = self.new_local(Ty::Unknown);
+        let from = self.fr().touched.len();
+        let last = self.stmts(&last.body);
+        let touched = self.fr().touched[from..].to_vec();
+        let after = self.take_flow();
+        for (k, l) in left.into_iter().enumerate() {
+            let breaks = self.jumped(l.breaks, &after, &touched);
+            let continues = self.jumped(l.continues, &after, &touched);
+            let own = std::mem::take(&mut self.f().loops[k].breaks);
+            self.f().loops[k].breaks = self.join(own, breaks);
+            let own = std::mem::take(&mut self.f().loops[k].continues);
+            self.f().loops[k].continues = self.join(own, continues);
+        }
+        self.f().flow = end.then(&after, &touched);
+        Ok(StmtKind::Finally(Box::new(ir::Finally {
+            body,
+            how,
+            err,
+            last,
+        })))
+    }
+
+    fn jumped(&self, from: Flow, after: &Flow, touched: &[LocalId]) -> Flow {
+        let through = from.clone().then(after, touched);
+        self.join(from, through)
+    }
+
+    fn try_catch(&mut self, t: &'s TryStatement<'s>, h: &'s CatchClause<'s>) -> StmtKind {
+        let (body, thrown) = self.guarded(|s| s.stmts(&t.block.body));
+        let end = std::mem::replace(&mut self.f().flow, thrown);
+        let r = self.caught(h);
+        let err = self.told(r).flatten();
+        let handler = self.stmts(&h.body.body);
+        self.join_flow(end);
+        StmtKind::Catch(Box::new(ir::Catch { body, err, handler }))
+    }
+
+    fn caught(&mut self, h: &'s CatchClause<'s>) -> C<Option<LocalId>> {
+        let Some(p) = &h.param else {
+            return Ok(None);
+        };
+        let BindingPattern::BindingIdentifier(b) = &p.pattern else {
+            self.no_names(&p.pattern);
+            return fail(
+                p.pattern.span(),
+                "caught-is-unknown",
+                "what `catch` gets is `unknown`, so it has no fields to take apart: name it, `catch (e)`, and test `e instanceof Error` first",
+            );
+        };
+        let id = self.new_local(Ty::Unknown);
+        self.declare(b, id, &NewVar::constant());
+        match p.type_annotation.as_ref().map(|t| &t.type_annotation) {
+            None | Some(TSType::TSUnknownKeyword(_)) => Ok(Some(id)),
+            Some(t) => fail_fix(
+                t.span(),
+                "caught-is-unknown",
+                format!(
+                    "anything thrown in the `try` comes here, so its type is `unknown`, not `{}`: test `{} instanceof ...` inside",
+                    self.text(t.span()),
+                    b.name
+                ),
+                Some((t.span(), "unknown".to_owned())),
+            ),
+        }
+    }
+
+    fn says_never(&self, f: FuncId) -> bool {
+        self.jobs.iter().any(|j| {
+            j.func == f
+                && matches!(&j.work, Work::Body { code, .. } if match code {
+                    Code::Fn(f) => f.return_type.is_some(),
+                    Code::Arrow(_, t) => t.is_some(),
+                })
+        })
+    }
+
+    pub(crate) fn ends_here(&mut self, x: &Expr, e: &'s Expression<'s>) -> C<bool> {
+        if x.ty != Ty::Never {
+            return Ok(false);
+        }
+        let Expression::CallExpression(c) = unparen(e) else {
+            return Ok(false);
+        };
+        let plain = match unparen(&c.callee) {
+            Expression::Identifier(id) => match self.lookup(id)? {
+                Some(Name::Lam(k)) => {
+                    let f = &self.fr().fns[k];
+                    return Ok(f.written_ret && matches!(f.code, Code::Fn(_)));
+                }
+                found => found.is_none(),
+            },
+            Expression::StaticMemberExpression(m) => {
+                matches!(unparen(&m.object), Expression::ThisExpression(_))
+            }
+            _ => false,
+        };
+        Ok(plain && matches!(x.kind, Kind::Call(f, _) if self.says_never(f)))
+    }
+
+    pub(crate) fn instance_value(&mut self, b: &'s BinaryExpression<'s>) -> C<Expr> {
+        let Test { x, yes, no } = self.instance_test(b)?;
+        self.f().flow = self.join(yes, no);
+        Ok(x)
+    }
+
+    pub(crate) fn instance_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
+        let x = self.expr(&b.left, None)?;
+        let class = match unparen(&b.right) {
+            Expression::Identifier(id) if self.lookup(id)?.is_none() => {
+                self.error_named(id.name.as_str())
+            }
+            _ => None,
+        };
+        let Some(class) = class else {
+            return fail(
+                b.right.span(),
+                CLASSES_ONLY,
+                "the right side of `instanceof` is `Error` or a class made from it",
+            );
+        };
+        let whole = Fact::of(&x);
+        let own = self.t.error_class(whole.ty.there());
+        if own.is_none() && *whole.ty.there() != Ty::Unknown {
+            return fail(
+                b.left.span(),
+                CLASSES_ONLY,
+                format!(
+                    "`instanceof` tells errors apart, and this is {}",
+                    self.name(&x.ty)
+                ),
+            );
+        }
+        let made = Ty::Struct(self.t.classes[class].st, Ro::Mut);
+        let within = own.is_some_and(|c| self.t.derives(c, class));
+        if !within && own.is_some_and(|c| !self.t.derives(class, c)) {
+            return fail(
+                b.span,
+                CLASSES_ONLY,
+                format!(
+                    "this is never true: {} is not made from {}, nor the other way round",
+                    self.name(whole.ty.there()),
+                    self.name(&made)
+                ),
+            );
+        }
+        let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
+        if let Some(p) = self.path_of(&b.left)? {
+            let on = owner(&x);
+            let is = if within {
+                whole.clone().not_null()
+            } else {
+                Fact::bare(made)
+            };
+            if is != whole {
+                self.learn_part(&mut yes, &p, on.as_ref(), is);
+            }
+            if within {
+                let left = match whole.ty {
+                    Ty::Null(_, crate::types::Nil::Null) => Some(Ty::NullLit),
+                    Ty::Null(..) => None,
+                    _ => Some(Ty::Never),
+                };
+                if let Some(t) = left {
+                    self.learn_part(&mut no, &p, on.as_ref(), Fact::bare(t));
+                }
+            }
+        }
+        let kind = Kind::IsA(Box::new(x), class);
+        Ok(Test {
+            x: Expr::new(kind, Ty::Bool, b.span),
+            yes,
+            no,
+        })
+    }
+
+    pub(crate) fn string_call(&mut self, c: &'s CallExpression<'s>, args: Args<'_, 's>) -> C<Expr> {
+        let [a] = args else {
+            return takes(c.span, "`String`", 1);
+        };
+        let x = self.printed(a)?;
+        if x.ty == Ty::Str {
+            return Ok(x);
+        }
+        let kind = Kind::Template(vec![ir::Bit::Value(x)]);
+        Ok(Expr::new(kind, Ty::Str, c.span))
+    }
+
+    pub(crate) fn unknown_member<T>(&self, name: &str, span: Span) -> C<T> {
+        let message = &self.t.structs[self.t.classes[self.t.error].st].fields[ERROR_MESSAGE].0;
+        let hint = if name == message {
+            ", or write it as text, `${e}`"
+        } else {
+            ""
+        };
+        fail(
+            span,
+            "caught-is-unknown",
+            format!("`unknown` has no `{name}`: test it with `instanceof` first{hint}"),
+        )
+    }
+}
+
+impl Flow {
+    fn then(self, after: &Flow, touched: &[LocalId]) -> Flow {
+        if !self.live || !after.live {
+            return Flow::dead();
+        }
+        self.kept(after, touched)
+    }
+}

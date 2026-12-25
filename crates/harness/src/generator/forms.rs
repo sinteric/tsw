@@ -5,15 +5,30 @@ use super::{Func, Gen, Ty, Var};
 impl Gen<'_> {
     pub(super) fn form(&mut self, ret: Ty) {
         let nested = self.depth < 3;
-        match self.pick(8) {
+        match self.pick(12) {
             0 if nested && self.loops < 2 => self.do_while(ret),
             1 if nested => self.switch(ret),
             2 | 3 if nested && self.inside < 2 => self.local(),
             4 if self.in_async && nested && self.inside < 2 => self.async_local(),
             5 => self.fields(ret),
             6 => self.swap(),
+            8 | 9 if nested => self.try_stmt(ret),
+            10 => self.throw_when(),
+            11 => self.jump(),
             _ => self.elements(),
         }
+    }
+
+    fn enter(&mut self) -> (bool, bool, bool) {
+        let was = (self.in_loop, self.in_switch, self.throws);
+        (self.in_loop, self.in_switch, self.throws) = (false, false, false);
+        was
+    }
+
+    fn leave(&mut self, was: (bool, bool, bool)) -> bool {
+        let throws = self.throws;
+        (self.in_loop, self.in_switch, self.throws) = was;
+        throws
     }
 
     fn named(&mut self, prefix: &str, ty: Ty, mutable: bool) -> String {
@@ -41,6 +56,8 @@ impl Gen<'_> {
             ty: Ty::I64,
             mutable: false,
         });
+        let outer = (self.in_loop, self.in_switch);
+        (self.in_loop, self.in_switch) = (true, false);
         self.loops += 1;
         for _ in 0..=self.pick(3) {
             self.stmt(ret);
@@ -54,6 +71,7 @@ impl Gen<'_> {
             self.stmt(ret);
         }
         self.loops -= 1;
+        (self.in_loop, self.in_switch) = outer;
         self.vars.truncate(mark.0);
         self.arrays.truncate(mark.1);
         self.funcs.truncate(mark.2);
@@ -67,7 +85,7 @@ impl Gen<'_> {
         self.w(");\n");
     }
 
-    fn fresh_value(&mut self, t: Ty) {
+    pub(super) fn fresh_value(&mut self, t: Ty) {
         let _ = write!(self.out, "pick<{}>(true, ", t.name());
         self.expr(t, 1);
         self.w(", ");
@@ -108,7 +126,9 @@ impl Gen<'_> {
     fn arm(&mut self, ret: Ty) {
         self.depth += 1;
         self.indent();
+        let was = std::mem::replace(&mut self.in_switch, true);
         self.block(ret);
+        self.in_switch = was;
         self.w("\n");
         self.indent();
         self.w("break;\n");
@@ -126,6 +146,7 @@ impl Gen<'_> {
         }
         let outer = (self.vars.clone(), std::mem::take(&mut self.arrays));
         let was = (self.depth, self.loops, self.in_async, self.funcs.len());
+        let flags = self.enter();
         if arrow {
             let _ = write!(self.out, "const {name} = (");
         } else {
@@ -161,6 +182,7 @@ impl Gen<'_> {
         self.w(";\n");
         self.inside -= 1;
         (self.depth, self.loops, self.in_async) = (was.0, was.1, was.2);
+        let throws = self.leave(flags);
         self.funcs.truncate(was.3);
         (self.vars, self.arrays) = outer;
         self.indent();
@@ -172,6 +194,7 @@ impl Gen<'_> {
             least,
             rec,
             local: true,
+            throws,
         });
     }
 
@@ -232,6 +255,7 @@ impl Gen<'_> {
         }
         let outer = (self.vars.clone(), std::mem::take(&mut self.arrays));
         let was = (self.depth, self.loops, self.funcs.len());
+        let flags = self.enter();
         self.vars.push(Var {
             name: k,
             ty: Ty::I64,
@@ -248,6 +272,7 @@ impl Gen<'_> {
         self.w(";\n");
         self.inside -= 1;
         (self.depth, self.loops) = (was.0, was.1);
+        self.throws |= self.leave(flags);
         self.funcs.truncate(was.2);
         (self.vars, self.arrays) = outer;
         self.indent();

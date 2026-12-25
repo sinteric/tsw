@@ -60,5 +60,5 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
 }
 
 pub(crate) fn in_expr(t: &Types, x: &Expr, out: &mut Widenings) {
-    each_part(x, &mut |x| note(t, x, out));
+    each_part(x, |x| note(t, x, out));
 }

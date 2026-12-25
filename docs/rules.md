@@ -500,7 +500,8 @@ export function next(n: i64): i64 {
 
 ### `every-path-returns`
 
-A function with a result returns a value on every path.
+A function with a result returns a value on every path, or throws. One whose
+result is `never` throws on every path.
 
 ```ts reject every-path-returns
 export function sign(n: i64): i64 {
@@ -564,7 +565,8 @@ export function run(n: i64): i64 {
 
 ### `no-any`
 
-`any` and `unknown` switch the checks off, so a value has a type of its own.
+`any` switches the checks off, so a value has a type of its own. `unknown` is
+the type of a caught error, see [Errors](#errors).
 
 ```ts reject no-any
 export function show(x: any): string {
@@ -1143,7 +1145,8 @@ export function get(n: i64 | null): i64 {
 
 A spread copies the fields of an object. Fields written after it take the
 place of the ones it gives, so a field written before a spread that has the
-same one would never be used.
+same one would never be used. A spread that gives none of the fields of the
+type it fills is refused too, since it would do nothing.
 
 ```ts reject object-spread
 type Row = { a: i64; b: i64 };
@@ -1738,8 +1741,9 @@ export function price(amount: string): string {
 - A `string` is text that does not change. Build one with a template,
   `` `Count: ${n}` ``, or join two strings with `+`; `s += t` adds to a
   string variable or field.
-- A template takes `string`, `i64`, `f64` and `boolean` values. An `f64`
-  prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
+- A template takes a string, a number, a `decimal`, a boolean or an error. An
+  `f64` prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
+  `String(x)` gives the same text as `` `${x}` ``.
 - `a === b` and `a !== b` compare the text. `s.length` counts UTF-16 units,
   as JavaScript does, so `"😀".length` is 2. Each string keeps that count,
   so `s.length` takes the same time however long `s` is.
@@ -1857,8 +1861,8 @@ export function count(n: i64): string {
 
 ### `template-scalars`
 
-A template prints `string`, `i64`, `f64`, `decimal` and `boolean` values.
-Print the fields of an object one by one.
+A string, a number, a `decimal`, a boolean or an error can be written as text,
+in a template or with `String(x)`. Write the fields of an object one by one.
 
 ```ts reject template-scalars
 type Point = { x: i64; y: i64 };
@@ -4265,6 +4269,34 @@ export function f(n: i64): i64 {
 }
 ```
 
+### `no-unknown-across`
+
+`unknown` does not cross to the host, which needs to know what comes. Give the
+host the text of the error, or a tagged union.
+
+```ts reject no-unknown-across
+declare function report(e: unknown): void;
+
+export function run(n: i64): void {
+  try {
+    assert(n > 0);
+  } catch (e) {
+    report(e);
+  }
+}
+```
+
+```ts fix no-unknown-across
+export function run(n: i64): string {
+  try {
+    assert(n > 0);
+    return "done";
+  } catch (e) {
+    return String(e);
+  }
+}
+```
+
 ### `no-unions-across`
 
 A union of types that are not object types, like `string | i64`, does not
@@ -4303,63 +4335,9 @@ export function total(rs: Pick[]): i64 {
   every kind, each ending in `break`, `return` or `continue`, or
   `if (r.kind === "err") { return ...; }`, after which `r` is the other kind.
 - A call whose result can be an error is stored and checked, never dropped.
-- Bugs (impossible states) use `assert(cond)`, which stops the program. There
-  is no `throw` and no `catch`.
-
-### `no-throw`
-
-Errors are values. `throw` is rejected.
-
-```ts reject no-throw
-export function check(n: i64): i64 {
-  if (n < 0) {
-    throw 1;
-  }
-  return n;
-}
-```
-
-```ts fix no-throw
-type Checked = { kind: "ok"; value: i64 } | { kind: "err"; code: i64 };
-
-function check(n: i64): Checked {
-  if (n < 0) {
-    return { kind: "err", code: 1 };
-  }
-  return { kind: "ok", value: n };
-}
-
-export function run(n: i64): i64 {
-  const r = check(n);
-  if (r.kind === "err") {
-    return -r.code;
-  }
-  return r.value;
-}
-```
-
-### `no-try`
-
-There is no `try`. A bug that should stop the program is an `assert`.
-
-```ts reject no-try
-export function safe(n: i64): i64 {
-  try {
-    return idiv(10, n);
-  } catch (e) {
-    return 0;
-  }
-}
-```
-
-```ts fix no-try
-export function safe(n: i64): i64 {
-  if (n === 0) {
-    return 0;
-  }
-  return idiv(10, n);
-}
-```
+- An error that the caller of a call need not handle at once is thrown
+  instead, see [Errors](#errors). Bugs (impossible states) use
+  `assert(cond)`, which stops the program.
 
 ### `check-kind-first`
 
@@ -4542,6 +4520,222 @@ export function run(n: i64): i64 {
 }
 ```
 
+## Errors
+
+- `throw`, `try`, `catch` and `finally` work as in JavaScript. `finally` runs
+  on every way out, a `return`, `break`, `continue` or an error, and one of
+  its own takes the place of the way out that led to it. Any of them may hold
+  an `await`.
+- Only an `Error` is thrown, or an object of a class made from it. An `Error`
+  has a `message` and a `name`, both strings; `new Error()` has an empty
+  message. `stack` and `cause` are not there.
+- `class NotFound extends Error { ... }` adds fields and methods. Its
+  constructor calls `super(message)` once, as a statement of its own, before
+  it uses `this`; without a constructor it takes what the class it extends
+  takes. It may give a field of that class a new first value, as in
+  `name = "NotFound"`, and does not replace its methods.
+- What `catch (e)` gets is `unknown`. `e instanceof NotFound` says which error
+  it is, and `e` has that class where the test holds. `${e}` and `String(e)`
+  write it as JavaScript does: `NotFound: no item 3`. `catch { ... }` leaves
+  the name out.
+- `unknown` is the type of any error, and holds nothing else. It is also the
+  type of a variable or a parameter that passes a caught error on.
+- A function whose result is `never` always throws. After a call of one, as a
+  statement, the code goes on only where it was not called, as `tsc` reads it:
+  the function writes `never`, and is called by its name or as `this.fail()`.
+- A stop is not an error, and no `catch` or `finally` sees it: a failed
+  `assert`, an integer that does not fit its type, a division by zero, an
+  index write out of range, memory or the run budget used up.
+- An error that nothing catches ends the call, and the host gets its name, its
+  message and the place of its `throw`. When the host runs a function of the
+  program inside a call, an error that leaves the function ends the whole
+  call.
+
+```ts example
+class NotFound extends Error {
+  name = "NotFound";
+  readonly id: i64;
+
+  constructor(id: i64) {
+    super(`no item ${id}`);
+    this.id = id;
+  }
+}
+
+function price(id: i64): i64 {
+  if (id > 3) {
+    throw new NotFound(id);
+  }
+  return id * 100;
+}
+
+export function label(id: i64): string {
+  let tries = 0;
+  try {
+    tries += 1;
+    return `${price(id)} won`;
+  } catch (e) {
+    if (e instanceof NotFound) {
+      return `item ${e.id} is gone`;
+    }
+    throw e;
+  } finally {
+    tries += 1;
+  }
+}
+```
+
+### `throw-errors-only`
+
+Only an `Error` or an object of a class made from it is thrown, so a `catch`
+always has a message to show. The fix puts a string in an `Error`.
+
+```ts reject throw-errors-only
+export function check(n: i64): i64 {
+  if (n < 0) {
+    throw "below zero";
+  }
+  return n;
+}
+```
+
+```ts fix throw-errors-only
+export function check(n: i64): i64 {
+  if (n < 0) {
+    throw new Error("below zero");
+  }
+  return n;
+}
+```
+
+### `caught-is-unknown`
+
+Any error may reach a `catch`, so `e` is `unknown` and is tested with
+`instanceof` before its fields are read. It is not taken apart in place, has
+no other type written, and is not joined with `null`.
+
+```ts reject caught-is-unknown
+export function run(n: i64): string {
+  try {
+    if (n < 0) {
+      throw new Error("below zero");
+    }
+    return "ok";
+  } catch (e) {
+    return e.message;
+  }
+}
+```
+
+```ts fix caught-is-unknown
+export function run(n: i64): string {
+  try {
+    if (n < 0) {
+      throw new Error("below zero");
+    }
+    return "ok";
+  } catch (e) {
+    return e instanceof Error ? e.message : "failed";
+  }
+}
+```
+
+### `instanceof-errors`
+
+`instanceof` tells errors apart: its left side is an error or `unknown`, and
+its right side is `Error` or a class made from it. A test that can never hold,
+between two classes where neither is made from the other, is an error.
+
+```ts reject instanceof-errors
+class Late extends Error {}
+
+class Full extends Error {}
+
+function show(e: Late): string {
+  return e instanceof Full ? "full" : "late";
+}
+
+export function run(): string {
+  return show(new Late("too late"));
+}
+```
+
+```ts fix instanceof-errors
+class Late extends Error {}
+
+class Full extends Error {}
+
+function show(e: Error): string {
+  return e instanceof Full ? "full" : "late";
+}
+
+export function run(): string {
+  return show(new Late("too late"));
+}
+```
+
+### `super-once`
+
+The constructor of a class with `extends` calls `super(...)` once, as a
+statement of its own and not inside an `if` or a loop, before it uses `this`.
+
+```ts reject super-once
+class Failed extends Error {
+  code: i64;
+
+  constructor(code: i64) {
+    this.code = code;
+    super(`failed with ${code}`);
+  }
+}
+
+export function run(n: i64): string {
+  return new Failed(n).message;
+}
+```
+
+```ts fix super-once
+class Failed extends Error {
+  code: i64;
+
+  constructor(code: i64) {
+    super(`failed with ${code}`);
+    this.code = code;
+  }
+}
+
+export function run(n: i64): string {
+  return new Failed(n).message;
+}
+```
+
+### `never-in-functions`
+
+`never` is the type of what a function that always throws returns, and may be
+the type of a parameter. Nothing holds it, so no variable, field or list has
+it, and it does not cross to the host.
+
+```ts reject never-in-functions
+type Failed = { code: never };
+
+export function run(n: i64): i64 {
+  return n;
+}
+```
+
+```ts fix never-in-functions
+function fail(code: i64): never {
+  throw new Error(`failed with ${code}`);
+}
+
+export function run(n: i64): i64 {
+  if (n < 0) {
+    fail(n);
+  }
+  return n;
+}
+```
+
 ## Classes
 
 - `class Name { field: T = init; private f: T; readonly g: T; constructor(...) { this.f = ...; } method(...): T { ... } }`
@@ -4558,8 +4752,11 @@ export function run(n: i64): i64 {
 
 ### `no-extends`
 
-Classes do not inherit. Share code through a field or a function. An
-`interface` does extend others, see [Object types](#object-types).
+A class extends only `Error` or a class made from it, one declared above it,
+see [Errors](#errors). Any other class shares code through a field or a
+function. A field that the other class has keeps its type there, and a method
+of it is not replaced. An `interface` does extend others, see
+[Object types](#object-types).
 
 ```ts reject no-extends
 class Base {

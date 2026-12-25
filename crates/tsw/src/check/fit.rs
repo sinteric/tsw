@@ -166,7 +166,14 @@ impl<'s> Check<'s> {
         fail(
             span,
             rule,
-            format!("expected {}, got {}{hint}", self.name(want), self.name(t)),
+            if *want == Ty::Unknown {
+                format!(
+                    "`unknown` holds only errors, and this is {}: give it the type that it is",
+                    self.name(t)
+                )
+            } else {
+                format!("expected {}, got {}{hint}", self.name(want), self.name(t))
+            },
         )
     }
 

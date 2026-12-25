@@ -1,0 +1,1 @@
+1:23: `never` is only the type of a parameter or of what a function returns [never-in-functions]

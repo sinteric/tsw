@@ -54,7 +54,7 @@ fn same(op: B, equal: bool) -> Option<bool> {
 }
 
 fn add_calls(f: &Func, out: &mut Vec<FuncId>) {
-    each_expr(f, &mut |x| {
+    each_expr(f, |x| {
         if let Kind::Call(f, _) = &x.kind {
             out.push(*f);
         }

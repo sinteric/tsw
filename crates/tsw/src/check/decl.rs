@@ -18,6 +18,7 @@ use super::destructure::From;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::infer::Code;
+use super::inherit::ERROR;
 use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
 use super::stmt::NewVar;
@@ -55,7 +56,7 @@ impl Job<'_> {
     pub(crate) fn named(&self) -> (Rc<str>, Span) {
         match &self.work {
             Work::Body { code, name, .. } => (Rc::clone(name), code.named_at()),
-            Work::Ctor { c, .. } => ("constructor".into(), c.span),
+            Work::Ctor { c, .. } | Work::Init { c, .. } => ("constructor".into(), c.span),
         }
     }
 }
@@ -68,6 +69,10 @@ pub(crate) enum Work<'s> {
         this: Option<usize>,
     },
     Ctor {
+        class: usize,
+        c: &'s Class<'s>,
+    },
+    Init {
         class: usize,
         c: &'s Class<'s>,
     },
@@ -108,7 +113,12 @@ fn not_a_declaration<T>(st: &Statement<'_>) -> C<T> {
 }
 
 pub(crate) fn taken_name<T>(span: Span, n: &str) -> C<T> {
-    fail(span, "one-definition", format!("`{n}` is already defined"))
+    let msg = if n == ERROR {
+        "`Error` is the class of errors: give this another name".to_owned()
+    } else {
+        format!("`{n}` is already defined")
+    };
+    fail(span, "one-definition", msg)
 }
 
 impl<'s> Check<'s> {
@@ -135,9 +145,12 @@ impl<'s> Check<'s> {
             let r = self.declare_fn(f, &mut exports);
             self.told(r);
         }
-        for (ci, c) in d.uclasses.iter().enumerate() {
-            let r = self.class_members(ci, c);
-            self.told(r);
+        self.error_members();
+        for c in &d.uclasses {
+            if let Some(ci) = self.class_at(c) {
+                let r = self.class_members(ci, c);
+                self.told(r);
+            }
         }
         if self.diags.is_empty() {
             self.run_jobs();
@@ -293,6 +306,7 @@ impl<'s> Check<'s> {
     }
 
     fn register(&mut self, d: &Decls<'s>) {
+        self.add_error_class();
         for (name, t, span) in &d.aliases {
             let r = self.fresh(name, *span);
             if self.told(r).is_none() {
@@ -337,6 +351,13 @@ impl<'s> Check<'s> {
                 }
                 self.made_type(name, ty);
             }
+        }
+    }
+
+    fn class_at(&self, c: &Class<'s>) -> Option<usize> {
+        match self.aliases.get(c.id.as_ref()?.name.as_str()) {
+            Some(Alias::Made(t)) => self.t.class_of(t),
+            _ => None,
         }
     }
 
@@ -385,9 +406,11 @@ impl<'s> Check<'s> {
                 self.told(r);
             }
         }
-        for (ci, c) in d.uclasses.iter().enumerate() {
-            let r = self.class_fields(ci, c);
-            self.told(r);
+        for c in &d.uclasses {
+            if let Some(ci) = self.class_at(c) {
+                let r = self.class_fields(ci, c);
+                self.told(r);
+            }
         }
         for (ri, c) in d.classes.iter().enumerate() {
             let r = self.res_methods(ri, c);
@@ -570,6 +593,7 @@ impl<'s> Check<'s> {
                 let made = s.ctor(class, c, &sig);
                 Ok((made, Fact::bare(sig.ret.clone())))
             }
+            Work::Init { class, c } => Ok((s.init(class, c, &sig), Fact::bare(Ty::Void))),
         });
         self.told(r)
     }

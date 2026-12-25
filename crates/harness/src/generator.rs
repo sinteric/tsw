@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+mod errors;
 mod forms;
 mod mixed;
 mod objects;
@@ -30,6 +31,7 @@ struct Var {
     mutable: bool,
 }
 
+#[derive(Clone)]
 struct Func {
     name: String,
     params: Vec<Ty>,
@@ -37,6 +39,7 @@ struct Func {
     least: usize,
     rec: bool,
     local: bool,
+    throws: bool,
 }
 
 struct Gen<'b> {
@@ -51,6 +54,9 @@ struct Gen<'b> {
     fresh: u32,
     depth: u32,
     loops: u32,
+    in_loop: bool,
+    in_switch: bool,
+    throws: bool,
     in_async: bool,
     hands: bool,
     inside: u32,
@@ -138,6 +144,9 @@ pub fn generate(bytes: &[u8]) -> String {
         fresh: 0,
         depth: 0,
         loops: 0,
+        in_loop: false,
+        in_switch: false,
+        throws: false,
         in_async: false,
         hands: false,
         inside: 0,
@@ -209,6 +218,7 @@ impl Gen<'_> {
         self.w("function unbox<T>(b: Box<T>): T {\n  return b.v;\n}\n\n");
         self.w("function pick<T>(c: boolean, a: T, b: T): T {\n  return c ? a : b;\n}\n\n");
         self.w(SIZES);
+        self.w(errors::CLASSES);
         for _ in 0..self.pick(4) {
             self.module_const();
         }
@@ -352,6 +362,7 @@ impl Gen<'_> {
         }
         self.depth = 0;
         self.loops = 0;
+        self.throws = false;
         let count = 1 + self.pick(6);
         let shared = self.funcs.len();
         for _ in 0..count {
@@ -370,11 +381,25 @@ impl Gen<'_> {
                 ret,
                 rec: false,
                 local: false,
+                throws: self.throws,
             });
         }
     }
 
     fn block(&mut self, ret: Ty) {
+        self.block_then(ret, |_| ());
+    }
+
+    fn looped(&mut self, ret: Ty) {
+        let was = (self.in_loop, self.in_switch);
+        (self.in_loop, self.in_switch) = (true, false);
+        self.loops += 1;
+        self.block(ret);
+        self.loops -= 1;
+        (self.in_loop, self.in_switch) = was;
+    }
+
+    fn block_then(&mut self, ret: Ty, last: impl FnOnce(&mut Self)) {
         self.w("{\n");
         self.depth += 1;
         let saved = self.vars.len();
@@ -383,6 +408,13 @@ impl Gen<'_> {
         let count = 1 + self.pick(3);
         for _ in 0..count {
             self.stmt(ret);
+        }
+        let from = self.out.len();
+        self.indent();
+        let indented = self.out.len();
+        last(self);
+        if self.out.len() == indented {
+            self.out.truncate(from);
         }
         self.vars.truncate(saved);
         self.arrays.truncate(saved_arrays);
@@ -460,9 +492,7 @@ impl Gen<'_> {
                     ty: Ty::I64,
                     mutable: false,
                 });
-                self.loops += 1;
-                self.block(ret);
-                self.loops -= 1;
+                self.looped(ret);
                 self.vars.pop();
                 self.w("\n");
             }
@@ -533,9 +563,7 @@ impl Gen<'_> {
             ty: Ty::I64,
             mutable: kw == "let",
         });
-        self.loops += 1;
-        self.block(ret);
-        self.loops -= 1;
+        self.looped(ret);
         self.vars.pop();
         if let Some((k, a)) = hidden {
             self.arrays.insert(k, a);
@@ -724,6 +752,7 @@ impl Gen<'_> {
         let f = fs[self.pick(fs.len())];
         let name = self.funcs[f].name.clone();
         let params = self.funcs[f].params.clone();
+        self.throws |= self.funcs[f].throws;
         let _ = write!(self.out, "{name}(");
         let (least, rec) = (self.funcs[f].least, self.funcs[f].rec);
         let given = least + self.pick(params.len() - least + 1);
@@ -1068,14 +1097,12 @@ impl Gen<'_> {
 
     fn kept(&mut self, params: &[Ty], d: u32) {
         let saved = self.vars.clone();
-        let funcs = std::mem::take(&mut self.funcs);
-        let (locals, top) = funcs.into_iter().partition(|f| f.local);
-        self.funcs = top;
+        let funcs = self.funcs.clone();
+        self.funcs.retain(|f| !f.local && !f.throws);
         self.vars.retain(|v| !v.mutable && !v.name.starts_with('i'));
         self.lambda(params, Ty::I64, d);
         self.vars = saved;
-        let locals: Vec<Func> = locals;
-        self.funcs.extend(locals);
+        self.funcs = funcs;
     }
 
     fn lambda(&mut self, params: &[Ty], ret: Ty, d: u32) {

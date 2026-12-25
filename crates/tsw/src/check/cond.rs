@@ -1,5 +1,5 @@
 use oxc_ast::ast::{
-    Expression, LogicalExpression, LogicalOperator, UnaryExpression, UnaryOperator,
+    BinaryOperator, Expression, LogicalExpression, LogicalOperator, UnaryExpression, UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -66,6 +66,9 @@ impl<'s> Check<'s> {
                 return self.not_test(u);
             }
             Expression::BinaryExpression(b) if is_eq(b.operator) => return self.eq_test(b),
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
+                return self.instance_test(b);
+            }
             Expression::BooleanLiteral(b) => {
                 let x = Expr::new(Kind::Bool(b.value), Ty::Bool, b.span);
                 let x = x.with(Some(Known::one(Value::Bool(b.value))));
@@ -291,6 +294,9 @@ impl<'s> Check<'s> {
                 return self.not_test(u);
             }
             Expression::BinaryExpression(b) if is_eq(b.operator) => return self.eq_test(b),
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
+                return self.instance_test(b);
+            }
             Expression::BooleanLiteral(_) => return self.cond(e),
             _ => {}
         }

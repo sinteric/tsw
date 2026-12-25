@@ -8,7 +8,8 @@ use crate::types::{Ro, Ty};
 
 use super::flow::Fact;
 use super::generic::Early;
-use super::{C, Check, fail};
+use super::inherit::{ERROR, JS_ERRORS};
+use super::{C, Check, fail, fail_fix};
 
 pub(crate) fn not_null(t: &Ty) -> &'static str {
     if t.may_be_missing() {
@@ -31,6 +32,7 @@ impl<'s> Check<'s> {
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             Ty::Null(..) => return self.maybe_null(ot, span),
+            Ty::Unknown => return self.unknown_member(name, span),
             _ => return self.no_field(ot, name, span),
         };
         let at: Vec<Option<usize>> = ids.iter().map(|i| self.t.field_named(*i, name)).collect();
@@ -116,7 +118,7 @@ impl<'s> Check<'s> {
     pub(crate) fn has_method(&self, ot: &Ty, name: &str) -> bool {
         self.t
             .class_of(ot)
-            .is_some_and(|c| self.t.classes[c].methods.iter().any(|m| m.name == name))
+            .is_some_and(|c| self.method_of(c, name).is_some())
     }
 
     pub(crate) fn private_ok(&self, ot: &Ty, name: &str, span: Span) -> C<()> {
@@ -125,15 +127,18 @@ impl<'s> Check<'s> {
         };
         let class = &self.t.classes[ci];
         let fields = &self.t.structs[class.st].fields;
-        let hidden = match fields.iter().position(|(n, _)| n == name) {
-            Some(p) => class.private[p],
-            None => class.methods.iter().any(|m| m.name == name && m.private),
+        let owner = match fields.iter().position(|(n, _)| n == name) {
+            Some(p) => class.private[p].then_some(class.owner[p]),
+            None => self
+                .method_of(ci, name)
+                .filter(|(_, m)| m.private)
+                .map(|(c, _)| c),
         };
-        if hidden && self.fr().class != Some(ci) {
+        if let Some(own) = owner.filter(|_| self.fr().class != owner) {
             return fail(
                 span,
                 "private-stays-inside",
-                format!("`{name}` is private to {}", self.name(ot)),
+                format!("`{name}` is private to {}", self.name(&self.class_ty(own))),
             );
         }
         Ok(())
@@ -292,6 +297,16 @@ impl<'s> Check<'s> {
                 _ => (self.class_named(name), vec![]),
             };
         let Some(ci) = st.and_then(|st| self.t.structs[st].cls) else {
+            if JS_ERRORS.contains(&name) {
+                return fail_fix(
+                    id.span,
+                    "known-name",
+                    format!(
+                        "`Error` is the one class of errors here: write `new Error(...)` instead of `{name}`, or make a class of your own from it"
+                    ),
+                    Some((id.span, ERROR.to_owned())),
+                );
+            }
             return fail(
                 x.span,
                 "no-new-resource",

@@ -74,6 +74,7 @@ impl Types {
             (Ty::Lits(_), Ty::Str) => value,
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
             (Ty::Is(_), Ty::Bool) => true,
+            (from, Ty::Unknown) => ro_of(from) == Ro::Mut && self.error_class(from).is_some(),
             (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.fits(a, b, value, by),
             (f, Ty::Null(t, _)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
@@ -128,8 +129,9 @@ impl Types {
         if a.st == b.st {
             return self.ro_fits(a.ro, b.ro, self.fields(a.st));
         }
-        if self.structs[b.st].cls.is_some() {
-            return false;
+        if let Some(to) = self.structs[b.st].cls {
+            let made = self.structs[a.st].cls;
+            return made.is_some_and(|c| self.derives(c, to)) && a.ro == b.ro;
         }
         by.given((a, b), |by| {
             (0..self.fields(b.st).len()).all(|j| self.field_fits(a, b, j, by))
@@ -231,6 +233,9 @@ impl Types {
     pub(crate) fn joined(&self, a: &Ty, b: &Ty) -> Option<Ty> {
         if !is_object(a) || !is_object(b) || ro_of(a) != ro_of(b) {
             return None;
+        }
+        if let Some(c) = self.both_errors(a, b) {
+            return Some(Ty::Struct(self.classes[c].st, ro_of(a)));
         }
         let ids: Vec<usize> = [self.members(a), self.members(b)].concat();
         let own = [a, b].into_iter().filter_map(|t| match t {

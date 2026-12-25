@@ -4,6 +4,10 @@ use std::rc::Rc;
 use crate::known::Value;
 use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Spot, StructDef, Ty, UnionDef};
 
+pub(crate) const ERROR_MESSAGE: usize = 0;
+pub(crate) const ERROR_NAME: usize = 1;
+pub(crate) const ERROR_SITE: usize = 2;
+
 const SHOWN_SPOTS: usize = 8;
 
 #[derive(Clone, Default)]
@@ -14,6 +18,7 @@ pub(crate) struct Types {
     pub(crate) classes: Vec<Rc<ClassDef>>,
     pub(crate) resources: Vec<ResDef>,
     pub(crate) fns: Vec<Rc<FnSig>>,
+    pub(crate) error: usize,
     held_by: HashMap<usize, Vec<usize>>,
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
@@ -60,6 +65,7 @@ impl Types {
             Ty::Void => "void".into(),
             Ty::NullLit => "null".into(),
             Ty::Never => "never".into(),
+            Ty::Unknown => "unknown".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
             Ty::Cases(u, vs, r) => {
@@ -157,6 +163,30 @@ impl Types {
             Ty::Struct(i, _) => self.structs[*i].cls,
             _ => None,
         }
+    }
+
+    pub(crate) fn bases(&self, class: usize) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(class), |c| self.classes[*c].base)
+    }
+
+    pub(crate) fn derives(&self, class: usize, from: usize) -> bool {
+        self.bases(class).any(|c| c == from)
+    }
+
+    pub(crate) fn made_from(&self, class: usize) -> Vec<usize> {
+        let all = 0..self.classes.len();
+        all.filter(|c| self.derives(*c, class))
+            .map(|c| self.classes[c].st)
+            .collect()
+    }
+
+    pub(crate) fn error_class(&self, t: &Ty) -> Option<usize> {
+        self.class_of(t).filter(|c| self.derives(*c, self.error))
+    }
+
+    pub(crate) fn both_errors(&self, a: &Ty, b: &Ty) -> Option<usize> {
+        let (a, b) = (self.error_class(a)?, self.error_class(b)?);
+        self.bases(a).find(|c| self.derives(b, *c))
     }
 
     pub(crate) fn flat(&self, fields: &[(String, Ty)]) -> bool {

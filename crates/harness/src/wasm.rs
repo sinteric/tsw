@@ -546,6 +546,7 @@ pub enum CallError {
 
 enum Fail {
     Trap(String),
+    Thrown(String),
     Fuel,
     Harness(String),
 }
@@ -606,6 +607,7 @@ impl Program {
         match r {
             Ok(v) => Ok(Outcome::Value(v)),
             Err(Fail::Trap(t)) => Ok(Outcome::Trap(t)),
+            Err(Fail::Thrown(t)) => Ok(Outcome::Thrown(t)),
             Err(Fail::Fuel) => Err(CallError::OutOfFuel),
             Err(Fail::Harness(m)) => Err(CallError::Harness(m)),
         }
@@ -658,12 +660,15 @@ impl Program {
                         self.compact(i)?;
                     }
                 }
-                Err(Fail::Trap(t)) => {
+                Err(f) => {
                     self.store.data_mut().kept.clear();
-                    self.later.push(Outcome::Trap(t));
+                    self.later.push(match f {
+                        Fail::Trap(t) => Outcome::Trap(t),
+                        Fail::Thrown(t) => Outcome::Thrown(t),
+                        _ => return Err(f),
+                    });
                     self.reset_depth()?;
                 }
-                Err(f) => return Err(f),
             }
         }
         self.compact(self.queue.len())?;
@@ -889,9 +894,26 @@ impl Program {
         let f = self.func(name)?;
         let ty = f.ty(&self.store);
         let mut out: Vec<Val> = ty.results().map(|t| zero(&t)).collect();
-        f.call(&mut self.store, args, &mut out)
-            .map_err(|e| classify(&e))?;
+        if let Err(e) = f.call(&mut self.store, args, &mut out) {
+            return Err(self.thrown().map_or_else(|| classify(&e), Fail::Thrown));
+        }
         Ok(out)
+    }
+
+    fn thrown(&mut self) -> Option<String> {
+        let site = self.inst.get_global(&mut self.store, tsw::SITE_GLOBAL)?;
+        let site = site.get(&mut self.store).i32()?.cast_unsigned();
+        if tsw::site_kind(site) != Some(tsw::TrapKind::Thrown) {
+            return None;
+        }
+        let at = self
+            .inst
+            .get_global(&mut self.store, tsw::THROWN_GLOBAL)?
+            .get(&mut self.store)
+            .i32()?;
+        let memory = self.memory().ok()?;
+        let e = tsw::thrown(memory.data(&self.store), at.cast_unsigned())?;
+        Some(format!("{}: {}", e.name, e.message))
     }
 
     fn call_sync(&mut self, ex: &Export, args: &[Value]) -> Result<Value, Fail> {

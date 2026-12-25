@@ -2,11 +2,11 @@ use std::rc::Rc;
 
 use oxc_ast::ast::{
     Class, ClassElement, MethodDefinition, MethodDefinitionKind, MethodDefinitionType,
-    PropertyDefinitionType, PropertyKey, TSAccessibility,
+    PropertyDefinition, PropertyDefinitionType, PropertyKey, TSAccessibility,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Func, Host, Kind, Place, Shape, Stmt, StmtKind};
+use crate::ir::{Func, Host, Shape};
 use crate::types::{Fields, FnSig, Method, Ro, Ty};
 
 use super::arrows::Given;
@@ -14,9 +14,9 @@ use super::decl::{Job, Work};
 use super::infer::Code;
 use super::{C, Check, Fill, Frame, fail};
 
-type CtorParams<'s> = (Vec<Ty>, Vec<Fill<'s>>);
+pub(crate) type CtorParams<'s> = (Vec<Ty>, Vec<Fill<'s>>);
 
-fn constructor<'s>(c: &'s Class<'s>) -> Option<&'s MethodDefinition<'s>> {
+pub(crate) fn constructor<'s>(c: &'s Class<'s>) -> Option<&'s MethodDefinition<'s>> {
     c.body.body.iter().find_map(|el| match el {
         ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => {
             Some(&**m)
@@ -25,16 +25,65 @@ fn constructor<'s>(c: &'s Class<'s>) -> Option<&'s MethodDefinition<'s>> {
     })
 }
 
+#[derive(Default)]
+pub(crate) struct Members {
+    pub(crate) fields: Fields,
+    pub(crate) private: Vec<bool>,
+    pub(crate) owner: Vec<usize>,
+}
+
+fn field_name<'s>(p: &'s PropertyDefinition<'s>) -> C<&'s str> {
+    let PropertyKey::StaticIdentifier(k) = &p.key else {
+        return fail(
+            p.span,
+            "no-hash-private",
+            "field names must be plain identifiers (no `#private`, no computed names)",
+        );
+    };
+    if p.r#static {
+        return fail(
+            p.span,
+            "no-static",
+            "static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls",
+        );
+    }
+    if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition {
+        return fail(p.span, "no-abstract", "abstract fields are not supported");
+    }
+    if p.definite {
+        return fail(
+            p.span,
+            "field-needs-value",
+            "`!:` is not allowed: give the field a value",
+        );
+    }
+    if p.declare || !p.decorators.is_empty() {
+        return fail(
+            p.span,
+            "plain-members",
+            "declare/decorated fields are not supported",
+        );
+    }
+    if matches!(p.accessibility, Some(TSAccessibility::Protected)) {
+        return fail(
+            p.span,
+            "plain-members",
+            "`protected` is not supported: use `private`",
+        );
+    }
+    Ok(k.name.as_str())
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn class_checks(&self, c: &'s Class<'s>) -> C<&'s str> {
         let Some(id) = &c.id else {
             return fail(c.span, "valid-syntax", "class needs a name");
         };
-        if c.heritage.is_some() {
+        if c.heritage.is_some() && c.type_parameters.is_some() {
             return fail(
                 c.span,
                 "no-extends",
-                "class inheritance (`extends`) is not supported: keep the other object in a field, or use a union with `kind`",
+                "a class with type parameters does not extend another: keep the other object in a field",
             );
         }
         if !c.implements.is_empty() {
@@ -58,76 +107,17 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_fields(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
-        let st = self.t.classes[ci].st;
-        let mut fields = Fields::default();
-        let mut pv = vec![];
+        let mut own = match &c.heritage {
+            Some(h) => {
+                let base = self.base_of(ci, h)?;
+                Rc::make_mut(&mut self.t.classes[ci]).base = Some(base);
+                self.members_of(base)
+            }
+            None => Members::default(),
+        };
         for el in &c.body.body {
             match el {
-                ClassElement::PropertyDefinition(p) => {
-                    let PropertyKey::StaticIdentifier(k) = &p.key else {
-                        return fail(
-                            p.span,
-                            "no-hash-private",
-                            "field names must be plain identifiers (no `#private`, no computed names)",
-                        );
-                    };
-                    if p.r#static {
-                        return fail(
-                            p.span,
-                            "no-static",
-                            "static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls",
-                        );
-                    }
-                    if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition
-                        || p.r#override
-                    {
-                        return fail(
-                            p.span,
-                            "no-extends",
-                            "abstract/override fields need inheritance, which is not supported",
-                        );
-                    }
-                    if p.definite {
-                        return fail(
-                            p.span,
-                            "field-needs-value",
-                            "`!:` is not allowed: give the field a value",
-                        );
-                    }
-                    if p.declare || !p.decorators.is_empty() {
-                        return fail(
-                            p.span,
-                            "plain-members",
-                            "declare/decorated fields are not supported",
-                        );
-                    }
-                    if matches!(p.accessibility, Some(TSAccessibility::Protected)) {
-                        return fail(
-                            p.span,
-                            "plain-members",
-                            "`protected` needs inheritance, which is not supported: use `private`",
-                        );
-                    }
-                    let Some(ta) = &p.type_annotation else {
-                        return fail(
-                            p.span,
-                            "write-types",
-                            "a class field needs a type: `name: T`",
-                        );
-                    };
-                    let t = self.resolve(&ta.type_annotation)?;
-                    let n = k.name.to_string();
-                    let t = if p.optional {
-                        self.left_out(t, &n, p.span)?
-                    } else {
-                        t
-                    };
-                    if fields.find(&n).is_some() {
-                        return fail(p.span, "one-definition", format!("duplicate field `{n}`"));
-                    }
-                    fields.push(n, t, p.readonly, p.optional);
-                    pv.push(matches!(p.accessibility, Some(TSAccessibility::Private)));
-                }
+                ClassElement::PropertyDefinition(p) => self.class_field(ci, p, &mut own)?,
                 ClassElement::MethodDefinition(_) => {}
                 ClassElement::StaticBlock(b) => {
                     return fail(b.span, "no-static", "static blocks are not supported");
@@ -144,17 +134,68 @@ impl<'s> Check<'s> {
                 }
             }
         }
-        Rc::make_mut(&mut self.t.classes[ci]).readonly = std::mem::take(&mut fields.ro);
-        Rc::make_mut(&mut self.t.structs[st]).fill(fields);
-        Rc::make_mut(&mut self.t.classes[ci]).private = pv;
+        let def = Rc::make_mut(&mut self.t.classes[ci]);
+        let st = def.st;
+        def.readonly = std::mem::take(&mut own.fields.ro);
+        def.private = own.private;
+        def.owner = own.owner;
+        Rc::make_mut(&mut self.t.structs[st]).fill(own.fields);
+        Ok(())
+    }
+
+    fn class_field(
+        &mut self,
+        ci: usize,
+        p: &'s PropertyDefinition<'s>,
+        own: &mut Members,
+    ) -> C<()> {
+        let name = field_name(p)?;
+        let from = own.fields.find(name);
+        if let Some(i) = from.filter(|i| own.owner[*i] != ci) {
+            self.field_again(p, &own.fields, i, own.private[i])?;
+            own.fields.ro[i] = p.readonly;
+            own.owner[i] = ci;
+            return Ok(());
+        }
+        if p.r#override {
+            return fail(
+                p.span,
+                "no-extends",
+                "`override` is for a field that the class it extends has: drop it",
+            );
+        }
+        let Some(ta) = &p.type_annotation else {
+            return fail(
+                p.span,
+                "write-types",
+                "a class field needs a type: `name: T`",
+            );
+        };
+        let t = self.resolve(&ta.type_annotation)?;
+        let t = if p.optional {
+            self.left_out(t, name, p.span)?
+        } else {
+            t
+        };
+        if from.is_some() {
+            return fail(
+                p.span,
+                "one-definition",
+                format!("duplicate field `{name}`"),
+            );
+        }
+        own.fields.push(name.to_owned(), t, p.readonly, p.optional);
+        own.private
+            .push(matches!(p.accessibility, Some(TSAccessibility::Private)));
+        own.owner.push(ci);
         Ok(())
     }
 
     pub(crate) fn class_members(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
         let st = self.t.classes[ci].st;
         let cname = self.t.structs[st].name.clone();
-        let mut ctor_params = vec![];
-        let mut ctor_defaults = vec![];
+        self.fields_beside_methods(ci, c)?;
+        let mut own = None;
         for el in &c.body.body {
             let ClassElement::MethodDefinition(m) = el else {
                 continue;
@@ -176,13 +217,18 @@ impl<'s> Check<'s> {
                     );
                 }
                 MethodDefinitionKind::Constructor => {
-                    (ctor_params, ctor_defaults) = self.ctor_params(m)?;
+                    own = Some(self.ctor_params(m)?);
                 }
                 MethodDefinitionKind::Method => {
                     self.add_method(ci, &cname, k.name.as_str(), m)?;
                 }
             }
         }
+        if self.t.classes[ci].base.is_some() {
+            self.error_ctor(ci, c, own);
+            return Ok(());
+        }
+        let (ctor_params, ctor_defaults) = own.unwrap_or_default();
         let func = self.reserve(Rc::new(FnSig {
             params: ctor_params.clone(),
             ret: Ty::Struct(st, Ro::Mut),
@@ -261,6 +307,7 @@ impl<'s> Check<'s> {
                 format!("`{mname}` is already a member of {cname}"),
             );
         }
+        self.not_overriding(ci, mname, m.span)?;
         let fname = format!("{cname}.{mname}");
         let func = self.push_fn(code, &fname, sig, open, Some(ci));
         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
@@ -284,7 +331,7 @@ impl<'s> Check<'s> {
             return fail(
                 m.span,
                 "no-extends",
-                "override/abstract need inheritance, which is not supported",
+                "`override` and `abstract` methods are not supported: a class adds methods to the one it extends, under names of their own",
             );
         }
         if !m.decorators.is_empty() {
@@ -368,36 +415,9 @@ impl<'s> Check<'s> {
             Some(m) => self.bind_given(&m.value.params, &given),
             None => (vec![], vec![]),
         };
-        let st = self.t.classes[ci].st;
-        let fields = self.t.structs[st].fields.clone();
-        let mut body = vec![];
-        let mut unset = vec![];
-        for (i, (n, t)) in fields.iter().enumerate() {
-            if self.t.left_out(st, i) {
-                let none = Expr::new(Kind::Null, t.clone(), c.span);
-                let me = Expr::new(Kind::Local(this), sig.ret.clone(), c.span);
-                let kind = StmtKind::Set(Place::Field(me, i), none);
-                body.push(Stmt { kind, span: c.span });
-            } else {
-                unset.push(n.clone());
-            }
-        }
-        self.f().flow.unset(unset);
         let told = self.diags.len();
-        for el in &c.body.body {
-            if let ClassElement::PropertyDefinition(p) = el
-                && let (PropertyKey::StaticIdentifier(k), Some(v)) = (&p.key, &p.value)
-                && let Some(i) = fields.iter().position(|(n, _)| n == k.name.as_str())
-            {
-                let r = self.expr_as(v, &fields[i].1);
-                if let Some(value) = self.told(r) {
-                    let me = Expr::new(Kind::Local(this), sig.ret.clone(), p.span);
-                    let kind = StmtKind::Set(Place::Field(me, i), value);
-                    body.push(Stmt { kind, span: p.span });
-                }
-                self.f().flow.set_field(&fields[i].0);
-            }
-        }
+        let mut body = vec![];
+        self.first_values(ci, c, &mut body);
         body.extend(first);
         if let Some(b) = m.and_then(|m| m.value.body.as_ref()) {
             let r = self.fn_body(&b.statements, Some(&Ty::Void), c.span);

@@ -25,7 +25,7 @@ module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number conversion, assertion, stopped
-inside a call, budget used up, memory used up). A site's value is its place
+inside a call, budget used up, memory used up, an error that nothing caught). A site's value is its place
 in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
 low four bits name the kind even in a module without the section, and a stop
 with no source place, like memory used up, has place 0 and its kind.
@@ -36,6 +36,16 @@ table. The exported `__reset` sets `__site` back to 0, so a call that stops
 reports a site of its own, and 0 names no kind.
 `tsw::strip_sites` returns the module without the section. This works on
 wasmi and wasmtime alike, since it needs no trap offset from the engine.
+
+A program throws and catches errors (`throw`, `try`, `catch`, `finally`)
+inside the wasm: a thrown error stays in a global, a function that may throw
+returns, and its caller tests the global and jumps to its `catch` or
+`finally` or returns too. No engine feature for exceptions is needed, and a
+function that cannot throw has no test. An error that nothing catches stops
+the call with a trap of kind `TrapKind::Thrown` at the place of its `throw`.
+The exported i32 global `__thrown` (`tsw::THROWN_GLOBAL`) then holds an
+address, and `tsw::thrown(&memory, address)` reads the error's name and
+message there. A stop is never caught by the program.
 
 Each module also carries its `Output::interface` in a custom section
 `tsw.interface` (format `tsw::INTERFACE_FORMAT`), which `tsw::strip_sites`
@@ -114,7 +124,12 @@ call, so the budget covers the work between two awaits.
     missing (`?.`, `?:`) has a type of its own there, `Nil::Missing` beside
     `Nil::Null` (`types.rs`), because `tsc` calls it `undefined`; in the wasm and
     at the host both are the same nothing. `check/optional.rs` follows a `?.`
-    chain, whose cuts are `Kind::Safe` in the IR. `check/widen.rs`
+    chain, whose cuts are `Kind::Safe` in the IR. `check/tries.rs` checks
+    `throw` and `try`, and joins what is known on every way into a `catch`, a
+    `finally` and the code after it; `check/inherit.rs` checks classes that
+    extend `Error`. `write/throws.rs` finds the functions that may throw,
+    through calls and function values, and `write/errors.rs` writes the test
+    after each call of one, and the jumps through `finally`. `check/widen.rs`
     makes a number that nobody gave a type a `number` when one is put into
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
@@ -353,7 +368,11 @@ call, so the budget covers the work between two awaits.
     function that returns an error. Its `HostError` keeps the `error` for the
     host to downcast, the `site` of the call in the program's source and, with
     `call_stack`, the `stack` that led to it; when the function was called
-    inside another one's callback, they are those of the innermost. A program that stops is `Error::Trap`, whose `Trap::stop` names
+    inside another one's callback, they are those of the innermost. An error
+    that the program throws and nothing catches is `Error::Thrown`, with its
+    `name`, its `message`, the `site` of its `throw` and, with `call_stack`,
+    the `stack`; one that leaves a function the host called inside a call ends
+    the whole call. A program that stops is `Error::Trap`, whose `Trap::stop` names
     why, the same on both engines and with or without the sites section:
     `Stop::Budget`, `Stop::Memory` (past the host's memory limit),
     `Stop::Stack` (the engine's stack ran out), `Stop::Nested` (past
@@ -404,7 +423,9 @@ call, so the budget covers the work between two awaits.
     `crates/bench/apps/strings.ts` (`cargo run --release -p bench --bin strings`),
     and of length, comparison, search and slices on one long string, from
     `crates/bench/apps/text.ts` (`cargo run --release -p bench --bin text`),
-    each on wasmi and wasmtime.
+    and of calls that may throw, `try`, `finally` and a throw that is caught
+    next to calls that cannot, from `crates/bench/apps/errors.ts`
+    (`cargo run --release -p bench --bin errors`), each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
     and 5,000 functions.
@@ -456,7 +477,9 @@ that `crates/harness/package-lock.json` pins.
   made of object types (`crates/harness/src/generator/objects.rs`): fields in
   any order, wider objects where fewer fields are asked, `readonly` fields,
   unions with any tag, optional fields read with `?.` and set with `??=`,
-  spreads that leave fields out and `...rest`;
+  spreads that leave fields out and `...rest`; and `throw`, `try` and
+  `finally` with classes made from `Error`, jumps out of each part included
+  (`crates/harness/src/generator/errors.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -464,14 +487,17 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
-  Four programs outside the tests differ on purpose: `tsc` calls a `const`,
+  Six programs outside the tests differ on purpose: `tsc` calls a `const`,
   or a local function without a written result, "implicitly any" when a loop's
   narrowing depends on it, it takes `a` for
   `null` after `!(a ?? b)`, which is not so for an `a` of `0`, it gives
   `xs[i]` a type without `null`, so it refuses to compare
-  `xs[0] ?? "other"` with `"other"` when the elements cannot be that, and it
+  `xs[0] ?? "other"` with `"other"` when the elements cannot be that, it
   gives `{ ...s, note: "a" }` a `note` that takes no `null`, where tsw keeps
-  the type of `s`.
+  the type of `s`, it refuses to read the names in code that can never run
+  after a call of a `never` function, once a loop or a `try` is around it, and
+  its parser takes the second `<` of `a << f(g<string>(x))` for the start of
+  type arguments and refuses the line.
 - `crates/harness/tests/ordinary.rs`: 40 small App programs in
   `tests/ordinary/`, each written by an AI model from its request in
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
@@ -750,6 +776,13 @@ that `crates/harness/package-lock.json` pins.
   `?:` fields and a parameter with `?` crossing both ways as `option<T>`,
   after an `await` and in a kept function. `tests/corpus/optional_*.ts` and
   `tests/corpus/assign_when.ts` run them, `??=`, `||=` and `&&=` against Node.
+- `crates/tsw/tests/errors.rs`: the errors for `throw`, `catch`,
+  `instanceof`, classes that extend `Error`, `super`, `never` and what is
+  known after a `try`. `crates/tsw-host/tests/errors.rs`: on wasmi and on
+  wasmtime, an error that nothing catches reaches the host with its name, its
+  message, its place and its call stack, from a plain call, an async one, a
+  callback and a kept function, one thrown again keeps its place, and a stop
+  is not caught. `tests/corpus/errors_*.ts` run errors against Node.
 - `crates/tsw-host/tests/constants.rs`: on wasmi and on wasmtime, module
   constants given to the host, read by a kept function after compactions, and
   read a million times within a small memory limit.
@@ -771,7 +804,10 @@ type are BigInt, `+ - *`, unary `-`, `<<` and `idiv` trap outside the
 type's range, an `f32` is a Number rounded with `Math.fround` after each
 operation and written with the fewest digits that read back as it, a BigInt
 becomes a Number only where `Output::widened` says so and traps past 2^53,
-mixing two number types anywhere else is an error, and an index write out of range traps. The test host is defined twice,
+mixing two number types anywhere else is an error, and an index write out of range traps.
+A program's `Error` is a class of its own there, so its `catch` sees only
+errors the program throws and a trap passes through every `catch` and
+`finally`. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)

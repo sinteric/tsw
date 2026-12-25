@@ -96,6 +96,11 @@ impl<'s> Check<'s> {
     fn copied(&mut self, e: &'s Expression<'s>) -> C<Copied> {
         let x = self.expr(e, None)?;
         match x.ty {
+            Ty::Struct(..) if self.t.error_class(&x.ty).is_some() => fail(
+                e.span(),
+                SPREAD_RULE,
+                "a spread does not copy an error's `message` and `name`: write the fields you need, `{ message: e.message }`",
+            ),
             Ty::Struct(st, ro) => Ok(Copied { x, st, ro }),
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
@@ -162,7 +167,27 @@ impl<'s> Check<'s> {
                 format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
             );
         }
+        self.something_in_common(st, &items, o.span)?;
         self.object_of_type(st, items, tag, o.span)
+    }
+
+    fn something_in_common(&self, st: usize, items: &[Item<'s>], span: Span) -> C<()> {
+        let fields = self.t.fields(st);
+        let given = self.names_of(items);
+        let needed = (0..fields.len()).any(|i| !self.t.left_out(st, i));
+        let shared = fields.iter().any(|(n, _)| given.contains(n));
+        let written = items.iter().any(|i| matches!(i, Item::Field(_)));
+        if needed || shared || written || fields.is_empty() || given.is_empty() {
+            return Ok(());
+        }
+        fail(
+            span,
+            SPREAD_RULE,
+            format!(
+                "nothing copied here is a field of {}, which has `{}`: write the fields it takes",
+                self.t.structs[st].name, fields[0].0
+            ),
+        )
     }
 
     pub(crate) fn frozen_object(

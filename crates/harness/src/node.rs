@@ -125,6 +125,7 @@ fn answer(r: &Json) -> Result<Answer, String> {
         "s" => Answer::Outcome(Outcome::Value(Value::Str(text("v")))),
         "v" => Answer::Outcome(Outcome::Value(Value::Void)),
         "trap" => Answer::Outcome(Outcome::Trap(text("m"))),
+        "thrown" => Answer::Outcome(Outcome::Thrown(text("m"))),
         _ => Answer::Rejected(text("m")),
     })
 }

@@ -202,6 +202,29 @@ impl<'c> Out<'c> {
         out
     }
 
+    pub(crate) fn raising(&self, exports: &[Export]) -> Vec<u32> {
+        let mut out = vec![];
+        for ex in exports {
+            if self.throws.func(ex.func) {
+                let at = self.fn_at[ex.func];
+                out.push(at.idx);
+                if self.func(ex.func).asy {
+                    out.push(at.resume);
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn resume_wrapper(&mut self, inner: u32) -> (Sig, WFunction) {
+        self.begin_fn(&Ty::Void);
+        self.n_params = 1;
+        self.e(I::LocalGet(0));
+        self.e(I::Call(inner));
+        self.raised_out(true);
+        ((vec![ValType::I32], vec![]), self.end_fn())
+    }
+
     pub(crate) fn needs_wrapper(&self, params: &[Ty], ret: &Ty) -> bool {
         let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
         flat > MAX_FLAT_PARAMS
@@ -216,14 +239,17 @@ impl<'c> Out<'c> {
 
     pub(crate) fn export_wrapper(
         &mut self,
-        inner: u32,
+        (inner, throws): (u32, bool),
         params: &[Ty],
         ret: &Ty,
         (inner_params, inner_results): Sig,
     ) -> (Sig, WFunction) {
         let taken: usize = params.iter().map(|t| t.vals().len()).sum();
         let extra: Vec<ValType> = inner_params.into_iter().skip(taken).collect();
-        let post = |cx: &mut Self| cx.e(I::Call(inner));
+        let post = |cx: &mut Self| {
+            cx.e(I::Call(inner));
+            cx.raised_out(throws);
+        };
         let ((p, r), body) = self.entry(&[], params, ret, &extra, (&|_| {}, &post));
         if *ret == Ty::Void {
             return ((p, inner_results), body);

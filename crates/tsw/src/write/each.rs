@@ -41,6 +41,7 @@ impl<'c> Out<'c> {
                 let func = self.func(*f);
                 self.give(&given[..func.params.len()]);
                 self.e(I::Call(self.fn_at[*f].idx));
+                self.after_call(self.throws.func(*f), &func.ret);
                 func.ret.clone()
             }
             Back::Named(Target::Host(h)) => {
@@ -57,6 +58,7 @@ impl<'c> Out<'c> {
                 self.e(I::LocalGet(held));
                 self.give(&given[..sig.params.len()]);
                 self.indirect(held, k);
+                self.after_call(self.throws.value(k), &sig.ret);
                 sig.ret.clone()
             }
         }

@@ -5,6 +5,7 @@ use tsw::{TrapKind, TrapSite};
 #[derive(Debug)]
 pub enum Error {
     Trap(Box<Trap>),
+    Thrown(Box<Thrown>),
     Host(Box<HostError>),
     Link(String),
     Abi { want: u32, got: Option<u32> },
@@ -50,6 +51,14 @@ pub struct Trap {
     pub stack: Vec<TrapSite>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Thrown {
+    pub name: String,
+    pub message: String,
+    pub site: Option<TrapSite>,
+    pub stack: Vec<TrapSite>,
+}
+
 #[derive(Debug)]
 pub struct HostError {
     pub error: Box<dyn std::error::Error + Send + Sync>,
@@ -69,6 +78,13 @@ impl Error {
     pub fn trap(&self) -> Option<&Trap> {
         match self {
             Error::Trap(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn thrown(&self) -> Option<&Thrown> {
+        match self {
+            Error::Thrown(t) => Some(t),
             _ => None,
         }
     }
@@ -100,6 +116,16 @@ impl fmt::Display for Error {
                 ),
                 None => write!(f, "the program stopped: {}", t.message),
             },
+            Error::Thrown(t) => {
+                write!(f, "the program threw {}", t.name)?;
+                if !t.message.is_empty() {
+                    write!(f, ": {}", t.message)?;
+                }
+                match &t.site {
+                    Some(s) => write!(f, " at {}", place(s)),
+                    None => Ok(()),
+                }
+            }
             Error::Host(e) => match &e.site {
                 Some(s) => write!(
                     f,

@@ -5,6 +5,7 @@ pub const SITE_GLOBAL: &str = "__site";
 pub const DEPTH_GLOBAL: &str = "__depth";
 pub const STACK_GLOBAL: &str = "__stack";
 pub const BUDGET_GLOBAL: &str = "__budget";
+pub const THROWN_GLOBAL: &str = "__thrown";
 pub const STACK_SLOTS: u32 = 256;
 pub(crate) const SECTION: &str = "tsw.sites";
 
@@ -19,10 +20,11 @@ pub enum TrapKind {
     Stop,
     Budget,
     Memory,
+    Thrown,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 9] = [
+    const ALL: [TrapKind; 10] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -32,6 +34,7 @@ impl TrapKind {
         TrapKind::Stop,
         TrapKind::Budget,
         TrapKind::Memory,
+        TrapKind::Thrown,
     ];
 
     pub fn message(self) -> &'static str {
@@ -45,6 +48,7 @@ impl TrapKind {
             TrapKind::Stop => "stopped here",
             TrapKind::Budget => "the call used up the budget the host set",
             TrapKind::Memory => "the program used up the memory the host allows",
+            TrapKind::Thrown => "an error that nothing caught",
         }
     }
 
@@ -130,6 +134,29 @@ pub fn stack_sites(
             lookup_site(table, u32::from_le_bytes(bytes.try_into().ok()?))
         })
         .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thrown {
+    pub name: String,
+    pub message: String,
+}
+
+pub fn thrown(memory: &[u8], at: u32) -> Option<Thrown> {
+    let word = |k: usize| {
+        let at = (at as usize).checked_add(4 * k)?;
+        let bytes = memory.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+    };
+    let text = |k: usize| {
+        let (from, len) = (word(k)?, word(k + 1)?);
+        let bytes = memory.get(from..from.checked_add(len)?)?;
+        String::from_utf8(bytes.to_vec()).ok()
+    };
+    Some(Thrown {
+        name: text(0)?,
+        message: text(2)?,
+    })
 }
 
 pub fn strip_sites(wasm: &[u8]) -> Vec<u8> {
