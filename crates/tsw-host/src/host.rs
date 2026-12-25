@@ -8,7 +8,7 @@ use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
     Block, Engine, FuncInfo, Global, Guest, HostCall, Import, Limits, Raw, RawFn, RawTy, Shape,
-    stopped,
+    stopped, unthrown,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
@@ -119,7 +119,7 @@ macro_rules! into_func {
                         Ok(match self(&mut Cx { g: &mut *g, targs: &site.targs }, $($v),*)? {
                             Answer::Now(r) => {
                                 let s = abi::stash(g, site.result.as_ref(), &r)?;
-                                g.state().rt.answer = Some(s);
+                                g.state().rt.answer = Some(Ok(s));
                                 Reply::Given
                             }
                             Answer::Later(t) => Reply::Later(t),
@@ -219,7 +219,7 @@ impl<T: 'static> Registered<T> {
                     Ok(match f(cx, vals)? {
                         Answer::Now(r) => {
                             let s = abi::stash(g, site.result.as_ref(), &r)?;
-                            g.state().rt.answer = Some(s);
+                            g.state().rt.answer = Some(Ok(s));
                             Reply::Given
                         }
                         Answer::Later(t) => Reply::Later(t),
@@ -767,6 +767,7 @@ fn enter<T>(g: &mut dyn Guest<T>, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, 
     };
     g.state().rt.nested += 1;
     let out = g.invoke(func, raw);
+    let out = out.and_then(|out| unthrown(g).map(|()| out));
     g.state().rt.nested -= 1;
     g.set_global(Global::Site, site)?;
     if let Some(d) = depth {
@@ -1459,7 +1460,8 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
                 .answer
                 .take()
             {
-                Some(s) => abi::unstash(g, s, args, results),
+                Some(Ok(s)) => abi::unstash(g, s, args, results),
+                Some(Err(t)) => Err(t.into()),
                 None if item.result.is_none() => Ok(()),
                 None => Err(Error::ty(format!("`{}` has no answer yet", item.name))),
             },

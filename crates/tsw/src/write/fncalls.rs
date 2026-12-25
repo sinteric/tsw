@@ -146,6 +146,7 @@ impl Out<'_> {
                 s.e(I::LocalGet(j));
             }
         };
+        self.may_throw(true);
         self.e(I::LocalGet(0));
         self.e(I::I32Const(HOST_FN));
         self.e(I::I32And);
@@ -162,6 +163,8 @@ impl Out<'_> {
             table_index: 0,
         });
         self.e(I::End);
+        self.e(I::Return);
+        self.end_throwing(&ft.ret);
         ((pv, rv), self.end_fn())
     }
 
@@ -208,7 +211,7 @@ impl Out<'_> {
         let (idx, throws) = (self.call_fns[&k], self.throws.value(k));
         let post = |cx: &mut Self| {
             cx.e(I::Call(idx));
-            cx.raised_out(throws);
+            cx.handed_out(throws, &ft.ret);
         };
         self.entry(&[], &params, &ft.ret, &[], (&|_| {}, &post))
     }

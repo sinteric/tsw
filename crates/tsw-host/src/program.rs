@@ -3,8 +3,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::abi;
-use crate::engine::{Block, Global, Guest, Raw, State};
-use crate::error::Error;
+use crate::engine::{Block, Global, Guest, Raw, State, call_named as call, unthrown};
+use crate::error::{Error, Thrown};
 use crate::host::{
     Async, GuestFn, Kept, Res, Resource, Ticket, call_value, check_fn, kept, lower_args,
     lower_call, new_res, res, take_res, value_fits,
@@ -14,6 +14,8 @@ use crate::val::{Args, Ret, fit_all};
 use tsw::Wit;
 
 const COMPACT_AFTER: usize = 8;
+
+type Answered = Result<abi::Stash, Thrown>;
 
 pub(crate) enum Store<T: 'static> {
     #[cfg(feature = "wasmi")]
@@ -107,11 +109,6 @@ fn one_i32<T>(g: &mut dyn Guest<T>, name: &str, args: &[Raw]) -> Result<i32, Err
         [Raw::I32(x)] => Ok(*x),
         _ => Err(Error::engine(format!("`{name}` did not give one i32"))),
     }
-}
-
-fn call<T>(g: &mut dyn Guest<T>, name: &str, args: &[Raw]) -> Result<Vec<Raw>, Error> {
-    let f = g.state().shape.func(name)?;
-    g.invoke(f, args)
 }
 
 fn reported<T, X>(
@@ -539,7 +536,20 @@ impl<T: 'static> Program<T> {
             )));
         }
         value.fits(want.as_ref())?;
-        segment(g, |g| {
+        self.go_on(task, |g| abi::stash(g, want.as_ref(), &value).map(Ok))
+    }
+
+    pub fn refuse<R: Ret>(&mut self, task: Task<R>, error: Thrown) -> Result<Run<R>, Error> {
+        self.g().state().shape.own(task.prog, "this task")?;
+        self.go_on(task, |_| Ok(Err(error)))
+    }
+
+    fn go_on<R: Ret>(
+        &mut self,
+        task: Task<R>,
+        answer: impl FnOnce(&mut dyn Guest<T>) -> Result<Answered, Error>,
+    ) -> Result<Run<R>, Error> {
+        segment(self.g(), |g| {
             let len =
                 u32::try_from(task.blob.len()).map_err(|_| Error::engine("frame over 4 GiB"))?;
             let base = one_i32(g, "__blob", &[Raw::I32(len.cast_signed())])?;
@@ -549,7 +559,7 @@ impl<T: 'static> Program<T> {
                 "__unpack",
                 &[Raw::I32(len.cast_signed()), Raw::I32(task.off)],
             )?;
-            let s = abi::stash(g, want.as_ref(), &value)?;
+            let s = answer(g)?;
             g.state().rt.answer = Some(s);
             call(g, &format!("{}$resume", task.export), &[Raw::I32(fp)])?;
             drive(g, &task.export, fp)
@@ -560,9 +570,10 @@ impl<T: 'static> Program<T> {
         self.g().state().shape.own_fn(&k.func)?;
         segment(self.g(), |g| {
             call_value(g, &k.func, &args, |g, f, raw| {
-                let out = g.invoke(f, raw);
+                let out = g.invoke(f, raw)?;
+                unthrown(g)?;
                 g.state().rt.keep_lifted = true;
-                out
+                Ok(out)
             })
         })
     }
@@ -671,6 +682,24 @@ impl<T: 'static> Program<T> {
         value: V,
     ) -> Result<Run<R>, Error> {
         scope::lend::<_, S, _>(self, v, |p| p.complete(task, value))
+    }
+
+    pub fn refuse_with<S: 'static, R: Ret>(
+        &mut self,
+        scope: S,
+        task: Task<R>,
+        error: Thrown,
+    ) -> (Result<Run<R>, Error>, S) {
+        self.scoped(scope, |p| p.refuse(task, error))
+    }
+
+    pub fn refuse_in<S: Scope, R: Ret>(
+        &mut self,
+        v: &mut S::Cx<'_>,
+        task: Task<R>,
+        error: Thrown,
+    ) -> Result<Run<R>, Error> {
+        scope::lend::<_, S, _>(self, v, |p| p.refuse(task, error))
     }
 
     pub fn start<A: Args, R: Ret>(

@@ -6,6 +6,8 @@ pub const DEPTH_GLOBAL: &str = "__depth";
 pub const STACK_GLOBAL: &str = "__stack";
 pub const BUDGET_GLOBAL: &str = "__budget";
 pub const THROWN_GLOBAL: &str = "__thrown";
+pub const NEW_ERROR: &str = "__new_error";
+pub const THROW: &str = "__throw";
 pub const STACK_SLOTS: u32 = 256;
 pub(crate) const SECTION: &str = "tsw.sites";
 
@@ -140,22 +142,28 @@ pub fn stack_sites(
 pub struct Thrown {
     pub name: String,
     pub message: String,
+    pub error: u32,
+    pub site: u32,
+    pub depth: u32,
 }
 
 pub fn thrown(memory: &[u8], at: u32) -> Option<Thrown> {
     let word = |k: usize| {
         let at = (at as usize).checked_add(4 * k)?;
         let bytes = memory.get(at..at.checked_add(4)?)?;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
     let text = |k: usize| {
-        let (from, len) = (word(k)?, word(k + 1)?);
+        let (from, len) = (word(k)? as usize, word(k + 1)? as usize);
         let bytes = memory.get(from..from.checked_add(len)?)?;
         String::from_utf8(bytes.to_vec()).ok()
     };
     Some(Thrown {
         name: text(0)?,
         message: text(2)?,
+        error: word(4)?,
+        site: word(5)?,
+        depth: word(6)?,
     })
 }
 

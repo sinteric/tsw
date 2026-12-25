@@ -361,7 +361,7 @@ impl<'c> Out<'c> {
         self.first_time();
         self.args(args);
         self.lower_args(&host.params);
-        self.e(I::Call(at.idx));
+        self.call_host(at.idx);
         self.e(I::I32Eqz);
         self.suspend_if(k);
         self.when_resumed();

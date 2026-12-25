@@ -3745,6 +3745,24 @@ one for each function type that crosses. It takes a handle the host gave too,
 and then calls the host back. Its parameters past 16 flat values go to memory
 as any export's do.
 
+An error that leaves such a function does not stop the program. The export
+returns zeros, and the exported `i32` global `__thrown` holds the address of
+seven `i32`s: the name's pointer and length, the message's pointer and length,
+the error's own address, the site of its `throw` and, with the call stack on,
+the depth it was thrown at. Otherwise `__thrown` is 0. A host function that
+got such an error returns at once, with any result, and the program goes on
+with the error at its call. To handle the error instead, the host calls
+`__throw(0)`, which clears it, and `__throw(address)` throws it again while
+the same call runs. An error that nothing catches in an export, or in an
+`async` function, stops the program, with `__thrown` set the same way.
+
+To refuse a call, a host function writes a name and a message as UTF-8 at
+`cabi_realloc(0, 0, 1, length)` each, calls
+`__new_error(name, name_length, message, message_length)`, which returns the
+error's address, passes that to `__throw`, and returns any result. The
+program tests for an error after each call of a host function, before it reads
+the result; for an `async` one it tests after the call and after `[result]`.
+
 To keep functions after the call, write their handles as `i32`s at
 `cabi_realloc(0, 0, 4, 4 * n)` and call `__hold(ptrs, n)`: it moves the
 functions and every value they use to the held area at the bottom of the
@@ -4546,10 +4564,16 @@ export function run(n: i64): i64 {
 - A stop is not an error, and no `catch` or `finally` sees it: a failed
   `assert`, an integer that does not fit its type, a division by zero, an
   index write out of range, memory or the run budget used up.
+- The host may refuse a call of one of its functions or resource methods. The
+  program sees that as an `Error` with the name and the message the host gave,
+  thrown at the call, or at the `await` for an `async` one. A host function
+  that fails in any other way stops the program.
+- When the host runs a function of the program inside a call, an error that
+  leaves the function goes on from the host's function as it is, so a `catch`
+  around `list.forEach(f)` of the host sees the same object, unless the host
+  handles the error itself.
 - An error that nothing catches ends the call, and the host gets its name, its
-  message and the place of its `throw`. When the host runs a function of the
-  program inside a call, an error that leaves the function ends the whole
-  call.
+  message and the place of its `throw`, or of the call that was refused.
 
 ```ts example
 class NotFound extends Error {

@@ -19,16 +19,14 @@ impl Gen<'_> {
         }
     }
 
-    fn enter(&mut self) -> (bool, bool, bool) {
-        let was = (self.in_loop, self.in_switch, self.throws);
-        (self.in_loop, self.in_switch, self.throws) = (false, false, false);
+    fn enter(&mut self) -> (bool, bool) {
+        let was = (self.in_loop, self.in_switch);
+        (self.in_loop, self.in_switch) = (false, false);
         was
     }
 
-    fn leave(&mut self, was: (bool, bool, bool)) -> bool {
-        let throws = self.throws;
-        (self.in_loop, self.in_switch, self.throws) = was;
-        throws
+    fn leave(&mut self, was: (bool, bool)) {
+        (self.in_loop, self.in_switch) = was;
     }
 
     fn named(&mut self, prefix: &str, ty: Ty, mutable: bool) -> String {
@@ -182,7 +180,7 @@ impl Gen<'_> {
         self.w(";\n");
         self.inside -= 1;
         (self.depth, self.loops, self.in_async) = (was.0, was.1, was.2);
-        let throws = self.leave(flags);
+        self.leave(flags);
         self.funcs.truncate(was.3);
         (self.vars, self.arrays) = outer;
         self.indent();
@@ -194,7 +192,6 @@ impl Gen<'_> {
             least,
             rec,
             local: true,
-            throws,
         });
     }
 
@@ -272,7 +269,7 @@ impl Gen<'_> {
         self.w(";\n");
         self.inside -= 1;
         (self.depth, self.loops) = (was.0, was.1);
-        self.throws |= self.leave(flags);
+        self.leave(flags);
         self.funcs.truncate(was.2);
         (self.vars, self.arrays) = outer;
         self.indent();

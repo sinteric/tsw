@@ -90,6 +90,8 @@ impl<'c> Out<'c> {
             Shape::Named { target, .. } => {
                 self.begin_fn(&func.ret);
                 self.n_params = pv.len() as u32;
+                let host = matches!(target, Target::Host(_));
+                self.may_throw(host);
                 for k in 1..self.n_params {
                     self.e(I::LocalGet(k));
                 }
@@ -99,6 +101,10 @@ impl<'c> Out<'c> {
                         let host = &self.hosts[h];
                         self.call_import(self.host_at[h].idx, &host.params, &host.ret);
                     }
+                }
+                if host {
+                    self.e(I::Return);
+                    self.end_throwing(&func.ret);
                 }
             }
             _ => {
@@ -233,7 +239,7 @@ impl<'c> Out<'c> {
             let mut params = vec![Ty::Fn(fk)];
             params.extend(sig.params.iter().cloned());
             self.lower_args(&params);
-            self.e(I::Call(host.idx));
+            self.call_host(host.idx);
             self.e(I::I32Eqz);
             self.suspend_if(k);
             self.e(I::Else);

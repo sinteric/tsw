@@ -94,6 +94,7 @@ pub(crate) struct Out<'c> {
     pub(crate) depth: u32,
     pub(crate) finals: Vec<OpenFinally>,
     pub(crate) throws: Throws,
+    pub(crate) error_tid: i32,
     pub(crate) ret: Ty,
     pub(crate) func: Option<&'c Func>,
     pub(crate) vars: Vec<u32>,
@@ -172,7 +173,8 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         labels: vec![],
         depth: 0,
         finals: vec![],
-        throws: Throws::of(checked),
+        throws: Throws::default(),
+        error_tid: 0,
         ret: Ty::Void,
         func: None,
         vars: vec![],
@@ -199,6 +201,11 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
 impl<'c> Out<'c> {
     fn program(&mut self, checked: &'c Checked) -> R<Vec<u8>> {
         let mut exports = self.plan(&checked.exports);
+        self.throws = Throws::of(checked, self.call_hosts.keys().copied());
+        if self.throws.used {
+            let error = self.t.classes[self.t.error].st;
+            self.error_tid = self.tid_of(&Ty::Struct(error, Ro::Mut));
+        }
         let jobs = self.jobs(&checked.exports);
         let base = self.fb + N_HELPERS;
         let mut built = Built::default();
