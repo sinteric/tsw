@@ -1,14 +1,14 @@
 # Ordinary programs
 
 Each heading names a program in this directory, and the text under it is the
-request it was written from. An AI that knew the names of a few tsw
-decisions but not its rules wrote each program from its request and the
-paragraph quoted here, and the programs stay as they were written, so the share that compiles shows how much ordinary TypeScript
-tsw takes: "Write one TypeScript module that passes `tsc --strict`. Use only
-the language and its standard library: no imports, no DOM, no Node. Where the
-request names a host function, declare it with `declare function`. Export the
-functions the request asks for. Write it the way you normally would, with no
-comments."
+request it was written from. An AI that knew the names of a few tsw decisions
+but not its rules wrote each program from its request and the paragraph quoted
+here, and the programs stay as they were written, so the share that compiles
+shows how much ordinary TypeScript tsw takes: "Write one TypeScript module
+that passes `tsc --strict`. Use only the language and its standard library: no
+imports, no DOM, no Node. Where the request names a host function, declare it
+with `declare function`. Export the functions the request asks for. Write it
+the way you normally would, with no comments."
 
 ## invoice-total
 
