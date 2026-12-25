@@ -24,13 +24,25 @@ pub(crate) enum Ty {
     Struct(usize, Ro),
     Union(usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
-    Array(Box<Ty>, bool, Option<Rc<Known>>),
+    Array(Box<Ty>, bool, Option<Rc<Elems>>),
     Null(Box<Ty>),
     Res(usize),
     Fn(usize),
     Lits(usize),
     Is(bool),
     Places,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Elems {
+    pub(crate) known: Option<Known>,
+    pub(crate) spots: Option<Rc<[Spot]>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Spot {
+    pub(crate) ty: Ty,
+    pub(crate) known: Option<Known>,
 }
 
 pub(crate) const MAX_TYPE_DEPTH: usize = 64;
@@ -74,7 +86,33 @@ impl Ty {
     }
 
     pub(crate) fn list(el: Ty, known: Option<Known>) -> Ty {
-        Ty::Array(Box::new(el), false, known.map(|k| Rc::new(k.kept())))
+        let elems = known.map(|k| Elems {
+            known: Some(k.kept()),
+            spots: None,
+        });
+        Ty::Array(Box::new(el), false, elems.map(Rc::new))
+    }
+
+    pub(crate) fn fixed_list(el: &Ty, known: Option<Known>, spots: Vec<Spot>) -> Ty {
+        let elems = Elems {
+            known: known.map(|k| k.kept()),
+            spots: Some(spots.into()),
+        };
+        Ty::Array(Box::new(el.deep()), true, Some(Rc::new(elems)))
+    }
+
+    pub(crate) fn elem_known(&self) -> Option<&Known> {
+        match self {
+            Ty::Array(_, _, elems) => elems.as_ref()?.known.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn spots(&self) -> Option<&Rc<[Spot]>> {
+        match self {
+            Ty::Array(_, _, elems) => elems.as_ref()?.spots.as_ref(),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_ptr(&self) -> bool {
@@ -181,6 +219,7 @@ pub(crate) struct StructDef {
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
     pub(crate) ro: Vec<bool>,
+    pub(crate) known: Vec<Option<Known>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

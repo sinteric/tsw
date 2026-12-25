@@ -20,6 +20,9 @@ impl Check<'_> {
                 }
                 self.why_not(a, b)
             }
+            (Ty::Array(a, ..), Ty::Array(b, ..)) if self.t.assignable(a, b) => Some(
+                " (its elements are kept in another form there: copy it, `[...xs]`)".to_owned(),
+            ),
             (Ty::Array(a, ..), Ty::Array(b, ..)) => self.why_not(a, b),
             (Ty::Struct(a, f), Ty::Struct(b, t)) if self.t.structs[*b].cls.is_none() => {
                 (0..self.t.fields(*b).len()).find_map(|j| self.field_apart((*a, *f), (*b, *t), j))
@@ -62,8 +65,13 @@ impl Check<'_> {
                 shown(to)
             ));
         }
+        let copy = if self.t.assignable(own, want) {
+            ", kept in another form: copy it, `{ ...x }`"
+        } else {
+            ""
+        };
         Some(format!(
-            " (`{name}` is {} there and {} here)",
+            " (`{name}` is {} there and {} here{copy})",
             self.name(want),
             self.name(own)
         ))

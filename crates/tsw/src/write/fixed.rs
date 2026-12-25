@@ -1,0 +1,388 @@
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use oxc_ast::ast::BinaryOperator as B;
+
+use crate::folds;
+use crate::ir::{Bit, Expr, Func, FuncId, Kind, Part, Piece, Shape, Step, StmtKind};
+use crate::types::{Num, Ty};
+use crate::visit::each_expr;
+
+use super::Out;
+
+pub(crate) const FIXED_ROOM: usize = 1 << 20;
+
+#[derive(Clone)]
+pub(crate) enum Fixed {
+    Bits(u64),
+    Text(Rc<str>),
+    Dec([u8; 16]),
+    Nothing,
+    There(Box<Fixed>),
+    Object(usize, Rc<[Fixed]>),
+    List(Rc<[Fixed]>),
+    Held(FuncId),
+}
+
+fn inside(v: Fixed) -> Option<Fixed> {
+    match v {
+        Fixed::Nothing => None,
+        Fixed::There(v) => Some(*v),
+        v => Some(v),
+    }
+}
+
+fn present(v: Fixed, t: &Ty) -> Fixed {
+    if t.is_ptr() {
+        v
+    } else {
+        Fixed::There(Box::new(v))
+    }
+}
+
+fn text_step(op: B, a: &str, b: &str) -> Option<bool> {
+    folds::compared(op, Some(a.encode_utf16().cmp(b.encode_utf16())))
+}
+
+fn same(op: B, equal: bool) -> Option<bool> {
+    match op {
+        B::StrictEquality => Some(equal),
+        B::StrictInequality => Some(!equal),
+        _ => None,
+    }
+}
+
+fn add_calls(f: &Func, out: &mut Vec<FuncId>) {
+    each_expr(f, &mut |x| {
+        if let Kind::Call(f, _) = &x.kind {
+            out.push(*f);
+        }
+    });
+}
+
+impl<'c> Out<'c> {
+    pub(crate) fn fix_constants(&mut self) {
+        self.used_constants();
+        for f in 0..self.funcs.len() {
+            if !self.constants.contains(&f) {
+                continue;
+            }
+            let func = self.func(f);
+            let [stmt] = &func.body[..] else { continue };
+            if let StmtKind::Return(Some(x)) = &stmt.kind
+                && let Some(v) = self.fixed_value(x)
+            {
+                self.fixed.insert(f, v);
+            }
+        }
+    }
+
+    fn used_constants(&mut self) {
+        let constant = |f: &Func| matches!(f.shape, Shape::Constant);
+        let mut calls = vec![];
+        for f in self.funcs.iter().flatten().filter(|f| !constant(f)) {
+            add_calls(f, &mut calls);
+        }
+        let mut seen: HashSet<FuncId> = HashSet::new();
+        while let Some(f) = calls.pop() {
+            if constant(self.func(f)) && seen.insert(f) {
+                add_calls(self.func(f), &mut calls);
+            }
+        }
+        self.constants = seen;
+    }
+
+    fn fixed_value(&self, x: &'c Expr) -> Option<Fixed> {
+        Some(match (&x.kind, &x.ty) {
+            (Kind::Int(v), _) => Fixed::Bits(*v as u64),
+            (Kind::Float(v), Ty::Num(Num::F32)) => Fixed::Bits(u64::from((*v as f32).to_bits())),
+            (Kind::Float(v), _) => Fixed::Bits(v.to_bits()),
+            (Kind::Bool(b), _) => Fixed::Bits(u64::from(*b)),
+            (Kind::Str(s), _) => Fixed::Text(s.as_str().into()),
+            (Kind::Dec(bytes), _) => Fixed::Dec(*bytes),
+            (Kind::Null, _) => Fixed::Nothing,
+            (Kind::Lit(k), t) => {
+                let set = &self.t.lits[t.plain_lits()?];
+                Fixed::Bits(self.lit_id(&set.members[*k]) as u64)
+            }
+            (Kind::Fit(from), to) => self.fixed_as(self.fixed_value(from)?, &from.ty, to)?,
+            (Kind::Neg(a), Ty::Num(n)) => Fixed::Bits(folds::negated(*n, self.fixed_bits(a)?)?),
+            (Kind::Chain(a, steps), Ty::Num(n)) => self.fixed_chain(*n, a, steps)?,
+            (Kind::Flip(a), Ty::Num(n)) => Fixed::Bits(folds::flipped(*n, self.fixed_bits(a)?)?),
+            (Kind::Template(bits), _) => self.fixed_text(bits)?,
+            (Kind::Join(parts), _) => self.fixed_join(parts)?,
+            (Kind::Field(on, i), _) => self.fixed_field(on, *i)?,
+            (Kind::Object(parts), ty) => self.fixed_object(ty, parts)?,
+            (Kind::Array(pieces), _) => self.fixed_list(pieces)?,
+            (Kind::Pick(all), _) => {
+                let [test, yes, no] = &**all;
+                self.fixed_value(if self.fixed_test(test)? { yes } else { no })?
+            }
+            (Kind::OrElse(two), ty) => match (inside(self.fixed_value(&two[0])?), ty) {
+                (Some(v), Ty::Null(t)) => present(v, t),
+                (Some(v), _) => v,
+                (None, _) => self.fixed_value(&two[1])?,
+            },
+            (_, Ty::Bool) => Fixed::Bits(u64::from(self.fixed_flag(x)?)),
+            (Kind::Call(f, _), _) if self.fixed.contains_key(f) => Fixed::Held(*f),
+            _ => return None,
+        })
+    }
+
+    fn fixed_test(&self, x: &'c Expr) -> Option<bool> {
+        Some(self.fixed_bits(x)? != 0)
+    }
+
+    fn fixed_flag(&self, x: &'c Expr) -> Option<bool> {
+        match &x.kind {
+            Kind::Not(a) => Some(!self.fixed_test(a)?),
+            Kind::All(all) => {
+                let all: Option<Vec<bool>> = all.iter().map(|x| self.fixed_test(x)).collect();
+                Some(all?.into_iter().all(|on| on))
+            }
+            Kind::Any(all) => {
+                let all: Option<Vec<bool>> = all.iter().map(|x| self.fixed_test(x)).collect();
+                Some(all?.into_iter().any(|on| on))
+            }
+            Kind::IsNull(a, equal) => Some(inside(self.fixed_value(a)?).is_none() == *equal),
+            Kind::Compare(op, a, b) => {
+                let (l, r) = (self.fixed_value(a)?, self.fixed_value(b)?);
+                match (l, r, &a.ty) {
+                    (Fixed::Bits(l), Fixed::Bits(r), Ty::Num(n)) => {
+                        folds::compared(*op, folds::order(*n, l, r))
+                    }
+                    (Fixed::Bits(l), Fixed::Bits(r), _) => same(*op, l == r),
+                    (Fixed::Text(l), Fixed::Text(r), _) => text_step(*op, &l, &r),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn fixed_bits(&self, x: &'c Expr) -> Option<u64> {
+        match self.fixed_value(x)? {
+            Fixed::Bits(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn fixed_chain(&self, n: Num, first: &'c Expr, steps: &'c [Step]) -> Option<Fixed> {
+        let mut v = self.fixed_bits(first)?;
+        for s in steps {
+            v = folds::step(s.op, n, v, self.fixed_bits(&s.right)?)?;
+        }
+        Some(Fixed::Bits(v))
+    }
+
+    fn fits_in(&self, more: usize) -> Option<usize> {
+        self.fixed_room.get().checked_sub(more)
+    }
+
+    fn takes(&self, more: usize) -> Option<()> {
+        self.fixed_room.set(self.fits_in(more)?);
+        Some(())
+    }
+
+    fn fixed_text(&self, bits: &'c [Bit]) -> Option<Fixed> {
+        let mut out = String::new();
+        for b in bits {
+            match b {
+                Bit::Text(s) => out.push_str(s),
+                Bit::Value(x) => out.push_str(&self.text_at(x)?),
+            }
+            self.fits_in(out.len())?;
+        }
+        self.takes(out.len())?;
+        Some(Fixed::Text(out.into()))
+    }
+
+    fn fixed_join(&self, parts: &'c [Expr]) -> Option<Fixed> {
+        let mut out = String::new();
+        for x in parts {
+            out.push_str(&self.text_at(x)?);
+            self.fits_in(out.len())?;
+        }
+        self.takes(out.len())?;
+        Some(Fixed::Text(out.into()))
+    }
+
+    fn text_at(&self, x: &'c Expr) -> Option<Rc<str>> {
+        let text = match (self.fixed_value(x)?, &x.ty) {
+            (Fixed::Text(s), _) => return Some(s),
+            (Fixed::Bits(b), Ty::Num(n)) => folds::bits_text(*n, b),
+            (Fixed::Bits(b), Ty::Bool | Ty::Is(_)) => (b != 0).to_string(),
+            (Fixed::Dec(bytes), _) => folds::decimal_text(&bytes),
+            (v, t @ Ty::Lits(_)) => match self.fixed_as(v, t, &Ty::Str)? {
+                Fixed::Text(s) => return Some(s),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(text.into())
+    }
+
+    fn whole<'f>(&'f self, v: &'f Fixed) -> &'f Fixed {
+        match v {
+            Fixed::Held(f) => self.whole(&self.fixed[f]),
+            v => v,
+        }
+    }
+
+    fn fixed_field(&self, on: &'c Expr, i: usize) -> Option<Fixed> {
+        let v = self.fixed_value(on)?;
+        self.part_of(&v, &on.ty, i)
+    }
+
+    fn part_of(&self, v: &Fixed, on: &Ty, i: usize) -> Option<Fixed> {
+        let Fixed::Object(st, parts) = self.whole(v) else {
+            return None;
+        };
+        let name = &self.t.fields(self.t.members(on)[0])[i].0;
+        parts.get(self.t.field_named(*st, name)?).cloned()
+    }
+
+    fn fixed_object(&self, ty: &Ty, parts: &'c [Part]) -> Option<Fixed> {
+        let st = self.t.members(ty)[0];
+        let fields = self.t.fields(st);
+        let mut out = vec![Fixed::Nothing; fields.len()];
+        for p in parts {
+            match p {
+                Part::Field(i, x) => out[*i] = self.fixed_value(x)?,
+                Part::All(x) => {
+                    let from = self.fixed_value(x)?;
+                    for (i, to) in out.iter_mut().enumerate() {
+                        *to = self.part_of(&from, ty, i)?;
+                    }
+                }
+                Part::Some(x, pairs) => {
+                    let from = self.fixed_value(x)?;
+                    for (a, b) in pairs {
+                        let own = &self.t.fields(self.t.members(&x.ty)[0])[*a].1;
+                        let v = self.part_of(&from, &x.ty, *a)?;
+                        out[*b] = self.fixed_as(v, own, &fields[*b].1)?;
+                    }
+                }
+            }
+        }
+        Some(Fixed::Object(st, out.into()))
+    }
+
+    fn fixed_list(&self, pieces: &'c [Piece]) -> Option<Fixed> {
+        let mut out = vec![];
+        for p in pieces {
+            match p {
+                Piece::One(x) => out.push(self.fixed_value(x)?),
+                Piece::Spread(x) => {
+                    let from = self.fixed_value(x)?;
+                    let Fixed::List(all) = self.whole(&from) else {
+                        return None;
+                    };
+                    self.takes(all.len())?;
+                    out.extend(all.iter().cloned());
+                }
+            }
+        }
+        Some(Fixed::List(out.into()))
+    }
+
+    fn fixed_as(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
+        Some(match (from, to) {
+            (Ty::Lits(_), Ty::Lits(b)) => {
+                let Fixed::Bits(id) = v else { return None };
+                self.set_ids(*b).contains(&(id as i32)).then_some(v)?
+            }
+            (Ty::Lits(a), Ty::Str) => {
+                let Fixed::Bits(id) = v else { return None };
+                let mut all = self.t.lits[*a].members.iter();
+                Fixed::Text(all.find(|m| self.lit_id(m) == id as i32)?.as_str().into())
+            }
+            (Ty::Str, Ty::Lits(b)) => {
+                let Fixed::Text(s) = v else { return None };
+                self.t.lit_index(*b, &s)?;
+                Fixed::Bits(self.lit_id(&s) as u64)
+            }
+            (Ty::Bool, Ty::Is(b)) => {
+                matches!(v, Fixed::Bits(x) if x == u64::from(*b)).then_some(v)?
+            }
+            (Ty::Never, _) => return None,
+            (Ty::Null(x), Ty::Null(y)) => match inside(v) {
+                Some(v) => present(self.fixed_as(v, x, y)?, y),
+                None => Fixed::Nothing,
+            },
+            (Ty::NullLit, Ty::Null(_)) => Fixed::Nothing,
+            (from, Ty::Null(t)) => present(self.fixed_as(v, from, t)?, t),
+            _ => v,
+        })
+    }
+
+    pub(crate) fn fixed_at(&mut self, f: FuncId) -> Option<i32> {
+        if let Some(at) = self.fixed_places.get(&f) {
+            return Some(*at);
+        }
+        let v = self.fixed.get(&f)?.clone();
+        let at = self.word_of(&v, &self.func(f).ret) as i32;
+        self.fixed_places.insert(f, at);
+        Some(at)
+    }
+
+    fn room(&mut self, bytes: usize) -> usize {
+        let at = self.data.len().next_multiple_of(8);
+        self.data.resize(at + bytes, 0);
+        at
+    }
+
+    fn word_of(&mut self, v: &Fixed, t: &Ty) -> u64 {
+        match v {
+            Fixed::Bits(b) => *b,
+            Fixed::Text(s) => self.intern(s) as u64,
+            Fixed::Dec(bytes) => {
+                self.uses_dec = true;
+                self.intern_dec(*bytes) as u64
+            }
+            Fixed::Nothing => 0,
+            Fixed::There(v) => self.word_of(v, t),
+            Fixed::Held(f) => {
+                let at = self.fixed_at(*f);
+                at.expect("only a fixed constant is held") as u64
+            }
+            Fixed::Object(st, parts) => {
+                let at = self.room(self.struct_size(*st) as usize);
+                for (i, v) in parts.iter().enumerate() {
+                    let ty = self.t.fields(*st)[i].1.clone();
+                    self.put_fixed(v, &ty, at + self.field_off(*st, i) as usize);
+                }
+                at as u64
+            }
+            Fixed::List(all) => {
+                let el = match t {
+                    Ty::Null(t) => super::stmt::element(t),
+                    t => super::stmt::element(t),
+                };
+                let n = (all.len() as u32).to_le_bytes();
+                let head = self.room(16);
+                let data = self.room(all.len() << el.elem_shift());
+                self.data[head..head + 4].copy_from_slice(&n);
+                self.data[head + 4..head + 8].copy_from_slice(&n);
+                self.data[head + 8..head + 12].copy_from_slice(&(data as u32).to_le_bytes());
+                for (i, v) in all.iter().enumerate() {
+                    self.put_fixed(v, el, data + (i << el.elem_shift()));
+                }
+                head as u64
+            }
+        }
+    }
+
+    fn put_fixed(&mut self, v: &Fixed, t: &Ty, at: usize) {
+        let inner = match t {
+            Ty::Null(t) => t,
+            t => t,
+        };
+        let word = self.word_of(v, inner).to_le_bytes();
+        let n = inner.num().map_or(4, |n| n.bytes() as usize);
+        self.data[at..at + n].copy_from_slice(&word[..n]);
+        if matches!(t, Ty::Null(t) if !t.is_ptr()) && matches!(v, Fixed::There(_)) {
+            self.data[at + 8] = 1;
+        }
+    }
+}

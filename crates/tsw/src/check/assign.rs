@@ -300,7 +300,11 @@ impl<'s> Check<'s> {
         self.class_field_writable(&on.ty, name, m, on_this.is_some())?;
         let (i, ft) = self.field(&on.ty, name, m.span)?;
         self.one_field(&on.ty, name, &ft, m.span)?;
-        let own = self.change_place(Place::Field(on, i), &Fact::bare(ft), by, span, out)?;
+        let to = Fact {
+            ty: ft,
+            known: self.known_field(&on.ty, name),
+        };
+        let own = self.change_place(Place::Field(on, i), &to, by, span, out)?;
         if on_this.is_some() {
             self.f().flow.set_field(name);
         }

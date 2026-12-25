@@ -95,6 +95,7 @@ impl<'c> Out<'c> {
         self.host_fns_for(&crossing);
         self.fb = self.imports.len() as u32;
         self.place_fns();
+        self.fix_constants();
         let jobs = self.jobs(exports);
         for (next, job) in (self.fb + N_HELPERS..).zip(jobs) {
             match job {
@@ -151,6 +152,7 @@ impl<'c> Out<'c> {
             fields: frame_head(ret),
             cls: None,
             ro: vec![],
+            known: vec![],
         }));
         self.t.structs.len() - 1
     }
@@ -182,6 +184,7 @@ impl<'c> Out<'c> {
         for (k, f) in made.filter_map(|(k, f)| Some((k, f.as_ref()?))) {
             match &f.shape {
                 Shape::Named { .. } => {}
+                Shape::Constant if !self.constants.contains(&k) || self.fixed.contains_key(&k) => {}
                 Shape::Value { .. } if !f.asy => {}
                 _ if f.asy => {
                     out.extend([Job::AsyncBody(k), Job::AsyncStart(k)]);
@@ -252,6 +255,7 @@ impl<'c> Out<'c> {
                 fields,
                 cls: None,
                 ro: vec![],
+                known: vec![],
             }));
             self.t.structs.len() - 1
         })

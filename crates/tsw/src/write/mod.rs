@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use oxc_span::Span;
@@ -21,6 +22,7 @@ mod chain;
 mod core;
 mod each;
 mod expr;
+mod fixed;
 mod fncalls;
 mod ints;
 mod lits;
@@ -37,6 +39,7 @@ mod values;
 
 use asyncs::AsyncOut;
 use budget::Made;
+use fixed::Fixed;
 use lits::{LitIds, lit_ids};
 use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
@@ -67,6 +70,10 @@ pub(crate) struct Out<'c> {
     pub(crate) lit_ids: LitIds,
     pub(crate) lit_texts: Option<u32>,
     pub(crate) places: Places,
+    pub(crate) constants: HashSet<FuncId>,
+    pub(crate) fixed: HashMap<FuncId, Fixed>,
+    fixed_room: Cell<usize>,
+    pub(crate) fixed_places: HashMap<FuncId, i32>,
     pub(crate) sites: SiteTable,
     pub(crate) cur_span: Span,
     pub(crate) imports: Vec<Import>,
@@ -137,6 +144,10 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         lit_ids: lit_ids(&checked.types),
         lit_texts: None,
         places: Places::of(&checked.types, checked.funcs.iter().flatten()),
+        constants: HashSet::new(),
+        fixed: HashMap::new(),
+        fixed_room: Cell::new(fixed::FIXED_ROOM),
+        fixed_places: HashMap::new(),
         sites: SiteTable::default(),
         cur_span: Span::default(),
         imports: vec![],

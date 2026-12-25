@@ -1,7 +1,9 @@
+use std::rc::Rc;
+
 use oxc_ast::ast::{Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Back, Each, EachOp, Expr, Kind, Lib};
+use crate::ir::{Back, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
@@ -71,6 +73,7 @@ impl<'s> Check<'s> {
     }
 
     fn join_array(&mut self, on: Expr, args: Args<'_, 's>, span: Span) -> C<Expr> {
+        let on = self.as_texts(on);
         let el = Fact::element(&on.ty).ty;
         if el != Ty::Str {
             return fail(
@@ -85,6 +88,35 @@ impl<'s> Check<'s> {
         let rest = self.counted_args("join", args, &[Ty::Str], 0, span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Lib(Lib::JoinArray, out), Ty::Str, span))
+    }
+
+    fn as_texts(&mut self, list: Expr) -> Expr {
+        match Fact::element(&list.ty).ty {
+            Ty::Lits(_) => self.elements_as(list, &Ty::Str),
+            _ => list,
+        }
+    }
+
+    pub(crate) fn elements_as(&mut self, list: Expr, want: &Ty) -> Expr {
+        let el = Fact::element(&list.ty).ty;
+        if self.t.stored_alike(&el, want) {
+            return list;
+        }
+        let span = list.span;
+        let params = vec![self.new_local(el.clone()), self.new_local(Ty::I64)];
+        let one = Expr::new(Kind::Local(params[0]), el, span);
+        let back = Back::Inline(Rc::new(Lam {
+            params,
+            ret: want.clone(),
+            body: LamBody::Value(self.convert(one, want)),
+        }));
+        let each = Each {
+            op: EachOp::Map,
+            list,
+            back,
+            start: None,
+        };
+        Expr::new(Kind::Each(Box::new(each)), Ty::arr(want.clone()), span)
     }
 
     fn array_search(

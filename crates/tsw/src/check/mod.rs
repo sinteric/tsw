@@ -31,6 +31,7 @@ mod equal;
 mod expr;
 mod fit;
 mod flow;
+mod frozen;
 mod generic;
 mod held;
 mod infer;

@@ -77,6 +77,10 @@ impl<'c> Out<'c> {
             Kind::Each(each) => self.each(each, &x.ty),
             Kind::Lib(lib, args) => self.lib(*lib, args, x),
             Kind::Call(f, args) => {
+                if let Some(at) = self.fixed_at(*f) {
+                    self.e(I::I32Const(at));
+                    return;
+                }
                 self.exprs(args);
                 self.e(I::Call(self.fn_at[*f].idx));
             }

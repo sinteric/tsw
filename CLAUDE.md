@@ -110,7 +110,9 @@ call, so the budget covers the work between two awaits.
     follows what each place is known to hold along the paths through a body,
     by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and every
-    refusal is a `fail` or `fail_fix` with its rule's id. Without it the
+    refusal is a `fail` or `fail_fix` with its rule's id. `write/fixed.rs`
+    evaluates module constants (`folds.rs` does the arithmetic) and lays them
+    out in the data section. Without the feature the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
     `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
     section readers and writers.
@@ -723,6 +725,11 @@ that `crates/harness/package-lock.json` pins.
   back, one with another tag not linking, an object with more fields given to
   the host, and one used under two types by a kept function.
   `tests/corpus/object_*.ts` run object types against Node.
+- `crates/tsw-host/tests/constants.rs`: on wasmi and on wasmtime, module
+  constants given to the host, read by a kept function after compactions, and
+  read a million times within a small memory limit.
+  `tests/corpus/constants_held.ts` and `tests/corpus/as_const*.ts` run
+  constants and `as const` against Node.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps

@@ -70,7 +70,7 @@ impl<'s> Check<'s> {
         if let Some(d) = &prm.initializer
             && self.const_shape(d, "").is_ok()
         {
-            return Ok(match self.apart(d, None, false)?.value() {
+            return Ok(match self.apart(d, None, false)?.1.ty.value() {
                 Ty::NullLit => return self.untyped_param(prm),
                 t => t,
             });

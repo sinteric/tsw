@@ -8,6 +8,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::known::Known;
 use crate::types::{Ro, StructDef, Ty, UnionDef};
 
 use super::generic::GenKind;
@@ -175,6 +176,7 @@ impl<'s> Check<'s> {
             fields: vec![],
             cls,
             ro: vec![],
+            known: vec![],
         }));
         self.t.structs.len() - 1
     }
@@ -293,29 +295,43 @@ impl<'s> Check<'s> {
 
     pub(crate) fn literal_type(&mut self, members: &'s [TSSignature<'s>]) -> C<Ty> {
         let (fields, ro) = self.fields(members)?;
-        Ok(Ty::Struct(self.inline_struct(fields, ro), Ro::Mut))
+        Ok(Ty::Struct(self.inline_struct(fields, ro, vec![]), Ro::Mut))
     }
 
-    pub(crate) fn inline_struct(&mut self, fields: Vec<(String, Ty)>, ro: Vec<bool>) -> usize {
-        let shown = self.shown_fields(&fields, &ro);
+    pub(crate) fn inline_struct(
+        &mut self,
+        fields: Vec<(String, Ty)>,
+        ro: Vec<bool>,
+        mut known: Vec<Option<Known>>,
+    ) -> usize {
+        if known.iter().all(Option::is_none) {
+            known.clear();
+        }
+        let shown = self.shown_fields(&fields, &ro, &known);
         for name in names_from(&shown) {
             let Some(i) = self.inline_structs.get(&name) else {
                 let i = self.new_struct(&name, None);
                 let st = Rc::make_mut(&mut self.t.structs[i]);
                 st.fields = fields;
                 st.ro = ro;
+                st.known = known;
                 self.inline_structs.add(name, i);
                 return i;
             };
             let st = &self.t.structs[i];
-            if st.fields == fields && st.ro == ro {
+            if st.fields == fields && st.ro == ro && st.known == known {
                 return i;
             }
         }
         unreachable!("one of the names is free")
     }
 
-    fn shown_fields(&self, fields: &[(String, Ty)], ro: &[bool]) -> String {
+    fn shown_fields(
+        &self,
+        fields: &[(String, Ty)],
+        ro: &[bool],
+        known: &[Option<Known>],
+    ) -> String {
         if fields.is_empty() {
             return "{}".to_owned();
         }
@@ -331,7 +347,10 @@ impl<'s> Check<'s> {
             if *r {
                 out.push_str("readonly ");
             }
-            let ty = self.name(t);
+            let ty = match known.get(k) {
+                Some(Some(k)) => k.shown(" | "),
+                _ => self.name(t),
+            };
             let ty = if ty.len() > LONG_NAME { "..." } else { &ty };
             let _ = write!(out, "{n}: {ty}");
         }

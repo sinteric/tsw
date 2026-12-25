@@ -104,6 +104,7 @@ impl<'s> Check<'s> {
             Expression::AwaitExpression(a) => self.await_inside(a),
             Expression::ChainExpression(ch) => self.optional_chain(ch),
             Expression::TSNonNullExpression(x) => self.not_null(x, exp),
+            Expression::TSAsExpression(a) => self.assertion(a, exp),
             other => refused(other),
         }
     }
@@ -566,7 +567,7 @@ impl<'s> Check<'s> {
     }
 
     fn spread(
-        &self,
+        &mut self,
         a: &'s ArrayExpression<'s>,
         e: &'s Expression<'s>,
         at: Expr,
@@ -579,10 +580,10 @@ impl<'s> Check<'s> {
                 spreads_arrays(&self.name(&at.ty)),
             );
         };
-        if !(se.plain() == el.plain() && self.t.assignable(se, el)) {
+        if !self.t.assignable(se, el) {
             self.shallow_copy(a, e, &at.ty, el, a.elements.len() == 1)?;
         }
-        Ok(at)
+        Ok(self.elements_as(at, el))
     }
 
     fn template(&mut self, t: &'s TemplateLiteral<'s>) -> C<Expr> {
@@ -652,7 +653,7 @@ fn spreads_arrays(got: &str) -> String {
     format!("`...` spreads an array, not {got}")
 }
 
-fn hole<T>(span: Span) -> C<T> {
+pub(crate) fn hole<T>(span: Span) -> C<T> {
     fail(
         span,
         "known-syntax",
@@ -663,7 +664,6 @@ fn hole<T>(span: Span) -> C<T> {
 fn refused<T>(e: &Expression<'_>) -> C<T> {
     let span = e.span();
     match e {
-        Expression::TSAsExpression(_) => fail(span, "no-type-assertions", "`as` is not allowed"),
         Expression::TSTypeAssertion(_) => fail(
             span,
             "no-type-assertions",

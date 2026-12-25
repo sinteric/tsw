@@ -229,6 +229,7 @@ impl Out<'_> {
             ],
             cls: None,
             ro: vec![],
+            known: vec![],
         }));
         self.t.structs.len() - 1
     }

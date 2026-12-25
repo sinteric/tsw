@@ -2,7 +2,7 @@ use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Part};
-use crate::known::Value;
+use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
@@ -19,6 +19,12 @@ struct Prop<'s> {
     name: &'s str,
     value: &'s Expression<'s>,
     span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Plain,
+    Frozen(Option<usize>),
 }
 
 enum Item<'s> {
@@ -38,6 +44,15 @@ pub(crate) fn key_name<'s>(k: &PropertyKey<'s>) -> Option<&'s str> {
         PropertyKey::StringLiteral(s) => s.value.as_str(),
         _ => None,
     }
+}
+
+pub(crate) fn lasting(x: &Expr) -> Option<Known> {
+    let number = match &x.ty {
+        Ty::Null(t) => t.num().is_some(),
+        t => t.num().is_some(),
+    };
+    let known = x.known.as_ref().filter(|k| !k.fresh && !k.is_empty());
+    known.filter(|_| number).map(Known::kept)
 }
 
 impl<'s> Check<'s> {
@@ -130,7 +145,7 @@ impl<'s> Check<'s> {
             _ => None,
         };
         let Some(st) = known else {
-            return self.untyped_object(items, o.span);
+            return self.untyped_object(items, Way::Plain, o.span);
         };
         if self.t.structs[st].cls.is_some() {
             let n = &self.t.structs[st].name;
@@ -141,6 +156,21 @@ impl<'s> Check<'s> {
             );
         }
         self.object_of_type(st, items, tag, o.span)
+    }
+
+    pub(crate) fn frozen_object(
+        &mut self,
+        o: &'s ObjectExpression<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let items = self.items(o)?;
+        let like = match exp {
+            Some(Ty::Struct(st, _)) => Some(*st),
+            _ => None,
+        };
+        let mut x = self.untyped_object(items, Way::Frozen(like), o.span)?;
+        x.ty = x.ty.deep();
+        Ok(x)
     }
 
     fn picked(&mut self, u: usize, items: &[Item<'s>], span: Span) -> C<(usize, Read)> {
@@ -220,7 +250,10 @@ impl<'s> Check<'s> {
                     let want = self.t.fields(st)[p].1.clone();
                     Some(match tag.take_if(|(at, _)| *at == f.value.span()) {
                         Some((at, x)) => self.fit(x, &want, at)?,
-                        None => self.expr_as(f.value, &want)?,
+                        None => {
+                            let known = self.t.field_known(st, p).cloned();
+                            self.elem_as(f.value, &Fact { ty: want, known })?
+                        }
                     })
                 }
                 Item::Spread(_) => None,
@@ -264,7 +297,7 @@ impl<'s> Check<'s> {
                     let takes = |p: &usize| given[*p] == Some(k);
                     let takes: Vec<usize> = (0..fields.len()).filter(takes).collect();
                     for p in &takes {
-                        shared |= self.shares(&c, &fields[*p])?;
+                        shared |= self.shares(&c, st, &fields[*p])?;
                     }
                     self.copy_part(c, st, &takes)
                 }
@@ -282,8 +315,17 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn shares(&self, c: &Copied, (name, want): &(String, Ty)) -> C<bool> {
+    fn shares(&self, c: &Copied, st: usize, (name, want): &(String, Ty)) -> C<bool> {
         let own = self.given_type(c, name);
+        let held = |st| {
+            let p = self.t.field_named(st, name)?;
+            self.t.field_known(st, p)
+        };
+        if let Some(k) = held(st)
+            && !held(c.st).is_some_and(|own| own.within(k))
+        {
+            return self.outside(k, want, c.x.span);
+        }
         if self.t.assignable(&own, want) {
             return Ok(false);
         }
@@ -321,10 +363,10 @@ impl<'s> Check<'s> {
         Part::Some(c.x, pairs)
     }
 
-    fn untyped_object(&mut self, items: Vec<Item<'s>>, span: Span) -> C<Expr> {
+    fn untyped_object(&mut self, items: Vec<Item<'s>>, way: Way, span: Span) -> C<Expr> {
         let names = self.names_of(&items);
         let base = items.iter().find_map(|i| match i {
-            Item::Spread(c) if self.t.structs[c.st].cls.is_none() => {
+            Item::Spread(c) if way == Way::Plain && self.t.structs[c.st].cls.is_none() => {
                 (self.t.fields(c.st).len() == names.len()).then_some(c.st)
             }
             _ => None,
@@ -333,36 +375,49 @@ impl<'s> Check<'s> {
         for item in &items {
             values.push(match item {
                 Item::Field(f) => {
-                    let like = base.and_then(|b| {
-                        let p = self.t.field_named(b, f.name)?;
-                        Some(self.t.fields(b)[p].1.clone())
-                    });
-                    Some(self.field_value(f, like.as_ref())?)
+                    let st = match way {
+                        Way::Plain => base,
+                        Way::Frozen(st) => st,
+                    };
+                    let like = st.and_then(|st| self.t.type_of_field(st, f.name)).cloned();
+                    Some(match way {
+                        Way::Plain => self.field_value(f, like.as_ref())?,
+                        Way::Frozen(_) => self.frozen_part(f.value, like.as_ref())?,
+                    })
                 }
                 Item::Spread(_) => None,
             });
         }
         let mut fields = vec![];
+        let mut known = vec![];
         let mut keeps = base.is_some();
         for n in names {
             let k = items.iter().rposition(|i| self.gives(i, &n));
             let k = k.expect("the names come from the items");
-            let ty = match (&items[k], &values[k]) {
-                (Item::Spread(c), _) => self.given_type(c, &n),
-                (Item::Field(_), x) => x.as_ref().expect("a field has a value").ty.clone(),
+            let (ty, held) = match (&items[k], &values[k]) {
+                (Item::Spread(c), _) => {
+                    let p = self.t.field_named(c.st, &n).expect("the spread has it");
+                    (self.given_type(c, &n), self.t.field_known(c.st, p).cloned())
+                }
+                (Item::Field(_), x) => {
+                    let x = x.as_ref().expect("a field has a value");
+                    (x.ty.clone(), lasting(x))
+                }
             };
             if let Some(b) = base {
                 let p = self.t.field_named(b, &n).expect("the base has every name");
                 let own = &self.t.fields(b)[p].1;
                 keeps &= ty == *own || matches!(items[k], Item::Spread(_)) && ty == own.deep();
+                keeps &= self.t.field_known(b, p) == held.as_ref();
             }
             fields.push((n, ty));
+            known.push(held);
         }
         let st = match base.filter(|_| keeps) {
             Some(b) => b,
             None => {
                 let ro = vec![false; fields.len()];
-                self.inline_struct(fields, ro)
+                self.inline_struct(fields, ro, known)
             }
         };
         self.assembled(st, items, values, span)
