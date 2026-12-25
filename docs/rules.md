@@ -311,6 +311,13 @@ export function twice(n: i64): i64 {
 }
 ```
 
+### `program-size`
+
+A program has a limit where compiling would take too long or run out of stack:
+10,000 operators, brackets and nested statements open at once, and 16 `<(`
+open at once where a value starts. Its text and tables fit in the 4 GiB that a
+wasm memory holds. Split a longer value into parts with `const` or a function.
+
 ### `one-definition`
 
 A name is declared once: one function, type, class or parameter of a name.

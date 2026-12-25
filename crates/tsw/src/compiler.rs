@@ -9,6 +9,8 @@ use crate::world::World;
 use crate::write::{self, Written};
 use crate::{check, files, iface, layout, leaves, limits, sitetable, version, worldcheck};
 
+const MAX_ERRORS: usize = 100;
+
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
 #[derive(Debug, Default)]
@@ -19,6 +21,32 @@ pub struct CompileError {
     pub col: usize,
     pub fix: Option<Box<Fix>>,
     pub rule: Option<&'static str>,
+    pub more: Vec<CompileError>,
+}
+
+impl CompileError {
+    pub fn all(&self) -> impl Iterator<Item = &CompileError> {
+        std::iter::once(self).chain(&self.more)
+    }
+
+    fn first_of(mut all: Vec<CompileError>) -> CompileError {
+        all.truncate(MAX_ERRORS);
+        let mut all = all.into_iter();
+        let first = all.next().unwrap_or_default();
+        CompileError {
+            more: all.collect(),
+            ..first
+        }
+    }
+
+    pub(crate) fn each(mut self, f: impl Fn(CompileError) -> CompileError) -> CompileError {
+        let more = std::mem::take(&mut self.more);
+        let first = f(self);
+        CompileError {
+            more: more.into_iter().map(f).collect(),
+            ..first
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,8 +126,8 @@ pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
 pub fn compile_with(src: &str, opts: &Options<'_>) -> Result<Output, CompileError> {
     let pre = Prelude::of(opts);
     let text = format!("{}{src}", pre.text);
-    let mut out =
-        compile_text(&text, pre.text.len(), pre.text.len(), opts).map_err(|e| pre.error(e))?;
+    let mut out = compile_text(&text, pre.text.len(), pre.text.len(), opts)
+        .map_err(|e| e.each(|e| pre.error(e)))?;
     pre.shift(&mut out);
     Ok(with_sites(out))
 }
@@ -158,11 +186,8 @@ impl Prelude {
 pub(crate) fn in_prelude(e: CompileError) -> CompileError {
     CompileError {
         msg: format!("in the world's declarations: {}", e.msg),
-        file: None,
-        line: 0,
-        col: 0,
-        fix: None,
         rule: e.rule,
+        ..CompileError::default()
     }
 }
 
@@ -203,7 +228,8 @@ pub fn compile_files_with(
     let pre = Prelude::of(opts);
     let b = files::bundle(entry, read, &pre.text)?;
     let from = b.units.last().map_or(0, |u| u.start);
-    let mut out = compile_text(&b.text, pre.text.len(), from, opts).map_err(|e| b.relocate(e))?;
+    let mut out =
+        compile_text(&b.text, pre.text.len(), from, opts).map_err(|e| e.each(|e| b.relocate(e)))?;
     let mut modules: Vec<Module> = b
         .units
         .iter()
@@ -286,9 +312,8 @@ fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>
         msg,
         line,
         col,
-        fix: None,
         rule,
-        file: None,
+        ..CompileError::default()
     }
 }
 
@@ -316,13 +341,16 @@ fn compile_here(
         .with_check_syntax_error(true)
         .with_build_nodes(true)
         .build(&ret.program);
-    if let Some(d) = sem.diagnostics.first() {
-        let span = d
-            .labels
-            .first()
-            .map(|l| Span::new(l.offset(), l.offset() + l.len()));
-        let (msg, rule) = semantic_message(&d.message);
-        return Err(error_at(src, span, msg, rule));
+    if !sem.diagnostics.is_empty() {
+        let all = sem.diagnostics.iter().map(|d| {
+            let span = d
+                .labels
+                .first()
+                .map(|l| Span::new(l.offset(), l.offset() + l.len()));
+            let (msg, rule) = semantic_message(&d.message);
+            error_at(src, span, msg, rule)
+        });
+        return Err(CompileError::first_of(all.collect()));
     }
     let sharing = leaves::share(&sem.semantic);
     let input = check::Input {
@@ -332,7 +360,8 @@ fn compile_here(
         sharing: &sharing,
         entry_from: from as u32,
     };
-    let checked = check::check(&ret.program, &input).map_err(|mut all| at(all.swap_remove(0)))?;
+    let checked =
+        check::check(&ret.program, &input).map_err(|all| CompileError::first_of(all).each(at))?;
     let numbers: Vec<NumberAt> = checked
         .numbers
         .iter()
@@ -390,21 +419,14 @@ pub(crate) fn semantic_message(text: &str) -> (String, Option<&'static str>) {
     (format!("semantic: {text}"), Some(rule))
 }
 
-pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {
+pub(crate) fn err_rule_fix<T>(
+    span: Span,
+    rule: &'static str,
+    msg: impl Into<String>,
+    fix: Option<(Span, String)>,
+) -> R<T> {
     Err(CompileError {
         msg: msg.into(),
-        line: 0,
-        col: span.start as usize + 1,
-        fix: None,
-        rule: None,
-        file: None,
-    })
-}
-
-pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, String)>) -> R<T> {
-    Err(CompileError {
-        msg: msg.into(),
-        line: 0,
         col: span.start as usize + 1,
         fix: fix.map(|(at, text)| {
             Box::new(Fix {
@@ -415,30 +437,11 @@ pub(crate) fn err_fix<T>(span: Span, msg: impl Into<String>, fix: Option<(Span, 
                 text,
             })
         }),
-        rule: None,
-        file: None,
-    })
-}
-
-pub(crate) fn err_rule_fix<T>(
-    span: Span,
-    rule: &'static str,
-    msg: impl Into<String>,
-    fix: Option<(Span, String)>,
-) -> R<T> {
-    err_fix(span, msg, fix).map_err(|mut e| {
-        e.rule = Some(rule);
-        e
+        rule: Some(rule),
+        ..CompileError::default()
     })
 }
 
 pub(crate) fn err_rule<T>(span: Span, rule: &'static str, msg: impl Into<String>) -> R<T> {
-    Err(CompileError {
-        msg: msg.into(),
-        line: 0,
-        col: span.start as usize + 1,
-        fix: None,
-        rule: Some(rule),
-        file: None,
-    })
+    err_rule_fix(span, rule, msg, None)
 }

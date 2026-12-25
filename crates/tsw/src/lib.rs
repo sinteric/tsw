@@ -66,6 +66,6 @@ pub use compiler::{
 };
 #[cfg(feature = "compile")]
 pub(crate) use compiler::{
-    R, deep_stack, err, err_rule, err_rule_fix, in_prelude, line_col, locate, semantic_message,
+    R, deep_stack, err_rule, err_rule_fix, in_prelude, line_col, locate, semantic_message,
     syntax_message,
 };

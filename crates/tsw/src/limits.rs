@@ -1,6 +1,6 @@
 use oxc_span::Span;
 
-use crate::{R, err};
+use crate::{R, err_rule};
 
 pub(crate) const MAX_OPEN: u32 = 10_000;
 
@@ -195,8 +195,9 @@ impl Scan<'_> {
         self.total += 1;
         self.peak = self.peak.max(self.total);
         if self.total > MAX_OPEN {
-            return err(
+            return err_rule(
                 Span::new(start as u32, start as u32 + 1),
+                "program-size",
                 format!(
                     "this code nests too deeply or runs too long to compile: more than {MAX_OPEN} operators, brackets and nested statements are open at once here; split it into smaller parts with `const` or a function"
                 ),
@@ -284,8 +285,9 @@ impl Scan<'_> {
         self.top().angle = true;
         self.angles += 1;
         if self.angles > MAX_ANGLE_OPEN {
-            return err(
+            return err_rule(
                 Span::new(start as u32, start as u32 + 1),
+                "program-size",
                 format!(
                     "this code opens more than {MAX_ANGLE_OPEN} `<(` at once, which tsw cannot parse in reasonable time; take the nested parts apart with `const`"
                 ),
