@@ -785,15 +785,11 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn call_import(&mut self, idx: u32, params: &[Ty], ret: &Ty) {
-        if idx >= self.fb {
-            self.e(I::Call(idx));
-            return;
-        }
         self.lower_args(params);
         let rf = self.cflat(ret);
         if *ret == Ty::Str {
             self.e(I::I32Const(RET_AREA));
-            self.e(I::Call(idx));
+            self.call_host(idx);
             self.uses_inbox = true;
             self.e(I::I32Const(RET_AREA));
             self.e(I::I32Load(ma(0, 2)));
@@ -803,15 +799,20 @@ impl<'c> Out<'c> {
         } else if rf.len() > 1 {
             let blk = self.scratch(ret);
             self.get(blk);
-            self.e(I::Call(idx));
+            self.call_host(idx);
             self.lift_mem(ret, blk, 0);
         } else if is_compound(ret) {
-            self.e(I::Call(idx));
+            self.call_host(idx);
             self.lift_flat(ret, &rf);
         } else {
-            self.e(I::Call(idx));
+            self.call_host(idx);
             self.check_scalar(ret);
         }
+    }
+
+    pub(crate) fn call_host(&mut self, idx: u32) {
+        self.e(I::Call(idx));
+        self.passed_on(true);
     }
 
     fn check_scalar(&mut self, t: &Ty) {
@@ -907,6 +908,14 @@ impl<'c> Out<'c> {
         (around.1)(self);
         let rv = self.lower_result(ret);
         ((pv, rv), self.end_fn())
+    }
+
+    pub(crate) fn lowered(&self, ret: &Ty) -> Vec<ValType> {
+        let flat = self.cflat(ret);
+        if *ret == Ty::Str || flat.len() > 1 {
+            return vec![ValType::I32];
+        }
+        if is_compound(ret) { flat } else { ret.vals() }
     }
 
     fn lower_result(&mut self, ret: &Ty) -> Vec<ValType> {

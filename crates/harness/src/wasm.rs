@@ -32,6 +32,7 @@ enum Kind {
 #[derive(Clone, Copy)]
 enum Pending {
     Num(i64),
+    Asked(i64),
     Rate(i64),
     Res(Kind, i64),
     Rows(i64),
@@ -97,6 +98,64 @@ struct Host {
     reported: Vec<i32>,
     anys: Vec<Shaped>,
     reply: Option<Shaped>,
+    refused: Option<i64>,
+}
+
+#[derive(Debug)]
+struct Escaped;
+
+impl std::fmt::Display for Escaped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a function of the program threw")
+    }
+}
+
+impl std::error::Error for Escaped {}
+
+fn escaped<R>(r: wasmtime::Result<R>, instead: R) -> wasmtime::Result<R> {
+    match r {
+        Err(e) if e.is::<Escaped>() => Ok(instead),
+        r => r,
+    }
+}
+
+fn call_back<A, R>(
+    c: &mut Caller<'_, Host>,
+    f: &wasmtime::TypedFunc<A, R>,
+    args: A,
+) -> wasmtime::Result<R>
+where
+    A: wasmtime::WasmParams,
+    R: wasmtime::WasmResults,
+{
+    let out = f.call(&mut *c, args)?;
+    not_thrown(c)?;
+    Ok(out)
+}
+
+fn not_thrown(c: &mut Caller<'_, Host>) -> wasmtime::Result<()> {
+    let g = c
+        .get_export(tsw::THROWN_GLOBAL)
+        .and_then(Extern::into_global);
+    match g.map(|g| g.get(&mut *c)) {
+        Some(Val::I32(at)) if at != 0 => Err(Escaped.into()),
+        _ => Ok(()),
+    }
+}
+
+fn refuse(c: &mut Caller<'_, Host>, k: i64) -> wasmtime::Result<()> {
+    let (name, name_len) = put_str(c, "Refused")?;
+    let (text, text_len) = put_str(c, &format!("{k} is refused"))?;
+    let made = export_fn(c, tsw::NEW_ERROR)?
+        .typed::<(i32, i32, i32, i32), i32>(&*c)?
+        .call(&mut *c, (name, name_len, text, text_len))?;
+    export_fn(c, tsw::THROW)?
+        .typed::<i32, ()>(&*c)?
+        .call(&mut *c, made)
+}
+
+fn is_refused(k: i64) -> bool {
+    k.rem_euclid(5) == 3
 }
 
 fn modulo(x: i128, m: i128) -> i64 {
@@ -209,6 +268,10 @@ impl Host {
     fn answer(&mut self, p: Pending) -> i64 {
         match p {
             Pending::Num(k) => num(k),
+            Pending::Asked(k) => {
+                self.refused = is_refused(k).then_some(k);
+                num(k)
+            }
             Pending::Rate(r) => rate(r),
             Pending::Res(kind, k) => i64::from(self.new_res(kind, k)),
             Pending::Rows(n) => {
@@ -302,6 +365,34 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         c.data_mut().call(Pending::Rate(r))
     })
     .map_err(e)?;
+    l.func_wrap(
+        "host",
+        "askNum",
+        |mut c: Caller<'_, Host>, k: i64| -> wasmtime::Result<i64> {
+            if is_refused(k) {
+                refuse(&mut c, k)?;
+                return Ok(0);
+            }
+            Ok(num(k))
+        },
+    )
+    .map_err(e)?;
+    l.func_wrap("host", "askLater", |mut c: Caller<'_, Host>, k: i64| {
+        c.data_mut().call(Pending::Asked(k))
+    })
+    .map_err(e)?;
+    l.func_wrap(
+        "host",
+        "[result]askLater",
+        |mut c: Caller<'_, Host>| -> wasmtime::Result<i64> {
+            if let Some(k) = c.data_mut().refused.take() {
+                refuse(&mut c, k)?;
+                return Ok(0);
+            }
+            Ok(c.data().result)
+        },
+    )
+    .map_err(e)?;
     for f in ["[result]loadNum", "[result]fetchRate"] {
         l.func_wrap("host", f, |c: Caller<'_, Host>| c.data().result)
             .map_err(e)?;
@@ -361,10 +452,14 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
         "[method]Item.apply",
         |mut c: Caller<'_, Host>, it: i32, h: i32| -> wasmtime::Result<i64> {
             let k = c.data_mut().res(Kind::Item, it);
-            let f = export_fn(&mut c, &i64_to_i64())?.typed::<(i32, i64), i64>(&c)?;
-            let a = f.call(&mut c, (h, method(Kind::Item, "price", k)))?;
-            let b = f.call(&mut c, (h, method(Kind::Item, "stock", k)))?;
-            Ok(a ^ b)
+            both(
+                &mut c,
+                h,
+                [
+                    method(Kind::Item, "price", k),
+                    method(Kind::Item, "stock", k),
+                ],
+            )
         },
     )?;
     l.func_wrap(
@@ -405,7 +500,10 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
             let mut out = 0;
             for text in TEXTS {
                 let (p, len) = put_str(&mut c, text)?;
-                out ^= f.call(&mut c, (h, p, len))?;
+                match call_back(&mut c, &f, (h, p, len)) {
+                    Ok(x) => out ^= x,
+                    r => return escaped(r, 0),
+                }
             }
             Ok(out)
         },
@@ -413,12 +511,7 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     l.func_wrap(
         "host",
         "applyNow",
-        |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> {
-            let f = export_fn(&mut c, &i64_to_i64())?.typed::<(i32, i64), i64>(&c)?;
-            let a = f.call(&mut c, (h, 2))?;
-            let b = f.call(&mut c, (h, 5))?;
-            Ok(a ^ b)
-        },
+        |mut c: Caller<'_, Host>, h: i32| -> wasmtime::Result<i64> { both(&mut c, h, [2, 5]) },
     )?;
     l.func_wrap(
         "host",
@@ -431,10 +524,22 @@ fn handler_hosts(l: &mut Linker<Host>) -> wasmtime::Result<()> {
                 false,
             );
             let f = export_fn(&mut c, &name)?.typed::<(i32, i32), i64>(&c)?;
-            f.call(&mut c, (h, it))
+            escaped(call_back(&mut c, &f, (h, it)), 0)
         },
     )?;
     Ok(())
+}
+
+fn both(c: &mut Caller<'_, Host>, h: i32, args: [i64; 2]) -> wasmtime::Result<i64> {
+    let f = export_fn(c, &i64_to_i64())?.typed::<(i32, i64), i64>(&*c)?;
+    let mut out = 0;
+    for k in args {
+        match call_back(c, &f, (h, k)) {
+            Ok(x) => out ^= x,
+            r => return escaped(r, 0),
+        }
+    }
+    Ok(out)
 }
 
 const TEXTS: [&str; 2] = ["가나 abc", ""];
@@ -897,20 +1002,19 @@ impl Program {
         if let Err(e) = f.call(&mut self.store, args, &mut out) {
             return Err(self.thrown().map_or_else(|| classify(&e), Fail::Thrown));
         }
+        if let Some(t) = self.thrown() {
+            return Err(Fail::Thrown(t));
+        }
         Ok(out)
     }
 
     fn thrown(&mut self) -> Option<String> {
-        let site = self.inst.get_global(&mut self.store, tsw::SITE_GLOBAL)?;
-        let site = site.get(&mut self.store).i32()?.cast_unsigned();
-        if tsw::site_kind(site) != Some(tsw::TrapKind::Thrown) {
-            return None;
-        }
         let at = self
             .inst
             .get_global(&mut self.store, tsw::THROWN_GLOBAL)?
             .get(&mut self.store)
-            .i32()?;
+            .i32()
+            .filter(|at| *at != 0)?;
         let memory = self.memory().ok()?;
         let e = tsw::thrown(memory.data(&self.store), at.cast_unsigned())?;
         Some(format!("{}: {}", e.name, e.message))

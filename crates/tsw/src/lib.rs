@@ -61,9 +61,9 @@ mod write;
 
 pub use iface::{INTERFACE_FORMAT, read_interface, write_interface};
 pub use sites::{
-    BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, THROWN_GLOBAL, Thrown,
-    TrapKind, TrapSite, call_stack, lookup_site, site_kind, site_number, stack_sites, strip_sites,
-    thrown, trap_site, trap_sites,
+    BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS, THROW,
+    THROWN_GLOBAL, Thrown, TrapKind, TrapSite, call_stack, lookup_site, site_kind, site_number,
+    stack_sites, strip_sites, thrown, trap_site, trap_sites,
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{

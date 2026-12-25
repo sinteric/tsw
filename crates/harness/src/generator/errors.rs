@@ -43,7 +43,6 @@ function fault(code: i64): never {
 
 impl Gen<'_> {
     pub(super) fn throw(&mut self) {
-        self.throws = true;
         match self.pick(6) {
             0 | 1 => {
                 self.w("throw new Error(");
@@ -132,7 +131,6 @@ impl Gen<'_> {
         self.indent();
         self.block_then(ret, |g| match g.pick(4) {
             0 => {
-                g.throws = true;
                 let _ = writeln!(g.out, "throw {e};");
             }
             1 => {

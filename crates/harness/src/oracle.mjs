@@ -403,6 +403,14 @@ class __Customer {
 }
 function getNum(k) { __int(k, 0n, "getNum"); return __num(k); }
 async function loadNum(k) { __int(k, 0n, "loadNum"); return __num(k); }
+function __asked(k) {
+  if (__mod(k, 5n) !== 3n) return __num(k);
+  const e = new __Error(k + " is refused");
+  e.name = "Refused";
+  throw e;
+}
+function askNum(k) { __int(k, 0n, "askNum"); return __asked(k); }
+async function askLater(k) { __int(k, 0n, "askLater"); return __asked(k); }
 function getRate(r) { __int(r, 0n, "getRate"); return __rate(r); }
 async function fetchRate(r) { __int(r, 0n, "fetchRate"); return __rate(r); }
 function getItem(k) { __int(k, 0n, "getItem"); return new __Item(k); }

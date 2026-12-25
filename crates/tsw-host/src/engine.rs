@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 use tsw::{Interface, Item, TrapKind, TrapSite};
 
-use crate::abi::Memory;
-use crate::error::{Error, Stop, Thrown, Trap};
+use crate::abi::{self, Memory};
+use crate::error::{Error, LiveError, Stop, Thrown, Trap};
 use crate::scope::Lent;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +15,17 @@ pub enum Raw {
     I64(i64),
     F32(u32),
     F64(u64),
+}
+
+impl Raw {
+    fn zeroed(self) -> Raw {
+        match self {
+            Raw::I32(_) => Raw::I32(0),
+            Raw::I64(_) => Raw::I64(0),
+            Raw::F32(_) => Raw::F32(0),
+            Raw::F64(_) => Raw::F64(0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,11 +172,8 @@ impl Shape {
 
 pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> Error {
     let site = g.global(Global::Site).unwrap_or(0).cast_unsigned();
-    if !overflow
-        && tsw::site_kind(site) == Some(TrapKind::Thrown)
-        && let Some(e) = thrown(g)
-    {
-        return e;
+    if !overflow && let Some(t) = thrown(g) {
+        return t.into();
     }
     let stop = if overflow {
         Stop::Stack
@@ -185,32 +193,83 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> 
     stopped(g, stop, message)
 }
 
-fn thrown<T>(g: &mut dyn Guest<T>) -> Option<Error> {
-    let at = g.global(Global::Thrown).ok()?;
-    let tsw::Thrown { name, message } = tsw::thrown(g.memory(), at.cast_unsigned())?;
-    let (site, stack) = place(g);
-    Some(Error::Thrown(Box::new(Thrown {
-        name,
-        message,
+fn thrown<T>(g: &mut dyn Guest<T>) -> Option<Thrown> {
+    if !g.has_global(Global::Thrown) {
+        return None;
+    }
+    let at = g.global(Global::Thrown).ok().filter(|at| *at != 0)?;
+    let t = tsw::thrown(g.memory(), at.cast_unsigned())?;
+    let site = g.state().shape.site(t.site);
+    let stack = calls(g, t.depth);
+    let live = Some(LiveError {
+        prog: g.state().shape.id,
+        call_gen: g.state().rt.call_gen,
+        at: t.error,
+    });
+    Some(Thrown {
+        name: t.name,
+        message: t.message,
         site,
         stack,
-    })))
+        live,
+    })
+}
+
+pub(crate) fn unthrown<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
+    let Some(t) = thrown(g) else {
+        return Ok(());
+    };
+    call_named(g, tsw::THROW, &[Raw::I32(0)])?;
+    Err(t.into())
+}
+
+fn throw_into<T>(g: &mut dyn Guest<T>, t: &Thrown) -> Result<(), Error> {
+    let here = (g.state().shape.id, g.state().rt.call_gen);
+    let live = t.live.filter(|l| (l.prog, l.call_gen) == here);
+    let at = if let Some(live) = live {
+        Raw::I32(live.at.cast_signed())
+    } else {
+        let mut args = Vec::with_capacity(4);
+        for text in [&t.name, &t.message] {
+            let bytes = text.as_bytes();
+            let len = u32::try_from(bytes.len()).map_err(|_| Error::ty("a text over 4 GiB"))?;
+            let p = abi::realloc(g, 1, len)?;
+            abi::write(g, p, bytes)?;
+            args.extend([Raw::I32(p.cast_signed()), Raw::I32(len.cast_signed())]);
+        }
+        let made = call_named(g, tsw::NEW_ERROR, &args)?;
+        made.first()
+            .copied()
+            .ok_or_else(|| Error::engine("`__new_error` gave nothing"))?
+    };
+    call_named(g, tsw::THROW, &[at]).map(drop)
+}
+
+pub(crate) fn call_named<T>(
+    g: &mut dyn Guest<T>,
+    name: &str,
+    args: &[Raw],
+) -> Result<Vec<Raw>, Error> {
+    let f = g.state().shape.func(name)?;
+    g.invoke(f, args)
+}
+
+fn calls<T>(g: &mut dyn Guest<T>, depth: u32) -> Vec<TrapSite> {
+    if !g.has_global(Global::Stack) {
+        return Vec::new();
+    }
+    let shape = Arc::clone(&g.state().shape);
+    g.global(Global::Stack).map_or_else(
+        |_| Vec::new(),
+        |at| tsw::stack_sites(&shape.sites, g.memory(), at.cast_unsigned(), 0, depth),
+    )
 }
 
 fn place<T>(g: &mut dyn Guest<T>) -> (Option<TrapSite>, Vec<TrapSite>) {
-    let shape = Arc::clone(&g.state().shape);
-    let site = shape.site(g.global(Global::Site).unwrap_or(0).cast_unsigned());
-    let stack = match (g.global(Global::Stack), g.global(Global::Depth)) {
-        (Ok(at), Ok(depth)) => tsw::stack_sites(
-            &shape.sites,
-            g.memory(),
-            at.cast_unsigned(),
-            0,
-            depth.cast_unsigned(),
-        ),
-        _ => Vec::new(),
-    };
-    (site, stack)
+    let site = g.global(Global::Site).unwrap_or(0).cast_unsigned();
+    let site = g.state().shape.site(site);
+    let depth = g.global(Global::Depth).unwrap_or(0).cast_unsigned();
+    (site, calls(g, depth))
 }
 
 pub(crate) fn stopped<T>(g: &mut dyn Guest<T>, stop: Stop, message: String) -> Error {
@@ -320,7 +379,7 @@ impl Resources {
 }
 
 pub(crate) struct Rt {
-    pub(crate) answer: Option<crate::abi::Stash>,
+    pub(crate) answer: Option<Result<crate::abi::Stash, Thrown>>,
     pub(crate) waiting: Option<(String, u64)>,
     pub(crate) next_ticket: u64,
     pub(crate) pending: Vec<(u32, Arc<Block>)>,
@@ -435,13 +494,20 @@ pub(crate) fn guarded<T>(
             .unwrap_or_else(|| "no message".to_owned());
         Err(Error::host(format!("the host function panicked: {m}")))
     });
-    done.map_err(|e| match e {
-        Error::Host(mut h) if h.site.is_none() => {
-            (h.site, h.stack) = place(g);
-            Error::Host(h)
+    match done {
+        Err(Error::Thrown(t)) => {
+            throw_into(g, &t)?;
+            for r in out {
+                *r = r.zeroed();
+            }
+            Ok(())
         }
-        e => e,
-    })
+        Err(Error::Host(mut h)) if h.site.is_none() => {
+            (h.site, h.stack) = place(g);
+            Err(Error::Host(h))
+        }
+        done => done,
+    }
 }
 
 pub(crate) struct Import<T> {

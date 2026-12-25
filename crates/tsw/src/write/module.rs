@@ -12,13 +12,15 @@ use oxc_span::Span;
 use super::Out;
 use super::fncalls::HOST_FN;
 use crate::layout::{
-    ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_THAW,
-    F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_THROWN, G_TO, INBOX_LEN, STACK_AT, THROWN_SIZE, TID_RAW,
-    ma,
+    ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_GIVE, F_HOLD, F_NEW_ERROR, F_PACK, F_REALLOC,
+    F_RELF, F_RESET, F_THAW, F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX,
+    G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_THROWN, G_TO, INBOX_LEN,
+    STACK_AT, THROWN_SIZE, TID_RAW, ma,
 };
 use crate::runtime::{self, helpers};
-use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, THROWN_GLOBAL};
+use crate::sites::{
+    BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, THROW, THROWN_GLOBAL,
+};
 use crate::types::Ty;
 use crate::{R, casemap, decops, err_rule, numparse, remainder, strops, text};
 
@@ -93,7 +95,7 @@ impl Out<'_> {
         let words = self.text_data();
         let cases = self.uses_case.then(|| casemap::place(&mut self.data));
         let scratch = self.uses_dec.then(|| self.area(decops::SCRATCH));
-        let thrown = self.throws.escapes.then(|| self.area(THROWN_SIZE));
+        let thrown = self.throws.used.then(|| self.area(THROWN_SIZE));
         let inbox = ((self.data.len() + 15) & !15) as i32;
         let inbox_len = if self.uses_inbox { INBOX_LEN } else { 0 };
         let heap_base = inbox + inbox_len;
@@ -117,13 +119,13 @@ impl Out<'_> {
         });
         module.section(&mem);
         let stack = self.call_stack.then_some(STACK_AT as i32);
-        module.section(&globals([heap_base, inbox, inbox_len], stack, thrown));
+        module.section(&globals([heap_base, inbox, inbox_len], stack));
         let fb = self.fb;
         module.section(&export_section(
             fb,
             &exports,
             self.call_stack,
-            self.throws.escapes,
+            self.throws.used,
         ));
         if n_lifts > 0 {
             let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
@@ -192,7 +194,10 @@ impl Out<'_> {
         }
         code.function(&remainder::body());
         code.function(&self.throw_fn());
-        code.function(&self.raise_fn(thrown));
+        code.function(&self.raise_fn());
+        code.function(&self.note_fn(thrown));
+        code.function(&self.new_error_fn());
+        code.function(&self.give_fn());
         for b in bodies {
             code.function(b);
         }
@@ -519,15 +524,14 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         remainder::signature(),
         (vec![ValType::I32, ValType::I32], vec![]),
         (vec![], vec![]),
+        (vec![], vec![]),
+        (vec![ValType::I32; 4], vec![ValType::I32]),
+        (vec![ValType::I32], vec![]),
     ])
     .collect()
 }
 
-fn globals(
-    [heap_base, inbox, inbox_len]: [i32; 3],
-    stack: Option<i32>,
-    thrown: Option<i32>,
-) -> GlobalSection {
+fn globals([heap_base, inbox, inbox_len]: [i32; 3], stack: Option<i32>) -> GlobalSection {
     let mut g = GlobalSection::new();
     let gt = |m| GlobalType {
         val_type: ValType::I32,
@@ -557,7 +561,7 @@ fn globals(
         &ConstExpr::i64_const(-1),
     );
     g.global(gt(true), &ConstExpr::i32_const(0));
-    g.global(gt(false), &ConstExpr::i32_const(thrown.unwrap_or(0)));
+    g.global(gt(true), &ConstExpr::i32_const(0));
     if let Some(stack) = stack {
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(false), &ConstExpr::i32_const(stack));
@@ -594,6 +598,8 @@ fn export_section(
     ex.export(BUDGET_GLOBAL, ExportKind::Global, G_BUDGET);
     if throws {
         ex.export(THROWN_GLOBAL, ExportKind::Global, G_THROWN);
+        ex.export(NEW_ERROR, ExportKind::Func, fb + F_NEW_ERROR);
+        ex.export(THROW, ExportKind::Func, fb + F_GIVE);
     }
     if call_stack {
         ex.export(DEPTH_GLOBAL, ExportKind::Global, G_DEPTH);

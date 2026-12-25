@@ -1,7 +1,10 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::ir::{Catch, Expr, Finally};
-use crate::layout::{F_CONCAT, F_RAISE, F_THROW, G_DEPTH, G_ERROR, G_SITE, G_THROWN_DEPTH, ma};
+use crate::layout::{
+    F_ALLOC, F_CONCAT, F_LIFT_STR, F_NOTE, F_RAISE, F_THROW, G_DEPTH, G_ERROR, G_SITE, G_THROWN,
+    G_THROWN_DEPTH, ma,
+};
 use crate::sites::TrapKind;
 use crate::types::{Ro, Ty};
 use crate::typetab::{ERROR_MESSAGE, ERROR_NAME, ERROR_SITE};
@@ -159,6 +162,26 @@ impl<'c> Out<'c> {
         }
     }
 
+    pub(crate) fn handed_out(&mut self, throws: bool, ret: &Ty) {
+        if throws {
+            self.e(I::GlobalGet(G_ERROR));
+            self.e(I::If(BlockType::Empty));
+            self.code.push(I::Call(self.fb + F_NOTE));
+            for v in self.lowered(ret) {
+                self.zero(v);
+            }
+            self.e(I::Return);
+            self.e(I::End);
+        }
+    }
+
+    fn take_error(&mut self) {
+        for g in [G_ERROR, G_THROWN] {
+            self.e(I::I32Const(0));
+            self.e(I::GlobalSet(g));
+        }
+    }
+
     pub(crate) fn throw(&mut self, x: &'c Expr) {
         self.expr(x);
         let site = self.sites.id(self.cur_span, TrapKind::Thrown);
@@ -186,8 +209,7 @@ impl<'c> Out<'c> {
                 s.e(I::GlobalGet(G_ERROR));
                 s.start_local(id);
             }
-            s.e(I::I32Const(0));
-            s.e(I::GlobalSet(G_ERROR));
+            s.take_error();
         });
         self.shown.extend(c.err);
         self.stmts(&c.handler);
@@ -220,8 +242,7 @@ impl<'c> Out<'c> {
         self.guarded_if(n > 0, |s| {
             s.e(I::GlobalGet(G_ERROR));
             s.e(I::LocalSet(err));
-            s.e(I::I32Const(0));
-            s.e(I::GlobalSet(G_ERROR));
+            s.take_error();
         });
         self.shown.push(f.err);
         self.stmts(&f.last);
@@ -383,7 +404,7 @@ impl<'c> Out<'c> {
         f
     }
 
-    pub(crate) fn raise_fn(&self, area: Option<i32>) -> WFunction {
+    pub(crate) fn note_fn(&self, area: Option<i32>) -> WFunction {
         let mut f = WFunction::new([(2, ValType::I32)]);
         if let Some(area) = area {
             let (err, text) = (0, 1);
@@ -408,7 +429,34 @@ impl<'c> Out<'c> {
                 }
             }
             for i in [
+                I::I32Const(area),
                 I::LocalGet(err),
+                I::I32Store(ma(16, 2)),
+                I::I32Const(area),
+                I::LocalGet(err),
+                I::I32Load(ma(self.error_off(ERROR_SITE), 2)),
+                I::I32Store(ma(20, 2)),
+                I::I32Const(area),
+                I::GlobalSet(G_THROWN),
+            ] {
+                f.instruction(&i);
+            }
+            if self.call_stack {
+                f.instruction(&I::I32Const(area));
+                f.instruction(&I::GlobalGet(G_THROWN_DEPTH));
+                f.instruction(&I::I32Store(ma(24, 2)));
+            }
+        }
+        f.instruction(&I::End);
+        f
+    }
+
+    pub(crate) fn raise_fn(&self) -> WFunction {
+        let mut f = WFunction::new([]);
+        if self.throws.used {
+            for i in [
+                I::Call(self.fb + F_NOTE),
+                I::GlobalGet(G_ERROR),
                 I::I32Load(ma(self.error_off(ERROR_SITE), 2)),
                 I::GlobalSet(G_SITE),
                 I::I32Const(0),
@@ -423,6 +471,62 @@ impl<'c> Out<'c> {
         }
         f.instruction(&I::Unreachable);
         f.instruction(&I::End);
+        f
+    }
+
+    pub(crate) fn new_error_fn(&self) -> WFunction {
+        let mut f = WFunction::new([(1, ValType::I32)]);
+        if !self.throws.used {
+            f.instruction(&I::Unreachable);
+            f.instruction(&I::End);
+            return f;
+        }
+        let size = self.struct_size(self.t.classes[self.t.error].st) as i32;
+        let made = 4;
+        for i in [
+            I::I32Const(size),
+            I::I32Const(self.error_tid),
+            I::Call(self.fb + F_ALLOC),
+            I::LocalTee(made),
+            I::I32Const(0),
+            I::I32Const(size),
+            I::MemoryFill(0),
+        ] {
+            f.instruction(&i);
+        }
+        for (k, field) in (0..).zip([ERROR_NAME, ERROR_MESSAGE]) {
+            for i in [
+                I::LocalGet(made),
+                I::LocalGet(2 * k),
+                I::LocalGet(2 * k + 1),
+                I::Call(self.fb + F_LIFT_STR),
+                I::I32Store(ma(self.error_off(field), 2)),
+            ] {
+                f.instruction(&i);
+            }
+        }
+        f.instruction(&I::LocalGet(made));
+        f.instruction(&I::End);
+        f
+    }
+
+    pub(crate) fn give_fn(&self) -> WFunction {
+        let mut f = WFunction::new([]);
+        for i in [
+            I::I32Const(0),
+            I::GlobalSet(G_THROWN),
+            I::I32Const(0),
+            I::GlobalSet(G_ERROR),
+            I::LocalGet(0),
+            I::If(BlockType::Empty),
+            I::LocalGet(0),
+            I::GlobalGet(G_SITE),
+            I::Call(self.fb + F_THROW),
+            I::End,
+            I::End,
+        ] {
+            f.instruction(&i);
+        }
         f
     }
 }

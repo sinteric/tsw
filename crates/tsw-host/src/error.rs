@@ -57,6 +57,36 @@ pub struct Thrown {
     pub message: String,
     pub site: Option<TrapSite>,
     pub stack: Vec<TrapSite>,
+    pub(crate) live: Option<LiveError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LiveError {
+    pub(crate) prog: u64,
+    pub(crate) call_gen: u64,
+    pub(crate) at: u32,
+}
+
+impl Thrown {
+    pub fn new(message: impl Into<String>) -> Thrown {
+        Thrown::named("Error", message)
+    }
+
+    pub fn named(name: impl Into<String>, message: impl Into<String>) -> Thrown {
+        Thrown {
+            name: name.into(),
+            message: message.into(),
+            site: None,
+            stack: Vec::new(),
+            live: None,
+        }
+    }
+}
+
+impl From<Thrown> for Error {
+    fn from(t: Thrown) -> Error {
+        Error::Thrown(Box::new(t))
+    }
 }
 
 #[derive(Debug)]

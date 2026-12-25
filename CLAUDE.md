@@ -42,10 +42,16 @@ inside the wasm: a thrown error stays in a global, a function that may throw
 returns, and its caller tests the global and jumps to its `catch` or
 `finally` or returns too. No engine feature for exceptions is needed, and a
 function that cannot throw has no test. An error that nothing catches stops
-the call with a trap of kind `TrapKind::Thrown` at the place of its `throw`.
-The exported i32 global `__thrown` (`tsw::THROWN_GLOBAL`) then holds an
-address, and `tsw::thrown(&memory, address)` reads the error's name and
-message there. A stop is never caught by the program.
+the call with a trap, and the exported i32 global `__thrown`
+(`tsw::THROWN_GLOBAL`), 0 otherwise, then holds an address, where
+`tsw::thrown(&memory, address)` reads the error's name, message, site, depth
+and own address. A `[call]<type>` export does not trap: it returns with
+`__thrown` set, so an error in a callback goes on through the host function
+that ran it. A host function refuses a call by making an error with the
+exported `__new_error` (`tsw::NEW_ERROR`) and passing it to `__throw`
+(`tsw::THROW`) before it returns; `__throw(0)` clears an error. A call of a
+host function therefore always counts as one that may throw. A stop is never
+caught by the program.
 
 Each module also carries its `Output::interface` in a custom section
 `tsw.interface` (format `tsw::INTERFACE_FORMAT`), which `tsw::strip_sites`
@@ -371,8 +377,15 @@ call, so the budget covers the work between two awaits.
     inside another one's callback, they are those of the innermost. An error
     that the program throws and nothing catches is `Error::Thrown`, with its
     `name`, its `message`, the `site` of its `throw` and, with `call_stack`,
-    the `stack`; one that leaves a function the host called inside a call ends
-    the whole call. A program that stops is `Error::Trap`, whose `Trap::stop` names
+    the `stack`. A host function throws in the program by returning one,
+    `Err(Thrown::new(message).into())`, or `Thrown::named(name, message)` for
+    a name other than `Error`; `Program::refuse(task, thrown)`, with
+    `refuse_with` and `refuse_in`, does so at the `await` of a waiting task.
+    `Cx::call` and `Cx::run` give an error of the function they ran as
+    `Error::Thrown` too: returned from the host function in the same call it
+    is the same object in the program again, class and fields kept, and
+    returned later it is a new `Error` with its name and message. A program
+    that stops is `Error::Trap`, whose `Trap::stop` names
     why, the same on both engines and with or without the sites section:
     `Stop::Budget`, `Stop::Memory` (past the host's memory limit),
     `Stop::Stack` (the engine's stack ran out), `Stop::Nested` (past
@@ -782,7 +795,12 @@ that `crates/harness/package-lock.json` pins.
   wasmtime, an error that nothing catches reaches the host with its name, its
   message, its place and its call stack, from a plain call, an async one, a
   callback and a kept function, one thrown again keeps its place, and a stop
-  is not caught. `tests/corpus/errors_*.ts` run errors against Node.
+  is not caught. `crates/tsw-host/tests/refusals.rs`: a host function that
+  refuses, for every kind of result, as a value, a resource method, a host's
+  own function and an async call now and later; an error of the program that
+  passes through the host as it is, or that the host handles, keeps for the
+  same call or a later one; and a host that fails, which nothing catches.
+  `tests/corpus/errors_*.ts` run errors against Node.
 - `crates/tsw-host/tests/constants.rs`: on wasmi and on wasmtime, module
   constants given to the host, read by a kept function after compactions, and
   read a million times within a small memory limit.
@@ -809,7 +827,8 @@ A program's `Error` is a class of its own there, so its `catch` sees only
 errors the program throws and a trap passes through every `catch` and
 `finally`. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
-must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
+must change together: `getNum`, `loadNum`, `askNum` and `askLater`, which
+refuse one number in five, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), the generic resource
 `Cell<T>` (`cell<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`

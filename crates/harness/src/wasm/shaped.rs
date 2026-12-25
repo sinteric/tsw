@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tsw::{Interface, Item};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
-use super::{Host, Kind, Pending, export_fn, modulo, zero};
+use super::{Host, Kind, Pending, escaped, export_fn, modulo, not_thrown, zero};
 use crate::canon::{self, InCaller, Read, Val};
 
 type Out = wasmtime::Result<Option<Val>>;
@@ -71,7 +71,7 @@ pub(super) fn link(
                 results[0] = W::I32(c.data_mut().call(Pending::Rows(n)));
                 return Ok(());
             }
-            let out = behave(&mut c, &iface, &item, vals)?;
+            let out = escaped(behave(&mut c, &iface, &item, vals), None)?;
             if let (Some(w), Some(v)) = (item.result.as_ref(), out) {
                 canon::give_result(&mut InCaller(&mut c), Some(w), &v, args, results)?;
             }
@@ -140,6 +140,7 @@ fn call_value(
     )?);
     let mut r: Vec<W> = f.ty(&*c).results().map(|t| zero(&t)).collect();
     f.call(&mut *c, &a, &mut r)?;
+    not_thrown(c)?;
     canon::take_result(&mut InCaller(c), item.result.as_ref(), &r)
 }
 

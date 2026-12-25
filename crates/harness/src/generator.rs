@@ -39,7 +39,6 @@ struct Func {
     least: usize,
     rec: bool,
     local: bool,
-    throws: bool,
 }
 
 struct Gen<'b> {
@@ -56,7 +55,6 @@ struct Gen<'b> {
     loops: u32,
     in_loop: bool,
     in_switch: bool,
-    throws: bool,
     in_async: bool,
     hands: bool,
     inside: u32,
@@ -146,7 +144,6 @@ pub fn generate(bytes: &[u8]) -> String {
         loops: 0,
         in_loop: false,
         in_switch: false,
-        throws: false,
         in_async: false,
         hands: false,
         inside: 0,
@@ -205,6 +202,8 @@ impl Gen<'_> {
     fn program(&mut self) {
         self.w("declare function getNum(k: i64): i64;\n");
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
+        self.w("declare function askNum(k: i64): i64;\n");
+        self.w("declare function askLater(k: i64): Promise<i64>;\n");
         self.w("declare function applyNow(f: (x: i64) => i64): i64;\n");
         self.w("declare function later(f: () => i64): void;\n");
         self.w("type Row = { id: i64; name: string; done: boolean };\n");
@@ -362,7 +361,6 @@ impl Gen<'_> {
         }
         self.depth = 0;
         self.loops = 0;
-        self.throws = false;
         let count = 1 + self.pick(6);
         let shared = self.funcs.len();
         for _ in 0..count {
@@ -381,7 +379,6 @@ impl Gen<'_> {
                 ret,
                 rec: false,
                 local: false,
-                throws: self.throws,
             });
         }
     }
@@ -499,17 +496,7 @@ impl Gen<'_> {
             7 => self.array_decl(),
             8 if !self.arrays.is_empty() => self.array_stmt(),
             10 if nested && self.chance(30) => self.early_return(ret),
-            9 if self.in_async => {
-                let name = self.name("w");
-                let _ = write!(self.out, "const {name}: i64 = await loadNum(");
-                self.expr(Ty::I64, 1);
-                self.w(");\n");
-                self.vars.push(Var {
-                    name,
-                    ty: Ty::I64,
-                    mutable: false,
-                });
-            }
+            9 if self.in_async => self.load(),
             11 if self.chance(40) => self.untyped_number(),
             11 if self.hands && self.chance(15) => {
                 self.w("later(");
@@ -535,6 +522,20 @@ impl Gen<'_> {
                 });
             }
         }
+    }
+
+    fn load(&mut self) {
+        let name = self.name("w");
+        let asks = self.chance(25);
+        let load = if asks { "askLater" } else { "loadNum" };
+        let _ = write!(self.out, "const {name}: i64 = await {load}(");
+        self.expr(Ty::I64, 1);
+        self.w(");\n");
+        self.vars.push(Var {
+            name,
+            ty: Ty::I64,
+            mutable: false,
+        });
     }
 
     fn for_of(&mut self, ret: Ty) {
@@ -752,7 +753,6 @@ impl Gen<'_> {
         let f = fs[self.pick(fs.len())];
         let name = self.funcs[f].name.clone();
         let params = self.funcs[f].params.clone();
-        self.throws |= self.funcs[f].throws;
         let _ = write!(self.out, "{name}(");
         let (least, rec) = (self.funcs[f].least, self.funcs[f].rec);
         let given = least + self.pick(params.len() - least + 1);
@@ -827,7 +827,12 @@ impl Gen<'_> {
                 }
             }
             10 => {
-                self.w("getNum(");
+                let ask = if self.chance(25) {
+                    "askNum("
+                } else {
+                    "getNum("
+                };
+                self.w(ask);
                 self.expr(Ty::I64, d + 1);
                 self.w(")");
             }
@@ -1098,7 +1103,7 @@ impl Gen<'_> {
     fn kept(&mut self, params: &[Ty], d: u32) {
         let saved = self.vars.clone();
         let funcs = self.funcs.clone();
-        self.funcs.retain(|f| !f.local && !f.throws);
+        self.funcs.retain(|f| !f.local);
         self.vars.retain(|v| !v.mutable && !v.name.starts_with('i'));
         self.lambda(params, Ty::I64, d);
         self.vars = saved;
