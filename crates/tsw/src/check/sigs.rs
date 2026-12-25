@@ -1,7 +1,7 @@
 use oxc_ast::ast::{Expression, FormalParameter, Function, TSType};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, FuncId, Kind, Target};
+use crate::ir::{Expr, FuncId, Kind, ParamName, Target};
 use crate::types::{FnSig, Ty};
 
 use super::infer::Code;
@@ -99,7 +99,12 @@ impl<'s> Check<'s> {
             let Some(ta) = &prm.type_annotation else {
                 return fail(prm.span, "write-types", "parameter needs a type");
             };
-            params.push(self.resolve(&ta.type_annotation)?);
+            let t = self.resolve(&ta.type_annotation)?;
+            params.push(if prm.optional {
+                self.left_out(t, self.text(prm.pattern.span()), prm.span)?
+            } else {
+                t
+            });
         }
         let Some(rt) = &f.return_type else {
             return fail(f.span, "write-types", "host function needs a return type");
@@ -173,18 +178,11 @@ impl<'s> Check<'s> {
             );
         }
         for prm in &f.params.items {
-            if prm.optional {
-                return fail(
-                    prm.span,
-                    "host-takes-every-argument",
-                    "a host function takes every argument: drop `?`, and take `T | null` for a value that may be missing",
-                );
-            }
             if let Some(d) = &prm.initializer {
                 return fail(
                     d.span(),
-                    "host-takes-every-argument",
-                    "a host function takes every argument: drop the default and pass the value at each call",
+                    "no-host-defaults",
+                    "a declaration has no default value: write `?` for an argument that may be left out, and the host gives the rest its meaning",
                 );
             }
         }
@@ -208,7 +206,20 @@ impl<'s> Check<'s> {
     pub(crate) fn fills_of(&self, target: Target) -> Option<Defaults<'s>> {
         match target {
             Target::Func(f) => self.defaults.get(&f).cloned(),
-            Target::Host(_) => None,
+            Target::Host(h) => {
+                let names = &self.hosts[h].names;
+                let fill = |p: &ParamName| {
+                    if p.optional {
+                        Fill::Missing
+                    } else {
+                        Fill::Must
+                    }
+                };
+                names
+                    .iter()
+                    .any(|p| p.optional)
+                    .then(|| names.iter().map(fill).collect())
+            }
         }
     }
 

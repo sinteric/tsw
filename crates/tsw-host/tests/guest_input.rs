@@ -1,8 +1,8 @@
 use tsw_host::abi::{Reader, Writer};
-use tsw_host::{Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Resource, Value, Wit};
+use tsw_host::{Cx, Engine, Enum, Error, Field, GuestFn, Host, Kept, Record, Resource, Value, Wit};
 
-fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
-    let name = |(i, w)| (tsw::param_name(i), w);
+fn named(ws: Vec<Wit>) -> Vec<Field> {
+    let name = |(i, w)| Field::new(tsw::param_name(i), w);
     ws.into_iter().enumerate().map(name).collect()
 }
 
@@ -431,7 +431,7 @@ struct Dup;
 
 impl Value for Dup {
     fn wit() -> Wit {
-        Wit::Record(vec![("a".to_owned(), Wit::S64), ("a".to_owned(), Wit::S64)])
+        Wit::Record(vec![Field::new("a", Wit::S64), Field::new("a", Wit::S64)])
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {

@@ -1,6 +1,6 @@
 use tsw_host::{
-    Answer, Cx, Engine, Error, FuncType, GuestFn, Host, Kept, Res, Resource, Run, Ticket, Val, Wit,
-    WorldParam,
+    Answer, Cx, Engine, Error, Field, FuncType, GuestFn, Host, Kept, Res, Resource, Run, Ticket,
+    Val, Wit,
 };
 
 struct Order {
@@ -23,42 +23,35 @@ struct St {
     bad_result: bool,
 }
 
-fn param(name: &str, ty: Wit) -> WorldParam {
-    WorldParam {
-        name: name.into(),
-        ty,
-    }
-}
-
-fn callback(name: &str, params: Vec<WorldParam>, result: Option<Wit>) -> WorldParam {
-    WorldParam {
-        name: name.into(),
-        ty: Wit::Func(Box::new(FuncType {
-            params: params.into_iter().map(|p| (p.name, p.ty)).collect(),
+fn callback(name: &str, params: Vec<Field>, result: Option<Wit>) -> Field {
+    Field::new(
+        name,
+        Wit::Func(Box::new(FuncType {
+            params,
             result,
             is_async: false,
         })),
-    }
+    )
 }
 
 fn mode() -> Wit {
-    Wit::Enum("Mode".into(), vec!["read".into(), "edit".into()])
+    Wit::Enum(Some("Mode".into()), vec!["read".into(), "edit".into()])
 }
 
 fn doc() -> Wit {
     Wit::Record(vec![
-        ("title".into(), Wit::String),
-        ("size".into(), Wit::S64),
+        Field::new("title", Wit::String),
+        Field::new("size", Wit::S64),
     ])
 }
 
 fn hold() -> Wit {
     Wit::Tagged(
-        "Hold".into(),
+        Some("Hold".into()),
         tsw::Tag::default(),
         vec![
-            ("flag".into(), vec![("flag".into(), Wit::Bool)]),
-            ("busy".into(), vec![("why".into(), Wit::String)]),
+            ("flag".into(), vec![Field::new("flag", Wit::Bool)]),
+            ("busy".into(), vec![Field::new("why", Wit::String)]),
         ],
     )
 }
@@ -160,20 +153,24 @@ fn host(e: Engine) -> Host<St> {
     h.resource::<Order>()
         .method_dyn(
             "held",
-            vec![param("self", order()), param("value", hold())],
+            vec![Field::new("self", order()), Field::new("value", hold())],
             Some(order()),
             held,
         )
         .method("why", why);
     h.func_dyn(
         "describe",
-        vec![param("doc", doc()), param("mode", mode())],
+        vec![Field::new("doc", doc()), Field::new("mode", mode())],
         Some(Wit::String),
         describe,
     );
     h.func_dyn(
         "each",
-        vec![callback("f", vec![param("k", Wit::S64)], Some(Wit::S64))],
+        vec![callback(
+            "f",
+            vec![Field::new("k", Wit::S64)],
+            Some(Wit::S64),
+        )],
         Some(Wit::S64),
         each,
     );
@@ -181,13 +178,18 @@ fn host(e: Engine) -> Host<St> {
         "on_event",
         vec![callback(
             "handler",
-            vec![param("times", Wit::S64)],
+            vec![Field::new("times", Wit::S64)],
             Some(Wit::S64),
         )],
         None,
         on_event,
     );
-    h.func_dyn_async("load", vec![param("id", Wit::S64)], Some(Wit::String), load);
+    h.func_dyn_async(
+        "load",
+        vec![Field::new("id", Wit::S64)],
+        Some(Wit::String),
+        load,
+    );
     h.export::<(i64,), i64>("run")
         .export_async::<(i64,), String>("fetch")
         .name_type("Doc", doc());
@@ -412,7 +414,7 @@ fn the_world_refuses_types_known_only_at_run_time() {
 
     let mut h = Host::<St>::new(Engine::Wasmi);
     h.name_type("Doc", doc())
-        .name_type("Doc", Wit::Record(vec![("x".into(), Wit::S64)]));
+        .name_type("Doc", Wit::Record(vec![Field::new("x", Wit::S64)]));
     let Err(Error::World(m)) = h.world() else {
         panic!("the world was built");
     };

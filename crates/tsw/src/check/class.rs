@@ -6,7 +6,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Func, Host, Shape};
+use crate::ir::{Func, Host, ParamName, Shape};
 use crate::types::{Fields, FnSig, Method, Ro, Ty};
 
 use super::arrows::Given;
@@ -386,7 +386,7 @@ impl<'s> Check<'s> {
             self.crossing_sig(Code::Fn(&m.value), &sig)?;
             let mut params = vec![Ty::Res(ri)];
             params.extend(sig.params);
-            let mut names = vec!["self".to_owned()];
+            let mut names = vec![ParamName::plain("self")];
             names.extend(param_names(&m.value.params));
             let h = self.new_host(Host {
                 name: format!("[method]{rname}.{}", k.name),
@@ -399,7 +399,7 @@ impl<'s> Check<'s> {
         }
         self.t.resources[ri].drop = self.new_host(Host {
             name: format!("[resource-drop]{rname}"),
-            names: vec!["self".to_owned()],
+            names: vec![ParamName::plain("self")],
             params: vec![Ty::Res(ri)],
             ret: Ty::Void,
             asy: false,

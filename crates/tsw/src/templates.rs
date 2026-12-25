@@ -1,4 +1,4 @@
-use crate::wit::{FuncType, Wit};
+use crate::wit::{Field, FuncType, Wit};
 use crate::world::{WorldType, wit_ts};
 
 impl WorldType {
@@ -77,27 +77,18 @@ fn bind(
         (Wit::List(a), Wit::List(b)) | (Wit::Option(a), Wit::Option(b)) => {
             bind(a, b, params, binds, names)
         }
-        (Wit::Record(xs), Wit::Record(ys)) => {
+        (Wit::Record(xs), Wit::Record(ys)) => bind_fields(xs, ys, params, binds, names),
+        (Wit::Tagged(m, s, xs), Wit::Tagged(n, t, ys)) if s == t => {
+            match (m, n) {
+                (Some(m), Some(n)) if mentions(m, params) => names.push((m.clone(), n.clone())),
+                _ if m != n => return false,
+                _ => {}
+            }
             xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys)
-                    .all(|((m, a), (n, b))| m == n && bind(a, b, params, binds, names))
-        }
-        (Wit::Tagged(m, s, xs), Wit::Tagged(n, t, ys)) if s == t => {
-            if mentions(m, params) {
-                names.push((m.clone(), n.clone()));
-            } else if m != n {
-                return false;
-            }
-            xs.len() == ys.len()
-                && xs.iter().zip(ys).all(|((j, a), (k, b))| {
-                    j == k
-                        && a.len() == b.len()
-                        && a.iter()
-                            .zip(b)
-                            .all(|((p, x), (q, y))| p == q && bind(x, y, params, binds, names))
-                })
+                    .all(|((j, a), (k, b))| j == k && bind_fields(a, b, params, binds, names))
         }
         (Wit::Func(f), Wit::Func(g)) => {
             f.is_async == g.is_async
@@ -105,7 +96,7 @@ fn bind(
                 && f.params
                     .iter()
                     .zip(&g.params)
-                    .all(|((_, a), (_, b))| bind(a, b, params, binds, names))
+                    .all(|(a, b)| bind(&a.ty, &b.ty, params, binds, names))
                 && match (&f.result, &g.result) {
                     (Some(a), Some(b)) => bind(a, b, params, binds, names),
                     (None, None) => true,
@@ -116,9 +107,24 @@ fn bind(
     }
 }
 
+fn bind_fields(
+    xs: &[Field],
+    ys: &[Field],
+    params: &[String],
+    binds: &mut [Option<Wit>],
+    names: &mut Vec<(String, String)>,
+) -> bool {
+    xs.len() == ys.len()
+        && xs.iter().zip(ys).all(|(a, b)| {
+            a.name == b.name
+                && a.is_optional() == b.is_optional()
+                && bind(&a.ty, &b.ty, params, binds, names)
+        })
+}
+
 fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
     let each = |w: &Wit| fill(w, params, args, shown);
-    let fields = |fs: &[(String, Wit)]| fs.iter().map(|(n, w)| (n.clone(), each(w))).collect();
+    let fields = |fs: &[Field]| fs.iter().map(|f| f.map(each)).collect();
     match t {
         Wit::Handle(h) => match param_at(params, h) {
             Some(i) => args[i].clone(),
@@ -133,7 +139,7 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
             is_async: f.is_async,
         })),
         Wit::Tagged(n, tag, cs) => Wit::Tagged(
-            fill_name(n, params, shown),
+            n.as_ref().map(|n| fill_name(n, params, shown)),
             tag.clone(),
             cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
         ),
@@ -145,8 +151,11 @@ fn words(text: &str) -> impl Iterator<Item = (bool, &str)> {
     let mut out = vec![];
     let mut start = 0;
     let mut word = None;
+    let (mut quoted, mut escaped) = (false, false);
     for (i, c) in text.char_indices() {
-        let w = c.is_alphanumeric() || c == '_' || c == '$';
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        let w = !quoted && (c.is_alphanumeric() || c == '_' || c == '$');
         if word != Some(w) {
             if i > start {
                 out.push((word == Some(true), &text[start..i]));
@@ -177,13 +186,12 @@ fn fill_name(text: &str, params: &[String], shown: &[String]) -> String {
 fn uses(t: &Wit, p: &str) -> bool {
     let one = [p.to_owned()];
     match t {
-        Wit::Handle(h) | Wit::Enum(h, _) => mentions(h, &one),
+        Wit::Handle(h) | Wit::Enum(Some(h), _) => mentions(h, &one),
         Wit::List(w) | Wit::Option(w) => uses(w, p),
-        Wit::Record(fs) => fs.iter().any(|(_, w)| uses(w, p)),
-        Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
+        Wit::Record(fs) => fs.iter().any(|f| uses(&f.ty, p)),
+        Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|f| uses(&f.ty, p)),
         Wit::Func(f) => {
-            f.params.iter().any(|(_, w)| uses(w, p))
-                || f.result.as_ref().is_some_and(|w| uses(w, p))
+            f.params.iter().any(|x| uses(&x.ty, p)) || f.result.as_ref().is_some_and(|w| uses(w, p))
         }
         _ => false,
     }

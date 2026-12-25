@@ -87,7 +87,7 @@ pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
     let mut out = vec![];
     for item in &iface.exports {
         let func = &item.func;
-        let params: Option<Vec<Scalar>> = func.params.iter().map(|(_, w)| scalar(w)).collect();
+        let params: Option<Vec<Scalar>> = func.params.iter().map(|p| scalar(&p.ty)).collect();
         let ret = func.result.as_ref().map_or(Some(Scalar::Void), scalar);
         if item.name.starts_with('[') {
             continue;

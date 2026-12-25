@@ -133,3 +133,30 @@ export function mixed(n: i64): number {
   total += c.a ?? 0.5;
   return total + c.b;
 }
+
+type Limits = { most?: i64; least?: i64; name?: string };
+
+export function firstThere(a: i64, b: i64): i64 {
+  const l: Limits = {};
+  if (a > 0) {
+    l.most = a;
+  }
+  if (b > 0) {
+    l.least = b;
+  }
+  return l.most ?? l.least ?? -1;
+}
+
+function either(a?: string[], b?: string[], c: string[] | null = null): string[] {
+  return a ?? b ?? c ?? ["none"];
+}
+
+export function firstList(n: i64): string {
+  const a = n === 1 ? either(["a"]) : either();
+  return `${a.join(",")} ${either([], ["b"]).length} ${either(["x"], ["y"], ["z"])[0] ?? "-"}`;
+}
+
+export function firstHalf(a: i64): f64 {
+  const l: Limits = a > 0 ? { least: a } : {};
+  return l.most ?? l.least ?? 0.5;
+}

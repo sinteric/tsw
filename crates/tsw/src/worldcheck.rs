@@ -1,7 +1,7 @@
 use oxc_ast::ast::{Declaration, Function, Program, Statement, TSNamespaceDeclarationBody};
 use oxc_span::{GetSpan, Span};
 
-use crate::wit::{Interface, Wit};
+use crate::wit::{Field, FuncType, Interface, Wit};
 use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
 
@@ -19,6 +19,48 @@ fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool, world: &World) ->
         format!("({}) => Promise<{r}>", ps.join(", "))
     } else {
         format!("({}) => {r}", ps.join(", "))
+    }
+}
+
+fn alike<'w>(a: impl IntoIterator<Item = &'w Wit>, b: impl IntoIterator<Item = &'w Wit>) -> bool {
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if one_shape(x, y) => {}
+            _ => return false,
+        }
+    }
+}
+
+fn fields_alike(a: &[Field], b: &[Field]) -> bool {
+    a.iter().map(|f| &f.name).eq(b.iter().map(|f| &f.name))
+        && alike(a.iter().map(|f| &f.ty), b.iter().map(|f| &f.ty))
+}
+
+fn funcs_alike(a: &FuncType, b: &FuncType) -> bool {
+    a.is_async == b.is_async
+        && alike(
+            a.params.iter().map(|p| &p.ty),
+            b.params.iter().map(|p| &p.ty),
+        )
+        && alike(&a.result, &b.result)
+}
+
+fn one_shape(a: &Wit, b: &Wit) -> bool {
+    match (a, b) {
+        (Wit::List(a), Wit::List(b)) | (Wit::Option(a), Wit::Option(b)) => one_shape(a, b),
+        (Wit::Record(a), Wit::Record(b)) => fields_alike(a, b),
+        (Wit::Func(a), Wit::Func(b)) => funcs_alike(a, b),
+        (Wit::Enum(_, a), Wit::Enum(_, b)) => a == b,
+        (Wit::Tagged(_, s, a), Wit::Tagged(_, t, b)) => {
+            s == t
+                && a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|((j, x), (k, y))| j == k && fields_alike(x, y))
+        }
+        _ => a == b,
     }
 }
 
@@ -224,7 +266,7 @@ pub(crate) fn check(
         };
         let params = item.func.param_types();
         let result = item.func.result.as_ref();
-        if params != want.params || result != want.result.as_ref() {
+        if !alike(&params, &want.params) || !alike(result, &want.result) {
             let got = shape(&params, result, f.r#async, world);
             return err_rule(
                 id.span,

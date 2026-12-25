@@ -1,5 +1,5 @@
 use tsw_host::{
-    Answer, Cx, Engine, Enum, Error, Host, Program, Record, Run, Tagged, Ticket, Val, Value,
+    Answer, Cx, Engine, Enum, Error, Field, Host, Program, Record, Run, Tagged, Ticket, Val, Value,
 };
 
 #[derive(Tagged, Debug, Clone, PartialEq)]
@@ -354,12 +354,12 @@ fn a_host_union_must_match_the_script_by_kind() {
     assert_eq!(
         <Length as Value>::wit(),
         tsw::Wit::Tagged(
-            "Length".into(),
+            Some("Length".into()),
             tsw::Tag::default(),
             vec![
                 ("auto".into(), vec![]),
-                ("points".into(), vec![("value".into(), tsw::Wit::F64)]),
-                ("share".into(), vec![("value".into(), tsw::Wit::F64)]),
+                ("points".into(), vec![Field::new("value", tsw::Wit::F64)]),
+                ("share".into(), vec![Field::new("value", tsw::Wit::F64)]),
             ]
         )
     );

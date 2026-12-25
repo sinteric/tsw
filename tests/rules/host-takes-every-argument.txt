@@ -1,1 +1,0 @@
-1:34: a host function takes every argument: drop `?`, and take `T | null` for a value that may be missing [host-takes-every-argument]

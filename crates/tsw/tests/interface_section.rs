@@ -1,4 +1,4 @@
-use tsw::{FuncType, Interface, Item, Wit, WorldType};
+use tsw::{Field, FuncType, Interface, Item, Wit, WorldType};
 use wasm_encoder::{CustomSection, Encode, Section};
 
 const SRC: &str = r#"
@@ -33,15 +33,15 @@ fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
 }
 
-fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
-    let name = |(i, w)| (format!("arg{i}"), w);
+fn named(ws: Vec<Wit>) -> Vec<Field> {
+    let name = |(i, w)| Field::new(format!("arg{i}"), w);
     ws.into_iter().enumerate().map(name).collect()
 }
 
 fn every_wit() -> Interface {
     let rec = Wit::Record(vec![
-        ("a".to_owned(), Wit::S32),
-        ("b".to_owned(), Wit::List(Box::new(Wit::U32))),
+        Field::new("a", Wit::S32),
+        Field::optional("b", Wit::List(Box::new(Wit::U32))),
     ]);
     Interface {
         imports: vec![Item {
@@ -52,7 +52,7 @@ fn every_wit() -> Interface {
                     Wit::F32,
                     Wit::Option(Box::new(rec.clone())),
                     Wit::Func(Box::new(FuncType {
-                        params: vec![("row".to_owned(), rec.clone()), ("at".to_owned(), Wit::U8)],
+                        params: vec![Field::new("row", rec.clone()), Field::new("at", Wit::U8)],
                         result: Some(Wit::String),
                         is_async: true,
                     })),
@@ -69,27 +69,33 @@ fn every_wit() -> Interface {
                 func: FuncType::new(
                     vec![
                         Wit::Enum(
-                            "Color".to_owned(),
+                            Some("Color".to_owned()),
                             vec!["red".to_owned(), "blue".to_owned()],
                         ),
                         Wit::Tagged(
-                            "Pick".to_owned(),
+                            Some("Pick".to_owned()),
                             tsw::Tag::default(),
                             vec![
                                 ("none".to_owned(), vec![]),
                                 (
                                     "row".to_owned(),
-                                    vec![("id".to_owned(), Wit::S64), ("at".to_owned(), rec)],
+                                    vec![Field::new("id", Wit::S64), Field::new("at", rec)],
                                 ),
                             ],
                         ),
                         Wit::Tagged(
-                            "Reply".to_owned(),
+                            Some("Reply".to_owned()),
                             tsw::Tag::flag("ok"),
                             vec![
-                                ("true".to_owned(), vec![("n".to_owned(), Wit::S64)]),
+                                ("true".to_owned(), vec![Field::new("n", Wit::S64)]),
                                 ("false".to_owned(), vec![]),
                             ],
+                        ),
+                        Wit::Enum(None, vec!["up".to_owned(), "down".to_owned()]),
+                        Wit::Tagged(
+                            None,
+                            tsw::Tag::default(),
+                            vec![("a".to_owned(), vec![Field::optional("n", Wit::S64)])],
                         ),
                         Wit::Decimal,
                         Wit::Places,
@@ -109,8 +115,8 @@ fn every_wit() -> Interface {
             name: "Pair".to_owned(),
             type_params: vec!["T".to_owned()],
             ty: Wit::Record(vec![
-                ("a".to_owned(), Wit::Handle("T".to_owned())),
-                ("b".to_owned(), Wit::S64),
+                Field::new("a", Wit::Handle("T".to_owned())),
+                Field::new("b", Wit::S64),
             ]),
         }],
     }
@@ -234,6 +240,7 @@ fn a_broken_section_reads_as_none() {
         "f".encode(&mut d);
         d.push(1);
         "xs".encode(&mut d);
+        d.push(0);
         d.extend(std::iter::repeat_n(7, n));
         d.extend([0, 0, 0, 0, 0, 0]);
         d
@@ -250,6 +257,14 @@ fn a_broken_section_reads_as_none() {
         let wasm = with_section(&out.wasm, &data);
         assert_eq!(tsw::read_interface(&wasm), None, "{what}");
     }
+    let mut marked = nested(1);
+    marked[8] = 1;
+    let wasm = with_section(&out.wasm, &marked);
+    assert_eq!(
+        tsw::read_interface(&wasm),
+        None,
+        "a list that may be left out"
+    );
     let shallow = tsw::read_interface(&with_section(&out.wasm, &nested(10)));
     assert!(shallow.is_some(), "lists nested within the limit read");
     let wasm = with_section(&out.wasm, &good);

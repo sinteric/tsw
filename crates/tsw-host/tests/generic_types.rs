@@ -1,4 +1,4 @@
-use tsw::{World, WorldParam};
+use tsw::{Field, World};
 use tsw_host::{Cx, Engine, Error, Host, Record, Tagged, Val, Value, Wit};
 
 #[derive(Record, Debug, Clone, PartialEq)]
@@ -164,11 +164,11 @@ fn the_wit_of_an_instance_fills_in_its_arguments() {
     assert_eq!(
         <Maybe<i64> as Value>::wit(),
         Wit::Tagged(
-            "Maybe<i64>".into(),
+            Some("Maybe<i64>".into()),
             tsw::Tag::default(),
             vec![
                 ("none".into(), vec![]),
-                ("some".into(), vec![("value".into(), Wit::S64)]),
+                ("some".into(), vec![Field::new("value", Wit::S64)]),
             ]
         )
     );
@@ -192,22 +192,15 @@ fn refused(h: &Host<()>) -> String {
     }
 }
 
-fn param(name: &str, ty: Wit) -> WorldParam {
-    WorldParam {
-        name: name.into(),
-        ty,
-    }
-}
-
 #[test]
 fn an_instance_with_no_generic_type_is_refused() {
     let mut h = Host::<()>::new(Engine::Wasmi);
     let boxed = Wit::Tagged(
-        "Box<i64>".into(),
+        Some("Box<i64>".into()),
         tsw::Tag::default(),
         vec![("full".into(), vec![])],
     );
-    h.func_dyn("open", vec![param("b", boxed)], None, |_, _| Ok(None));
+    h.func_dyn("open", vec![Field::new("b", boxed)], None, |_, _| Ok(None));
     let m = refused(&h);
     assert!(
         m.contains("`Box<i64>`") && m.contains("no `Box` with type parameters"),
@@ -219,14 +212,14 @@ fn an_instance_with_no_generic_type_is_refused() {
 fn an_instance_with_the_wrong_count_of_arguments_is_refused() {
     let mut h = host(Engine::Wasmi);
     let two = Wit::Tagged(
-        "Maybe<i64, f64>".into(),
+        Some("Maybe<i64, f64>".into()),
         tsw::Tag::default(),
         vec![
             ("none".into(), vec![]),
-            ("some".into(), vec![("value".into(), Wit::S64)]),
+            ("some".into(), vec![Field::new("value", Wit::S64)]),
         ],
     );
-    h.func_dyn("odd", vec![param("m", two)], None, |_, _: Vec<Val>| {
+    h.func_dyn("odd", vec![Field::new("m", two)], None, |_, _: Vec<Val>| {
         Ok(None)
     });
     let m = refused(&h);
@@ -238,7 +231,7 @@ fn a_generic_type_that_skips_a_parameter_is_refused() {
     let mut h = Host::<()>::new(Engine::Wasmi);
     h.name_type(
         "Pair",
-        Wit::Record(vec![("a".into(), Wit::Handle("U".into()))]),
+        Wit::Record(vec![Field::new("a", Wit::Handle("U".into()))]),
     );
     let m = refused(&h);
     assert!(

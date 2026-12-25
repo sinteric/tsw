@@ -11,12 +11,16 @@ impl Check<'_> {
 
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> C<()> {
         match t {
-            Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void | Ty::Dec | Ty::Places => {
-                Ok(())
-            }
+            Ty::Num(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Res(_)
+            | Ty::Void
+            | Ty::Dec
+            | Ty::Places
+            | Ty::Lits(_) => Ok(()),
             Ty::Array(el, ..) => self.crossing_in(el, span, seen),
             Ty::Null(x, _) => self.crossing_in(x, span, seen),
-            Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(k) => {
@@ -28,7 +32,7 @@ impl Check<'_> {
             }
             Ty::Is(b) => fail(
                 span,
-                "name-unions-across",
+                "whole-boolean-across",
                 format!("`{b}` as a type cannot cross to the host: write `boolean`"),
             ),
             Ty::Unknown => fail(
@@ -62,16 +66,6 @@ impl Check<'_> {
             );
         }
         let def = &self.t.unions[u];
-        if self.union_parts.iter().any(|(k, _)| *k == u) {
-            return fail(
-                span,
-                "name-unions-across",
-                format!(
-                    "a union crosses to the host as a variant, and a variant needs a name: `type Name = {}`",
-                    def.name
-                ),
-            );
-        }
         seen.push(key);
         for v in &def.variants {
             for (_, f) in self.t.fields(*v).iter().filter(|(n, _)| *n != def.tag) {
@@ -111,19 +105,5 @@ impl Check<'_> {
         }
         seen.pop();
         Ok(())
-    }
-
-    fn lits_crossing(&self, set: usize, span: Span) -> C<()> {
-        if self.t.lits[set].name.is_some() {
-            return Ok(());
-        }
-        fail(
-            span,
-            "name-unions-across",
-            format!(
-                "a string union crosses to the host as an enum, and an enum needs a name: `type Name = {}`",
-                self.t.lits_shape(set)
-            ),
-        )
     }
 }

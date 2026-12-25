@@ -971,20 +971,22 @@ export function run(): i64 {
 }
 ```
 
-### `host-takes-every-argument`
+### `no-host-defaults`
 
-A host function has no optional or default parameters: the program passes
-every value.
+A `declare function` has no body and no default values. A parameter the
+program may leave out is written with `?`, `declare function find(text:
+string, limit?: i64): Item[];`, and the host gets nothing there and gives it a
+meaning.
 
-```ts reject host-takes-every-argument
-declare function getNum(id: i64, extra?: i64): i64;
+```ts reject no-host-defaults
+declare function getNum(id: i64, extra: i64 = 1): i64;
 
 export function run(n: i64): i64 {
   return getNum(n);
 }
 ```
 
-```ts fix host-takes-every-argument
+```ts fix no-host-defaults
 declare function getNum(id: i64): i64;
 
 export function run(n: i64): i64 {
@@ -2106,8 +2108,11 @@ export function run(n: i64): string {
 - An object is made with room for the fields that may be left out, so
   `{ title: string }` does not go where `{ title: string; due?: string }` is
   wanted. A literal and a copy do: `show({ ...row })`.
-- A host function takes every argument, so `?` is only for the program's own
-  functions, and an awaited call does not go through `?.`.
+- The host's types say `?` too: a record it takes or gives,
+  `type Query = { text: string; limit?: i64 }`, and the last parameters of a
+  host function, `declare function find(text: string, limit?: i64): i64`. The
+  host sees what is left out as nothing, the same nothing as `null`.
+- An awaited call does not go through `?.`.
 
 ```ts example
 type Place = { city: string; zip?: string };
@@ -2211,8 +2216,8 @@ export function due(n: i64): string {
 - A union fits another union that has all its members: a value of
   `"left" | "right"` goes where `"left" | "right" | "up"` is wanted.
 - A union written in place with the same members as a named union is that
-  type, wherever the name is declared. Two names for the same members are an
-  error, see [`one-name-per-union`](#one-name-per-union).
+  type, wherever the name is declared. Two names for the same members are two
+  names for one type, and errors and the interface use the first.
 - Where a union value meets a string, the result is a `string`: in `+`, in
   `<` and the other orderings, and in `c ? a : b` or `a ?? b` whose other
   side is a `string` or a literal that is not a member.
@@ -2226,7 +2231,7 @@ export function due(n: i64): string {
 - `Size | null` is read with `??` and narrowed with `!== null`, like any
   `T | null`, and can be a field or an array element.
 - Inside the program a union value is a number that stands for its text, so
-  `===` and `switch` do not read text. To the host a named union is a WIT `enum`,
+  `===` and `switch` do not read text. To the host a union is a WIT `enum`,
   see [Values that cross to the host](#values-that-cross-to-the-host).
 
 ```ts example
@@ -2311,45 +2316,21 @@ export function f(n: i64): i64 {
 }
 ```
 
-### `name-unions-across`
+### `whole-boolean-across`
 
-A string union crosses to the host as a WIT `enum` and a union of object
-types as a WIT `variant`, and both have a name, so a union that crosses has a
-`type` name.
+`true` or `false` alone as a type does not cross to the host, which could
+give the other one: write `boolean`. As the field that tells a union's
+members apart it crosses.
 
-```ts reject name-unions-across
-export function weight(s: "small" | "large"): i64 {
-  return s === "small" ? 1 : 5;
+```ts reject whole-boolean-across
+export function weight(big: true): i64 {
+  return big ? 5 : 1;
 }
 ```
 
-```ts fix name-unions-across
-type Size = "small" | "large";
-
-export function weight(s: Size): i64 {
-  return s === "small" ? 1 : 5;
-}
-```
-
-### `one-name-per-union`
-
-A named union crosses to the host as a WIT `enum` named after it, so two
-names for the same members would leave the compiler to choose one.
-
-```ts reject one-name-per-union
-type Size = "small" | "large";
-type Fit = "small" | "large";
-
-export function weight(s: Size): i64 {
-  return s === "small" ? 1 : 5;
-}
-```
-
-```ts fix one-name-per-union
-type Size = "small" | "large";
-
-export function weight(s: Size): i64 {
-  return s === "small" ? 1 : 5;
+```ts fix whole-boolean-across
+export function weight(big: boolean): i64 {
+  return big ? 5 : 1;
 }
 ```
 
@@ -4129,8 +4110,11 @@ Promise.
 - Each type is one WIT type: `i64` is `s64`, `f64` is `f64`, `boolean` is
   `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
   object type is a `record` with the same fields in the same order, `T | null`
-  is `option<T>`, and so is a field or parameter written with `?`, a named string union is an `enum` whose cases are its
-  members in order, and a resource is its handle. `Output::interface` lists
+  is `option<T>`, and so is a field or parameter written with `?`, a string
+  union is an `enum` whose cases are its members in order, and a resource is
+  its handle. A `tsw::Field` is a field or a parameter: its name, its type and
+  whether it is written with `?`. A union written in place has no name,
+  `Wit::Enum(None, ..)`, and is written in place again. `Output::interface` lists
   every import and export of the module with these types, the parameters'
   names, whether it is `async` and, for an export, the host functions a call
   of it can reach, and lists the named types they use. The module carries the
@@ -4150,7 +4134,7 @@ Promise.
   `T | null`, both ways: a WIT `variant` with one case per member, in the order
   written, each case's payload a record of that member's other fields (no
   payload for a member with none). `Output::interface` gives it as
-  `Wit::Tagged`: its name, its `Tag` (the name of the field that tells the
+  `Wit::Tagged`: its name if it has one, its `Tag` (the name of the field that tells the
   members apart, and whether its values are `true` and `false`) and each case
   with its fields. Flat, it is an `i32`
   case position followed by the places of the case's fields, each place the
@@ -5554,7 +5538,9 @@ A host can give the compiler its WIT world, with `tsw::compile_for(src,
 text. The compiler then checks the program's exports against it: every export
 the world names is there, with the same parameters and result, `async` exactly
 when the world's function is an `async func`, and the program exports nothing
-else. The reader takes `export name: func(...) -> T;` and
+else. Types are the same when their shapes are: their names do not count, and
+`T | null` in the world is also a field or parameter written with `?`, which WIT
+text cannot say. The reader takes `export name: func(...) -> T;` and
 `export name: async func(...) -> T;`, the same with `import`, the types
 `s8`, `s16`, `s32`, `s64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`,
 `bool`, `string`, `list<T>` and

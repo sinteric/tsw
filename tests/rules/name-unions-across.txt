@@ -1,1 +1,0 @@
-1:24: a string union crosses to the host as an enum, and an enum needs a name: `type Name = "small" | "large"` [name-unions-across]

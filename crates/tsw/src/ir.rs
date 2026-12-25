@@ -11,9 +11,24 @@ pub(crate) type FuncId = usize;
 pub(crate) type HostId = usize;
 
 #[derive(Clone)]
+pub(crate) struct ParamName {
+    pub(crate) name: String,
+    pub(crate) optional: bool,
+}
+
+impl ParamName {
+    pub(crate) fn plain(name: impl Into<String>) -> ParamName {
+        ParamName {
+            name: name.into(),
+            optional: false,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Host {
     pub(crate) name: String,
-    pub(crate) names: Vec<String>,
+    pub(crate) names: Vec<ParamName>,
     pub(crate) params: Vec<Ty>,
     pub(crate) ret: Ty,
     pub(crate) asy: bool,
@@ -21,7 +36,7 @@ pub(crate) struct Host {
 
 pub(crate) struct Export {
     pub(crate) name: String,
-    pub(crate) names: Vec<String>,
+    pub(crate) names: Vec<ParamName>,
     pub(crate) func: FuncId,
 }
 

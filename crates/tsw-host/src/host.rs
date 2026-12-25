@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{FuncType, Interface, TrapSite, Wit, WorldExport, WorldParam};
+use tsw::{Field, FuncType, Interface, TrapSite, Wit, WorldExport};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -47,7 +47,7 @@ pub struct Registered<T> {
     f: ErasedFn<T>,
     params: Vec<Wit>,
     pub(crate) unknown: Vec<bool>,
-    pub(crate) sig: Vec<WorldParam>,
+    pub(crate) sig: Vec<Field>,
     pub(crate) named: Vec<(String, Wit)>,
     pub(crate) result: Option<Wit>,
     pub(crate) is_async: bool,
@@ -137,22 +137,24 @@ macro_rules! into_func {
     };
 }
 
-fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
+fn named_in(params: &[Field], result: Option<&Wit>) -> Vec<(String, Wit)> {
     fn walk(w: &Wit, out: &mut Vec<(String, Wit)>) {
         match w {
-            Wit::Enum(n, _) => crate::val::name_type(out, n, w.clone()),
+            Wit::Enum(Some(n), _) => crate::val::name_type(out, n, w.clone()),
             Wit::Tagged(n, _, cs) => {
-                crate::val::name_type(out, n, w.clone());
+                if let Some(n) = n {
+                    crate::val::name_type(out, n, w.clone());
+                }
                 cs.iter()
                     .flat_map(|(_, fs)| fs)
-                    .for_each(|(_, t)| walk(t, out));
+                    .for_each(|f| walk(&f.ty, out));
             }
             Wit::List(t) | Wit::Option(t) => walk(t, out),
-            Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, out)),
+            Wit::Record(fs) => fs.iter().for_each(|f| walk(&f.ty, out)),
             Wit::Func(f) => f
                 .params
                 .iter()
-                .map(|(_, t)| t)
+                .map(|p| &p.ty)
                 .chain(&f.result)
                 .for_each(|t| walk(t, out)),
             _ => {}
@@ -169,7 +171,7 @@ fn named_in(params: &[WorldParam], result: Option<&Wit>) -> Vec<(String, Wit)> {
 }
 
 impl<T: 'static> Registered<T> {
-    pub(crate) fn of_vals<F>(params: Vec<WorldParam>, result: Option<Wit>, f: F) -> Registered<T>
+    pub(crate) fn of_vals<F>(params: Vec<Field>, result: Option<Wit>, f: F) -> Registered<T>
     where
         F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     {
@@ -197,11 +199,7 @@ impl<T: 'static> Registered<T> {
         }
     }
 
-    pub(crate) fn of_vals_async<F>(
-        params: Vec<WorldParam>,
-        result: Option<Wit>,
-        f: F,
-    ) -> Registered<T>
+    pub(crate) fn of_vals_async<F>(params: Vec<Field>, result: Option<Wit>, f: F) -> Registered<T>
     where
         F: Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
             + Send
@@ -392,7 +390,7 @@ fn fn_type<A: Args, R: FnRet>() -> FuncType {
 }
 
 pub(crate) fn value_fits<A: Args, R: FnRet>(ft: &FuncType) -> Result<(), Error> {
-    let params: Vec<Wit> = ft.params.iter().map(|(_, w)| w.clone()).collect();
+    let params: Vec<Wit> = ft.param_types();
     if ft.is_async != R::ASYNC {
         return Err(Error::ty(format!(
             "the function is {}async",
@@ -957,7 +955,7 @@ impl<T: 'static> Host<T> {
     pub fn func_dyn(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
@@ -968,7 +966,7 @@ impl<T: 'static> Host<T> {
     pub fn func_dyn_async(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
         + Send

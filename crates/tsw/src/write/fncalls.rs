@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
-use crate::ir::Host;
+use crate::ir::{Host, ParamName};
 use crate::layout::{F_ALLOC, ma};
 use crate::types::{Num, Ro, StructDef, Ty};
 use crate::wit::{Wit, call_export_name, call_host_name, param_name};
@@ -101,7 +101,9 @@ impl Out<'_> {
             params.extend(ft.params.iter().cloned());
             let at = self.import_fn(Host {
                 name: self.value_import(k),
-                names: (0..params.len()).map(param_name).collect(),
+                names: (0..params.len())
+                    .map(|i| ParamName::plain(param_name(i)))
+                    .collect(),
                 params,
                 ret: ft.ret.clone(),
                 asy: ft.asy,

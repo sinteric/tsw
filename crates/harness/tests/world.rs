@@ -1,4 +1,4 @@
-use tsw::{Wit, World, WorldExport};
+use tsw::{Field, Wit, World, WorldExport};
 
 const WORLD: &str = "
 world app {
@@ -29,8 +29,8 @@ fn fails(src: &str, w: &World) -> tsw::CompileError {
 fn parse_reads_exports_and_types() {
     let w = world();
     let row = Wit::Record(vec![
-        ("id".to_owned(), Wit::S64),
-        ("name".to_owned(), Wit::String),
+        Field::new("id", Wit::S64),
+        Field::new("name", Wit::String),
     ]);
     assert_eq!(
         w.exports,
@@ -52,7 +52,7 @@ fn parse_reads_exports_and_types() {
                 params: vec![
                     Wit::List(Box::new(row)),
                     Wit::Enum(
-                        "tone".to_owned(),
+                        Some("tone".to_owned()),
                         vec!["quiet".to_owned(), "loud".to_owned()]
                     ),
                     Wit::Handle("doc".to_owned()),
@@ -372,6 +372,22 @@ fn reading_declarations_names_the_line() {
             "line 2: expected `declare`, found `const`",
         ),
         ("type T = \"a\" | \"b;\n", "line 1: a string is not closed"),
+        (
+            "type T = {\n  a?: i64 | null };\n",
+            "line 2: `a?:` may be left out, and its type takes `null` too: write `a?: T`, or `a: T | null`",
+        ),
+        (
+            "declare function f(a: \"x\" | i64): i64;\n",
+            "line 1: expected a tagged union with `kind` instead of a union of types, found `)`",
+        ),
+        (
+            "declare function f(a: { kind: \"x\" } | { kind: \"x\"; n: i64 }): i64;\n",
+            "line 1: a union has two cases with the kind \"x\"",
+        ),
+        (
+            "type T = { a: i64 } | \"x\";\n",
+            "line 1: `T` names a record, a set of texts in quotes or a union of cases that one field tells apart",
+        ),
     ] {
         assert_eq!(
             World::from_declarations(text).expect_err(text),
@@ -379,6 +395,19 @@ fn reading_declarations_names_the_line() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_world_type_fits_by_its_shape() {
+    let w = World::parse(
+        "world app { enum tone { calm, loud } record query { text: string, limit: option<s64>, tone: option<tone> } export find: func(q: query, tone: tone, n: option<s64>) -> s64; }",
+    )
+    .expect("parses");
+    let src = "type Query = { text: string; limit?: i64; tone?: \"calm\" | \"loud\" };\nexport function find(q: Query, tone: \"calm\" | \"loud\", n?: i64): i64 {\n  return q.limit ?? n ?? 0;\n}\n";
+    tsw::compile_for(src, &w).expect("compiles");
+    let e = tsw::compile_for(&src.replace("text: string", "text: i64"), &w);
+    let e = e.err().expect("another type");
+    assert_eq!(e.rule, Some("export-matches-world"), "{e}");
 }
 
 #[test]
@@ -505,13 +534,13 @@ fn a_variant_in_the_world_is_a_tagged_union() {
     assert_eq!(
         label.params[0].ty,
         Wit::Tagged(
-            "textSource".to_owned(),
+            Some("textSource".to_owned()),
             tsw::Tag::default(),
             vec![
-                ("value".to_owned(), vec![("value".to_owned(), Wit::String)]),
+                ("value".to_owned(), vec![Field::new("value", Wit::String)]),
                 (
                     "cell".to_owned(),
-                    vec![("cell".to_owned(), Wit::Handle("Cell<string>".to_owned()))]
+                    vec![Field::new("cell", Wit::Handle("Cell<string>".to_owned()))]
                 ),
                 ("none".to_owned(), vec![]),
             ]
@@ -552,8 +581,8 @@ fn a_world_with_open_exports_takes_exports_it_does_not_name() {
     assert_eq!(
         inbox.func.result,
         Some(Wit::List(Box::new(Wit::Record(vec![
-            ("id".to_owned(), Wit::S64),
-            ("subject".to_owned(), Wit::String),
+            Field::new("id", Wit::S64),
+            Field::new("subject", Wit::String),
         ]))))
     );
     assert!(inbox.func.is_async, "the host waits for it");

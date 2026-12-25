@@ -15,6 +15,8 @@ use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
 
 pub(crate) type Args<'a, 's> = &'a [&'s Expression<'s>];
 
+pub(crate) type CalledMethod<'s> = (Target, Rc<FnSig>, Option<Defaults<'s>>);
+
 impl<'s> Check<'s> {
     pub(crate) fn plain_args(
         &self,
@@ -340,7 +342,7 @@ impl<'s> Check<'s> {
         &self,
         m: &'s StaticMemberExpression<'s>,
         ot: &Ty,
-    ) -> C<(Target, Rc<FnSig>)> {
+    ) -> C<CalledMethod<'s>> {
         let method = m.property.name.as_str();
         if let Ty::Res(ri) = ot {
             let Some((_, h)) = self.t.resources[*ri].methods.iter().find(|x| x.0 == method) else {
@@ -348,7 +350,9 @@ impl<'s> Check<'s> {
             };
             let mut sig = (*self.target_sig(Target::Host(*h))).clone();
             sig.params.remove(0);
-            return Ok((Target::Host(*h), Rc::new(sig)));
+            let target = Target::Host(*h);
+            let fills = self.fills_of(target).map(|f| f[1..].into());
+            return Ok((target, Rc::new(sig), fills));
         }
         let md = self
             .t
@@ -368,7 +372,8 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        Ok((Target::Func(md.func), Rc::clone(&self.sigs[md.func])))
+        let target = Target::Func(md.func);
+        Ok((target, self.target_sig(target), self.fills_of(target)))
     }
 
     fn class_method(
@@ -379,7 +384,7 @@ impl<'s> Check<'s> {
         args: Args<'_, 's>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
-        let (Target::Func(func), sig) = self.method_sig(m, &on.ty)? else {
+        let (Target::Func(func), sig, fills) = self.method_sig(m, &on.ty)? else {
             unreachable!("a class method is a function of the program")
         };
         if sig.asy {
@@ -391,7 +396,7 @@ impl<'s> Check<'s> {
             return self.unawaited(c.span, &format!("{shown}.{method}"), true);
         }
         let gives = self.result_of(Target::Func(func))?;
-        let (shown, fills) = (format!("`{method}`"), self.fills_of(Target::Func(func)));
+        let shown = format!("`{method}`");
         let ps = &sig.params;
         let rest = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
@@ -406,7 +411,7 @@ impl<'s> Check<'s> {
         args: Args<'_, 's>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
-        let (Target::Host(h), sig) = self.method_sig(m, &on.ty)? else {
+        let (Target::Host(h), sig, fills) = self.method_sig(m, &on.ty)? else {
             unreachable!("a resource method is the host's")
         };
         if sig.asy {
@@ -414,7 +419,7 @@ impl<'s> Check<'s> {
             return self.unawaited(c.span, &shown, true);
         }
         let shown = format!("`{method}`");
-        let rest = self.arguments(&shown, None, &sig.params, args, vec![], c.span)?;
+        let rest = self.arguments(&shown, fills.as_ref(), &sig.params, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Host(h, out), sig.ret.clone(), c.span))
     }

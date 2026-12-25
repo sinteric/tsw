@@ -41,12 +41,9 @@ fn int(src: &str, want: i64) {
 const SIZE: &str = "type Size = \"small\" | \"large\";\nfunction pick(n: i64): Size {\n  return n === 1 ? \"large\" : \"small\";\n}\n";
 
 #[test]
-fn two_names_for_one_union_are_an_error() {
-    let e = refused(
-        "type Dir = \"a\" | \"b\";\ntype Align = \"a\" | \"b\";\nexport function f(x: Align): i64 { return 1; }\nexport function g(x: Dir): i64 { return 0; }\n",
-    );
-    assert_eq!(e.rule, Some("one-name-per-union"), "{e}");
-    assert_eq!((e.line, e.col), (2, 6), "{e}");
+fn two_names_for_one_union_are_one_type() {
+    let src = "type Dir = \"a\" | \"b\";\ntype Align = \"b\" | \"a\";\nconst dirs: Dir[] = [\"a\", \"b\"];\nfunction flip(x: Align): Dir { return x === \"a\" ? \"b\" : \"a\"; }\nexport function run(): string { return dirs.map((d) => `${flip(d)}`).join(\"\"); }\nexport function give(x: Align): Dir { return flip(x); }\n";
+    text(src, "ba");
 }
 
 #[test]
@@ -54,13 +51,13 @@ fn an_inline_union_with_a_named_union_s_literals_is_that_type() {
     let late = "export function weight(s: \"small\" | \"large\"): i64 {\n  return s === \"small\" ? 1 : 5;\n}\nexport function first(s: Size): i64 { return 0; }\ntype Size = \"small\" | \"large\";\n";
     let early = "type Size = \"small\" | \"large\";\nexport function weight(s: \"small\" | \"large\"): i64 {\n  return s === \"small\" ? 1 : 5;\n}\n";
     let size = tsw::Wit::Enum(
-        "Size".to_owned(),
+        Some("Size".to_owned()),
         vec!["small".to_owned(), "large".to_owned()],
     );
     for src in [late, early] {
         let o = build(src);
         assert_eq!(
-            o.interface.export("weight").expect("export").func.params[0].1,
+            o.interface.export("weight").expect("export").func.params[0].ty,
             size
         );
     }

@@ -1,0 +1,1 @@
+1:24: `true` as a type cannot cross to the host: write `boolean` [whole-boolean-across]

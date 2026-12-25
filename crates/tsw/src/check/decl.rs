@@ -366,28 +366,16 @@ impl<'s> Check<'s> {
         self.aliases.insert(name, Alias::Made(ty));
     }
 
-    fn name_alias_lits(&mut self, name: &str, t: &'s TSType<'s>, span: Span) -> C<()> {
-        let Ty::Lits(i) = self.resolve(t)? else {
-            return Ok(());
-        };
-        match &self.t.lits[i].name {
-            Some(other) if other != name => fail(
-                span,
-                "one-name-per-union",
-                format!("`{name}` has the same literals as `{other}`: use `{other}`"),
-            ),
-            Some(_) => Ok(()),
-            None => {
-                self.t.lits[i].name = Some(name.to_owned());
-                Ok(())
-            }
-        }
+    fn name_alias_lits(&mut self, name: &str, t: &'s TSType<'s>) -> C<()> {
+        let t = self.resolve(t)?;
+        self.t.name_lits(&t, name);
+        Ok(())
     }
 
     fn fill(&mut self, d: &Decls<'s>) {
-        for (name, t, span) in &d.aliases {
+        for (name, t, _) in &d.aliases {
             if is_lit_union(t) {
-                let r = self.name_alias_lits(name, t, *span);
+                let r = self.name_alias_lits(name, t);
                 self.told(r);
             }
         }

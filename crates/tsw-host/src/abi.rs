@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{HOST_FN, Wit};
+use tsw::{Field, HOST_FN, Wit};
 
 use crate::engine::{Block, HostCall};
 pub use crate::engine::{Raw, RawTy};
@@ -73,8 +73,8 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I32);
         }
         Wit::Record(fs) => {
-            for (_, f) in fs {
-                flat_each(f, out);
+            for f in fs {
+                flat_each(&f.ty, out);
             }
         }
         Wit::Option(x) => {
@@ -91,11 +91,11 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
     }
 }
 
-fn payloads(cs: &[(String, Vec<(String, Wit)>)]) -> Vec<Wit> {
+fn payloads(cs: &[(String, Vec<Field>)]) -> Vec<Wit> {
     cs.iter().map(|(_, fs)| Wit::Record(fs.clone())).collect()
 }
 
-fn kind_of(cs: &[(String, Vec<(String, Wit)>)], i: u32) -> Result<&str, Error> {
+fn kind_of(cs: &[(String, Vec<Field>)], i: u32) -> Result<&str, Error> {
     usize::try_from(i)
         .ok()
         .and_then(|i| cs.get(i))
@@ -178,12 +178,12 @@ fn case_of(cs: &[Wit], i: u32) -> Result<&Wit, Error> {
 pub fn flat_len(w: &Wit) -> usize {
     match w {
         Wit::String | Wit::List(_) | Wit::Decimal => 2,
-        Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
+        Wit::Record(fs) => fs.iter().map(|f| flat_len(&f.ty)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
         Wit::Tagged(_, _, cs) => {
             1 + cs
                 .iter()
-                .map(|(_, fs)| fs.iter().map(|(_, f)| flat_len(f)).sum::<usize>())
+                .map(|(_, fs)| fs.iter().map(|f| flat_len(&f.ty)).sum::<usize>())
                 .max()
                 .unwrap_or(0)
         }
@@ -219,8 +219,8 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
         Wit::String | Wit::List(_) => (8, 4),
         Wit::Record(fs) => {
             let mut o = Offsets::default();
-            for (_, f) in fs {
-                o.next(f);
+            for f in fs {
+                o.next(&f.ty);
             }
             o.end()
         }
@@ -709,16 +709,16 @@ impl<'g, 's> Reader<'g, 's> {
         };
         match self.src {
             Src::Flat(_) => self.inner(|r| {
-                for (name, fw) in fs {
-                    f(name, fw, r)?;
+                for fd in fs {
+                    f(&fd.name, &fd.ty, r)?;
                 }
                 Ok(())
             }),
             Src::Mem(p) => {
                 let mut o = Offsets::default();
-                for (name, fw) in fs {
-                    let at = add(p, o.next(fw))?;
-                    f(name, fw, &mut self.at(at))?;
+                for fd in fs {
+                    let at = add(p, o.next(&fd.ty))?;
+                    f(&fd.name, &fd.ty, &mut self.at(at))?;
                 }
                 Ok(())
             }
@@ -1120,15 +1120,15 @@ impl<'a> Writer<'a> {
         };
         match self.dst {
             Dst::Flat(_) => {
-                for (name, fw) in fs {
-                    f(name, fw, self)?;
+                for fd in fs {
+                    f(&fd.name, &fd.ty, self)?;
                 }
             }
             Dst::Mem(p) => {
                 let mut o = Offsets::default();
-                for (name, fw) in fs {
-                    let at = add(p, o.next(fw))?;
-                    f(name, fw, &mut self.at(at))?;
+                for fd in fs {
+                    let at = add(p, o.next(&fd.ty))?;
+                    f(&fd.name, &fd.ty, &mut self.at(at))?;
                 }
             }
         }
