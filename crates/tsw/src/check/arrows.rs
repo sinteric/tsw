@@ -234,7 +234,7 @@ impl<'s> Check<'s> {
         let ft = typed.map(|k| Rc::clone(&self.t.fns[k]));
         if let Some(ft) = &ft {
             self.arrow_form(code)?;
-            self.arrow_fits(code, &ft.params, &ft.ret)?;
+            self.arrow_fits(code, ft, |_, a, b| a == b)?;
         } else {
             self.plain_form(code)?;
         }
@@ -286,7 +286,10 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let x = match typed {
-            Some(k) => self.value_of(code, k, Some(b))?,
+            Some(k) => {
+                let x = self.value_of(code, k, Some(b))?;
+                self.convert(x, &Ty::Fn(k))
+            }
             None => self.untyped_value(code, Some(b))?,
         };
         let new = NewVar::constant();

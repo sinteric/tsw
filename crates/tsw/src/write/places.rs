@@ -8,6 +8,7 @@ use crate::visit::each_expr;
 use crate::widenings::{self, Widenings};
 
 use super::Out;
+use super::crossing::Crossing;
 
 type Field = (usize, usize);
 
@@ -121,7 +122,7 @@ impl Links<'_> {
 }
 
 impl Places {
-    pub(crate) fn of(checked: &Checked) -> (Places, Widenings) {
+    pub(crate) fn of(checked: &Checked, crossing: &Crossing) -> (Places, Widenings) {
         let t = &checked.types;
         let mut widenings = checked.widenings.clone();
         let mut links = Links {
@@ -146,6 +147,13 @@ impl Places {
         }
         for u in 0..t.unions.len() {
             links.unions_in(&Ty::Union(u, crate::types::Ro::Mut));
+        }
+        for (a, b) in crossing.alike() {
+            let (a, b) = (&t.fns[a], &t.fns[b]);
+            let parts = a.params.iter().zip(&b.params);
+            for (a, b) in parts.chain([(&a.ret, &b.ret)]) {
+                links.types(a, b);
+            }
         }
         (Places::placed(&links), widenings)
     }

@@ -92,10 +92,10 @@ type Framed<T> = { outer: Sides<T>; label: string };
 type Length = { kind: \"auto\" } | { kind: \"points\"; value: f64 };
 type Maybe<T> = { kind: \"none\" } | { kind: \"some\"; value: T };
 declare function around(a: i64): Framed<i64>;
-declare function inset(a: Sides<Length>): i64;
+declare function inset(a: Readonly<Sides<Length>>): i64;
 declare function named(a: i64): Maybe<string>;
-declare function padding(a: Sides<f64>): f64;
-declare function pick(a: Maybe<i64>): i64;
+declare function padding(a: Readonly<Sides<f64>>): f64;
+declare function pick(a: Readonly<Maybe<i64>>): i64;
 export declare function run(a: i64): f64;
 export declare function show(a: i64): string;
 ";
@@ -295,7 +295,7 @@ fn a_generic_host_function_takes_a_generic_type() {
     let w = flip(Engine::Wasmi).world().expect("world");
     let d = w.declarations();
     assert!(
-        d.contains("declare function flip<T>(a: Sides<T>): Sides<T>;"),
+        d.contains("declare function flip<T>(a: Readonly<Sides<T>>): Sides<T>;"),
         "{d}"
     );
     let app = r#"

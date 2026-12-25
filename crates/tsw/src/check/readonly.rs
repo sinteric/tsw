@@ -2,7 +2,7 @@ use oxc_ast::ast::{ArrayExpression, Expression};
 use oxc_span::{GetSpan, Span};
 
 use crate::syntax::unparen;
-use crate::types::{Ro, Ty};
+use crate::types::{Ro, Seal, Ty};
 
 use super::expr::root_ident;
 use super::{C, Check, Name, Var, fail, fail_fix};
@@ -20,6 +20,20 @@ impl<'s> Check<'s> {
             None
         };
         let (gn, wn) = (self.name(got), self.name(want));
+        if self.t.only_written(got, want) {
+            let copy = fix
+                .as_ref()
+                .map_or_else(String::new, |f| format!("copy it, `{f}`, or "));
+            return fail_fix(
+                span,
+                "readonly-value",
+                format!(
+                    "expected {}, got {gn}: the value is only read here, and still a type written with `readonly` goes only to a type written with it; {copy}declare that place as {gn}",
+                    self.name(&want.plain())
+                ),
+                fix.map(|f| (span, f)),
+            );
+        }
         let shared = !g.readonly() && !has_ro(g);
         let kept = self.kept_root(text);
         let why = if let Some(n) = kept {
@@ -241,7 +255,7 @@ impl<'s> Check<'s> {
         } else {
             (
                 arg.span(),
-                self.copy_text(x, at, &Ty::Array(Box::new(el.clone()), true, None), 0),
+                self.copy_text(x, at, &Ty::Array(Box::new(el.clone()), Seal::Read, None), 0),
             )
         };
         let how = match &fix {
@@ -283,7 +297,7 @@ impl<'s> Check<'s> {
 fn has_ro(t: &Ty) -> bool {
     match t {
         Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r != Ro::Mut,
-        Ty::Array(el, ro, _) => *ro || has_ro(el),
+        Ty::Array(el, seal, _) => seal.readonly() || has_ro(el),
         Ty::Null(t, _) => has_ro(t),
         _ => false,
     }

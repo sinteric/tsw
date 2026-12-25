@@ -96,7 +96,9 @@ impl Naming<'_, '_> {
     fn template(&mut self, generic: &str) -> Option<WorldType> {
         let (name, d) = self.cx.gtypes.get_key_value(generic)?;
         let (name, params) = (*name, d.params.clone());
-        let args = params.iter().map(|p| Ty::Res(self.cx.new_resource(p)));
+        let args = params
+            .iter()
+            .map(|p| Ty::Res(self.cx.new_resource(p, (*p).to_owned())));
         let args = args.collect();
         let made = self.cx.inst_type(name, args, Span::default()).ok()?;
         let t = WorldType {

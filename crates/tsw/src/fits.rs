@@ -1,5 +1,5 @@
 use crate::known::Known;
-use crate::types::{Elems, Nil, Num, Ro, Ty};
+use crate::types::{Elems, Nil, Num, Ro, Seal, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -9,20 +9,39 @@ struct Obj {
 }
 
 #[derive(Default)]
-struct Trust(Vec<(Obj, Obj)>);
+struct Trust {
+    given: Vec<(Obj, Obj, bool)>,
+    back: bool,
+}
 
 impl Trust {
     fn given(&mut self, pair: (Obj, Obj), f: impl FnOnce(&mut Trust) -> bool) -> bool {
-        if self.0.contains(&pair) {
+        let pair = (pair.0, pair.1, self.back);
+        if self.given.contains(&pair) {
             return true;
         }
-        let at = self.0.len();
-        self.0.push(pair);
+        let at = self.given.len();
+        self.given.push(pair);
         let ok = f(self);
         if !ok {
-            self.0.truncate(at);
+            self.given.truncate(at);
         }
         ok
+    }
+
+    fn back(&mut self, f: impl FnOnce(&mut Trust) -> bool) -> bool {
+        let was = std::mem::replace(&mut self.back, true);
+        let ok = f(self);
+        self.back = was;
+        ok
+    }
+
+    fn sealed(&self, from: Seal, to: Seal) -> bool {
+        match to {
+            Seal::Open => from == Seal::Open,
+            Seal::Held => self.back || from != Seal::Read,
+            Seal::Read => true,
+        }
     }
 }
 
@@ -47,12 +66,20 @@ impl Types {
         self.fits(from, to, false, &mut Trust::default())
     }
 
+    pub(crate) fn only_written(&self, from: &Ty, to: &Ty) -> bool {
+        Trust::default().back(|by| self.fits(from, to, true, by))
+    }
+
+    pub(crate) fn read_as(&self, from: &Ty, to: &Ty) -> bool {
+        self.bare(from) == self.bare(to) && self.stored_alike(from, to)
+    }
+
     pub(crate) fn same(&self, a: &Ty, b: &Ty) -> bool {
         self.same_in(a, b, &mut Trust::default())
     }
 
     fn same_in(&self, a: &Ty, b: &Ty, by: &mut Trust) -> bool {
-        a == b || self.fits(a, b, false, by) && self.fits(b, a, false, by)
+        a == b || self.fits(a, b, false, by) && by.back(|by| self.fits(b, a, false, by))
     }
 
     fn fits(&self, from: &Ty, to: &Ty, value: bool, by: &mut Trust) -> bool {
@@ -64,12 +91,14 @@ impl Types {
             (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
                 holds(from.elem_known(), to.elem_known())
                     && self.spots_fit(k.as_deref(), w.as_deref(), by)
-                    && if *t {
+                    && by.sealed(*f, *t)
+                    && if t.readonly() {
                         self.fits(a, b, false, by)
                     } else {
-                        !*f && self.same_in(a, b, by)
+                        self.same_in(a, b, by)
                     }
             }
+            (Ty::Fn(a), Ty::Fn(b)) => self.fns_fit(*a, *b, by),
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => value,
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
@@ -80,6 +109,15 @@ impl Types {
             (f, Ty::Null(t, _)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
             _ => false,
         }
+    }
+
+    fn fns_fit(&self, from: usize, to: usize, by: &mut Trust) -> bool {
+        if self.bare_fn(from) != self.bare_fn(to) {
+            return false;
+        }
+        let (from, to) = (&self.fns[from], &self.fns[to]);
+        let mut params = from.params.iter().zip(&to.params);
+        params.all(|(a, b)| self.fits(b, a, false, by)) && self.fits(&from.ret, &to.ret, false, by)
     }
 
     fn spots_fit(&self, from: Option<&Elems>, to: Option<&Elems>, by: &mut Trust) -> bool {
@@ -260,6 +298,6 @@ fn ro_of(t: &Ty) -> Ro {
     }
 }
 
-fn part(t: &Ty, ro: Ro) -> Ty {
+pub(crate) fn part(t: &Ty, ro: Ro) -> Ty {
     if ro == Ro::Mut { t.clone() } else { t.deep() }
 }

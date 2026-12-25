@@ -329,7 +329,7 @@ impl<'s> Check<'s> {
             let n = id.name.as_str();
             let r = self.fresh(n, id.span);
             if self.told(r).is_some() {
-                let ri = self.new_resource(n);
+                let ri = self.new_resource(n, n.to_owned());
                 self.made_type(n, Ty::Res(ri));
             }
         }
@@ -452,7 +452,12 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn new_host(&mut self, host: Host) -> HostId {
-        match self.hosts.iter().position(|h| h.name == host.name) {
+        let own = (&host.name, &host.params, &host.ret);
+        match self
+            .hosts
+            .iter()
+            .position(|h| (&h.name, &h.params, &h.ret) == own)
+        {
             Some(h) => h,
             None => {
                 self.hosts.push(host);

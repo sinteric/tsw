@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
@@ -69,8 +70,13 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn plan(&mut self, exports: &[Export]) -> Vec<(String, u32)> {
+        let mut named: HashMap<&str, HostAt> = HashMap::new();
         for h in self.hosts {
-            let at = self.import_fn(h.clone());
+            let at = match named.get(h.name.as_str()) {
+                Some(at) => *at,
+                None => self.import_fn(h.clone()),
+            };
+            named.insert(&h.name, at);
             self.host_at.push(at);
         }
         for ex in exports {
@@ -85,11 +91,10 @@ impl<'c> Out<'c> {
                     .insert(ex.name.clone(), (params, f.ret.clone()));
             }
         }
-        let crossing = self.crossing_fns();
-        if !self.t.resources.is_empty() || !crossing.is_empty() {
+        if !self.t.resources.is_empty() || !self.crossing.fns.is_empty() {
             self.need_keep();
         }
-        self.host_fns_for(&crossing);
+        self.import_crossing();
         self.fb = self.imports.len() as u32;
         self.place_fns();
         self.fix_constants();
@@ -187,9 +192,7 @@ impl<'c> Out<'c> {
                 _ => out.push(Job::Body(k)),
             }
         }
-        let mut crossing: Vec<usize> = self.call_hosts.keys().copied().collect();
-        crossing.sort_unstable();
-        for k in crossing {
+        for k in self.crossing.fns.iter().copied() {
             out.push(if self.t.fns[k].asy {
                 Job::StartFn(k)
             } else {

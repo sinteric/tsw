@@ -13,7 +13,7 @@ impl Types {
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
             Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
             Ty::Struct(i, _) => Wit::Record(self.wit_fields(*i, None)?),
-            Ty::Res(i) => Wit::Handle(self.resources[*i].name.clone()),
+            Ty::Res(i) => Wit::Handle(self.resources[*i].host_name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits[*i].name.clone(), self.lits[*i].members.clone()),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.wit_union(*u)?,
             Ty::Dec => Wit::Decimal,

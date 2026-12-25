@@ -363,7 +363,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn res_methods(&mut self, ri: usize, c: &'s Class<'s>) -> C<()> {
-        let rname = self.t.resources[ri].name.clone();
+        let rname = self.t.resources[ri].host_name.clone();
         for el in &c.body.body {
             let ClassElement::MethodDefinition(m) = el else {
                 return fail(

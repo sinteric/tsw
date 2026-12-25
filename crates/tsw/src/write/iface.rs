@@ -38,7 +38,7 @@ impl Out<'_> {
                 hosts: reach.func(self, e.func),
             }
         });
-        let calls = self.crossing_fns().into_iter().map(|k| {
+        let calls = self.crossing.fns.iter().map(|&k| {
             let f = &self.t.fns[k];
             let mut params = vec![Ty::Fn(k)];
             params.extend(f.params.iter().cloned());

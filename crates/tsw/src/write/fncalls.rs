@@ -5,8 +5,9 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::ir::{Host, ParamName};
 use crate::layout::{F_ALLOC, ma};
 use crate::types::{Num, Ro, StructDef, Ty};
-use crate::wit::{Wit, call_export_name, call_host_name, param_name};
+use crate::wit::{call_export_name, call_host_name, param_name};
 
+use super::crossing::func_type;
 use super::shape::Sig;
 use super::{Import, Out};
 
@@ -17,85 +18,17 @@ const WRAP_RESUME: u32 = 8;
 const WRAP_SUB: u32 = 16;
 
 impl Out<'_> {
-    pub(crate) fn crossing_fns(&self) -> Vec<usize> {
-        let imported = self
-            .wit_imports
-            .iter()
-            .flat_map(|h| h.params.iter().chain([&h.ret]));
-        let exported = self
-            .boundary
-            .values()
-            .flat_map(|(ps, r)| ps.iter().chain([r]));
-        let mut out = self.fns_among(imported.chain(exported));
-        out.sort_unstable();
-        out
-    }
-
-    pub(crate) fn fns_among<'t>(&self, ts: impl IntoIterator<Item = &'t Ty>) -> Vec<usize> {
-        let mut out = vec![];
-        let mut seen = vec![];
-        for t in ts {
-            self.fns_in(t, &mut out, &mut seen);
-        }
-        out
-    }
-
-    fn fns_in(&self, t: &Ty, out: &mut Vec<usize>, seen: &mut Vec<Ty>) {
-        match t {
-            Ty::Fn(k) => {
-                if out.contains(k) {
-                    return;
-                }
-                out.push(*k);
-                let ft = &self.t.fns[*k];
-                for p in ft.params.iter().chain([&ft.ret]) {
-                    self.fns_in(p, out, seen);
-                }
-            }
-            Ty::Array(x, ..) | Ty::Null(x, _) => self.fns_in(x, out, seen),
-            Ty::Struct(i, _) => {
-                let key = Ty::Struct(*i, Ro::Mut);
-                if seen.contains(&key) {
-                    return;
-                }
-                seen.push(key);
-                for (_, f) in &self.t.structs[*i].fields {
-                    self.fns_in(f, out, seen);
-                }
-            }
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
-                let key = Ty::Union(*u, Ro::Mut);
-                if seen.contains(&key) {
-                    return;
-                }
-                seen.push(key);
-                for v in &self.t.unions[*u].variants {
-                    for (_, f) in self.t.fields(*v) {
-                        self.fns_in(f, out, seen);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn func_type(&self, k: usize) -> crate::wit::FuncType {
-        match self.t.wit(&Ty::Fn(k)) {
-            Some(Wit::Func(f)) => *f,
-            _ => unreachable!(),
-        }
-    }
-
     pub(crate) fn call_export(&self, k: usize) -> String {
-        call_export_name(&self.func_type(k))
+        call_export_name(&func_type(&self.t, k))
     }
 
     pub(crate) fn value_import(&self, k: usize) -> String {
-        call_host_name(&self.func_type(k))
+        call_host_name(&func_type(&self.t, k))
     }
 
-    pub(crate) fn host_fns_for(&mut self, ks: &[usize]) {
-        for &k in ks {
+    pub(crate) fn import_crossing(&mut self) {
+        let crossing = Rc::clone(&self.crossing);
+        for k in crossing.fns.iter().copied() {
             let ft = Rc::clone(&self.t.fns[k]);
             let mut params = vec![Ty::Fn(k)];
             params.extend(ft.params.iter().cloned());
@@ -122,8 +55,9 @@ impl Out<'_> {
     }
 
     pub(crate) fn indirect(&mut self, env: u32, k: usize) {
-        if self.call_hosts.contains_key(&k) && !self.t.fns[k].asy {
-            let idx = self.call_fns[&k];
+        let crossing = self.crossing.one(&self.t, k);
+        if let Some(one) = crossing.filter(|_| !self.t.fns[k].asy) {
+            let idx = self.call_fns[&one];
             self.e(I::Call(idx));
             return;
         }
@@ -187,7 +121,8 @@ impl Out<'_> {
 
     pub(crate) fn call_exports(&mut self) -> Vec<(String, Sig, WFunction)> {
         let mut out = vec![];
-        for k in self.crossing_fns() {
+        let crossing = Rc::clone(&self.crossing);
+        for k in crossing.fns.iter().copied() {
             let name = self.call_export(k);
             if self.t.fns[k].asy {
                 let (s, f) = self.call_start(k);

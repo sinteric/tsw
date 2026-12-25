@@ -80,7 +80,7 @@ impl Out<'_> {
         }
         module.section(&fsec);
         let n_lifts = self.n_lifts as u64;
-        let has_table = n_lifts > 0 || !self.call_hosts.is_empty();
+        let has_table = n_lifts > 0 || self.calls_values || !self.call_hosts.is_empty();
         if has_table {
             let mut tab = TableSection::new();
             tab.table(TableType {
@@ -269,7 +269,7 @@ impl Out<'_> {
 
     fn may_be_host(&self, t: &Ty) -> bool {
         match t {
-            Ty::Fn(k) => self.call_hosts.contains_key(k),
+            Ty::Fn(k) => self.crossing.one(&self.t, *k).is_some(),
             Ty::Null(x, _) => self.may_be_host(x),
             _ => false,
         }

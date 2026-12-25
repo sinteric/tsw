@@ -103,7 +103,11 @@ program gives them; the exports it does name must still be there and fit.
 `World::declarations()` writes the world as text: types, `declare class`
 resources, `declare function` imports (`declare namespace` blocks for
 namespaces), then one `export declare function` line for each export the host
-calls, and `export * from "app";` last when the exports are open.
+calls, and `export * from "app";` last when the exports are open. A record or
+list that goes to the host, as an argument, a function's result or an export's
+result, is written `Readonly<Row>` or `readonly T[]`, since the host only
+reads it; `from_declarations` takes both forms there and refuses `readonly`
+on what comes from the host.
 `World::from_declarations(&text)` reads that text back, with the line
 in each error, so `World::from_declarations(&w.declarations())?.declarations()`
 is the same text.
@@ -155,6 +159,10 @@ call, so the budget covers the work between two awaits.
     after each call of one, and the jumps through `finally`.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
+    `write/crossing.rs` lists the function types that cross, one for each
+    shape the host sees. An array's `Seal` (`types.rs`) says whether it can
+    change, is held readonly by tsw alone or is written `readonly`, which
+    `tsc` counts too; `fits.rs` says which type goes where.
     `check/widen.rs`
     makes a number that nobody gave a type a `number` when one is put into
     it: it follows a variable, a list or an object back to the numbers it
@@ -776,6 +784,14 @@ that `crates/harness/package-lock.json` pins.
   host answers later, and the errors for a `let` used by a function that
   leaves and a nullable value called unchecked; an async value held in a
   variable is handed to the host, kept, started and completed.
+- `crates/tsw/tests/readonly_values.rs`: where a list written `readonly` goes,
+  an object literal made for a readonly place, and functions whose types
+  differ in what is readonly. `crates/tsw-host/tests/readonly_values.rs`: on
+  wasmi and on wasmtime, constants, captured rows and results given to the
+  host as they are, `readonly` in a world's declarations, a host's function
+  used where its result is only read, a generic host function named without
+  `readonly`, and two types of one shape in functions that cross.
+  `tests/corpus/readonly_functions.ts` runs the same forms against Node.
 - `crates/tsw-host/tests/host_fn_values.rs`: on wasmi and on wasmtime, a
   `HostFn` given to an export, one a host function gives, one handed back
   to the host, one held by a kept function (run before and after a

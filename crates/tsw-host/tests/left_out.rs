@@ -74,9 +74,9 @@ fn host(engine: Engine) -> Host<St> {
 const DECLS: &str = r#"type State = "inbox" | "sent";
 type Query = { text?: string; state?: State; limit?: i64; owner: string | null };
 type Step = { kind: "wait"; days?: i64 } | { kind: "go"; to: string };
-declare function ask(query: Query): i64;
+declare function ask(query: Readonly<Query>): i64;
 declare function fetch(text: string, state?: State): Promise<string>;
-declare function step(a: Step): Step;
+declare function step(a: Readonly<Step>): Step;
 declare namespace mail {
   function find(text: string, limit?: i64): string;
 }
@@ -194,7 +194,7 @@ const IN_PLACE: &str = r#"type Filter = { mailbox: ("inbox" | "sent")[]; tone?: 
 type Held<T> = { by: { kind: "one"; value: T } | { kind: "none" } };
 declare function held(): Held<string>;
 declare function next(from: "inbox" | "sent"): "sent" | "gone" | null;
-declare function search(filter: Filter): { kind: "none" } | { kind: "some"; at: i64 };
+declare function search(filter: Readonly<Filter>): { kind: "none" } | { kind: "some"; at: i64 };
 declare function tell(f: (how: "calm" | "loud") => "yes" | "no"): string;
 export * from "app";
 "#;

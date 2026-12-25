@@ -1,6 +1,7 @@
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey};
 use oxc_span::{GetSpan, Span};
 
+use crate::fits::part;
 use crate::ir::{Expr, Kind, Moved, Part};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
@@ -168,7 +169,11 @@ impl<'s> Check<'s> {
             );
         }
         self.something_in_common(st, &items, o.span)?;
-        self.object_of_type(st, items, tag, o.span)
+        let ro = match want {
+            Some(t) if t.readonly() => Ro::Deep,
+            _ => Ro::Mut,
+        };
+        self.object_of_type((st, ro), items, tag, o.span)
     }
 
     fn something_in_common(&self, st: usize, items: &[Item<'s>], span: Span) -> C<()> {
@@ -267,7 +272,7 @@ impl<'s> Check<'s> {
 
     fn object_of_type(
         &mut self,
-        st: usize,
+        (st, ro): (usize, Ro),
         items: Vec<Item<'s>>,
         mut tag: Read,
         span: Span,
@@ -279,7 +284,7 @@ impl<'s> Check<'s> {
                     let Some(p) = self.t.field_named(st, f.name) else {
                         return self.no_such_field(st, f);
                     };
-                    let want = self.t.fields(st)[p].1.clone();
+                    let want = part(&self.t.fields(st)[p].1, ro);
                     Some(match tag.take_if(|(at, _)| *at == f.value.span()) {
                         Some((at, x)) => self.fit(x, &want, at)?,
                         None => {
@@ -327,7 +332,13 @@ impl<'s> Check<'s> {
             parts.push(match (item, value) {
                 (Item::Field(f), Some(x)) => {
                     let p = self.t.field_named(st, f.name).expect("its type was read");
-                    Part::Field(p, self.convert(x, &fields[p].1))
+                    let own = &fields[p].1;
+                    let whole = self.t.assignable(&x.ty, own);
+                    shared |= !whole;
+                    Part::Field(
+                        p,
+                        self.convert(x, &if whole { own.clone() } else { own.deep() }),
+                    )
                 }
                 (Item::Spread(c), _) => {
                     let takes = self.moved(&c, k, fields, &given);
@@ -440,11 +451,7 @@ impl<'s> Check<'s> {
     fn given_type(&self, c: &Copied, name: &str) -> Ty {
         let p = self.t.field_named(c.st, name).expect("the spread has it");
         let ty = &self.t.fields(c.st)[p].1;
-        if c.ro == Ro::Mut {
-            ty.clone()
-        } else {
-            ty.deep()
-        }
+        part(ty, c.ro)
     }
 
     fn untyped_object(&mut self, items: Vec<Item<'s>>, way: Way, span: Span) -> C<Expr> {

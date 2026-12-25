@@ -7,6 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Target, Way};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
+use crate::typetab::Types;
 
 use super::arrows::Given;
 use super::expr::root_ident;
@@ -189,15 +190,24 @@ impl<'s> Check<'s> {
                 asy: false,
             }));
         };
-        let ft = &self.t.fns[k];
-        if ft.asy || def.params != ft.params || (def.written_ret && def.ret.ty != ft.ret) {
+        let ft = Rc::clone(&self.t.fns[k]);
+        let own = self.t.fn_index(FnSig {
+            params: def.params,
+            ret: if def.written_ret {
+                def.ret.ty
+            } else {
+                ft.ret.clone()
+            },
+            asy: false,
+        });
+        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
             return fail(
                 at,
                 "type-mismatch",
                 format!("`{name}` is not {}", self.name(&Ty::Fn(k))),
             );
         }
-        Ok(k)
+        Ok(own)
     }
 
     fn ref_way(&self, span: Span) -> Way {
@@ -332,10 +342,16 @@ impl<'s> Check<'s> {
         self.settled(target)?;
         let sig = self.target_sig(target);
         let want = self.name(&Ty::Fn(k));
-        if sig.params != ft.params || sig.ret != ft.ret {
+        let (host, asy) = (matches!(target, Target::Host(_)), sig.asy);
+        let takes_fn = sig.params.iter().any(|p| matches!(p, Ty::Fn(_)));
+        let own = self.t.fn_index(FnSig {
+            asy: ft.asy,
+            ..(*sig).clone()
+        });
+        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
             return fail(at, "type-mismatch", format!("`{n}` is not {want}"));
         }
-        if sig.asy != ft.asy {
+        if asy != ft.asy {
             return fail(
                 at,
                 "async-matches-type",
@@ -350,7 +366,6 @@ impl<'s> Check<'s> {
                 },
             );
         }
-        let host = matches!(target, Target::Host(_));
         if host && ft.asy {
             return fail(
                 at,
@@ -360,7 +375,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        if host && sig.params.iter().any(|p| matches!(p, Ty::Fn(_))) {
+        if host && takes_fn {
             return fail(
                 at,
                 "function-value-type",
@@ -369,8 +384,8 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let func = self.named_func(n, target, k, at);
-        Ok(Expr::new(Kind::Closure(func), Ty::Fn(k), at))
+        let func = self.named_func(n, target, own, at);
+        Ok(Expr::new(Kind::Closure(func), Ty::Fn(own), at))
     }
 
     fn named_func(&mut self, n: &str, target: Target, k: usize, span: Span) -> FuncId {
@@ -408,11 +423,11 @@ impl<'s> Check<'s> {
         let ft = Rc::clone(&self.t.fns[k]);
         self.async_fits(code, k)?;
         self.arrow_form(code)?;
-        self.arrow_fits(code, &ft.params, &ft.ret)?;
+        let sig = self.arrow_fits(code, &ft, Types::read_as)?;
         self.lift(Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
-            sig: (*ft).clone(),
+            sig,
             open: false,
             way: self.arrow_way(code),
             named: None,
@@ -452,7 +467,16 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    pub(crate) fn arrow_fits(&mut self, code: Code<'s>, ps: &[Ty], ret: &Ty) -> C<()> {
+    pub(crate) fn arrow_fits(
+        &mut self,
+        code: Code<'s>,
+        want: &FnSig,
+        fits: fn(&Types, &Ty, &Ty) -> bool,
+    ) -> C<FnSig> {
+        let mut own = want.clone();
+        let FnSig {
+            params: ps, ret, ..
+        } = want;
         let items = &code.params().items;
         if items.len() > ps.len() {
             return fail(
@@ -461,12 +485,12 @@ impl<'s> Check<'s> {
                 format!("the host passes {} argument(s)", ps.len()),
             );
         }
-        for (p, t) in items.iter().zip(ps) {
+        for ((p, t), own) in items.iter().zip(ps).zip(&mut own.params) {
             let Some(ta) = &p.type_annotation else {
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
-            if &pt != t {
+            if !fits(&self.t, t, &pt) {
                 return fail(
                     p.span,
                     "type-mismatch",
@@ -477,9 +501,10 @@ impl<'s> Check<'s> {
                     ),
                 );
             }
+            *own = pt;
         }
         let Some(rt) = code.ret() else {
-            return Ok(());
+            return Ok(own);
         };
         let got = if code.asy() {
             match self.promise_of(&rt.type_annotation)? {
@@ -489,7 +514,7 @@ impl<'s> Check<'s> {
         } else {
             self.resolve(&rt.type_annotation)?
         };
-        if &got != ret {
+        if !fits(&self.t, &got, ret) {
             return fail(
                 rt.span,
                 "type-mismatch",
@@ -500,7 +525,8 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        Ok(())
+        own.ret = got;
+        Ok(own)
     }
 
     fn lift(&mut self, l: Lift<'s>) -> C<Expr> {

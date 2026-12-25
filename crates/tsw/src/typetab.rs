@@ -23,6 +23,13 @@ pub(crate) struct Types {
     held_by: HashMap<usize, Vec<usize>>,
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
+    bare_fns: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    Program,
+    Host,
 }
 
 fn ro_name(name: &str, r: Ro) -> String {
@@ -57,6 +64,14 @@ impl Types {
     }
 
     pub(crate) fn name(&self, t: &Ty) -> String {
+        self.shown(t, Reader::Program)
+    }
+
+    pub(crate) fn host_name(&self, t: &Ty) -> String {
+        self.shown(&t.plain(), Reader::Host)
+    }
+
+    fn shown(&self, t: &Ty, to: Reader) -> String {
         match t {
             Ty::Num(n) => n.name().into(),
             Ty::Bool => "boolean".into(),
@@ -84,10 +99,10 @@ impl Types {
                 let all: Vec<String> = all.map(|s| self.spot_name(s)).collect();
                 format!("readonly [{}]", all.join(", "))
             }
-            Ty::Array(el, ro, _) => {
+            Ty::Array(el, seal, _) => {
                 let (known, t) = (t.elem_known(), el);
                 let el = match (known, &**t) {
-                    (None, _) => self.name(t),
+                    (None, _) => self.shown(t, to),
                     (Some(k), Ty::Null(_, n)) => format!("{} | {}", k.shown(" | "), n.name()),
                     (Some(k), _) => k.shown(" | "),
                 };
@@ -97,22 +112,32 @@ impl Types {
                 } else {
                     el
                 };
-                if *ro {
+                if seal.readonly() {
                     format!("readonly {el}[]")
                 } else {
                     format!("{el}[]")
                 }
             }
             Ty::Null(t, n) if matches!(**t, Ty::Fn(_)) => {
-                format!("({}) | {}", self.name(t), n.name())
+                format!("({}) | {}", self.shown(t, to), n.name())
             }
-            Ty::Null(t, n) => format!("{} | {}", self.name(t), n.name()),
+            Ty::Null(t, n) => format!("{} | {}", self.shown(t, to), n.name()),
+            Ty::Res(i) if to == Reader::Host => self.resources[*i].host_name.clone(),
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Lits(i) => self.lits_name(*i),
             Ty::Is(b) => b.to_string(),
             Ty::Fn(k) => {
-                let ps: Vec<String> = self.fns[*k].params.iter().map(|t| self.name(t)).collect();
-                let ret = self.name(&self.fns[*k].ret);
+                let k = &if to == Reader::Host {
+                    self.bare_fn(*k)
+                } else {
+                    *k
+                };
+                let ps: Vec<String> = self.fns[*k]
+                    .params
+                    .iter()
+                    .map(|t| self.shown(t, to))
+                    .collect();
+                let ret = self.shown(&self.fns[*k].ret, to);
                 if self.fns[*k].asy {
                     format!("({}) => Promise<{ret}>", ps.join(", "))
                 } else {
@@ -134,9 +159,33 @@ impl Types {
             return *k;
         }
         let f = Rc::new(f);
+        let bare = FnSig {
+            params: f.params.iter().map(|t| self.bare(t)).collect(),
+            ret: self.bare(&f.ret),
+            asy: f.asy,
+        };
+        let at = if bare == *f {
+            self.fns.len()
+        } else {
+            self.fn_index(bare)
+        };
         self.fns.push(Rc::clone(&f));
+        self.bare_fns.push(at);
         self.fns_at.insert(f, self.fns.len() - 1);
         self.fns.len() - 1
+    }
+
+    pub(crate) fn bare_fn(&self, k: usize) -> usize {
+        self.bare_fns[k]
+    }
+
+    pub(crate) fn bare(&self, t: &Ty) -> Ty {
+        match t.plain() {
+            Ty::Fn(k) => Ty::Fn(self.bare_fn(k)),
+            Ty::Array(el, seal, elems) => Ty::Array(Box::new(self.bare(&el)), seal, elems),
+            Ty::Null(t, n) => Ty::Null(Box::new(self.bare(&t)), n),
+            t => t,
+        }
     }
 
     pub(crate) fn union_holds(&mut self, u: usize, all: Vec<usize>) {

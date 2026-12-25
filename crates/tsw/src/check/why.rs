@@ -1,4 +1,4 @@
-use crate::types::{Ro, Ty};
+use crate::types::{Ro, Seal, Ty};
 
 use super::Check;
 
@@ -7,11 +7,11 @@ impl Check<'_> {
         match (from, to) {
             (Ty::Null(a, _), Ty::Null(b, _)) => self.why_not(a, b),
             (a, Ty::Null(b, _)) => self.why_not(a, b),
-            (Ty::Array(a, _, k), Ty::Array(b, false, w)) => {
-                let read = Ty::Array(b.clone(), true, w.clone());
+            (Ty::Array(a, _, k), Ty::Array(b, Seal::Open, w)) => {
+                let read = Ty::Array(b.clone(), Seal::Read, w.clone());
                 let fits = self
                     .t
-                    .assignable(&Ty::Array(a.clone(), true, k.clone()), &read);
+                    .assignable(&Ty::Array(a.clone(), Seal::Read, k.clone()), &read);
                 if fits {
                     let read = self.name(&read);
                     return Some(format!(
@@ -61,6 +61,14 @@ impl Check<'_> {
                     shown(to)
                 )
             });
+        }
+        if read && self.t.only_written(&own.deep(), &want.deep()) {
+            return Some(format!(
+                " (`{name}` is written {} here and {} there: write it readonly in {} too, or copy it)",
+                self.name(own),
+                self.name(want),
+                self.name(&Ty::Struct(to.0, Ro::Mut))
+            ));
         }
         if !read && self.t.stored_alike(own, want) {
             return Some(format!(

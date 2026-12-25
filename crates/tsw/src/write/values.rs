@@ -212,7 +212,8 @@ impl<'c> Out<'c> {
             sub: self.frame_field(format!("$sub{k}"), sub),
             func: self.frame_field(format!("$fn{k}"), Ty::Fn(fk)),
         };
-        let host = self.call_hosts.get(&fk).copied();
+        let crossing = self.crossing.one(&self.t, fk);
+        let host = crossing.map(|one| self.call_hosts[&one]);
         self.first_time();
         let env = self.tmp(ValType::I32);
         let fp = self.fp();

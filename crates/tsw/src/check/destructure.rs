@@ -6,6 +6,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::fits::part;
 use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Fields, Nil, Ro, Ty};
@@ -415,7 +416,7 @@ impl<'s> Check<'s> {
                 continue;
             }
             pairs.push(Moved::new(i, out.all.len()));
-            let t = if ro == Ro::Mut { t.clone() } else { t.deep() };
+            let t = part(t, ro);
             out.known.push(self.t.field_known(st, i).cloned());
             out.push(n.clone(), t, false, self.t.left_out(st, i));
         }

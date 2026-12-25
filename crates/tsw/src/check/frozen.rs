@@ -10,7 +10,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Piece};
 use crate::known::Known;
 use crate::syntax::unparen;
-use crate::types::{Elems, Fields, Nil, Ro, Spot, Ty};
+use crate::types::{Elems, Fields, Nil, Ro, Seal, Spot, Ty};
 
 use super::flow::Fact;
 use super::objlit::lasting;
@@ -270,7 +270,7 @@ impl<'s> Check<'s> {
             };
             let bare = elems.known.is_none() && elems.spots.is_none();
             let elems = (!bare).then(|| Rc::new(elems));
-            return Some(Ty::Array(Box::new(el.ty), true, elems));
+            return Some(Ty::Array(Box::new(el.ty), Seal::Read, elems));
         }
         if let Some(st) = self.shared_object(all) {
             return Some(Ty::Struct(st, Ro::Deep));

@@ -7,6 +7,7 @@ use crate::types::Ty;
 use crate::visit::{Visit, walk_expr, walk_func, walk_stmt};
 
 use super::Out;
+use super::crossing::fns_among;
 use super::groups::groups;
 use super::throws::value_sig;
 
@@ -107,11 +108,11 @@ fn edges(checked: &Checked, out: &Out<'_>, uses: Vec<Uses>) -> Vec<(Vec<usize>, 
         if let Some(k) = value_type(checked, f) {
             values.entry(value_sig(types, k)).or_default().push(f);
             if crossing.contains(&value_sig(types, k)) {
-                given = out.fns_among(&types.fns[k].params);
+                given = fns_among(types, &types.fns[k].params);
             }
         }
         for h in &u.hosts {
-            given.extend(out.fns_among([&checked.hosts[*h].ret]));
+            given.extend(fns_among(types, [&checked.hosts[*h].ret]));
         }
         to.extend(given.iter().map(|k| first_type + k));
         all.push((to, u.hosts));
@@ -166,7 +167,7 @@ impl<'a> Reach<'a> {
     pub(crate) fn func(&self, out: &Out<'_>, f: FuncId) -> Vec<String> {
         let func = self.checked.funcs[f].as_ref();
         let params = func.map(|func| func.params.iter().map(|p| &func.locals[*p].ty));
-        let given = out.fns_among(params.into_iter().flatten());
+        let given = fns_among(&self.checked.types, params.into_iter().flatten());
         let given = given.into_iter().map(|k| self.value_set(k));
         self.names(out, given.chain([&self.hosts[f]]))
     }

@@ -71,7 +71,7 @@ fn host(e: Engine) -> Host<St> {
 }
 
 const DECLS: &str = "type Line = { amount: decimal; fee: decimal | null };
-declare function book(ls: Line[]): decimal;
+declare function book(ls: readonly Readonly<Line>[]): decimal;
 declare function fee(now: boolean): Promise<decimal>;
 declare function odd(): decimal;
 declare function rate(code: string): decimal;
@@ -80,7 +80,7 @@ export declare function total(a: decimal, b: Places): string;
 export declare function same(a: decimal): decimal;
 export declare function back(a: decimal): decimal;
 export declare function pick(a: i64): Places | null;
-export declare function lines(a: decimal): Line[];
+export declare function lines(a: decimal): readonly Readonly<Line>[];
 export declare function zero(): string;
 export declare function fetch(a: boolean): Promise<string>;
 ";

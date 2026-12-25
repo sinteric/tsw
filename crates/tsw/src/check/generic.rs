@@ -218,6 +218,11 @@ impl<'s> Check<'s> {
         e
     }
 
+    fn host_inst_name(&self, n: &str, args: &[Ty]) -> String {
+        let a: Vec<String> = args.iter().map(|t| self.t.host_name(t)).collect();
+        format!("{n}<{}>", a.join(", "))
+    }
+
     pub(crate) fn inst_name(&self, n: &str, args: &[Ty]) -> String {
         let a: Vec<String> = args.iter().map(|t| self.name(t)).collect();
         format!("{n}<{}>", a.join(", "))
@@ -297,7 +302,10 @@ impl<'s> Check<'s> {
                 }
             },
             GenKind::Class(c) => return self.inst_class(c, &iname, key, g),
-            GenKind::Res(_) => Ty::Res(self.new_resource(&iname)),
+            GenKind::Res(_) => {
+                let host_name = self.host_inst_name(n, &key.1);
+                Ty::Res(self.new_resource(&iname, host_name))
+            }
         };
         self.note_type(key, &made);
         self.in_gen(g, |s| s.fill_type(&iname, &made, kind))?;
@@ -325,9 +333,10 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn new_resource(&mut self, name: &str) -> usize {
+    pub(crate) fn new_resource(&mut self, name: &str, host_name: String) -> usize {
         self.t.resources.push(ResDef {
             name: name.to_owned(),
+            host_name,
             methods: vec![],
             drop: 0,
         });
@@ -386,11 +395,12 @@ impl<'s> Check<'s> {
         }
         let GenFn { code, params, host } = self.gfns[n].clone();
         let iname = self.inst_name(n, &key.1);
+        let host_name = self.host_inst_name(n, &key.1);
         let g = self.child_gen(n, &iname, &params, &key.1, "called", span)?;
         let t = self.in_gen(g, |s| {
             if let (true, Code::Fn(f)) = (host, code) {
                 s.never_missing(&iname, &key.1, span)?;
-                return Ok(Target::Host(s.host_decl(f, &iname)?));
+                return Ok(Target::Host(s.host_decl(f, &host_name)?));
             }
             let (sig, open) = s.fn_sig(code)?;
             Ok(Target::Func(s.push_fn(code, &iname, sig, open, None)))
