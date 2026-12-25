@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tsw::{Interface, Item};
+use tsw::{Interface, Wit};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
 use super::{Host, Kind, Pending, escaped, export_fn, modulo, not_thrown, zero};
@@ -30,6 +30,29 @@ fn shaped(name: &str) -> bool {
         || cell_of(name).is_some_and(|t| !SCALAR_CELLS.contains(&t))
 }
 
+struct Called {
+    name: String,
+    params: Vec<Wit>,
+    result: Option<Wit>,
+}
+
+impl Called {
+    fn of(iface: &Interface, name: &str, qualified: &str) -> Option<Called> {
+        let own = qualified.strip_prefix("[result]");
+        let func = &iface.import(own.unwrap_or(qualified))?.func;
+        let waits = own.is_none() && func.is_async;
+        Some(Called {
+            name: name.to_owned(),
+            params: if own.is_some() {
+                vec![]
+            } else {
+                func.param_types()
+            },
+            result: func.result.clone().filter(|_| !waits),
+        })
+    }
+}
+
 pub(super) fn link(
     l: &mut Linker<Host>,
     module: &Module,
@@ -45,7 +68,8 @@ pub(super) fn link(
             (_, Some((tag, bare))) if name.starts_with('[') => format!("{tag}]{space}.{bare}"),
             _ => format!("{space}.{name}"),
         };
-        let (Some(item), Some(ft)) = (iface.import(&qualified), imp.ty().func().cloned()) else {
+        let called = Called::of(iface, name, &qualified);
+        let (Some(item), Some(ft)) = (called, imp.ty().func().cloned()) else {
             continue;
         };
         if name != "loadRows" {
@@ -59,10 +83,6 @@ pub(super) fn link(
                 )));
             }
         }
-        let item = Item {
-            name: name.to_owned(),
-            ..item.clone()
-        };
         let iface = Arc::clone(iface);
         l.func_new(space, name, ft, move |mut c, args, results| {
             let vals = canon::lift_args(&mut InCaller(&mut c), &item.params, args)?;
@@ -130,12 +150,13 @@ fn call_value(
     let item = iface
         .export(&name)
         .ok_or_else(|| wasmtime::Error::msg(format!("no exported `{name}` in the interface")))?
+        .func
         .clone();
     let f = export_fn(c, &name)?;
     let mut a = vec![W::I32(h)];
     a.extend(canon::lower_args(
         &mut InCaller(c),
-        &item.params[1..],
+        &item.param_types()[1..],
         args,
     )?);
     let mut r: Vec<W> = f.ty(&*c).results().map(|t| zero(&t)).collect();
@@ -144,7 +165,7 @@ fn call_value(
     canon::take_result(&mut InCaller(c), item.result.as_ref(), &r)
 }
 
-fn func_type(item: &Item) -> wasmtime::Result<&tsw::FuncType> {
+fn func_type(item: &Called) -> wasmtime::Result<&tsw::FuncType> {
     match item.params.first() {
         Some(tsw::Wit::Func(ft)) => Ok(ft),
         _ => Err(wasmtime::Error::msg(format!(
@@ -176,7 +197,7 @@ fn spec_score(v: Option<&Val>) -> i64 {
     size + i64::try_from(code).unwrap_or(0) * 10 + if urgent { 1000 } else { 0 } + tag
 }
 
-fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Item, vals: Vec<Val>) -> Out {
+fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Called, vals: Vec<Val>) -> Out {
     let name = item.name.as_str();
     let k = vals.first().map_or(0, Val::s64);
     Ok(Some(match name {

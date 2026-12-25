@@ -1,0 +1,123 @@
+use std::collections::HashSet;
+
+use oxc_ast::ast::{BindingPattern, FormalParameters};
+use oxc_span::Span;
+
+use crate::types::{Ro, Ty};
+use crate::typetab::Types;
+use crate::wit::{Wit, param_name};
+use crate::world::WorldType;
+
+use super::{Check, Checked};
+
+struct Naming<'c, 's> {
+    cx: Check<'s>,
+    types: &'c Types,
+    seen: HashSet<Ty>,
+    out: Vec<WorldType>,
+}
+
+pub(crate) fn param_names(ps: &FormalParameters<'_>) -> Vec<String> {
+    let written = ps.items.iter().map(|p| match &p.pattern {
+        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+        _ => None,
+    });
+    let written: Vec<Option<&str>> = written.collect();
+    let mut free = (0..)
+        .map(param_name)
+        .filter(|n| !written.contains(&Some(n.as_str())));
+    let names = written.iter().map(|n| match n {
+        Some(n) => (*n).to_owned(),
+        None => free.next().unwrap_or_default(),
+    });
+    names.collect()
+}
+
+fn is_name(n: &str) -> bool {
+    n.chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+impl Naming<'_, '_> {
+    fn all<'t>(&mut self, ts: impl IntoIterator<Item = &'t Ty>) {
+        for t in ts {
+            self.ty(t);
+        }
+    }
+
+    fn ty(&mut self, t: &Ty) {
+        let types = self.types;
+        match t {
+            Ty::Array(x, ..) | Ty::Null(x, _) => self.ty(x),
+            Ty::Fn(k) => {
+                let f = &types.fns[*k];
+                self.all(f.params.iter().chain([&f.ret]));
+            }
+            Ty::Struct(i, _) => {
+                let fields = types.fields(*i).iter().map(|(_, t)| t);
+                self.shape(Ty::Struct(*i, Ro::Mut), &types.structs[*i].name, fields);
+            }
+            Ty::Union(u, _) | Ty::Cases(u, ..) => {
+                let def = &types.unions[*u];
+                let fields = def.variants.iter().flat_map(|v| types.fields(*v));
+                let fields = fields.map(|(_, t)| t);
+                self.shape(Ty::Union(*u, Ro::Mut), &def.name, fields);
+            }
+            Ty::Lits(i) if types.lits[*i].name.is_some() => {
+                self.shape(t.clone(), &types.lits_name(*i), []);
+            }
+            _ => {}
+        }
+    }
+
+    fn shape<'t>(&mut self, t: Ty, name: &str, parts: impl IntoIterator<Item = &'t Ty>) {
+        if !self.seen.insert(t.clone()) {
+            return;
+        }
+        self.all(parts);
+        let made = if let Some((generic, _)) = self.cx.inst_args.get(&t) {
+            self.template(generic)
+        } else if is_name(name) {
+            self.types.wit(&t).map(|w| WorldType::plain(name, w))
+        } else {
+            None
+        };
+        if let Some(w) = made
+            && self.out.iter().all(|o| o.name != w.name)
+        {
+            self.out.push(w);
+        }
+    }
+
+    fn template(&mut self, generic: &str) -> Option<WorldType> {
+        let (name, d) = self.cx.gtypes.get_key_value(generic)?;
+        let (name, params) = (*name, d.params.clone());
+        let args = params.iter().map(|p| Ty::Res(self.cx.new_resource(p)));
+        let args = args.collect();
+        let made = self.cx.inst_type(name, args, Span::default()).ok()?;
+        let t = WorldType {
+            name: name.to_owned(),
+            type_params: params.iter().map(|p| (*p).to_owned()).collect(),
+            ty: self.cx.t.wit(&made)?,
+        };
+        (matches!(t.ty, Wit::Tagged(..)) || t.unused_param().is_none()).then_some(t)
+    }
+}
+
+pub(crate) fn name_types(cx: Check<'_>, c: &Checked) -> Vec<WorldType> {
+    let mut n = Naming {
+        cx,
+        types: &c.types,
+        seen: HashSet::new(),
+        out: vec![],
+    };
+    for h in &c.hosts {
+        n.all(h.params.iter().chain([&h.ret]));
+    }
+    for e in &c.exports {
+        let Some(f) = &c.funcs[e.func] else { continue };
+        n.all(f.params.iter().map(|p| &f.locals[*p].ty));
+        n.ty(&f.ret);
+    }
+    n.out
+}

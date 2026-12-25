@@ -47,6 +47,8 @@ mod syntax;
 #[cfg(feature = "compile")]
 mod text;
 #[cfg(feature = "compile")]
+mod to_wit;
+#[cfg(feature = "compile")]
 mod types;
 #[cfg(feature = "compile")]
 mod typetab;

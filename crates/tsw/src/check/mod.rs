@@ -13,6 +13,7 @@ use crate::leaves::Sharing;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
 use crate::widenings::Widenings;
+use crate::world::WorldType;
 
 mod arrays;
 mod arrows;
@@ -41,6 +42,7 @@ mod inherit;
 mod literal;
 mod loops;
 mod members;
+mod named;
 mod nested;
 mod numbers;
 mod objects;
@@ -308,6 +310,7 @@ pub(crate) struct Checked {
     pub(crate) hosts: Vec<ir::Host>,
     pub(crate) funcs: Vec<Option<ir::Func>>,
     pub(crate) exports: Vec<ir::Export>,
+    pub(crate) named: Vec<WorldType>,
     pub(crate) spaces: HashSet<String>,
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
     pub(crate) widenings: Widenings,
@@ -401,15 +404,18 @@ impl<'s> Check<'s> {
             self.diags.sort_by_key(|e| e.col);
             return Err(self.diags);
         }
-        Ok(Checked {
-            types: self.t,
-            hosts: self.hosts,
-            funcs: self.done,
+        let mut out = Checked {
+            types: self.t.clone(),
+            hosts: std::mem::take(&mut self.hosts),
+            funcs: std::mem::take(&mut self.done),
             exports,
+            named: vec![],
             spaces: self.spaces.iter().map(|s| (*s).to_owned()).collect(),
-            numbers: self.numbers.into_iter().collect(),
-            widenings: self.widenings,
-        })
+            numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
+            widenings: std::mem::take(&mut self.widenings),
+        };
+        out.named = named::name_types(self, &out);
+        Ok(out)
     }
 
     pub(crate) fn text(&self, span: Span) -> &'s str {

@@ -86,9 +86,9 @@ impl Wasm {
 
     fn call(&mut self, name: &str, args: &[Val]) -> wasmtime::Result<Option<Val>> {
         let item = self.iface.export(name).expect("in the interface").clone();
-        let flat = canon::lower_args(&mut self.guest(), &item.params, args)?;
+        let flat = canon::lower_args(&mut self.guest(), &item.func.param_types(), args)?;
         let r = self.raw(name, &flat)?;
-        canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
+        canon::take_result(&mut self.guest(), item.func.result.as_ref(), &r)
     }
 }
 
@@ -149,7 +149,7 @@ fn many_parameters_spill_to_memory() {
     let mut w = start();
     let args: Vec<Val> = (1..=5).map(|k| row(k * 100, "ab", false)).collect();
     let item = w.iface.export("many").expect("many").clone();
-    let flat = canon::lower_args(&mut w.guest(), &item.params, &args).expect("lower");
+    let flat = canon::lower_args(&mut w.guest(), &item.func.param_types(), &args).expect("lower");
     assert_eq!(flat.len(), 1, "twenty flat values go by one pointer");
     assert_eq!(
         w.call("many", &args).expect("many runs"),
@@ -242,7 +242,8 @@ fn a_bad_option_or_string_traps() {
     let s = w.guest().realloc(1, 2).expect("realloc");
     w.guest().write(s, &bytes).expect("write");
     let item = w.iface.export("sum").expect("sum").clone();
-    let mut list = canon::lower_args(&mut w.guest(), &item.params, &[rows()]).expect("lower");
+    let mut list =
+        canon::lower_args(&mut w.guest(), &item.func.param_types(), &[rows()]).expect("lower");
     let (W::I32(p), W::I32(_)) = (list[0], list[1]) else {
         panic!("a list is two i32");
     };

@@ -72,7 +72,6 @@ fn the_interface_names_functions_by_namespace() {
         "calc.scale",
         "calc.same<i64>",
         "calc.load",
-        "[result]calc.load",
         "app.scale",
         "scale",
     ] {

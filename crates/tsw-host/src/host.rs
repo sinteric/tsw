@@ -8,7 +8,7 @@ use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
     Block, Engine, FuncInfo, Global, Guest, HostCall, Import, Limits, Raw, RawFn, RawTy, Shape,
-    stopped, unthrown,
+    Signature, stopped, unthrown,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
@@ -704,19 +704,13 @@ pub(crate) fn check_fn<A: Args, R: Ret>(
     is_async: bool,
 ) -> Result<(), Error> {
     let item = shape.export(export)?;
-    let done = format!("{export}$result");
-    let got_async = shape.iface.export(&done).is_some();
-    if got_async != is_async {
+    if item.is_async != is_async {
         return Err(Error::ty(format!(
             "`{export}` is {}async",
-            if got_async { "" } else { "not " }
+            if item.is_async { "" } else { "not " }
         )));
     }
-    let result = if is_async {
-        shape.export(&done)?.result.as_ref()
-    } else {
-        item.result.as_ref()
-    };
+    let result = item.result.as_ref();
     let params = if A::AT_RUN_TIME {
         item.params.clone()
     } else {
@@ -1012,7 +1006,7 @@ impl<T: 'static> Host<T> {
                 tsw::INTERFACE_FORMAT
             ))
         })?;
-        let (shape, wanted) = read_module(wasm, &iface, &tsw::trap_sites(wasm))?;
+        let (shape, wanted) = read_module(wasm, iface, &tsw::trap_sites(wasm))?;
         check_sigs(&shape, &wanted)?;
         let shape = Arc::new(shape);
         let imports = self.link(&shape, wanted)?;
@@ -1114,6 +1108,8 @@ struct Wanted {
     results: Vec<RawTy>,
 }
 
+type RawSig = (Vec<RawTy>, Vec<RawTy>);
+
 fn raw_ty(t: wasmparser::ValType) -> Result<RawTy, Error> {
     Ok(match t {
         wasmparser::ValType::I32 => RawTy::I32,
@@ -1124,7 +1120,7 @@ fn raw_ty(t: wasmparser::ValType) -> Result<RawTy, Error> {
     })
 }
 
-fn sig(t: &wasmparser::FuncType) -> Result<(Vec<RawTy>, Vec<RawTy>), Error> {
+fn sig(t: &wasmparser::FuncType) -> Result<RawSig, Error> {
     let p = t
         .params()
         .iter()
@@ -1140,7 +1136,7 @@ fn sig(t: &wasmparser::FuncType) -> Result<(Vec<RawTy>, Vec<RawTy>), Error> {
 
 fn read_module(
     wasm: &[u8],
-    iface: &Interface,
+    iface: Interface,
     sites: &[TrapSite],
 ) -> Result<(Shape, Vec<Wanted>), Error> {
     use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
@@ -1216,7 +1212,8 @@ fn read_module(
     Ok((
         Shape {
             id: crate::engine::program_id(),
-            iface: iface.clone(),
+            imports: Signature::by_name(iface.imports),
+            exports: Signature::by_name(iface.exports),
             sites: sites.to_vec(),
             funcs,
             by_name,
@@ -1237,7 +1234,7 @@ fn lowered(params: &[Wit]) -> Vec<RawTy> {
     out
 }
 
-fn returned(result: Option<&Wit>) -> (Vec<RawTy>, Vec<RawTy>) {
+fn returned(result: Option<&Wit>) -> RawSig {
     let mut out = Vec::new();
     match result {
         Some(w) if abi::flat_len(w) > 1 => (vec![RawTy::I32], out),
@@ -1249,47 +1246,41 @@ fn returned(result: Option<&Wit>) -> (Vec<RawTy>, Vec<RawTy>) {
     }
 }
 
-fn import_sig(iface: &Interface, name: &str) -> Option<(Vec<RawTy>, Vec<RawTy>)> {
-    if name == "__keep" || name.starts_with("[resource-drop]") {
+fn import_sig(shape: &Shape, name: &str) -> Option<RawSig> {
+    if name.starts_with("[resource-drop]") {
         return None;
     }
-    let item = iface.import(name)?;
-    let (ptr, results) = returned(item.result.as_ref());
-    if name.starts_with("[result]") {
-        return Some((ptr, results));
+    if let Some(base) = name.strip_prefix("[result]") {
+        return Some(returned(shape.imports.get(base)?.result.as_ref()));
     }
-    let mut params = lowered(&item.params);
-    if iface.import(&format!("[result]{name}")).is_some() {
+    let of = shape.imports.get(name)?;
+    let mut params = lowered(&of.params);
+    if of.is_async {
         return Some((params, vec![RawTy::I32]));
     }
+    let (ptr, results) = returned(of.result.as_ref());
     params.extend(ptr);
     Some((params, results))
 }
 
-fn export_sig(iface: &Interface, name: &str) -> Option<(Vec<RawTy>, Vec<RawTy>)> {
-    let item = iface.export(name)?;
-    let results = |w: Option<&Wit>| match w {
+fn export_sigs(name: &str, of: &Signature) -> Vec<(String, RawSig)> {
+    let results = match of.result.as_ref() {
         Some(w) if abi::flat_len(w) > 1 => vec![RawTy::I32],
         w => returned(w).1,
     };
-    if let Some(base) = name.strip_suffix("$result")
-        && iface.export(base).is_some()
-    {
-        return Some((vec![RawTy::I32], results(item.result.as_ref())));
+    let params = lowered(&of.params);
+    if of.is_async {
+        vec![
+            (name.to_owned(), (params, vec![RawTy::I32])),
+            (format!("{name}$result"), (vec![RawTy::I32], results)),
+        ]
+    } else {
+        vec![(name.to_owned(), (params, results))]
     }
-    let params = lowered(&item.params);
-    if iface.export(&format!("{name}$result")).is_some() {
-        return Some((params, vec![RawTy::I32]));
-    }
-    Some((params, results(item.result.as_ref())))
 }
 
 fn check_sigs(shape: &Shape, wanted: &[Wanted]) -> Result<(), Error> {
-    let differs = |what: &str,
-                   name: &str,
-                   want: (Vec<RawTy>, Vec<RawTy>),
-                   p: &[RawTy],
-                   r: &[RawTy]| {
+    let differs = |what: &str, name: &str, want: RawSig, p: &[RawTy], r: &[RawTy]| {
         Error::Link(format!(
             "the interface says {what} `{name}` takes {:?} and gives {:?}; the wasm takes {p:?} and gives {r:?}",
             want.0, want.1
@@ -1297,22 +1288,20 @@ fn check_sigs(shape: &Shape, wanted: &[Wanted]) -> Result<(), Error> {
     };
     for w in wanted {
         let name = interface_name(&w.module, &w.name);
-        if let Some(want) = import_sig(&shape.iface, &name)
+        if let Some(want) = import_sig(shape, &name)
             && (want.0 != w.params || want.1 != w.results)
         {
             return Err(differs("import", &name, want, &w.params, &w.results));
         }
     }
-    for item in &shape.iface.exports {
-        let Some(want) = export_sig(&shape.iface, &item.name) else {
-            continue;
-        };
+    let exports = shape.exports.iter();
+    for (name, want) in exports.flat_map(|(n, of)| export_sigs(n, of)) {
         let f = shape
             .funcs
-            .get(shape.func(&item.name)?)
-            .ok_or_else(|| Error::Link(format!("no export `{}`", item.name)))?;
+            .get(shape.func(&name)?)
+            .ok_or_else(|| Error::Link(format!("no export `{name}`")))?;
         if want.0 != f.params || want.1 != f.results {
-            return Err(differs("export", &item.name, want, &f.params, &f.results));
+            return Err(differs("export", &name, want, &f.params, &f.results));
         }
     }
     Ok(())
@@ -1324,19 +1313,15 @@ fn adapter<T: 'static>(
     hf: Registered<T>,
     targs: Vec<String>,
 ) -> Result<RawFn<T>, Error> {
-    let item = shape.import(name)?.clone();
-    let done = shape.iface.import(&format!("[result]{name}"));
-    if hf.is_async != done.is_some() {
+    let item = shape.import(name)?;
+    if hf.is_async != item.is_async {
         return Err(Error::Link(format!(
             "the program imports `{name}` as {}async, and the host gives it {}async",
-            if done.is_some() { "" } else { "not " },
+            if item.is_async { "" } else { "not " },
             if hf.is_async { "" } else { "not " },
         )));
     }
-    let result = match done {
-        Some(d) => d.result.as_ref(),
-        None => item.result.as_ref(),
-    };
+    let result = item.result.as_ref();
     if !fit_all(&hf.params, hf.result.as_ref(), &item.params, result, &targs) {
         return Err(Error::Link(format!(
             "the program imports `{name}` taking {:?} and giving {result:?}; the host gives {:?} and {:?}",
@@ -1346,8 +1331,8 @@ fn adapter<T: 'static>(
     let site = Site {
         spilled: abi::spills(&item.params),
         skip: 0,
-        result: result.cloned(),
-        params: item.params,
+        result: item.result.clone(),
+        params: item.params.clone(),
         name: name.to_owned(),
         is_async: hf.is_async,
         targs,
@@ -1378,18 +1363,14 @@ fn answered<T>(
 }
 
 fn host_value<T: 'static>(shape: &Shape, name: &str) -> Result<RawFn<T>, Error> {
-    let item = shape.import(name)?.clone();
-    let done = shape.iface.import(&format!("[result]{name}")).cloned();
+    let item = shape.import(name)?;
     let site = Site {
         spilled: abi::spills(&item.params),
         skip: 1,
-        result: match &done {
-            Some(d) => d.result.clone(),
-            None => item.result.clone(),
-        },
-        params: item.params,
+        result: item.result.clone(),
+        params: item.params.clone(),
         name: name.to_owned(),
-        is_async: done.is_some(),
+        is_async: item.is_async,
         targs: vec![],
     };
     Ok(Arc::new(
@@ -1451,8 +1432,9 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
     if name.starts_with("[call-host]") {
         return host_value(shape, name).map(Some);
     }
-    if name.strip_prefix("[result]").is_some() {
-        let item = shape.import(name)?.clone();
+    if let Some(base) = name.strip_prefix("[result]") {
+        let nothing = shape.import(base)?.result.is_none();
+        let name = base.to_owned();
         return Ok(Some(Arc::new(
             move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match g
                 .state()
@@ -1462,8 +1444,8 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
             {
                 Some(Ok(s)) => abi::unstash(g, s, args, results),
                 Some(Err(t)) => Err(t.into()),
-                None if item.result.is_none() => Ok(()),
-                None => Err(Error::ty(format!("`{}` has no answer yet", item.name))),
+                None if nothing => Ok(()),
+                None => Err(Error::ty(format!("`{name}` has no answer yet"))),
             },
         )));
     }

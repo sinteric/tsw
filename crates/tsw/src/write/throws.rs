@@ -91,7 +91,7 @@ impl<'a> Visit<'a> for Walk<'a> {
     }
 }
 
-fn value_sig(t: &Types, k: usize) -> (Sig, bool) {
+pub(crate) fn value_sig(t: &Types, k: usize) -> (Sig, bool) {
     let f = &t.fns[k];
     let params = f.params.iter().flat_map(Ty::vals).collect();
     ((params, f.ret.vals()), f.asy)

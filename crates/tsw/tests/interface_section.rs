@@ -1,4 +1,4 @@
-use tsw::{FuncType, Interface, Item, Wit};
+use tsw::{FuncType, Interface, Item, Wit, WorldType};
 use wasm_encoder::{CustomSection, Encode, Section};
 
 const SRC: &str = r#"
@@ -33,6 +33,11 @@ fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
 }
 
+fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
+    let name = |(i, w)| (format!("arg{i}"), w);
+    ws.into_iter().enumerate().map(name).collect()
+}
+
 fn every_wit() -> Interface {
     let rec = Wit::Record(vec![
         ("a".to_owned(), Wit::S32),
@@ -41,57 +46,73 @@ fn every_wit() -> Interface {
     Interface {
         imports: vec![Item {
             name: "[method]Counter.bump".to_owned(),
-            params: vec![
-                Wit::Handle("Counter".to_owned()),
-                Wit::F32,
-                Wit::Option(Box::new(rec.clone())),
-                Wit::Func(Box::new(FuncType {
-                    params: vec![("row".to_owned(), rec.clone()), ("at".to_owned(), Wit::U8)],
-                    result: Some(Wit::String),
-                    is_async: true,
-                })),
-                Wit::Func(Box::new(FuncType::new(vec![], None, false))),
-            ],
-            result: None,
+            func: FuncType {
+                params: named(vec![
+                    Wit::Handle("Counter".to_owned()),
+                    Wit::F32,
+                    Wit::Option(Box::new(rec.clone())),
+                    Wit::Func(Box::new(FuncType {
+                        params: vec![("row".to_owned(), rec.clone()), ("at".to_owned(), Wit::U8)],
+                        result: Some(Wit::String),
+                        is_async: true,
+                    })),
+                    Wit::Func(Box::new(FuncType::new(vec![], None, false))),
+                ]),
+                result: None,
+                is_async: true,
+            },
+            hosts: vec![],
         }],
         exports: vec![
             Item {
                 name: "go".to_owned(),
-                params: vec![
-                    Wit::Enum(
-                        "Color".to_owned(),
-                        vec!["red".to_owned(), "blue".to_owned()],
-                    ),
-                    Wit::Tagged(
-                        "Pick".to_owned(),
-                        tsw::Tag::default(),
-                        vec![
-                            ("none".to_owned(), vec![]),
-                            (
-                                "row".to_owned(),
-                                vec![("id".to_owned(), Wit::S64), ("at".to_owned(), rec)],
-                            ),
-                        ],
-                    ),
-                    Wit::Tagged(
-                        "Reply".to_owned(),
-                        tsw::Tag::flag("ok"),
-                        vec![
-                            ("true".to_owned(), vec![("n".to_owned(), Wit::S64)]),
-                            ("false".to_owned(), vec![]),
-                        ],
-                    ),
-                    Wit::Decimal,
-                    Wit::Places,
-                ],
-                result: Some(Wit::F64),
+                func: FuncType::new(
+                    vec![
+                        Wit::Enum(
+                            "Color".to_owned(),
+                            vec!["red".to_owned(), "blue".to_owned()],
+                        ),
+                        Wit::Tagged(
+                            "Pick".to_owned(),
+                            tsw::Tag::default(),
+                            vec![
+                                ("none".to_owned(), vec![]),
+                                (
+                                    "row".to_owned(),
+                                    vec![("id".to_owned(), Wit::S64), ("at".to_owned(), rec)],
+                                ),
+                            ],
+                        ),
+                        Wit::Tagged(
+                            "Reply".to_owned(),
+                            tsw::Tag::flag("ok"),
+                            vec![
+                                ("true".to_owned(), vec![("n".to_owned(), Wit::S64)]),
+                                ("false".to_owned(), vec![]),
+                            ],
+                        ),
+                        Wit::Decimal,
+                        Wit::Places,
+                    ],
+                    Some(Wit::F64),
+                    false,
+                ),
+                hosts: vec!["[method]Counter.bump".to_owned()],
             },
             Item {
                 name: "n".to_owned(),
-                params: vec![],
-                result: Some(Wit::S64),
+                func: FuncType::new(vec![], Some(Wit::S64), false),
+                hosts: vec![],
             },
         ],
+        types: vec![WorldType {
+            name: "Pair".to_owned(),
+            type_params: vec!["T".to_owned()],
+            ty: Wit::Record(vec![
+                ("a".to_owned(), Wit::Handle("T".to_owned())),
+                ("b".to_owned(), Wit::S64),
+            ]),
+        }],
     }
 }
 
@@ -176,10 +197,11 @@ fn every_wit_type_reads_back_as_written() {
     let out = build("export function n(): i64 { return 1; }");
     let iface = every_wit();
     let wasm = tsw::write_interface(&out.wasm, &iface);
+    let read = tsw::read_interface(&wasm).expect("reads");
     assert_eq!(
-        tsw::read_interface(&wasm),
-        Some(iface),
-        "the same interface"
+        format!("{read:?}"),
+        format!("{iface:?}"),
+        "the same interface, its parameter names too"
     );
     let again = tsw::write_interface(&wasm, &out.interface);
     assert_eq!(
@@ -211,8 +233,9 @@ fn a_broken_section_reads_as_none() {
         let mut d = vec![format, 1];
         "f".encode(&mut d);
         d.push(1);
+        "xs".encode(&mut d);
         d.extend(std::iter::repeat_n(7, n));
-        d.extend([0, 0, 0]);
+        d.extend([0, 0, 0, 0, 0, 0]);
         d
     };
     let deep = nested(10_000);

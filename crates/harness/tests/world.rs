@@ -547,15 +547,16 @@ fn a_world_with_open_exports_takes_exports_it_does_not_name() {
     let out = tsw::compile_for(&format!("{total}{own}"), &w).expect("compiles");
     let inbox = out
         .interface
-        .export("inbox$result")
+        .export("inbox")
         .expect("the interface has the export");
     assert_eq!(
-        inbox.result,
+        inbox.func.result,
         Some(Wit::List(Box::new(Wit::Record(vec![
             ("id".to_owned(), Wit::S64),
             ("subject".to_owned(), Wit::String),
         ]))))
     );
+    assert!(inbox.func.is_async, "the host waits for it");
     let e = fails(own, &w);
     assert_eq!(e.rule, Some("export-matches-world"));
     let e = fails(&total.replace("i64", "f64"), &w);

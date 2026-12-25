@@ -149,10 +149,12 @@ fn async_kept_functions_are_in_the_interface() {
     let name = tsw::call_export_name(&ft);
     assert_eq!(name, "[call]() => Promise<i64>");
     let start = i.export(&name).expect("start export");
-    assert_eq!(start.params, [tsw::Wit::Func(Box::new(ft))]);
-    assert_eq!(start.result, None);
-    let result = i.export(&format!("{name}$result")).expect("result export");
-    assert_eq!(result.result, Some(tsw::Wit::S64));
+    let runs = tsw::FuncType::new(
+        vec![tsw::Wit::Func(Box::new(ft))],
+        Some(tsw::Wit::S64),
+        true,
+    );
+    assert_eq!(start.func, runs);
     let host = i
         .import(&tsw::call_host_name(&tsw::FuncType::new(
             vec![],
@@ -160,7 +162,7 @@ fn async_kept_functions_are_in_the_interface() {
             true,
         )))
         .expect("the import that calls a host function value");
-    assert_eq!(host.result, None);
+    assert_eq!(host.func, runs);
 }
 
 const HEAD: &str = "declare function later(f: () => i64): void;

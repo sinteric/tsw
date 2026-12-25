@@ -4131,8 +4131,10 @@ Promise.
   object type is a `record` with the same fields in the same order, `T | null`
   is `option<T>`, and so is a field or parameter written with `?`, a named string union is an `enum` whose cases are its
   members in order, and a resource is its handle. `Output::interface` lists
-  every import and export of the module with these types, and the module
-  carries the same list in its `tsw.interface` section.
+  every import and export of the module with these types, the parameters'
+  names, whether it is `async` and, for an export, the host functions a call
+  of it can reach, and lists the named types they use. The module carries the
+  same in its `tsw.interface` section.
 - A function type is `Wit::Func`, its parameters, result and `async` as
   written, and in WIT text `func(n: s64) -> s64` or `async func() -> s64`.
   It crosses as one `i32` handle, flat and in memory, both ways and wherever

@@ -222,15 +222,10 @@ pub(crate) fn check(
         let Some(item) = interface.export(name) else {
             continue;
         };
-        let result = if f.r#async {
-            interface
-                .export(&format!("{name}$result"))
-                .and_then(|r| r.result.clone())
-        } else {
-            item.result.clone()
-        };
-        if item.params != want.params || result != want.result {
-            let got = shape(&item.params, result.as_ref(), f.r#async, world);
+        let params = item.func.param_types();
+        let result = item.func.result.as_ref();
+        if params != want.params || result != want.result.as_ref() {
+            let got = shape(&params, result, f.r#async, world);
             return err_rule(
                 id.span,
                 RULE,

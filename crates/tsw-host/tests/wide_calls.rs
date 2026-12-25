@@ -1,6 +1,11 @@
 use tsw_host::abi::{Params, ParamsOut};
 use tsw_host::{Args, Cx, Engine, Error, Host, Record, Value, Wit};
 
+fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
+    let name = |(i, w)| (tsw::param_name(i), w);
+    ws.into_iter().enumerate().map(name).collect()
+}
+
 fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
 }
@@ -110,7 +115,7 @@ fn spilled_import(name: &str, ret: &str) -> (tsw::Output, tsw::Interface) {
         .iter_mut()
         .find(|i| i.name == name)
         .unwrap_or_else(|| panic!("no import {name}"));
-    item.params = vec![W17::wit()];
+    item.func.params = named(vec![W17::wit()]);
     (out, iface)
 }
 
@@ -252,18 +257,18 @@ fn a_boolean_from_the_host_is_true_or_false() {
     let mut iface = out.interface.clone();
     for item in &mut iface.exports {
         if item.name == "t" {
-            item.params = vec![Wit::U32];
+            item.func.params = named(vec![Wit::U32]);
         }
         if item.name == "s" {
-            item.params = B17::wits();
+            item.func.params = named(B17::wits());
         }
     }
     for item in &mut iface.imports {
         if item.name == "getB" {
-            item.result = Some(Wit::U32);
+            item.func.result = Some(Wit::U32);
         }
         if item.name == "getBn" {
-            item.result = Some(Bn::wit());
+            item.func.result = Some(Bn::wit());
         }
     }
     for e in Engine::ALL {

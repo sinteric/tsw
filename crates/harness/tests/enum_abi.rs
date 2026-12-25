@@ -93,9 +93,9 @@ impl Wasm {
 
     fn call(&mut self, name: &str, args: &[Val]) -> wasmtime::Result<Option<Val>> {
         let item = self.iface.export(name).expect("in the interface").clone();
-        let flat = canon::lower_args(&mut self.guest(), &item.params, args)?;
+        let flat = canon::lower_args(&mut self.guest(), &item.func.param_types(), args)?;
         let r = self.raw(name, &flat)?;
-        canon::take_result(&mut self.guest(), item.result.as_ref(), &r)
+        canon::take_result(&mut self.guest(), item.func.result.as_ref(), &r)
     }
 }
 
@@ -124,11 +124,14 @@ fn a_named_union_is_an_enum_in_the_interface() {
     let w = start();
     let cases = vec!["small".to_owned(), "medium".into(), "large".into()];
     let item = w.iface.export("bigger").expect("bigger");
-    assert_eq!(item.params, vec![Wit::Enum("Size".into(), cases.clone())]);
-    assert_eq!(item.result, Some(Wit::Enum("Size".into(), cases)));
-    assert_eq!(canon::size_align(&item.params[0]), (1, 1));
+    assert_eq!(
+        item.func.param_types(),
+        vec![Wit::Enum("Size".into(), cases.clone())]
+    );
+    assert_eq!(item.func.result, Some(Wit::Enum("Size".into(), cases)));
+    assert_eq!(canon::size_align(&item.func.params[0].1), (1, 1));
     let wide = w.iface.export("wide").expect("wide");
-    assert_eq!(canon::size_align(&wide.params[0]), (2, 2));
+    assert_eq!(canon::size_align(&wide.func.params[0].1), (2, 2));
 }
 
 #[test]
@@ -202,7 +205,8 @@ fn a_case_out_of_range_traps() {
         "an option holding case 3"
     );
     let item = w.iface.export("sizes").expect("sizes").clone();
-    let list = canon::lower_args(&mut w.guest(), &item.params, &[items()]).expect("lower");
+    let list =
+        canon::lower_args(&mut w.guest(), &item.func.param_types(), &[items()]).expect("lower");
     let W::I32(p) = list[0] else {
         panic!("a list starts with an i32");
     };

@@ -59,6 +59,22 @@ keeps. `tsw::read_interface(&wasm)` reads it back, `None` when the section
 is missing, cut short, nested past the WIT depth limit, longer than its
 contents or in another format, and `tsw::write_interface(&wasm, &iface)`
 returns the module with the section replaced.
+An `Interface` has one `tsw::Item` for each import and export: its `name`, its
+`func` (a `tsw::FuncType`: each parameter's name and type, the result a
+Promise gives or a call returns, and `is_async`), and for an export `hosts`,
+the names of the imports that a call of it can reach. `Interface::types` holds
+the program's named records, tagged unions and string unions that cross, as
+`WorldType`s, a generic one once with its type parameters, each after the
+types it uses, and `Interface::ts_type(&wit)` writes a type with those names.
+A parameter written as a pattern takes the first of `a`, `b`, .. that no other
+one has. `hosts` counts what is called directly, through functions, methods,
+constructors and callbacks, by a function value the export makes, even one it
+gives to the host to run later, and `drop`. For a function that comes in from
+the host it has the `[call-host]<type>` import and what every function of that
+type in the program reaches, since the host may hand one of those back. What
+a host function does by itself is not in it. Each
+`[call]<type>` export is an item too; `<name>$resume`, `<name>$result` and the
+`[result]<name>` import, the parts of an async function, are not.
 
 The host can also get the calls that led to a trap. `tsw::compile_with(src,
 &Options { call_stack: true, .. })`, and `tsw::compile_files_with`, keep a
@@ -135,7 +151,10 @@ call, so the budget covers the work between two awaits.
     `finally` and the code after it; `check/inherit.rs` checks classes that
     extend `Error`. `write/throws.rs` finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
-    after each call of one, and the jumps through `finally`. `check/widen.rs`
+    after each call of one, and the jumps through `finally`.
+    `check/named.rs` names the types that cross and `write/reach.rs` finds
+    the host functions each export can reach, both for the interface.
+    `check/widen.rs`
     makes a number that nobody gave a type a `number` when one is put into
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
@@ -536,6 +555,10 @@ that `crates/harness/package-lock.json` pins.
   WIT type, is replaced by `write_interface`, and reads as `None` when cut
   short, followed by more bytes, in a later format, counting past its data,
   nested past the limit, empty or missing.
+- `crates/tsw/tests/interface_names.rs`: the names of an export's parameters
+  and types in the interface, generic types too, the types read back as a
+  world's, a program compiled against a world, and the host functions each
+  export can reach.
 - `crates/tsw/tests/front_end.rs`: errors that the front end reports instead
   of panicking or overflowing its stack (a constructor without a body,
   nesting in a program of several files), the place of a name declared

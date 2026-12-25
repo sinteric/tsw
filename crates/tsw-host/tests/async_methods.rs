@@ -231,12 +231,26 @@ fn a_dropped_task_never_resumes() {
     }
 }
 
+fn imports(wasm: &[u8]) -> Vec<String> {
+    let mut out = vec![];
+    for p in wasmparser::Parser::new(0).parse_all(wasm) {
+        if let wasmparser::Payload::ImportSection(r) = p.expect("valid wasm") {
+            out.extend(r.into_imports().map(|i| i.expect("import").name.to_owned()));
+        }
+    }
+    out
+}
+
 #[test]
 fn an_async_method_imports_its_result() {
     let out = tsw::compile(SRC).unwrap_or_else(|err| panic!("compile: {err:?}"));
-    assert!(out.interface.import("[method]Job.pick").is_some());
-    assert!(out.interface.import("[result][method]Job.pick").is_some());
-    assert!(out.interface.import("[result][method]Job.title").is_none());
+    let of = |n: &str| &out.interface.import(n).expect("imported").func;
+    assert!(of("[method]Job.pick").is_async);
+    assert!(!of("[method]Job.title").is_async);
+    let names = imports(&out.wasm);
+    let has = |n: &str| names.iter().any(|i| i == n);
+    assert!(has("[result][method]Job.pick"), "{names:?}");
+    assert!(!has("[result][method]Job.title"), "{names:?}");
 }
 
 fn refused(src: &str) -> String {

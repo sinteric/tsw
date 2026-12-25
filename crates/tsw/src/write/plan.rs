@@ -3,7 +3,7 @@ use std::rc::Rc;
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::check::kept_in_env;
-use crate::ir::{Capture, Export, Func, FuncId, Shape, Src};
+use crate::ir::{Capture, Export, Func, FuncId, Host, Shape, Src};
 use crate::layout::N_HELPERS;
 use crate::types::{Ro, StructDef, Ty};
 
@@ -48,32 +48,29 @@ impl<'c> Out<'c> {
         self.imports.len() as u32 - 1
     }
 
-    pub(crate) fn import_fn(&mut self, name: &str, params: Vec<Ty>, ret: &Ty, asy: bool) -> HostAt {
-        let now = if asy { &Ty::Void } else { ret };
-        let (pv, rv) = self.host_sig(&params, now);
-        self.wit_imports
-            .push((name.to_owned(), params, now.clone()));
+    pub(crate) fn import_fn(&mut self, h: Host) -> HostAt {
+        let now = if h.asy { &Ty::Void } else { &h.ret };
+        let (pv, rv) = self.host_sig(&h.params, now);
         let idx = self.add_import(Import {
-            name: name.to_owned(),
+            name: h.name.clone(),
             params: pv,
-            results: if asy { vec![ValType::I32] } else { rv },
+            results: if h.asy { vec![ValType::I32] } else { rv },
         });
-        let result = asy.then(|| {
-            let name = format!("[result]{name}");
-            let (params, results) = self.host_sig(&[], ret);
-            self.wit_imports.push((name.clone(), vec![], ret.clone()));
+        let result = h.asy.then(|| {
+            let (params, results) = self.host_sig(&[], &h.ret);
             self.add_import(Import {
-                name,
+                name: format!("[result]{}", h.name),
                 params,
                 results,
             })
         });
+        self.wit_imports.push(h);
         HostAt { idx, result }
     }
 
     pub(crate) fn plan(&mut self, exports: &[Export]) -> Vec<(String, u32)> {
         for h in self.hosts {
-            let at = self.import_fn(&h.name, h.params.clone(), &h.ret, h.asy);
+            let at = self.import_fn(h.clone());
             self.host_at.push(at);
         }
         for ex in exports {

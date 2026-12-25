@@ -2,8 +2,9 @@ use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
 use crate::wit::{FuncType, Interface, Item, Tag, WIT_DEPTH, Wit};
+use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 3;
+pub const INTERFACE_FORMAT: u32 = 4;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -59,20 +60,44 @@ fn encode(iface: &Interface) -> Vec<u8> {
         count(items.len(), &mut out);
         for it in items {
             it.name.as_str().encode(&mut out);
-            count(it.params.len(), &mut out);
-            for w in &it.params {
-                wit(w, &mut out);
-            }
-            match &it.result {
-                Some(w) => {
-                    out.push(1);
-                    wit(w, &mut out);
-                }
-                None => out.push(0),
-            }
+            func(&it.func, &mut out);
+            texts(&it.hosts, &mut out);
         }
     }
+    count(iface.types.len(), &mut out);
+    for t in &iface.types {
+        t.name.as_str().encode(&mut out);
+        texts(&t.type_params, &mut out);
+        wit(&t.ty, &mut out);
+    }
     out
+}
+
+fn texts(all: &[String], out: &mut Vec<u8>) {
+    count(all.len(), out);
+    for t in all {
+        t.as_str().encode(out);
+    }
+}
+
+fn fields(fs: &[(String, Wit)], out: &mut Vec<u8>) {
+    count(fs.len(), out);
+    for (n, x) in fs {
+        n.as_str().encode(out);
+        wit(x, out);
+    }
+}
+
+fn func(f: &FuncType, out: &mut Vec<u8>) {
+    fields(&f.params, out);
+    match &f.result {
+        Some(x) => {
+            out.push(1);
+            wit(x, out);
+        }
+        None => out.push(0),
+    }
+    out.push(u8::from(f.is_async));
 }
 
 fn count(n: usize, out: &mut Vec<u8>) {
@@ -99,11 +124,7 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
         }
         Wit::Record(fs) => {
             out.push(8);
-            count(fs.len(), out);
-            for (n, x) in fs {
-                n.as_str().encode(out);
-                wit(x, out);
-            }
+            fields(fs, out);
         }
         Wit::Option(x) => {
             out.push(9);
@@ -115,27 +136,12 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
         }
         Wit::Func(f) => {
             out.push(11);
-            count(f.params.len(), out);
-            for (n, x) in &f.params {
-                n.as_str().encode(out);
-                wit(x, out);
-            }
-            match &f.result {
-                Some(x) => {
-                    out.push(1);
-                    wit(x, out);
-                }
-                None => out.push(0),
-            }
-            out.push(u8::from(f.is_async));
+            func(f, out);
         }
         Wit::Enum(n, ms) => {
             out.push(12);
             n.as_str().encode(out);
-            count(ms.len(), out);
-            for m in ms {
-                m.as_str().encode(out);
-            }
+            texts(ms, out);
         }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
@@ -147,11 +153,7 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
             count(cs.len(), out);
             for (k, fs) in cs {
                 k.as_str().encode(out);
-                count(fs.len(), out);
-                for (f, x) in fs {
-                    f.as_str().encode(out);
-                    wit(x, out);
-                }
+                fields(fs, out);
             }
         }
     }
@@ -164,10 +166,22 @@ fn decode(data: &[u8]) -> Option<Interface> {
     }
     let imports = items(&mut r)?;
     let exports = items(&mut r)?;
+    let mut types = Vec::new();
+    for _ in 0..r.read_var_u32().ok()? {
+        types.push(WorldType {
+            name: text(&mut r)?,
+            type_params: read_texts(&mut r)?,
+            ty: read_wit(&mut r, 0)?,
+        });
+    }
     if !r.eof() {
         return None;
     }
-    Some(Interface { imports, exports })
+    Some(Interface {
+        imports,
+        exports,
+        types,
+    })
 }
 
 fn text(r: &mut BinaryReader<'_>) -> Option<String> {
@@ -177,23 +191,52 @@ fn text(r: &mut BinaryReader<'_>) -> Option<String> {
 fn items(r: &mut BinaryReader<'_>) -> Option<Vec<Item>> {
     let mut out = Vec::new();
     for _ in 0..r.read_var_u32().ok()? {
-        let name = text(r)?;
-        let mut params = Vec::new();
-        for _ in 0..r.read_var_u32().ok()? {
-            params.push(read_wit(r, 0)?);
-        }
-        let result = match r.read_u8().ok()? {
-            0 => None,
-            1 => Some(read_wit(r, 0)?),
-            _ => return None,
-        };
         out.push(Item {
-            name,
-            params,
-            result,
+            name: text(r)?,
+            func: read_func(r, 0)?,
+            hosts: read_texts(r)?,
         });
     }
     Some(out)
+}
+
+fn read_texts(r: &mut BinaryReader<'_>) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for _ in 0..r.read_var_u32().ok()? {
+        out.push(text(r)?);
+    }
+    Some(out)
+}
+
+fn read_fields(r: &mut BinaryReader<'_>, depth: usize) -> Option<Vec<(String, Wit)>> {
+    let mut out = Vec::new();
+    for _ in 0..r.read_var_u32().ok()? {
+        let n = text(r)?;
+        out.push((n, read_wit(r, depth)?));
+    }
+    Some(out)
+}
+
+fn flag(r: &mut BinaryReader<'_>) -> Option<bool> {
+    match r.read_u8().ok()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn read_func(r: &mut BinaryReader<'_>, depth: usize) -> Option<FuncType> {
+    let params = read_fields(r, depth)?;
+    let result = if flag(r)? {
+        Some(read_wit(r, depth)?)
+    } else {
+        None
+    };
+    Some(FuncType {
+        params,
+        result,
+        is_async: flag(r)?,
+    })
 }
 
 fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
@@ -215,63 +258,22 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         5 => Wit::Bool,
         6 => Wit::String,
         7 => Wit::List(inner(r)?),
-        8 => {
-            let mut fs = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                let n = text(r)?;
-                fs.push((n, read_wit(r, depth + 1)?));
-            }
-            Wit::Record(fs)
-        }
+        8 => Wit::Record(read_fields(r, depth + 1)?),
         9 => Wit::Option(inner(r)?),
         10 => Wit::Handle(text(r)?),
-        11 => {
-            let mut params = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                let n = text(r)?;
-                params.push((n, read_wit(r, depth + 1)?));
-            }
-            let result = match r.read_u8().ok()? {
-                0 => None,
-                1 => Some(read_wit(r, depth + 1)?),
-                _ => return None,
-            };
-            let is_async = match r.read_u8().ok()? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
-            Wit::Func(Box::new(FuncType {
-                params,
-                result,
-                is_async,
-            }))
-        }
+        11 => Wit::Func(Box::new(read_func(r, depth + 1)?)),
         12 => {
             let n = text(r)?;
-            let mut ms = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                ms.push(text(r)?);
-            }
-            Wit::Enum(n, ms)
+            Wit::Enum(n, read_texts(r)?)
         }
         14 => {
             let n = text(r)?;
             let field = text(r)?;
-            let bools = match r.read_u8().ok()? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
+            let bools = flag(r)?;
             let mut cs = Vec::new();
             for _ in 0..r.read_var_u32().ok()? {
                 let k = text(r)?;
-                let mut fs = Vec::new();
-                for _ in 0..r.read_var_u32().ok()? {
-                    let f = text(r)?;
-                    fs.push((f, read_wit(r, depth + 1)?));
-                }
-                cs.push((k, fs));
+                cs.push((k, read_fields(r, depth + 1)?));
             }
             Wit::Tagged(n, Tag { field, bools }, cs)
         }

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use tsw::{Interface, Item, TrapKind, TrapSite};
+use tsw::{Item, TrapKind, TrapSite, Wit};
 
 use crate::abi::{self, Memory};
 use crate::error::{Error, LiveError, Stop, Thrown, Trap};
@@ -117,9 +117,30 @@ pub(crate) fn program_id() -> u64 {
     NEXT_PROGRAM.fetch_add(1, Ordering::Relaxed)
 }
 
+pub(crate) struct Signature {
+    pub(crate) params: Vec<Wit>,
+    pub(crate) result: Option<Wit>,
+    pub(crate) is_async: bool,
+}
+
+impl Signature {
+    pub(crate) fn by_name(items: Vec<Item>) -> HashMap<String, Signature> {
+        let one = |i: Item| {
+            let sig = Signature {
+                params: i.func.param_types(),
+                result: i.func.result,
+                is_async: i.func.is_async,
+            };
+            (i.name, sig)
+        };
+        items.into_iter().map(one).collect()
+    }
+}
+
 pub(crate) struct Shape {
     pub(crate) id: u64,
-    pub(crate) iface: Interface,
+    pub(crate) imports: HashMap<String, Signature>,
+    pub(crate) exports: HashMap<String, Signature>,
     pub(crate) sites: Vec<TrapSite>,
     pub(crate) funcs: Vec<FuncInfo>,
     pub(crate) by_name: HashMap<String, usize>,
@@ -138,15 +159,15 @@ impl Shape {
         self.func("cabi_realloc")
     }
 
-    pub(crate) fn export(&self, name: &str) -> Result<&Item, Error> {
-        self.iface
-            .export(name)
+    pub(crate) fn export(&self, name: &str) -> Result<&Signature, Error> {
+        self.exports
+            .get(name)
             .ok_or_else(|| Error::Link(format!("the program exports no function `{name}`")))
     }
 
-    pub(crate) fn import(&self, name: &str) -> Result<&Item, Error> {
-        self.iface
-            .import(name)
+    pub(crate) fn import(&self, name: &str) -> Result<&Signature, Error> {
+        self.imports
+            .get(name)
             .ok_or_else(|| Error::Link(format!("the program imports no function `{name}`")))
     }
 
