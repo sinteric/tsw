@@ -1,38 +1,8 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
-use harness::Checker;
-
-#[derive(Debug)]
-enum Kind {
-    Reject,
-    Fix,
-    Example,
-}
-
-struct Block {
-    kind: Kind,
-    id: String,
-    code: String,
-    line: usize,
-    src: String,
-}
-
-fn files(src: &str) -> Option<Vec<(String, String)>> {
-    if !src.starts_with("// file: ") {
-        return None;
-    }
-    let mut out: Vec<(String, String)> = Vec::new();
-    for line in src.lines() {
-        if let Some(name) = line.strip_prefix("// file: ") {
-            out.push((name.trim().to_owned(), String::new()));
-        } else if let Some(last) = out.last_mut() {
-            last.1.push_str(line);
-            last.1.push('\n');
-        }
-    }
-    Some(out)
-}
+use harness::{
+    BlockKind, Checker, block_files, block_world, root, rule_blocks, rules_doc, with_world,
+};
 
 fn refs(files: &[(String, String)]) -> Vec<(&str, &str)> {
     files
@@ -41,20 +11,9 @@ fn refs(files: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn world(src: &str) -> Option<tsw::World> {
-    let text: Vec<&str> = src
-        .lines()
-        .filter_map(|l| l.strip_prefix("// world: "))
-        .collect();
-    if text.is_empty() {
-        return None;
-    }
-    Some(tsw::World::parse(&text.join("\n")).expect("the block's world reads"))
-}
-
 fn compile(src: &str) -> Result<tsw::Output, tsw::CompileError> {
-    let w = world(src);
-    match (files(src), &w) {
+    let w = block_world(src);
+    match (block_files(src), &w) {
         (None, None) => tsw::compile(src),
         (None, Some(w)) => tsw::compile_for(src, w),
         (Some(fs), w) => {
@@ -67,21 +26,8 @@ fn compile(src: &str) -> Result<tsw::Output, tsw::CompileError> {
     }
 }
 
-fn with_world(src: &str) -> String {
-    let Some(w) = world(src) else {
-        return src.to_owned();
-    };
-    let host: String = w
-        .declarations()
-        .lines()
-        .filter(|l| !l.starts_with("export declare "))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    format!("{host}{src}")
-}
-
 fn check(checker: &mut Checker, src: &str) -> Result<(), String> {
-    let got = match files(src) {
+    let got = match block_files(src) {
         None => checker.check(&with_world(src)),
         Some(fs) => checker.check_files(&refs(&fs)),
     };
@@ -89,7 +35,7 @@ fn check(checker: &mut Checker, src: &str) -> Result<(), String> {
 }
 
 fn apply(src: &str, file: Option<&str>, f: &tsw::Fix) -> (String, String) {
-    match (files(src), file) {
+    match (block_files(src), file) {
         (Some(mut fs), Some(name)) => {
             let mut before = String::new();
             for (n, s) in &mut fs {
@@ -111,73 +57,18 @@ fn apply(src: &str, file: Option<&str>, f: &tsw::Fix) -> (String, String) {
     }
 }
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn blocks(doc: &str) -> Vec<Block> {
-    let mut out = Vec::new();
-    let mut lines = doc.lines().enumerate();
-    let mut parent: Option<String> = None;
-    let mut sub = false;
-    while let Some((n, line)) = lines.next() {
-        if let Some(h) = line.strip_prefix("### ") {
-            parent = Some(h.trim_matches('`').to_owned());
-            sub = false;
-        } else if line.starts_with("#### ") {
-            sub = true;
-        } else if line.starts_with("## ") {
-            parent = None;
-            sub = false;
-        }
-        let Some(info) = line.strip_prefix("```ts ") else {
-            continue;
-        };
-        let mut words = info.split_whitespace();
-        let kind = match words.next() {
-            Some("reject") => Kind::Reject,
-            Some("fix") => Kind::Fix,
-            Some("example") => Kind::Example,
-            other => panic!("rules.md:{}: unknown block kind {other:?}", n + 1),
-        };
-        let id = words.next().unwrap_or("example").to_owned();
-        let mut src = String::new();
-        for (_, l) in lines.by_ref() {
-            if l == "```" {
-                break;
-            }
-            src.push_str(l);
-            src.push('\n');
-        }
-        let code = match (&parent, sub) {
-            (Some(p), true) => p.clone(),
-            _ => id.clone(),
-        };
-        out.push(Block {
-            kind,
-            code,
-            id,
-            line: n + 1,
-            src,
-        });
-    }
-    out
-}
-
 #[test]
 fn rules_doc_examples() {
-    let doc =
-        std::fs::read_to_string(root().join("docs/rules.md")).expect("docs/rules.md is readable");
     let bless = std::env::var_os("TSW_BLESS").is_some();
     let goldens = root().join("tests/rules");
     let mut checker = Checker::new().expect("node and wasmtime start");
     let mut failures = Vec::new();
     let mut rejects = BTreeSet::new();
     let mut fixes = BTreeSet::new();
-    for b in blocks(&doc) {
+    for b in rule_blocks(&rules_doc()) {
         let at = format!("rules.md:{} ({:?} {})", b.line, b.kind, b.id);
         match b.kind {
-            Kind::Reject => {
+            BlockKind::Reject => {
                 assert!(
                     rejects.insert(b.id.clone()),
                     "{at}: a second reject block for this id"
@@ -223,11 +114,11 @@ fn rules_doc_examples() {
                     )),
                 }
             }
-            Kind::Fix | Kind::Example => {
-                if let Kind::Fix = b.kind {
+            BlockKind::Fix | BlockKind::Example => {
+                if let BlockKind::Fix = b.kind {
                     fixes.insert(b.id.clone());
                 }
-                if world(&b.src).is_some()
+                if block_world(&b.src).is_some()
                     && let Err(e) = compile(&b.src)
                 {
                     failures.push(format!("{at}: does not fit its world: {e}"));
@@ -260,8 +151,7 @@ fn rules_doc_examples() {
 
 #[test]
 fn every_code_has_a_rule() {
-    let doc =
-        std::fs::read_to_string(root().join("docs/rules.md")).expect("docs/rules.md is readable");
+    let doc = rules_doc();
     let heads: BTreeSet<&str> = doc
         .lines()
         .filter_map(|l| l.strip_prefix("### "))

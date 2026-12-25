@@ -3,14 +3,21 @@ mod diff;
 mod generator;
 mod js;
 mod node;
+mod programs;
 mod split;
+mod tsc;
 mod wasm;
 
 pub use diff::{Checker, Mismatch, Report};
 pub use generator::generate;
 pub use js::{Export, Js, Scalar, to_js};
 pub use node::Node;
+pub use programs::{
+    Block, BlockKind, block_files, block_world, generated, root, rule_blocks, rules_doc, sources,
+    with_world,
+};
 pub use split::split;
+pub use tsc::{Source, TscError, tsc};
 pub use wasm::{Mode, Program, Runner};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

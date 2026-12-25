@@ -1,6 +1,11 @@
 # tsw — start here
 
-tsw compiles a strict subset of TypeScript to WebAssembly, for embedding. `tsw::compile(src)` returns the module or the first error with its
+tsw is a type-safe, stable language that compiles to WebAssembly as reliably
+and as fast as possible, and that AI and people use well. It is written as
+TypeScript, because TypeScript fits that goal; being in TypeScript is not by
+itself a reason for something to be in tsw. It is made for embedding.
+
+`tsw::compile(src)` returns the module or the first error with its
 line and column. `tsw::compile_files(entry, &read)` compiles a program in
 several files: `read` gives a file's text by its path, the compiler follows
 the imports from `entry`, and the first error also names its file.
@@ -81,6 +86,12 @@ call, so the budget covers the work between two awaits.
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
+- **TypeScript** → `crates/tsw/lib/tsw.d.ts` declares tsw's own library: the
+  number types, `decimal`, and the methods of strings, arrays and `Math`. A
+  program that tsw accepts also passes `tsc --strict` with that file in place
+  of JavaScript's library, so a type or method added to the compiler is added
+  there too. `crates/harness/tests/tsc.rs` holds this, and its lists name the
+  programs that `tsc` still refuses.
 - **The code**:
   - `crates/tsw`: the compiler (parse with oxc, check and emit in one pass,
     wasm-encoder), behind its `compile` feature, on by default. Without it the
@@ -387,7 +398,9 @@ call, so the budget covers the work between two awaits.
 
 ## Tests
 
-`cargo test` needs Node 22 or newer on `PATH`, or its path in `TSW_NODE`.
+`cargo test` needs Node 22 or newer on `PATH`, or its path in `TSW_NODE`, and
+the TypeScript compiler: `npm ci --prefix crates/harness` installs the version
+that `crates/harness/package-lock.json` pins.
 
 - `crates/harness/tests/differential.rs`: every export in `samples/` and
   `tests/corpus/` with scalar parameters runs in wasm and in Node with the
@@ -398,6 +411,12 @@ call, so the budget covers the work between two awaits.
 - `crates/harness/tests/generated.rs`: the same comparison over random
   programs, with parts in every integer type and in `f32`;
   `TSW_GEN_CASES` sets how many (300 by default).
+- `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
+  samples, the corpus, the bench apps, the `fix` and `example` blocks of
+  `docs/rules.md` and 300 generated programs, some of them in several files.
+  `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
+  and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
+  that no longer fails must be dropped.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

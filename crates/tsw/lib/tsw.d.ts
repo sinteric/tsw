@@ -1,0 +1,189 @@
+type i8 = number;
+type i16 = number;
+type i32 = number;
+type i64 = number;
+type u8 = number;
+type u16 = number;
+type u32 = number;
+type u64 = number;
+type f32 = number;
+type f64 = number;
+
+declare function toI8(x: number): i8;
+declare function toI16(x: number): i16;
+declare function toI32(x: number): i32;
+declare function toI64(x: number): i64;
+declare function toU8(x: number): u8;
+declare function toU16(x: number): u16;
+declare function toU32(x: number): u32;
+declare function toU64(x: number): u64;
+declare function toF32(x: number): f32;
+declare function toF64(x: number): f64;
+
+declare function idiv(a: number, b: number): number;
+declare function parseInt(s: string, radix?: 10): i64 | null;
+declare function parseFloat(s: string): f64 | null;
+declare function Number(s: string): f64 | null;
+
+declare function assert(condition: boolean): asserts condition;
+declare function drop(resource: object): void;
+
+declare const placesBrand: unique symbol;
+
+interface Places {
+  readonly [placesBrand]: true;
+}
+
+declare function places(n: i64): Places | null;
+
+interface decimal {
+  add(other: decimal): decimal;
+  sub(other: decimal): decimal;
+  mul(other: decimal): decimal;
+  div(other: decimal): decimal;
+  round(digits: i64): decimal;
+  neg(): decimal;
+  abs(): decimal;
+  cmp(other: decimal): i64;
+  eq(other: decimal): boolean;
+  lt(other: decimal): boolean;
+  le(other: decimal): boolean;
+  gt(other: decimal): boolean;
+  ge(other: decimal): boolean;
+  toString(): string;
+  toFixed(digits: number | Places): string;
+}
+
+declare function decimal(s: string): decimal;
+declare function parseDecimal(s: string): decimal | null;
+declare function toDecimal(n: i64): decimal;
+
+interface Math {
+  sqrt(x: number): number;
+  floor(x: number): number;
+  ceil(x: number): number;
+  trunc(x: number): number;
+  round(x: number): number;
+  abs(x: number): number;
+  min(a: number, b: number): number;
+  max(a: number, b: number): number;
+}
+
+declare const Math: Math;
+
+interface Number {
+  toFixed(digits: number | Places): string;
+}
+
+interface String {
+  readonly length: i64;
+  includes(part: string): boolean;
+  startsWith(part: string): boolean;
+  endsWith(part: string): boolean;
+  indexOf(part: string): i64;
+  slice(start?: i64, end?: i64): string;
+  trim(): string;
+  trimStart(): string;
+  trimEnd(): string;
+  split(separator: string): string[];
+  padStart(length: i64, fill?: string): string;
+  padEnd(length: i64, fill?: string): string;
+  repeat(count: i64): string;
+  toLowerCase(): string;
+  toUpperCase(): string;
+}
+
+interface ReadonlyArray<T> {
+  readonly length: i64;
+  readonly [index: number]: T;
+  [Symbol.iterator](): IterableIterator<T>;
+  includes(value: T): boolean;
+  indexOf(value: T): i64;
+  slice(start?: i64, end?: i64): T[];
+  join(this: readonly string[], separator?: string): string;
+  toReversed(): T[];
+  toSorted(compare: (a: T, b: T) => i64): T[];
+  forEach(visit: (value: T, index: i64) => void): void;
+  map<U>(change: (value: T, index: i64) => U): U[];
+  filter(keep: (value: T, index: i64) => boolean): T[];
+  some(test: (value: T, index: i64) => boolean): boolean;
+  every(test: (value: T, index: i64) => boolean): boolean;
+  find(test: (value: T, index: i64) => boolean): T | null;
+  findIndex(test: (value: T, index: i64) => boolean): i64;
+  reduce<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
+}
+
+interface Array<T> extends ReadonlyArray<T> {
+  [index: number]: T;
+  push(value: T): void;
+  reverse(): T[];
+  sort(compare: (a: T, b: T) => i64): T[];
+}
+
+type Readonly<T> = { readonly [K in keyof T]: T[K] };
+
+interface Boolean {}
+interface Object {}
+interface Function {}
+interface CallableFunction extends Function {}
+interface NewableFunction extends Function {}
+interface IArguments {}
+interface RegExp {}
+interface Symbol {}
+
+interface SymbolConstructor {
+  readonly iterator: unique symbol;
+}
+
+declare const Symbol: SymbolConstructor;
+
+interface IteratorYieldResult<T> {
+  done?: false;
+  value: T;
+}
+
+interface IteratorReturnResult<R> {
+  done: true;
+  value: R;
+}
+
+type IteratorResult<T, R = any> = IteratorYieldResult<T> | IteratorReturnResult<R>;
+
+interface Iterator<T, R = any, N = any> {
+  next(...args: [] | [N]): IteratorResult<T, R>;
+}
+
+interface Iterable<T, R = any, N = any> {
+  [Symbol.iterator](): Iterator<T, R, N>;
+}
+
+interface IterableIterator<T, R = any, N = any> extends Iterator<T, R, N> {
+  [Symbol.iterator](): IterableIterator<T, R, N>;
+}
+
+interface TemplateStringsArray extends ReadonlyArray<string> {}
+
+interface PromiseLike<T> {
+  then<A = T, B = never>(
+    done?: ((value: T) => A | PromiseLike<A>) | null,
+    failed?: ((reason: any) => B | PromiseLike<B>) | null,
+  ): PromiseLike<A | B>;
+}
+
+interface Promise<T> extends PromiseLike<T> {}
+
+interface PromiseConstructor {
+  new <T>(
+    run: (done: (value: T | PromiseLike<T>) => void, failed: (reason?: any) => void) => void,
+  ): Promise<T>;
+}
+
+declare const Promise: PromiseConstructor;
+
+type Awaited<T> = T extends null
+  ? T
+  : T extends object & { then(done: infer F, ...rest: infer _): any }
+    ? F extends (value: infer V, ...rest: infer _) => any
+      ? Awaited<V>
+      : never
+    : T;
