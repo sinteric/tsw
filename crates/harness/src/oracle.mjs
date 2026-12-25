@@ -54,11 +54,11 @@ function __not(a, t) { __int(a, 0n, "~"); return (t ?? "i64")[0] === "u" ? __hi(
 function __wide(x, ...fields) {
   if (fields.length > 0) {
     const o = { ...x };
-    for (const f of fields) o[f] = __wide(o[f]);
+    for (const f of fields) if (o[f] !== undefined) o[f] = __wide(o[f]);
     return o;
   }
   if (Array.isArray(x)) return x.map((e) => __wide(e));
-  if (x === null) return x;
+  if (x === null || x === undefined) return x;
   if (typeof x !== "bigint") throw new __Mixed("a " + typeof x + " as a whole number");
   if (x > 2n ** 53n || x < -(2n ** 53n)) __trap("a whole number past 2^53 as a number");
   return Number(x);
@@ -68,7 +68,19 @@ const __math = {
   max: (...xs) => xs.reduce((a, b) => (__same(a, b, "max") ? (b > a ? b : a) : Math.max(a, b))),
   abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
 };
-function __there(x) { if (x === null) __trap("a value marked ! is null"); return x; }
+function __there_in(x) {
+  const o = { ...x };
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o;
+}
+const __gone = {};
+function __cut(x) { if (x === null || x === undefined) throw __gone; return x; }
+function __chain(f, there) {
+  let x;
+  try { x = f(); } catch (e) { if (e !== __gone) throw e; }
+  return there ? __there(x) : x;
+}
+function __there(x) { if (x === null || x === undefined) __trap("a value marked ! is null"); return x; }
 function __neg(a, t) {
   if (typeof a === "bigint") return __chk(-a, t);
   if (typeof a === "number") return -a;
@@ -175,6 +187,10 @@ function __get(a, i) { return __inRange(a, i) ? a[Number(i)] : null; }
 function __set(a, i, v) {
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;
+}
+function __set_when(a, i, op, f) {
+  const now = __get(a, i);
+  if (op === "??=" ? now == null : op === "||=" ? !now : now) __set(a, i, f());
 }
 function __at(a, i) {
   return {

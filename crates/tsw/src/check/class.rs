@@ -1,20 +1,20 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, MethodDefinition, MethodDefinitionKind, MethodDefinitionType,
+    Class, ClassElement, MethodDefinition, MethodDefinitionKind, MethodDefinitionType,
     PropertyDefinitionType, PropertyKey, TSAccessibility,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Func, Host, Kind, Place, Shape, Stmt, StmtKind};
-use crate::types::{FnSig, Method, Ro, Ty};
+use crate::types::{Fields, FnSig, Method, Ro, Ty};
 
 use super::arrows::Given;
 use super::decl::{Job, Work};
 use super::infer::Code;
-use super::{C, Check, Frame, fail};
+use super::{C, Check, Fill, Frame, fail};
 
-type CtorParams<'s> = (Vec<Ty>, Vec<Option<&'s Expression<'s>>>);
+type CtorParams<'s> = (Vec<Ty>, Vec<Fill<'s>>);
 
 fn constructor<'s>(c: &'s Class<'s>) -> Option<&'s MethodDefinition<'s>> {
     c.body.body.iter().find_map(|el| match el {
@@ -59,8 +59,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn class_fields(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
         let st = self.t.classes[ci].st;
-        let mut fields = vec![];
-        let mut ro = vec![];
+        let mut fields = Fields::default();
         let mut pv = vec![];
         for el in &c.body.body {
             match el {
@@ -86,13 +85,6 @@ impl<'s> Check<'s> {
                             p.span,
                             "no-extends",
                             "abstract/override fields need inheritance, which is not supported",
-                        );
-                    }
-                    if p.optional {
-                        return fail(
-                            p.span,
-                            "no-optional-fields",
-                            "optional fields (`?:`) are not allowed: write `name: T | null`",
                         );
                     }
                     if p.definite {
@@ -125,11 +117,15 @@ impl<'s> Check<'s> {
                     };
                     let t = self.resolve(&ta.type_annotation)?;
                     let n = k.name.to_string();
-                    if fields.iter().any(|(f, _): &(String, Ty)| *f == n) {
+                    let t = if p.optional {
+                        self.left_out(t, &n, p.span)?
+                    } else {
+                        t
+                    };
+                    if fields.find(&n).is_some() {
                         return fail(p.span, "one-definition", format!("duplicate field `{n}`"));
                     }
-                    fields.push((n, t));
-                    ro.push(p.readonly);
+                    fields.push(n, t, p.readonly, p.optional);
                     pv.push(matches!(p.accessibility, Some(TSAccessibility::Private)));
                 }
                 ClassElement::MethodDefinition(_) => {}
@@ -148,8 +144,8 @@ impl<'s> Check<'s> {
                 }
             }
         }
-        Rc::make_mut(&mut self.t.structs[st]).fields = fields;
-        Rc::make_mut(&mut self.t.classes[ci]).readonly = ro;
+        Rc::make_mut(&mut self.t.classes[ci]).readonly = std::mem::take(&mut fields.ro);
+        Rc::make_mut(&mut self.t.structs[st]).fill(fields);
         Rc::make_mut(&mut self.t.classes[ci]).private = pv;
         Ok(())
     }
@@ -372,10 +368,21 @@ impl<'s> Check<'s> {
             Some(m) => self.bind_given(&m.value.params, &given),
             None => (vec![], vec![]),
         };
-        let fields = self.t.structs[self.t.classes[ci].st].fields.clone();
-        let names = fields.iter().map(|(n, _)| n.clone()).collect();
-        self.f().flow.unset(names);
+        let st = self.t.classes[ci].st;
+        let fields = self.t.structs[st].fields.clone();
         let mut body = vec![];
+        let mut unset = vec![];
+        for (i, (n, t)) in fields.iter().enumerate() {
+            if self.t.left_out(st, i) {
+                let none = Expr::new(Kind::Null, t.clone(), c.span);
+                let me = Expr::new(Kind::Local(this), sig.ret.clone(), c.span);
+                let kind = StmtKind::Set(Place::Field(me, i), none);
+                body.push(Stmt { kind, span: c.span });
+            } else {
+                unset.push(n.clone());
+            }
+        }
+        self.f().flow.unset(unset);
         let told = self.diags.len();
         for el in &c.body.body {
             if let ClassElement::PropertyDefinition(p) = el

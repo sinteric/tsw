@@ -350,7 +350,7 @@ impl<'s> Check<'s> {
     }
 
     fn maybe_number(&self, x: &Expr, method: &str) -> C<()> {
-        if let Ty::Null(_) = x.ty {
+        if let Ty::Null(..) = x.ty {
             return self.maybe_null(&x.ty, x.span);
         }
         fail(

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use oxc_ast::ast::BinaryOperator as B;
 
 use crate::folds;
-use crate::ir::{Bit, Expr, Func, FuncId, Kind, Part, Piece, Shape, Step, StmtKind};
+use crate::ir::{Bit, Expr, Func, FuncId, Kind, Moved, Part, Piece, Shape, Step, StmtKind};
 use crate::types::{Num, Ty};
 use crate::visit::each_expr;
 
@@ -123,7 +123,7 @@ impl<'c> Out<'c> {
                 self.fixed_value(if self.fixed_test(test)? { yes } else { no })?
             }
             (Kind::OrElse(two), ty) => match (inside(self.fixed_value(&two[0])?), ty) {
-                (Some(v), Ty::Null(t)) => present(v, t),
+                (Some(v), Ty::Null(t, _)) => present(v, t),
                 (Some(v), _) => v,
                 (None, _) => self.fixed_value(&two[1])?,
             },
@@ -261,15 +261,30 @@ impl<'c> Out<'c> {
                 }
                 Part::Some(x, pairs) => {
                     let from = self.fixed_value(x)?;
-                    for (a, b) in pairs {
-                        let own = &self.t.fields(self.t.members(&x.ty)[0])[*a].1;
-                        let v = self.part_of(&from, &x.ty, *a)?;
-                        out[*b] = self.fixed_as(v, own, &fields[*b].1)?;
+                    for m in pairs {
+                        let want = &fields[m.to].1;
+                        self.fixed_move(&from, &x.ty, m, want, &mut out[m.to])?;
                     }
                 }
             }
         }
         Some(Fixed::Object(st, out.into()))
+    }
+
+    fn fixed_move(
+        &self,
+        from: &Fixed,
+        ty: &Ty,
+        m: &Moved,
+        want: &Ty,
+        to: &mut Fixed,
+    ) -> Option<()> {
+        let own = &self.t.fields(self.t.members(ty)[0])[m.from].1;
+        let v = self.part_of(from, ty, m.from)?;
+        if !m.if_there || !matches!(v, Fixed::Nothing) {
+            *to = self.fixed_as(v, own, want)?;
+        }
+        Some(())
     }
 
     fn fixed_list(&self, pieces: &'c [Piece]) -> Option<Fixed> {
@@ -320,12 +335,12 @@ impl<'c> Out<'c> {
                 let exact = v.unsigned_abs() <= MAX_EXACT as u128;
                 Fixed::Bits(exact.then_some(v as f64)?.to_bits())
             }
-            (Ty::Null(x), Ty::Null(y)) => match inside(v) {
+            (Ty::Null(x, _), Ty::Null(y, _)) => match inside(v) {
                 Some(v) => present(self.fixed_as(v, x, y)?, y),
                 None => Fixed::Nothing,
             },
-            (Ty::NullLit, Ty::Null(_)) => Fixed::Nothing,
-            (from, Ty::Null(t)) => present(self.fixed_as(v, from, t)?, t),
+            (Ty::NullLit, Ty::Null(..)) => Fixed::Nothing,
+            (from, Ty::Null(t, _)) => present(self.fixed_as(v, from, t)?, t),
             _ => v,
         })
     }
@@ -370,7 +385,7 @@ impl<'c> Out<'c> {
             }
             Fixed::List(all) => {
                 let el = match t {
-                    Ty::Null(t) => super::stmt::element(t),
+                    Ty::Null(t, _) => super::stmt::element(t),
                     t => super::stmt::element(t),
                 };
                 let n = (all.len() as u32).to_le_bytes();
@@ -389,13 +404,13 @@ impl<'c> Out<'c> {
 
     fn put_fixed(&mut self, v: &Fixed, t: &Ty, at: usize) {
         let inner = match t {
-            Ty::Null(t) => t,
+            Ty::Null(t, _) => t,
             t => t,
         };
         let word = self.word_of(v, inner).to_le_bytes();
         let n = inner.num().map_or(4, |n| n.bytes() as usize);
         self.data[at..at + n].copy_from_slice(&word[..n]);
-        if matches!(t, Ty::Null(t) if !t.is_ptr()) && matches!(v, Fixed::There(_)) {
+        if matches!(t, Ty::Null(t, _) if !t.is_ptr()) && matches!(v, Fixed::There(_)) {
             self.data[at + 8] = 1;
         }
     }

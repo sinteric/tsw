@@ -21,7 +21,7 @@ use super::infer::Code;
 use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
 use super::stmt::NewVar;
-use super::{C, Check, Frame, fail, fail_fix};
+use super::{C, Check, Fill, Frame, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -536,7 +536,7 @@ impl<'s> Check<'s> {
     ) -> FuncId {
         let func = self.reserve(Rc::new(sig));
         let ps = code.params().items.iter();
-        self.note_defaults(func, ps.map(|p| p.initializer.as_deref()).collect());
+        self.note_defaults(func, ps.map(Fill::of).collect());
         if open {
             self.open.insert(func, self.jobs.len());
         }

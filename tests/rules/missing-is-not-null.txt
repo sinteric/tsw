@@ -1,0 +1,2 @@
+5:10: string | undefined is `undefined` when it is missing, not `null`: write `!= null`, which finds both [missing-is-not-null]
+fix 5:15: ` !== ` -> ` != `

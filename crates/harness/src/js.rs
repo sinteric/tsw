@@ -4,13 +4,13 @@ use std::fmt::Write as _;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
-    AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, CallExpression, Class,
-    ClassElement, ComputedMemberExpression, Declaration, Expression, ForStatement,
-    ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
-    LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind,
-    PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
-    TSNamespaceDeclarationBody, TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator,
-    VariableDeclaration, VariableDeclarationKind,
+    AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, CallExpression,
+    ChainElement, ChainExpression, Class, ClassElement, ComputedMemberExpression, Declaration,
+    Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
+    LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
+    ObjectPropertyKind, PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression,
+    SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral, UnaryExpression, UnaryOperator,
+    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -525,6 +525,9 @@ impl Printer<'_> {
                 }
             };
         }
+        if op.is_logical() {
+            return self.assign_when(op, target, right);
+        }
         let Some(bin) = op.to_binary_operator() else {
             return Err(format!("cannot print assignment operator {}", op.as_str()));
         };
@@ -532,6 +535,27 @@ impl Printer<'_> {
             return Err(format!("cannot print assignment operator {}", op.as_str()));
         };
         self.update_target(target, helper, Some(right), ty)
+    }
+
+    fn assign_when(
+        &mut self,
+        op: AssignmentOperator,
+        target: &SimpleAssignmentTarget,
+        right: &Expression,
+    ) -> R {
+        let SimpleAssignmentTarget::ComputedMemberExpression(c) = target else {
+            self.simple_target(target)?;
+            let _ = write!(self.out, " {} ", op.as_str());
+            return self.expr(right);
+        };
+        self.w("__set_when(");
+        self.expr(&c.object)?;
+        self.w(", ");
+        self.expr(&c.expression)?;
+        let _ = write!(self.out, ", \"{}\", () => ", op.as_str());
+        self.paren(right)?;
+        self.w(")");
+        Ok(())
     }
 
     fn update_target(
@@ -687,6 +711,7 @@ impl Printer<'_> {
                 self.paren(&c.alternate)?;
                 self.w(")");
             }
+            Expression::ChainExpression(c) => self.chain(c)?,
             Expression::StaticMemberExpression(m) => self.member(m)?,
             Expression::ComputedMemberExpression(c) => self.index(c)?,
             Expression::CallExpression(c) => self.call(c)?,
@@ -785,13 +810,37 @@ impl Printer<'_> {
         Ok(())
     }
 
+    fn chain(&mut self, c: &ChainExpression) -> R {
+        self.w("__chain(() => (");
+        match &c.expression {
+            ChainElement::CallExpression(c) => self.call(c)?,
+            ChainElement::StaticMemberExpression(m) => self.member(m)?,
+            ChainElement::ComputedMemberExpression(c) => self.index(c)?,
+            ChainElement::TSNonNullExpression(x) => {
+                self.expr(&x.expression)?;
+                self.w("), true)");
+                return Ok(());
+            }
+            other => return Err(format!("cannot print a chain at {:?}", other.span())),
+        }
+        self.w("))");
+        Ok(())
+    }
+
+    fn on(&mut self, e: &Expression, optional: bool) -> R {
+        self.w(if optional { "__cut(" } else { "(" });
+        self.expr(e)?;
+        self.w(")");
+        Ok(())
+    }
+
     fn member(&mut self, m: &StaticMemberExpression) -> R {
         if m.property.name == "length" {
             self.w("__len(");
-            self.expr(&m.object)?;
+            self.on(&m.object, m.optional)?;
             self.w(")");
         } else {
-            self.paren(&m.object)?;
+            self.on(&m.object, m.optional)?;
             self.w(".");
             self.w(&m.property.name);
         }
@@ -800,7 +849,7 @@ impl Printer<'_> {
 
     fn index(&mut self, c: &ComputedMemberExpression) -> R {
         self.w("__get(");
-        self.expr(&c.object)?;
+        self.on(&c.object, c.optional)?;
         self.w(", ");
         self.expr(&c.expression)?;
         self.w(")");
@@ -817,7 +866,7 @@ impl Printer<'_> {
             } else {
                 self.w("__str(");
             }
-            self.expr(&m.object)?;
+            self.on(&m.object, m.optional)?;
             let _ = write!(self.out, ", \"{}\", [", m.property.name);
             for (k, a) in c.arguments.iter().enumerate() {
                 if k > 0 {
@@ -830,6 +879,10 @@ impl Printer<'_> {
             }
             self.w("])");
             return Ok(());
+        }
+        if c.optional {
+            self.on(&c.callee, true)?;
+            return self.args(&c.arguments);
         }
         let ty = self.ty(c.span);
         match &c.callee {
@@ -866,7 +919,7 @@ impl Printer<'_> {
                 return Ok(());
             }
             Expression::StaticMemberExpression(m) => {
-                self.paren(&m.object)?;
+                self.on(&m.object, m.optional)?;
                 self.w(".");
                 self.w(&m.property.name);
             }
@@ -922,7 +975,7 @@ impl Printer<'_> {
             let p = match p {
                 ObjectPropertyKind::ObjectProperty(p) => p,
                 ObjectPropertyKind::SpreadProperty(s) => {
-                    self.w("...");
+                    self.w("...__there_in");
                     self.paren(&s.argument)?;
                     continue;
                 }

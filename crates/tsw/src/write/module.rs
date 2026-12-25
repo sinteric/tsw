@@ -221,7 +221,7 @@ impl Out<'_> {
         let fwd = self.fb + if reloc { F_RELF } else { F_FWD };
         match t {
             Ty::Res(_) if reloc => {}
-            Ty::Null(x) if reloc && matches!(**x, Ty::Res(_)) => {}
+            Ty::Null(x, _) if reloc && matches!(**x, Ty::Res(_)) => {}
             Ty::Res(_) => {
                 out.extend([
                     I::LocalGet(0),
@@ -229,7 +229,7 @@ impl Out<'_> {
                     I::Call(self.keep_idx.unwrap()),
                 ]);
             }
-            Ty::Null(x) if matches!(**x, Ty::Res(_)) => {
+            Ty::Null(x, _) if matches!(**x, Ty::Res(_)) => {
                 out.extend([
                     I::LocalGet(0),
                     I::I32Load(ma(off + 8, 2)),
@@ -241,7 +241,7 @@ impl Out<'_> {
                 ]);
             }
             t if self.may_be_host(t) => out.extend(self.fn_slot(0, off, reloc)),
-            t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => {
+            t if t.is_ptr() || matches!(t, Ty::Null(x, _) if x.is_ptr()) => {
                 out.extend([
                     I::LocalGet(0),
                     I::LocalGet(0),
@@ -257,7 +257,7 @@ impl Out<'_> {
     fn may_be_host(&self, t: &Ty) -> bool {
         match t {
             Ty::Fn(k) => self.call_hosts.contains_key(k),
-            Ty::Null(x) => self.may_be_host(x),
+            Ty::Null(x, _) => self.may_be_host(x),
             _ => false,
         }
     }
@@ -355,8 +355,8 @@ impl Out<'_> {
                 I::I32Load(ma(0, 2)),
                 I::Call(self.keep_idx.unwrap()),
             ],
-            Ty::Null(x) if matches!(**x, Ty::Res(_)) && reloc => vec![],
-            Ty::Null(x) if matches!(**x, Ty::Res(_)) => vec![
+            Ty::Null(x, _) if matches!(**x, Ty::Res(_)) && reloc => vec![],
+            Ty::Null(x, _) if matches!(**x, Ty::Res(_)) => vec![
                 I::LocalGet(6),
                 I::I32Load(ma(8, 2)),
                 I::If(BlockType::Empty),
@@ -366,7 +366,7 @@ impl Out<'_> {
                 I::End,
             ],
             t if self.may_be_host(t) => self.fn_slot(6, 0, reloc),
-            t if t.is_ptr() || matches!(t, Ty::Null(x) if x.is_ptr()) => vec![
+            t if t.is_ptr() || matches!(t, Ty::Null(x, _) if x.is_ptr()) => vec![
                 I::LocalGet(6),
                 I::LocalGet(6),
                 I::I32Load(ma(0, 2)),

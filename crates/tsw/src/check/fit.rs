@@ -4,9 +4,11 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind};
 use crate::known::{Known, Value};
 use crate::syntax::{float_lit, unparen};
-use crate::types::{Num, Ty};
+use crate::types::{Nil, Num, Ty};
 
+use super::equal::MISSING;
 use super::flow::Fact;
+use super::members::not_null;
 use super::widen::{Origin, number_of};
 use super::{C, Check, fail, fail_fix};
 
@@ -110,9 +112,42 @@ impl<'s> Check<'s> {
         }
         self.lits_mismatch(t, want, span)?;
         let (rule, hint) = match (t, want) {
-            (Ty::Null(inner), w) if self.t.assignable(inner, w) => (
+            (Ty::Null(_, n), Ty::Null(_, m)) if !n.fits(*m) => {
+                let text = self.text(span);
+                let whole = self
+                    .t
+                    .assignable(&t.clone().or_null(), &want.clone().or(Some(*n)));
+                let fix = (whole && fixable && *m == Nil::Null)
+                    .then(|| (span, format!("({text} ?? null)")));
+                return fail_fix(
+                    span,
+                    MISSING,
+                    format!(
+                        "expected {}, got {}: a value that is missing is `undefined`, not `null`{}",
+                        self.name(want),
+                        self.name(t),
+                        if *m == Nil::Null {
+                            format!(", so write `{text} ?? null`")
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    fix,
+                );
+            }
+            (Ty::NullLit, Ty::Null(_, Nil::Missing)) => {
+                return fail(
+                    span,
+                    MISSING,
+                    format!(
+                        "{} may be left out, but it is never `null`: leave it out, or write its type with `| null`",
+                        self.name(want)
+                    ),
+                );
+            }
+            (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
                 "index-is-nullable",
-                " (check `!== null` first, or use `??`)".to_owned(),
+                format!(" (check `{}` first, or use `??`)", not_null(t)),
             ),
             (Ty::Num(Num::I64), Ty::Num(k)) => (
                 "no-mixed-numbers",
@@ -137,8 +172,8 @@ impl<'s> Check<'s> {
 
     fn fits_flag(&self, got: &Expr, want: &Ty) -> bool {
         let (t, null) = match (&got.ty, want) {
-            (Ty::Null(g), Ty::Null(w)) => (w, **g == Ty::Bool),
-            (g, Ty::Null(w)) => (w, *g == Ty::Bool),
+            (Ty::Null(g, n), Ty::Null(w, m)) => (w, n.fits(*m) && **g == Ty::Bool),
+            (g, Ty::Null(w, _)) => (w, *g == Ty::Bool),
             (g, w) => (&Box::new(w.clone()), *g == Ty::Bool),
         };
         let Ty::Is(b) = **t else {
@@ -150,7 +185,7 @@ impl<'s> Check<'s> {
 
     fn list_mismatch(&self, got: &Ty, want: &Ty, span: Span) -> C<()> {
         let want = match want {
-            Ty::Null(t) => &**t,
+            Ty::Null(t, _) => &**t,
             t => t,
         };
         let Ty::Array(el, ro, known) = got else {

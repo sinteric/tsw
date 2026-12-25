@@ -44,6 +44,7 @@ impl<'c> Out<'c> {
             | Kind::NotNull(_)
             | Kind::Truthy(_)
             | Kind::Short(_)
+            | Kind::Safe(_)
             | Kind::All(_)
             | Kind::Any(_)
             | Kind::Pick(_)
@@ -152,7 +153,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn load(&mut self, t: &Ty, off: u32) {
         match t {
-            Ty::Null(x) if !x.is_ptr() => {
+            Ty::Null(x, _) if !x.is_ptr() => {
                 let a = self.tmp(ValType::I32);
                 self.e(I::LocalTee(a));
                 self.load(x, off);
@@ -166,7 +167,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn store(&mut self, t: &Ty, off: u32) {
         match t {
-            Ty::Null(x) if !x.is_ptr() => {
+            Ty::Null(x, _) if !x.is_ptr() => {
                 let tag = self.tmp(ValType::I32);
                 let v = self.new_local(x);
                 let a = self.tmp(ValType::I32);
@@ -204,7 +205,7 @@ impl<'c> Out<'c> {
         self.e(I::Select);
         self.load(el, 0);
         match el {
-            Ty::Null(x) if !x.is_ptr() => {
+            Ty::Null(x, _) if !x.is_ptr() => {
                 let tag = self.tmp(ValType::I32);
                 self.e(I::LocalSet(tag));
                 for v in x.vals() {
@@ -227,8 +228,8 @@ impl<'c> Out<'c> {
                 self.drop_vals(from);
                 self.trap(TrapKind::Assert);
             }
-            (Ty::Null(t), Ty::NullLit) => self.is_nothing(t, check),
-            (Ty::Null(a), Ty::Null(b)) if check && a != b => {
+            (Ty::Null(t, _), Ty::NullLit) => self.is_nothing(t, check),
+            (Ty::Null(a, _), Ty::Null(b, _)) if check && a != b => {
                 let p = self.tmp(ValType::I32);
                 self.e(I::LocalTee(p));
                 self.e(I::If(BlockType::Empty));
@@ -238,7 +239,7 @@ impl<'c> Out<'c> {
                 self.e(I::End);
                 self.e(I::LocalGet(p));
             }
-            (Ty::Null(a), b) if !matches!(b, Ty::Null(_)) => {
+            (Ty::Null(a, _), b) if !matches!(b, Ty::Null(..)) => {
                 self.not_null(a, check);
                 self.narrow(a, b, check);
             }
@@ -262,7 +263,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn there(&mut self, t: &Ty) {
-        let Ty::Null(t) = t else {
+        let Ty::Null(t, _) = t else {
             unreachable!("only a nullable value is asserted")
         };
         self.not_null(t, true);

@@ -3,22 +3,17 @@ use std::rc::Rc;
 use oxc_ast::ast::{Argument, CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, FuncId, Kind, Lib, Target};
+use crate::ir::{Expr, Kind, Lib, Target};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
 use super::generic::Early;
-use super::{C, Check, Fail, Name, fail};
+use super::members::not_null;
+use super::sigs::enough;
+use super::{C, Check, Defaults, Fail, Name, fail};
 
 pub(crate) type Args<'a, 's> = &'a [&'s Expression<'s>];
-
-pub(crate) fn func_of(target: Target) -> Option<FuncId> {
-    match target {
-        Target::Func(f) => Some(f),
-        Target::Host(_) => None,
-    }
-}
 
 impl<'s> Check<'s> {
     pub(crate) fn plain_args(
@@ -34,15 +29,15 @@ impl<'s> Check<'s> {
 
     pub(crate) fn arguments(
         &mut self,
-        name: &str,
-        func: Option<FuncId>,
+        shown: &str,
+        fills: Option<&Defaults<'s>>,
         ps: &[Ty],
         args: Args<'_, 's>,
         early: Early,
         span: Span,
     ) -> C<Vec<Expr>> {
-        if !self.args_fit(func, args.len(), ps.len()) {
-            return takes(span, &format!("`{name}`"), ps.len());
+        if !enough(fills, args.len(), ps.len()) {
+            return takes(span, shown, ps.len());
         }
         let mut early = early.into_iter();
         let mut out = vec![];
@@ -52,7 +47,14 @@ impl<'s> Check<'s> {
                 _ => self.expr_as(a, p)?,
             });
         }
-        self.fill_defaults(func, &mut out, ps)?;
+        for (d, p) in fills
+            .into_iter()
+            .flat_map(|ds| ds.iter())
+            .zip(ps)
+            .skip(out.len())
+        {
+            out.push(self.filled(*d, p, span)?);
+        }
         Ok(out)
     }
 
@@ -92,27 +94,27 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn call(&mut self, c: &'s CallExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
-        if c.optional {
-            return fail(
-                c.span,
-                "no-optional-chaining",
-                "optional call is not supported",
-            );
-        }
         let args = self.plain_args(&c.arguments, c.span)?;
         let callee = unparen(&c.callee);
         if let Some(name) = self.space_fn(callee)? {
+            self.surely_called(c)?;
             return self.top_call(c, name, &args, None);
         }
         match callee {
             Expression::StaticMemberExpression(m) => self.method_call(c, m, &args, exp),
             Expression::Identifier(id) => match self.lookup(id)? {
                 Some(Name::Bad) => Err(Fail::Told),
-                None => self.top_call(c, id.name.as_str(), &args, exp),
+                None => {
+                    self.surely_called(c)?;
+                    self.top_call(c, id.name.as_str(), &args, exp)
+                }
                 Some(_) if c.type_arguments.is_some() => {
                     no_type_args(c.span, &format!("`{}`", id.name))
                 }
-                Some(Name::Lam(k)) => self.call_local(k, &args, c.span),
+                Some(Name::Lam(k)) => {
+                    self.surely_called(c)?;
+                    self.call_local(k, &args, c.span)
+                }
                 Some(Name::Var(v)) => {
                     let f = self.var_value(&v, id.span);
                     if !is_fn(&f.ty) {
@@ -126,12 +128,13 @@ impl<'s> Check<'s> {
                             ),
                         );
                     }
-                    let args = self.with_defaults(id, &args);
+                    let f = self.called(c, f)?;
                     self.call_value(f, callee, &args, c.span)
                 }
             },
             _ => {
                 let f = self.expr(callee, None)?;
+                let f = self.called(c, f)?;
                 self.call_value(f, callee, &args, c.span)
             }
         }
@@ -142,10 +145,11 @@ impl<'s> Check<'s> {
             Ty::Fn(k) => Ok(*k),
             t if is_fn(t) => {
                 let shown = self.text(callee.span());
+                let test = not_null(t);
                 let check = if matches!(callee, Expression::Identifier(_)) {
-                    format!("if ({shown} !== null) {{ {shown}(...); }}")
+                    format!("if ({shown} {test}) {{ {shown}(...); }}")
                 } else {
-                    format!("const f = {shown}; if (f !== null) {{ f(...); }}")
+                    format!("const f = {shown}; if (f {test}) {{ f(...); }}")
                 };
                 fail(
                     callee.span(),
@@ -173,10 +177,9 @@ impl<'s> Check<'s> {
         if sig.asy {
             return self.unawaited(span, self.text(callee.span()), false);
         }
-        if args.len() != sig.params.len() {
-            return takes(span, &self.name(&Ty::Fn(k)), sig.params.len());
-        }
-        let out = self.arguments("", None, &sig.params, args, vec![], span)?;
+        let shown = self.name(&Ty::Fn(k));
+        let fills = self.fills_named(callee);
+        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, vec![], span)?;
         let kind = Kind::CallValue(Box::new(f), out);
         Ok(Expr::new(kind, sig.ret.clone(), span))
     }
@@ -209,7 +212,8 @@ impl<'s> Check<'s> {
             return self.unawaited(c.span, name, false);
         }
         let gives = self.result_of(target)?;
-        let out = self.arguments(name, func_of(target), &sig.params, args, early, c.span)?;
+        let (shown, fills) = (format!("`{name}`"), self.fills_of(target));
+        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, c.span)?;
         let kind = match target {
             Target::Func(f) => Kind::Call(f, out),
             Target::Host(h) => Kind::Host(h, out),
@@ -281,15 +285,21 @@ impl<'s> Check<'s> {
             && id.name.as_str() == "Math"
             && self.lookup(id)?.is_none()
         {
+            self.surely_called(c)?;
             return self.math_call(c, method, m.span, args, exp);
         }
         let on = self.object_of(m)?;
+        let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
+        if !object || self.has_method(&on.ty, method) {
+            self.surely_called(c)?;
+        }
         match on.ty.clone() {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
                 if self.field(&on.ty, method, m.span).is_err() {
                     return self.no_method(&on.ty, method, m.span);
                 }
                 let f = self.member_of(on, m)?;
+                let f = self.called(c, f)?;
                 self.call_value(f, unparen(&c.callee), args, c.span)
             }
             Ty::Struct(..) => self.class_method(c, m, on, args),
@@ -303,7 +313,7 @@ impl<'s> Check<'s> {
             }
             Ty::Array(..) => self.array_method(on, m, args, exp, c.span),
             Ty::Res(_) => self.res_method(c, m, on, args),
-            Ty::Null(_) => self.maybe_null(&on.ty, m.object.span()),
+            Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
             t => self.no_method(&t, method, m.span),
         }
     }
@@ -371,7 +381,9 @@ impl<'s> Check<'s> {
             return self.unawaited(c.span, &format!("{shown}.{method}"), true);
         }
         let gives = self.result_of(Target::Func(func))?;
-        let rest = self.arguments(method, Some(func), &sig.params, args, vec![], c.span)?;
+        let (shown, fills) = (format!("`{method}`"), self.fills_of(Target::Func(func)));
+        let ps = &sig.params;
+        let rest = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Call(func, out), gives.ty, c.span).with(gives.known))
     }
@@ -391,7 +403,8 @@ impl<'s> Check<'s> {
             let shown = format!("{}.{method}", self.name(&on.ty));
             return self.unawaited(c.span, &shown, true);
         }
-        let rest = self.arguments(method, None, &sig.params, args, vec![], c.span)?;
+        let shown = format!("`{method}`");
+        let rest = self.arguments(&shown, None, &sig.params, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Host(h, out), sig.ret.clone(), c.span))
     }
@@ -399,7 +412,7 @@ impl<'s> Check<'s> {
 
 pub(crate) fn is_fn(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => is_fn(t),
+        Ty::Null(t, _) => is_fn(t),
         t => matches!(t, Ty::Fn(_)),
     }
 }

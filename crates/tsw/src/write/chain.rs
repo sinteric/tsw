@@ -1,7 +1,7 @@
 use oxc_ast::ast::BinaryOperator as B;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Expr, Kind, Short};
+use crate::ir::{Expr, Kind, Safe, Short};
 use crate::layout::{F_ALLOC, F_CONCAT, F_SCMP, F_SJOIN, F_STREQ, TID_RAW, ma};
 use crate::types::Ty;
 
@@ -50,6 +50,7 @@ impl<'c> Out<'c> {
                 self.truthy(&a.ty);
             }
             Kind::Short(s) => self.short(s, &x.ty),
+            Kind::Safe(s) => self.safe(s, &x.ty),
             Kind::All(parts) => self.all_or_any(parts, true),
             Kind::Any(parts) => self.all_or_any(parts, false),
             Kind::Pick(arms) => self.pick(arms, &x.ty),
@@ -62,7 +63,7 @@ impl<'c> Out<'c> {
         let same = matches!(op, B::StrictEquality | B::StrictInequality);
         let equal = op == B::StrictEquality;
         match t {
-            Ty::Null(t) => self.same_maybe(t, equal),
+            Ty::Null(t, _) => self.same_maybe(t, equal),
             Ty::Num(n) if same => self.num_eq(*n, equal),
             Ty::Num(n) => self.num_order(*n, op),
             Ty::Str if same => {
@@ -86,7 +87,7 @@ impl<'c> Out<'c> {
     }
 
     fn is_null(&mut self, t: &Ty, equal: bool) {
-        let Ty::Null(inner) = t else {
+        let Ty::Null(inner, _) = t else {
             unreachable!("only a nullable value is tested for null")
         };
         if inner.is_ptr() {
@@ -143,7 +144,7 @@ impl<'c> Out<'c> {
 
     fn truthy(&mut self, t: &Ty) {
         match t {
-            Ty::Null(t) if t.is_ptr() => {
+            Ty::Null(t, _) if t.is_ptr() => {
                 let p = self.tmp(ValType::I32);
                 self.e(I::LocalTee(p));
                 if **t == Ty::Str {
@@ -158,7 +159,7 @@ impl<'c> Out<'c> {
                     self.e(I::I32Ne);
                 }
             }
-            Ty::Null(t) => {
+            Ty::Null(t, _) => {
                 let tag = self.tmp(ValType::I32);
                 self.e(I::LocalSet(tag));
                 self.truthy(t);
@@ -213,6 +214,33 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
+    fn safe(&mut self, s: &'c Safe, ty: &Ty) {
+        self.expr(&s.on);
+        let Ty::Null(there, _) = &s.on.ty else {
+            unreachable!("only a nullable value is cut short")
+        };
+        let at = self.var(s.at);
+        if there.is_ptr() {
+            self.set_vals(at, there);
+            self.get_vals(at, there);
+        } else {
+            let tag = self.tmp(ValType::I32);
+            self.e(I::LocalSet(tag));
+            self.set_vals(at, there);
+            self.e(I::LocalGet(tag));
+        }
+        let bt = self.block_type(ty);
+        self.e(I::If(bt));
+        self.expr(&s.rest);
+        if *ty != Ty::Void {
+            self.e(I::Else);
+            for v in ty.vals() {
+                self.zero(v);
+            }
+        }
+        self.e(I::End);
+    }
+
     fn all_or_any(&mut self, parts: &'c [Expr], all: bool) {
         self.expr(&parts[0]);
         for p in &parts[1..] {
@@ -244,7 +272,7 @@ impl<'c> Out<'c> {
         self.expr(left);
         let bt = self.block_type(ty);
         let val = self.new_local(ty);
-        if ty.is_ptr() || matches!(ty, Ty::Null(t) if t.is_ptr()) {
+        if ty.is_ptr() || matches!(ty, Ty::Null(t, _) if t.is_ptr()) {
             self.e(I::LocalTee(val));
         } else {
             let tag = self.tmp(ValType::I32);
@@ -254,7 +282,7 @@ impl<'c> Out<'c> {
         }
         self.e(I::If(bt));
         self.e(I::LocalGet(val));
-        if matches!(ty, Ty::Null(t) if !t.is_ptr()) {
+        if matches!(ty, Ty::Null(t, _) if !t.is_ptr()) {
             self.e(I::I32Const(1));
         }
         self.e(I::Else);

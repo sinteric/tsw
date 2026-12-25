@@ -193,7 +193,7 @@ impl<'c> Out<'c> {
         };
         let sig = Rc::clone(&self.t.fns[fk]);
         let frame = self.value_frame(&sig.ret);
-        let sub = Ty::Null(Box::new(Ty::Struct(frame, Ro::Mut)));
+        let sub = Ty::Struct(frame, Ro::Mut).or_null();
         let slots = Slots {
             sub: self.frame_field(format!("$sub{k}"), sub),
             func: self.frame_field(format!("$fn{k}"), Ty::Fn(fk)),

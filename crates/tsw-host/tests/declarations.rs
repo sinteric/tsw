@@ -95,11 +95,11 @@ fn a_constructor_fills_in_its_defaults() {
 }
 
 #[test]
-fn a_constructor_takes_no_optional_or_rest_parameter() {
-    let e = refused(
-        "class C {\n  n: i64;\n  constructor(x?: i64) {\n    this.n = 1;\n  }\n}\nexport function run(): i64 {\n  return new C(3).n;\n}\n",
+fn a_constructor_takes_an_optional_parameter_and_no_rest() {
+    int(
+        "class C {\n  n: i64;\n  constructor(x?: i64) {\n    this.n = x ?? 1;\n  }\n}\nexport function run(): i64 {\n  return new C(3).n * 10 + new C().n;\n}\n",
+        31,
     );
-    assert_eq!(e.rule, Some("optional-parameter"), "{e}");
     let e = refused(
         "class C {\n  n: i64;\n  constructor(...xs: i64[]) {\n    this.n = 1;\n  }\n}\nexport function run(): i64 {\n  return new C().n;\n}\n",
     );

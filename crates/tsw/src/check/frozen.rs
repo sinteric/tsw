@@ -10,7 +10,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Piece};
 use crate::known::Known;
 use crate::syntax::unparen;
-use crate::types::{Elems, Ro, Spot, Ty};
+use crate::types::{Elems, Fields, Nil, Ro, Spot, Ty};
 
 use super::flow::Fact;
 use super::objlit::lasting;
@@ -73,7 +73,7 @@ impl<'s> Check<'s> {
             Expression::ObjectExpression(o) => self.frozen_object(o, exp),
             _ => {
                 let number = |t: &Ty| match t {
-                    Ty::Null(t) => t.num().is_some(),
+                    Ty::Null(t, _) => t.num().is_some(),
                     t => t.num().is_some(),
                 };
                 let x = self.expr(e, exp.filter(|t| number(t)))?;
@@ -92,7 +92,7 @@ impl<'s> Check<'s> {
         let x = self.frozen(e, exp)?;
         match exp {
             Some(Ty::Str) if x.ty == Ty::Str => Ok(x.with(None)),
-            Some(Ty::Null(t)) if **t == Ty::Str && x.ty == Ty::Str => Ok(x.with(None)),
+            Some(Ty::Null(t, _)) if **t == Ty::Str && x.ty == Ty::Str => Ok(x.with(None)),
             Some(t) if self.t.assignable(&x.ty, t) && !self.t.stored_alike(&x.ty, t) => {
                 Ok(self.convert(x, t))
             }
@@ -155,7 +155,7 @@ impl<'s> Check<'s> {
                 s.ty = all.ty.clone();
             }
             if let Some(number) = number_of(&s.ty)
-                && all.ty.clone().or_null() == Ty::F64.or_null()
+                && *all.ty.there() == Ty::F64
             {
                 s.ty = number;
             }
@@ -215,25 +215,14 @@ impl<'s> Check<'s> {
     }
 
     fn shared_type(&mut self, spots: &[Spot]) -> Option<Spot> {
-        let mut null = false;
-        let mut all: Vec<Spot> = vec![];
-        for s in spots {
-            let ty = match &s.ty {
-                Ty::NullLit => {
-                    null = true;
-                    continue;
-                }
-                Ty::Null(t) => {
-                    null = true;
-                    (**t).clone()
-                }
-                t => t.clone(),
-            };
-            all.push(Spot {
-                ty,
+        let nil = spots.iter().filter_map(|s| s.ty.nil()).reduce(Nil::or);
+        let there = spots.iter().filter(|s| s.ty != Ty::NullLit);
+        let all: Vec<Spot> = there
+            .map(|s| Spot {
+                ty: s.ty.there().clone(),
                 known: s.known.clone(),
-            });
-        }
+            })
+            .collect();
         let ty = match all.first() {
             None => Ty::NullLit,
             Some(first) if all.iter().all(|s| s.ty == first.ty) => first.ty.clone(),
@@ -246,7 +235,7 @@ impl<'s> Check<'s> {
         let held = !all.is_empty() && all.iter().all(|s| s.known.is_some());
         let known = held.then(|| Known::of(vals.into_iter().collect(), false));
         Some(Spot {
-            ty: if null { ty.or_null() } else { ty },
+            ty: ty.or(nil),
             known,
         })
     }
@@ -316,23 +305,23 @@ impl<'s> Check<'s> {
         if ids.iter().any(|st| self.t.fields(*st).len() != names.len()) {
             return None;
         }
-        let mut fields = vec![];
-        let mut known = vec![];
+        let mut out = Fields::default();
         for n in names {
             let mut column = vec![];
+            let mut opt = false;
             for st in &ids {
                 let p = self.t.field_named(*st, &n)?;
+                opt |= self.t.left_out(*st, p);
                 column.push(Spot {
                     ty: self.t.fields(*st)[p].1.deep(),
                     known: self.t.field_known(*st, p).cloned(),
                 });
             }
             let one = self.shared_type(&column)?;
-            fields.push((n, one.ty));
-            known.push(one.known);
+            out.push(n, one.ty, false, opt);
+            out.known.push(one.known);
         }
-        let ro = vec![false; fields.len()];
-        Some(self.inline_struct(fields, ro, known))
+        Some(self.inline_struct(out))
     }
 
     pub(crate) fn spot_at(&self, list: Expr, spots: &[Spot], i: f64, span: Span) -> C<Expr> {
@@ -352,12 +341,8 @@ impl<'s> Check<'s> {
         let at = Expr::new(Kind::Int(i as i128), Ty::I64, span);
         let kind = Kind::Index(Box::new(list), Box::new(at));
         let mut x = Expr::new(kind, el.clone().or_null(), span);
-        if !matches!(spot.ty, Ty::Null(_)) {
-            let there = match el {
-                Ty::Null(t) => *t,
-                t => t,
-            };
-            x = Expr::new(Kind::NotNull(Box::new(x)), there, span);
+        if !matches!(spot.ty, Ty::Null(..)) {
+            x = Expr::new(Kind::NotNull(Box::new(x)), el.there().clone(), span);
         }
         Ok(self.convert(x, &spot.ty).with(spot.known.clone()))
     }

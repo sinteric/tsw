@@ -35,6 +35,21 @@ fn quoted(names: impl Iterator<Item = impl AsRef<str>>, sep: &str) -> String {
 }
 
 impl Types {
+    pub(crate) fn names_missing(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Null(x, _) => t.may_be_missing() || self.names_missing(x),
+            Ty::Array(x, ..) => self.names_missing(x),
+            Ty::Fn(k) => {
+                let f = &self.fns[*k];
+                f.params
+                    .iter()
+                    .chain([&f.ret])
+                    .any(|x| self.names_missing(x))
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn name(&self, t: &Ty) -> String {
         match t {
             Ty::Num(n) => n.name().into(),
@@ -66,7 +81,7 @@ impl Types {
                 let (known, t) = (t.elem_known(), el);
                 let el = match (known, &**t) {
                     (None, _) => self.name(t),
-                    (Some(k), Ty::Null(_)) => format!("{} | null", k.shown(" | ")),
+                    (Some(k), Ty::Null(_, n)) => format!("{} | {}", k.shown(" | "), n.name()),
                     (Some(k), _) => k.shown(" | "),
                 };
                 let whole = el.starts_with('{') && matches!(**t, Ty::Struct(_, Ro::Mut));
@@ -81,8 +96,10 @@ impl Types {
                     format!("{el}[]")
                 }
             }
-            Ty::Null(t) if matches!(**t, Ty::Fn(_)) => format!("({}) | null", self.name(t)),
-            Ty::Null(t) => format!("{} | null", self.name(t)),
+            Ty::Null(t, n) if matches!(**t, Ty::Fn(_)) => {
+                format!("({}) | {}", self.name(t), n.name())
+            }
+            Ty::Null(t, n) => format!("{} | {}", self.name(t), n.name()),
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Lits(i) => self.lits_name(*i),
             Ty::Is(b) => b.to_string(),
@@ -152,6 +169,10 @@ impl Types {
 
     pub(crate) fn field_named(&self, st: usize, name: &str) -> Option<usize> {
         self.fields(st).iter().position(|(n, _)| n == name)
+    }
+
+    pub(crate) fn left_out(&self, st: usize, i: usize) -> bool {
+        self.structs[st].opt.get(i) == Some(&true)
     }
 
     pub(crate) fn type_of_field(&self, st: usize, name: &str) -> Option<&Ty> {

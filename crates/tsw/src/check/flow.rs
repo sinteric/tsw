@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
-use crate::types::Ty;
+use crate::types::{Nil, Ty};
 
 use super::Check;
 use super::widen::number_of;
@@ -28,7 +28,8 @@ impl Fact {
     pub(crate) fn new(ty: Ty, known: Option<Known>) -> Fact {
         let none = known.as_ref().is_some_and(|k| k.vals.is_empty());
         match ty {
-            Ty::Null(_) | Ty::NullLit if none => Fact::bare(Ty::NullLit),
+            ty if none && ty.may_be_missing() => Fact::bare(ty),
+            Ty::Null(..) | Ty::NullLit if none => Fact::bare(Ty::NullLit),
             _ if none => Fact::bare(Ty::Never),
             ty => Fact { ty, known },
         }
@@ -64,7 +65,7 @@ impl Fact {
             return Fact::bare(self.ty);
         }
         let one = self.known.as_ref().is_some_and(|k| k.vals.len() == 1);
-        if one && self.is_new() && !matches!(self.ty, Ty::Null(_)) {
+        if one && self.is_new() && !matches!(self.ty, Ty::Null(..)) {
             return Fact::bare(self.ty);
         }
         self
@@ -76,7 +77,7 @@ impl Fact {
 
     pub(crate) fn not_null(self) -> Fact {
         match self.ty {
-            Ty::Null(t) => Fact { ty: *t, ..self },
+            Ty::Null(t, _) => Fact { ty: *t, ..self },
             Ty::NullLit => Fact::bare(Ty::Never),
             ty => Fact { ty, ..self },
         }
@@ -180,7 +181,7 @@ impl Flow {
 
 fn numeric(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => numeric(t),
+        Ty::Null(t, _) => numeric(t),
         t => *t == Ty::F64,
     }
 }
@@ -202,6 +203,7 @@ pub(crate) struct Owner {
 pub(crate) fn owner(x: &Expr) -> Option<Owner> {
     match &x.kind {
         Kind::Narrow(x, _) | Kind::Fit(x) | Kind::NotNull(x) => owner(x),
+        Kind::Safe(s) => owner(&s.rest),
         Kind::Field(on, _) if matches!(on.ty, Ty::Union(..) | Ty::Cases(..)) => Some(Owner {
             ty: on.ty.clone(),
             maybe: matches!(on.kind, Kind::NotNull(_)),
@@ -308,15 +310,17 @@ impl Check<'_> {
             (a, b) if a == b => Some(a.clone()),
             (Ty::Never, t) | (t, Ty::Never) => Some(t.clone()),
             (Ty::NullLit, t) | (t, Ty::NullLit) => Some(t.clone().or_null()),
-            (Ty::Null(a), Ty::Null(b)) => self.wider_ty(a, b).map(Ty::or_null),
-            (Ty::Null(a), b) | (b, Ty::Null(a)) => self.wider_ty(a, b).map(Ty::or_null),
+            (Ty::Null(a, n), Ty::Null(b, m)) => self.wider_ty(a, b).map(|t| t.or(Some(n.or(*m)))),
+            (Ty::Null(a, n), b) | (b, Ty::Null(a, n)) => {
+                self.wider_ty(a, b).map(|t| t.or(Some(*n)))
+            }
             (a, b) => self.t.joined(a, b),
         }
     }
 
     pub(crate) fn every_value(&self, t: &Ty, k: &Known) -> bool {
         match t {
-            Ty::Null(t) => self.every_value(t, k),
+            Ty::Null(t, _) => self.every_value(t, k),
             Ty::Bool => k.vals.len() == 2,
             Ty::Is(_) => !k.is_empty(),
             Ty::Lits(set) => k.vals.len() == self.t.lits[*set].members.len(),
@@ -329,7 +333,7 @@ impl Check<'_> {
             return f.known.clone();
         }
         let vals = match &f.ty {
-            Ty::Null(t) => return self.values(&Fact::bare((**t).clone())),
+            Ty::Null(t, _) => return self.values(&Fact::bare((**t).clone())),
             Ty::Never | Ty::NullLit => vec![],
             Ty::Bool => vec![Value::Bool(true), Value::Bool(false)],
             Ty::Is(b) => vec![Value::Bool(*b)],
@@ -344,7 +348,7 @@ impl Check<'_> {
 
     pub(crate) fn own(&self, x: &Expr) -> Fact {
         match &x.kind {
-            Kind::Null => Fact::bare(Ty::NullLit),
+            Kind::Null if x.ty.nil() != Some(Nil::Missing) => Fact::bare(Ty::NullLit),
             Kind::Fit(from) => {
                 let own = self.own(from);
                 match number_of(&own.ty) {
@@ -374,7 +378,7 @@ impl Check<'_> {
 
     fn exact_ty(&self, ty: &Ty, own: &Ty) -> Ty {
         match ty {
-            Ty::Null(t) => self.exact_ty(t, own).or_null(),
+            Ty::Null(t, n) => self.exact_ty(t, own).or(Some(*n)),
             Ty::Union(u, r) => match self.t.cases_in(*u, own) {
                 Some(cases) => self.t.of_cases(*u, &cases, *r),
                 None => ty.clone(),
@@ -409,12 +413,12 @@ impl Check<'_> {
 
     fn reduced(&self, declared: &Ty, own: &Ty) -> (Ty, bool) {
         match (declared, own) {
-            (Ty::Null(_), Ty::NullLit) => (Ty::NullLit, false),
-            (Ty::Null(t), Ty::Null(o)) => {
+            (Ty::Null(..), Ty::NullLit) => (Ty::NullLit, false),
+            (Ty::Null(t, _), Ty::Null(o, n)) => {
                 let (ty, holds) = self.reduced(t, o);
-                (ty.or_null(), holds)
+                (ty.or(Some(*n)), holds)
             }
-            (Ty::Null(t), o) => self.reduced(t, o),
+            (Ty::Null(t, _), o) => self.reduced(t, o),
             (Ty::Union(u, r), own) => match self.t.cases_in(*u, own) {
                 Some(cases) => (self.t.of_cases(*u, &cases, *r), false),
                 None => (declared.clone(), false),

@@ -1,17 +1,19 @@
 use oxc_ast::ast::{BinaryExpression, BinaryOperator as B, Expression};
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind};
 use crate::known::Known;
 use crate::syntax::{flexible, unparen};
-use crate::types::Ty;
+use crate::types::{Nil, Ty};
 
-use super::chain::is_equal;
+use super::chain::{is_equal, is_strict};
 use super::cond::Test;
 use super::expr::peel;
-use super::flow::{Fact, Flow, Owner, owner};
+use super::flow::{Fact, Flow, Owner, Path, owner};
 use super::widen::mixed;
-use super::{C, Check, fail};
+use super::{C, Check, fail, fail_fix};
+
+pub(crate) const MISSING: &str = "missing-is-not-null";
 
 pub(crate) struct Pair<'s> {
     pub(crate) left: &'s Expression<'s>,
@@ -35,15 +37,8 @@ impl<'s> Pair<'s> {
     }
 }
 
-fn inner(t: &Ty) -> &Ty {
-    match t {
-        Ty::Null(t) => t,
-        t => t,
-    }
-}
-
 fn maybe(t: &Ty) -> bool {
-    matches!(t, Ty::Null(_) | Ty::NullLit)
+    t.nil().is_some()
 }
 
 fn is_null(e: &Expression<'_>) -> bool {
@@ -58,14 +53,37 @@ pub(crate) fn null_side<'s>(b: &'s BinaryExpression<'s>) -> Option<&'s Expressio
     }
 }
 
+fn is_undefined(e: &Expression<'_>) -> bool {
+    matches!(unparen(e), Expression::Identifier(id) if id.name == "undefined")
+}
+
+fn undefined_test<T>(b: &BinaryExpression<'_>) -> C<T> {
+    let op = if is_equal(b.operator) { "==" } else { "!=" };
+    let (l, r) = (b.left.span(), b.right.span());
+    let (span, text) = if is_undefined(&b.right) {
+        (Span::new(l.end, r.end), format!(" {op} null"))
+    } else {
+        (Span::new(l.start, r.start), format!("null {op} "))
+    };
+    fail_fix(
+        b.span,
+        "no-undefined",
+        format!("`undefined` is not written here: `{op} null` finds a value that is missing"),
+        Some((span, text)),
+    )
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn eq_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
+        if is_undefined(&b.left) || is_undefined(&b.right) {
+            return undefined_test(b);
+        }
         super::chain::reject_op(b)?;
         if let Some(side) = null_side(b) {
             return self.null_test(b, side);
         }
         let (l, r) = self.eq_sides(b)?;
-        if *inner(&l.ty) == Ty::Dec || *inner(&r.ty) == Ty::Dec {
+        if *l.ty.there() == Ty::Dec || *r.ty.there() == Ty::Dec {
             return self.dec_op(b);
         }
         self.same_test(&Pair::of(b), l, r)
@@ -75,18 +93,32 @@ impl<'s> Check<'s> {
         let text = matches!(unparen(&b.left), Expression::StringLiteral(_));
         if text || flexible(self.src, &b.left) && !flexible(self.src, &b.right) {
             let r = self.expr(&b.right, None)?;
-            let hint = (*inner(&r.ty) != Ty::Dec).then(|| r.ty.clone());
+            let hint = (*r.ty.there() != Ty::Dec).then(|| r.ty.clone());
             let l = self.expr(&b.left, hint.as_ref())?;
             return Ok((l, r));
         }
         let l = self.expr(&b.left, None)?;
-        let hint = (*inner(&l.ty) != Ty::Dec).then(|| l.ty.clone());
+        let hint = (*l.ty.there() != Ty::Dec).then(|| l.ty.clone());
         let r = self.expr(&b.right, hint.as_ref())?;
         Ok((l, r))
     }
 
     fn null_test(&mut self, b: &'s BinaryExpression<'s>, side: &'s Expression<'s>) -> C<Test> {
         let now = self.expr(side, None)?;
+        if is_strict(b.operator) && now.ty.may_be_missing() {
+            let op = if is_equal(b.operator) { "==" } else { "!=" };
+            let (l, r) = (b.left.span(), b.right.span());
+            let fix = Some((Span::new(l.end, r.start), format!(" {op} ")));
+            return fail_fix(
+                b.span,
+                MISSING,
+                format!(
+                    "{} is `undefined` when it is missing, not `null`: write `{op} null`, which finds both",
+                    self.name(&now.ty)
+                ),
+                fix,
+            );
+        }
         self.is_null_test(side, now, is_equal(b.operator), b.span)
     }
 
@@ -97,9 +129,21 @@ impl<'s> Check<'s> {
         equal: bool,
         span: Span,
     ) -> C<Test> {
+        let path = self.path_of(side)?;
+        self.null_at(path.as_ref(), Some(side), now, equal, span)
+    }
+
+    pub(crate) fn null_at(
+        &self,
+        path: Option<&Path<'s>>,
+        side: Option<&'s Expression<'s>>,
+        now: Expr,
+        equal: bool,
+        span: Span,
+    ) -> C<Test> {
         let whole = Fact::of(&now);
         let x = peel(now);
-        if !matches!(x.ty, Ty::Null(_)) {
+        if !matches!(x.ty, Ty::Null(..)) {
             return fail(
                 span,
                 "never-null",
@@ -110,16 +154,44 @@ impl<'s> Check<'s> {
             );
         }
         let (mut null, mut some) = (self.fr().flow.clone(), self.fr().flow.clone());
-        if let Some(p) = self.path_of(side)? {
-            null.learn(&p, Fact::bare(Ty::NullLit));
-            some.learn(&p, whole.not_null());
+        if let Some(side) = side {
+            self.learn_chain(&mut some, side);
+        }
+        if let Some(p) = path {
+            if side.and_then(|e| self.cut_chain(e)).is_none() {
+                let none = match x.ty.nil() {
+                    Some(Nil::Null) => Ty::NullLit,
+                    _ => whole.ty.clone(),
+                };
+                null.learn(p, Fact::bare(none));
+            }
+            some.learn(p, whole.not_null());
         }
         let x = Expr::new(Kind::IsNull(Box::new(x), equal), Ty::Bool, span);
         Ok(sided(x, equal, null, some))
     }
 
+    fn same_nothing(&self, b: &Pair<'s>, l: &Ty, r: &Ty) -> C<()> {
+        let (Some(x), Some(y)) = (l.nil(), r.nil()) else {
+            return Ok(());
+        };
+        if x == y && x != Nil::Either {
+            return Ok(());
+        }
+        fail(
+            b.span,
+            "comparable-values",
+            format!(
+                "{} and {} are not equal when one is `null` and the other `undefined`: give each side a value with `??` first",
+                self.name(l),
+                self.name(r)
+            ),
+        )
+    }
+
     fn common(&mut self, b: &Pair<'s>, l: &Expr, r: &Expr) -> C<Ty> {
-        let (x, y) = (inner(&l.ty), inner(&r.ty));
+        self.same_nothing(b, &l.ty, &r.ty)?;
+        let (x, y) = (l.ty.there(), r.ty.there());
         let ty = match (x, y) {
             (Ty::NullLit | Ty::Never, Ty::NullLit | Ty::Never) => Ty::Bool,
             (Ty::NullLit | Ty::Never, t) | (t, Ty::NullLit | Ty::Never) => t.clone(),
@@ -200,20 +272,21 @@ impl<'s> Check<'s> {
             if b.by_case && std::ptr::eq(e, b.right) {
                 continue;
             }
+            let cut = self.cut_chain(e).is_some();
+            if cut && maybe(&theirs.ty) {
+                continue;
+            }
+            self.learn_chain(&mut same, e);
             let Some(p) = self.path_of(e)? else {
                 continue;
             };
             self.learn_part(&mut same, &p, on, self.when_same(mine, theirs));
-            if let Some(f) = self.when_other(mine, theirs) {
+            if !cut && let Some(f) = self.when_other(mine, theirs) {
                 self.learn_part(&mut other, &p, on, f);
             }
         }
         let equal = is_equal(b.op);
-        let ty = if maybe(&l.ty) || maybe(&r.ty) {
-            ty.or_null()
-        } else {
-            ty
-        };
+        let ty = ty.or(l.ty.nil()).or(r.ty.nil());
         let (l, r) = (self.as_one(l, &ty), self.as_one(r, &ty));
         let op = if equal {
             B::StrictEquality
@@ -259,7 +332,7 @@ impl<'s> Check<'s> {
         let [only] = &theirs_all.vals[..] else {
             return None;
         };
-        if matches!(theirs.ty, Ty::Null(_)) {
+        if matches!(theirs.ty, Ty::Null(..)) {
             return None;
         }
         let known: Known = self.values(mine)?.only(|v| v != only);

@@ -1,0 +1,1 @@
+1:30: `due?:` may be left out, and its type is string | null: a value that is left out and `null` would be two kinds of nothing, so write `due?: T`, or `due: T | null` [one-missing-value]

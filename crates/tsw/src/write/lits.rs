@@ -177,13 +177,13 @@ impl Out<'_> {
             (Ty::Bool, Ty::Is(b)) => self.is_flag(*b),
             (Ty::Never, _) => self.trap(TrapKind::Assert),
             (Ty::Num(a), Ty::Num(Num::F64)) if from.int().is_some() => self.exact_number(*a),
-            (Ty::Null(x), Ty::Null(y)) => self.coerce_inside(x, y),
-            (Ty::NullLit, Ty::Null(_)) => {
+            (Ty::Null(x, _), Ty::Null(y, _)) => self.coerce_inside(x, y),
+            (Ty::NullLit, Ty::Null(..)) => {
                 for v in to.vals() {
                     self.zero(v);
                 }
             }
-            (from, Ty::Null(t)) => {
+            (from, Ty::Null(t, _)) => {
                 self.coerce(from, t);
                 if !t.is_ptr() {
                     self.e(I::I32Const(1));
@@ -212,7 +212,7 @@ impl Out<'_> {
             self.e(I::LocalSet(val));
         }
         self.e(I::LocalGet(there));
-        let bt = self.block_type(&Ty::Null(Box::new(to.clone())));
+        let bt = self.block_type(&to.clone().or_null());
         self.e(I::If(bt));
         self.e(I::LocalGet(val));
         self.coerce(from, to);

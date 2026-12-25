@@ -1,7 +1,7 @@
 use oxc_ast::ast::{ComputedMemberExpression, Expression, NewExpression, StaticMemberExpression};
 use oxc_span::Span;
 
-use crate::ir::{Expr, Kind, Lib};
+use crate::ir::{Expr, Kind, Lib, Target};
 use crate::known::{Known, Value};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Ro, Ty};
@@ -10,11 +10,27 @@ use super::flow::Fact;
 use super::generic::Early;
 use super::{C, Check, fail};
 
+pub(crate) fn not_null(t: &Ty) -> &'static str {
+    if t.may_be_missing() {
+        "!= null"
+    } else {
+        "!== null"
+    }
+}
+
+pub(crate) fn nothing(t: &Ty) -> &'static str {
+    if t.may_be_missing() {
+        "missing"
+    } else {
+        "null"
+    }
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn field(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
-            Ty::Null(_) => return self.maybe_null(ot, span),
+            Ty::Null(..) => return self.maybe_null(ot, span),
             _ => return self.no_field(ot, name, span),
         };
         let at: Vec<Option<usize>> = ids.iter().map(|i| self.t.field_named(*i, name)).collect();
@@ -43,9 +59,11 @@ impl<'s> Check<'s> {
     fn either_part(&mut self, a: &Ty, b: &Ty) -> Option<Ty> {
         match (a, b) {
             (a, b) if a == b => Some(a.clone()),
-            (Ty::Null(a), Ty::Null(b)) => self.either_part(a, b).map(Ty::or_null),
-            (Ty::Null(a), b) | (b, Ty::Null(a)) if b.is_ptr() => {
-                self.either_part(a, b).map(Ty::or_null)
+            (Ty::Null(a, n), Ty::Null(b, m)) => {
+                self.either_part(a, b).map(|t| t.or(Some(n.or(*m))))
+            }
+            (Ty::Null(a, n), b) | (b, Ty::Null(a, n)) if b.is_ptr() => {
+                self.either_part(a, b).map(|t| t.or(Some(*n)))
             }
             (Ty::Lits(a), Ty::Lits(b)) => Some(self.both_lits(*a, *b)),
             (Ty::Is(_) | Ty::Bool, Ty::Is(_) | Ty::Bool) => Some(Ty::Bool),
@@ -86,7 +104,12 @@ impl<'s> Check<'s> {
         fail(
             span,
             "index-is-nullable",
-            format!("{} may be null: check `!== null` first", self.name(t)),
+            format!(
+                "{} may be {}: check `{}` first",
+                self.name(t),
+                nothing(t),
+                not_null(t)
+            ),
         )
     }
 
@@ -117,16 +140,17 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn object_of(&mut self, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
-        if m.optional {
-            return fail(
-                m.span,
-                "no-optional-chaining",
-                "optional chaining `?.` is not supported",
-            );
-        }
         let Expression::ThisExpression(t) = unparen(&m.object) else {
-            return self.expr(&m.object, None);
+            let on = self.expr(&m.object, None)?;
+            return if m.optional {
+                self.cut(on, &m.object, ".")
+            } else {
+                Ok(on)
+            };
         };
+        if m.optional {
+            return self.no_cut("`this`", t.span, ".");
+        }
         let name = m.property.name.as_str();
         let me = self.this_value(t.span)?;
         if self.has_method(&me.ty, name) {
@@ -181,8 +205,8 @@ impl<'s> Check<'s> {
     pub(crate) fn plain_flag(&self, x: Expr) -> Expr {
         let (ty, b) = match &x.ty {
             Ty::Is(b) => (Ty::Bool, *b),
-            Ty::Null(t) => match **t {
-                Ty::Is(b) => (Ty::Bool.or_null(), b),
+            Ty::Null(t, n) => match **t {
+                Ty::Is(b) => (Ty::Bool.or(Some(*n)), b),
                 _ => return x,
             },
             _ => return x,
@@ -199,7 +223,7 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn path_of_member(
+    pub(crate) fn path_of_member(
         &mut self,
         m: &'s StaticMemberExpression<'s>,
     ) -> C<Option<super::flow::Path<'s>>> {
@@ -224,14 +248,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn index_get(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Expr> {
+        let mut on = self.expr(&c.object, None)?;
         if c.optional {
-            return fail(
-                c.span,
-                "no-optional-chaining",
-                "optional chaining `?.` is not supported",
-            );
+            on = self.cut(on, &c.object, "")?;
         }
-        let on = self.expr(&c.object, None)?;
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         if let Some(spots) = on.ty.spots().cloned()
@@ -250,7 +270,7 @@ impl<'s> Check<'s> {
     pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Fact> {
         match t {
             Ty::Array(..) => Ok(Fact::element(t)),
-            Ty::Null(_) => self.maybe_null(t, span),
+            Ty::Null(..) => self.maybe_null(t, span),
             _ => fail(
                 span,
                 "index-arrays",
@@ -286,9 +306,12 @@ impl<'s> Check<'s> {
             );
         }
         let class = std::rc::Rc::clone(&self.t.classes[ci]);
-        let shown = format!("new {name}");
+        let (shown, fills) = (
+            format!("`new {name}`"),
+            self.fills_of(Target::Func(class.ctor)),
+        );
         let ps = &class.ctor_params;
-        let out = self.arguments(&shown, Some(class.ctor), ps, &args, early, x.span)?;
+        let out = self.arguments(&shown, fills.as_ref(), ps, &args, early, x.span)?;
         let ty = Ty::Struct(class.st, Ro::Mut);
         Ok(Expr::new(Kind::Call(class.ctor, out), ty, x.span))
     }

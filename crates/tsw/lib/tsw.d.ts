@@ -104,11 +104,11 @@ interface ReadonlyArray<T> {
   toSorted(compare: (a: T, b: T) => i64): T[];
   forEach(visit: (value: T, index: i64) => void): void;
   map<U>(change: (value: T, index: i64) => U): U[];
-  filter(keep: (value: T, index: i64) => boolean): T[];
-  some(test: (value: T, index: i64) => boolean): boolean;
-  every(test: (value: T, index: i64) => boolean): boolean;
-  find(test: (value: T, index: i64) => boolean): T | null;
-  findIndex(test: (value: T, index: i64) => boolean): i64;
+  filter(keep: (value: T, index: i64) => unknown): T[];
+  some(test: (value: T, index: i64) => unknown): boolean;
+  every(test: (value: T, index: i64) => unknown): boolean;
+  find(test: (value: T, index: i64) => unknown): T | null;
+  findIndex(test: (value: T, index: i64) => unknown): i64;
   reduce<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
 }
 

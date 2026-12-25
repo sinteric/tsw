@@ -1,0 +1,229 @@
+struct Case {
+    code: &'static str,
+    rule: &'static str,
+    says: &'static str,
+    fixed: Option<&'static str>,
+}
+
+const fn refused(code: &'static str, rule: &'static str, says: &'static str) -> Case {
+    Case {
+        code,
+        rule,
+        says,
+        fixed: None,
+    }
+}
+
+const fn fixed(
+    code: &'static str,
+    rule: &'static str,
+    says: &'static str,
+    to: &'static str,
+) -> Case {
+    Case {
+        code,
+        rule,
+        says,
+        fixed: Some(to),
+    }
+}
+
+const TYPES: &str = "type P = { n: i64; q: P | null; due?: string; max?: i64 };
+type Q = { n: i64 };
+declare function loadNum(n: i64): Promise<i64>;
+class A {
+  n: i64 = 1;
+  async load(): Promise<i64> {
+    const v = await loadNum(this.n);
+    return v;
+  }
+}
+";
+
+fn check(cases: &[Case]) {
+    for c in cases {
+        let src = format!("{TYPES}{}\n", c.code);
+        let Err(e) = tsw::compile(&src) else {
+            panic!("compiles: {}", c.code);
+        };
+        assert_eq!(e.rule, Some(c.rule), "{}: {e}", c.code);
+        assert!(e.msg.contains(c.says), "{}: {e}", c.code);
+        let Some(want) = c.fixed else {
+            assert!(e.fix.is_none(), "{}: {e}", c.code);
+            continue;
+        };
+        let fix = e.fix.unwrap_or_else(|| panic!("no fix: {}", c.code));
+        let got = fix.apply(&src).expect("the fix applies");
+        assert_eq!(got, format!("{TYPES}{want}\n"), "{}", c.code);
+        if let Err(e) = tsw::compile(&got) {
+            panic!("the fix does not compile: {want}: {e}");
+        }
+    }
+}
+
+#[test]
+fn a_missing_value_is_not_tested_as_null() {
+    check(&[
+        fixed(
+            "function f(p: P): boolean { return p.q?.n !== null; }",
+            "missing-is-not-null",
+            "write `!= null`, which finds both",
+            "function f(p: P): boolean { return p.q?.n != null; }",
+        ),
+        fixed(
+            "function f(p: P): boolean { return null === p.due; }",
+            "missing-is-not-null",
+            "write `== null`, which finds both",
+            "function f(p: P): boolean { return null == p.due; }",
+        ),
+        fixed(
+            "function f(p: P): boolean { return p.due === undefined; }",
+            "no-undefined",
+            "`== null` finds a value that is missing",
+            "function f(p: P): boolean { return p.due == null; }",
+        ),
+        fixed(
+            "function f(p: P): boolean { return undefined !== p.q?.n; }",
+            "no-undefined",
+            "`!= null` finds a value that is missing",
+            "function f(p: P): boolean { return null != p.q?.n; }",
+        ),
+        refused(
+            "function f(p: P): i64 { switch (p.max) { case null: return 1; default: return 2; } }",
+            "missing-is-not-null",
+            "leave it to `default`",
+        ),
+        refused(
+            "function f(p: P): boolean { return p.q?.q === p.q; }",
+            "comparable-values",
+            "give each side a value with `??` first",
+        ),
+    ]);
+}
+
+#[test]
+fn a_missing_value_and_null_do_not_mix() {
+    check(&[
+        fixed(
+            "function f(p: P): string | null { return p.due; }",
+            "missing-is-not-null",
+            "so write `p.due ?? null`",
+            "function f(p: P): string | null { return (p.due ?? null); }",
+        ),
+        refused(
+            "function f(p: P): void { p.due = null; }",
+            "missing-is-not-null",
+            "leave it out, or write its type with `| null`",
+        ),
+        refused(
+            "function f(p: P): void { p.due = undefined; }",
+            "no-undefined",
+            "leave the value out",
+        ),
+        refused(
+            "function f(p: P): void { delete p.due; }",
+            "known-operator",
+            "set it to `null`",
+        ),
+        refused(
+            "function g(n?: i64): i64 { return n ?? 1; } export function f(): i64 { return g(null); }",
+            "missing-is-not-null",
+            "leave it out",
+        ),
+        refused(
+            "type R = { a?: string | null };",
+            "one-missing-value",
+            "`a?: T`, or `a: T | null`",
+        ),
+        refused(
+            "declare class Cell<T> { get(): T; } declare function cell<T>(v: T): Cell<T>; export function f(n: i64): void { const p: P = { n, q: null }; const c = cell(p.due); }",
+            "missing-is-not-null",
+            "`cell<string | undefined>` belongs to the host",
+        ),
+    ]);
+}
+
+#[test]
+fn a_question_mark_stands_only_where_it_does_something() {
+    check(&[
+        fixed(
+            "function f(p: P): i64 { return p?.n; }",
+            "never-null",
+            "write it without the `?`",
+            "function f(p: P): i64 { return p.n; }",
+        ),
+        fixed(
+            "function g(n: i64): i64 { return n; } function f(p: P): i64 { return g?.(p.n); }",
+            "never-null",
+            "`g` is never null",
+            "function g(n: i64): i64 { return n; } function f(p: P): i64 { return g(p.n); }",
+        ),
+        refused(
+            "export async function f(n: i64): Promise<i64> { const a: A | null = n > 0 ? new A() : null; const v = await a?.load(); return v ?? 0; }",
+            "await-async-only",
+            "test the value with `if` first",
+        ),
+        refused(
+            "function f(p: P): string { return `${p.due}`; }",
+            "template-not-null",
+            "prints only what is there",
+        ),
+    ]);
+}
+
+#[test]
+fn an_object_has_room_for_what_may_be_left_out() {
+    check(&[
+        refused(
+            "function g(p: P): i64 { return p.n; } function f(q: { n: i64; q: P | null }): i64 { return g(q); }",
+            "type-mismatch",
+            "copy it, `{ ...x }`",
+        ),
+        refused(
+            "type R = { due: string }; function f(p: P): R { return { ...p }; }",
+            "every-field",
+            "the spread may leave `due` out",
+        ),
+        refused(
+            "function f({ q = null }: P): void {}",
+            "destructure-names",
+            "may also be `null`",
+        ),
+        refused(
+            "function f({ n = 1 }: Q): i64 { return n; }",
+            "destructure-names",
+            "the default is never used",
+        ),
+    ]);
+}
+
+#[test]
+fn an_assignment_with_a_test_can_do_something() {
+    check(&[
+        refused(
+            "function f(q: Q): void { q.n ??= 1; }",
+            "never-null",
+            "i64 is never null, so `??=` never sets it",
+        ),
+        refused(
+            "export function f(n: i64): void { let q: Q = { n }; q ||= { n: 1 }; }",
+            "never-null",
+            "Q is never null, so this test is always true",
+        ),
+        refused(
+            "function f(p: P): void { p.max ??= null; }",
+            "missing-is-not-null",
+            "leave it out",
+        ),
+        refused(
+            "async function f(p: P): Promise<void> { p.max ??= await loadNum(1); }",
+            "await-into-locals",
+            "a plain variable",
+        ),
+        refused(
+            "function f(xs: Q[]): Q[] { return xs.filter((x) => x); }",
+            "never-null",
+            "Q is never null, so this test is always true",
+        ),
+    ]);
+}

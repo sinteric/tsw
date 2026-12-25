@@ -1,6 +1,6 @@
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, Expression, IfStatement, ReturnStatement, Statement,
-    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
+    BindingIdentifier, BindingPattern, ChainElement, Expression, IfStatement, ReturnStatement,
+    Statement, UnaryOperator, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -13,7 +13,7 @@ use super::cond::Test;
 use super::flow::{Fact, Path};
 use super::infer::Code;
 use super::widen::Origin;
-use super::{C, Check, Name, Returns, Var, fail};
+use super::{C, Check, Goal, Name, Returns, Var, fail};
 
 pub(crate) struct NewVar {
     pub(crate) mutable: bool,
@@ -51,7 +51,7 @@ impl<'s> Check<'s> {
             found: None,
             gives: None,
             lam: self.fr().closure.is_some(),
-            each: false,
+            goal: Goal::Value,
             from: vec![],
         };
         self.body_of(ss, returns, span)
@@ -161,7 +161,7 @@ impl<'s> Check<'s> {
         let entry = self.fr().returns.last();
         let entry = entry.expect("a body is being checked");
         let (want, found) = (entry.want.clone(), entry.found.clone());
-        let (lam, each) = (entry.lam, entry.each);
+        let (lam, goal) = (entry.lam, entry.goal);
         if self.fr().ctor {
             return fail(
                 r.span,
@@ -179,7 +179,7 @@ impl<'s> Check<'s> {
             };
         };
         if want == Ty::Void {
-            let msg = if each {
+            let msg = if goal == Goal::Nothing {
                 "a forEach callback returns nothing: write `return;`"
             } else if lam {
                 "this function returns nothing"
@@ -187,6 +187,9 @@ impl<'s> Check<'s> {
                 "void function returns a value"
             };
             return fail(a.span(), "void-is-not-a-value", msg);
+        }
+        if goal == Goal::Test && !matches!(a, Expression::AwaitExpression(_)) {
+            return self.tested(a).map(Some);
         }
         self.initial(a, Some(&want), out).map(Some)
     }
@@ -431,7 +434,19 @@ impl<'s> Check<'s> {
                 self.note_slot(x, true);
                 self.expr(x, None)?
             }
-            Expression::ChainExpression(ch) => return self.optional_chain(ch),
+            x @ Expression::ChainExpression(ch)
+                if matches!(ch.expression, ChainElement::CallExpression(_)) =>
+            {
+                self.note_slot(x, true);
+                self.expr(x, None)?
+            }
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::Delete => {
+                return fail(
+                    u.span,
+                    "known-operator",
+                    "`delete` is not allowed: an object keeps its fields. Give the field a type with `| null` and set it to `null`",
+                );
+            }
             other => {
                 return fail(
                     other.span(),

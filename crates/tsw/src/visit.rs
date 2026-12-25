@@ -151,6 +151,10 @@ fn expr<'a>(x: &'a Expr, see: &mut impl FnMut(&'a Expr)) {
             }
             expr(&s.last, see);
         }
+        Kind::Safe(s) => {
+            expr(&s.on, see);
+            expr(&s.rest, see);
+        }
         Kind::Object(parts) => {
             for p in parts {
                 match p {

@@ -4,7 +4,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::types::{FnSig, MAX_TYPE_DEPTH, Num, Ty};
+use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Ty};
 
 use super::objects::parts_of;
 use super::{C, Check, fail};
@@ -18,8 +18,6 @@ pub(crate) enum Alias<'s> {
     Made(Ty),
     Plain(&'s TSType<'s>),
 }
-
-pub(crate) type Fields = (Vec<(String, Ty)>, Vec<bool>);
 
 fn str_lit<'b, 'a>(t: &'b TSType<'a>) -> Option<&'b TSLiteralType<'a>> {
     match t {
@@ -82,14 +80,14 @@ impl<'s> Check<'s> {
     fn nullable(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
         let inner = self.resolve(t)?;
         match inner {
-            Ty::Null(_) if self.is_param(t) => Ok(inner),
-            Ty::Null(_) => fail(span, "null-with-a-type", "`T | null | null`"),
+            Ty::Null(..) if self.is_param(t) => Ok(inner),
+            Ty::Null(..) => fail(span, "null-with-a-type", "`T | null | null`"),
             Ty::Void => fail(
                 span,
                 "null-with-a-type",
                 "`void` holds no value, so `void | null` is not a type",
             ),
-            t => Ok(Ty::Null(Box::new(t))),
+            t => Ok(t.or_null()),
         }
     }
 
@@ -106,7 +104,7 @@ impl<'s> Check<'s> {
                 _ => Ty::Void,
             };
             let t = match t {
-                Ty::Null(t) => {
+                Ty::Null(t, _) => {
                     null = true;
                     *t
                 }
@@ -321,7 +319,7 @@ impl<'s> Check<'s> {
     fn readonly_of(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
         let inner = self.resolve(t)?;
         let base = match &inner {
-            Ty::Null(x) => &**x,
+            Ty::Null(x, _) => &**x,
             x => x,
         };
         match base {
@@ -348,8 +346,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn fields(&mut self, members: &'s [TSSignature<'s>]) -> C<Fields> {
-        let mut out = vec![];
-        let mut ro = vec![];
+        let mut out = Fields::default();
         for m in members {
             let TSSignature::TSPropertySignature(p) = m else {
                 return fail(
@@ -365,9 +362,6 @@ impl<'s> Check<'s> {
                     "field names must be plain identifiers",
                 );
             };
-            if p.optional {
-                return no_optional_field(p.span);
-            }
             let Some(ta) = &p.type_annotation else {
                 return fail(p.span, "write-types", "field needs a type");
             };
@@ -380,26 +374,22 @@ impl<'s> Check<'s> {
                     "a field holds a value, and `void` has none",
                 );
             }
-            if out.iter().any(|(n, _)| n == name) {
+            if out.find(name).is_some() {
                 return fail(
                     p.span,
                     "one-definition",
                     format!("duplicate field `{name}`"),
                 );
             }
-            out.push((name.to_owned(), t));
-            ro.push(p.readonly);
+            let t = if p.optional {
+                self.left_out(t, name, p.span)?
+            } else {
+                t
+            };
+            out.push(name.to_owned(), t, p.readonly, p.optional);
         }
-        Ok((out, ro))
+        Ok(out)
     }
-}
-
-pub(crate) fn no_optional_field<T>(span: Span) -> C<T> {
-    fail(
-        span,
-        "no-optional-fields",
-        "optional fields (`?:`) are not allowed: write `name: T | null`",
-    )
 }
 
 pub(crate) fn array_of(el: Ty, span: Span) -> C<Ty> {
