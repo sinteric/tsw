@@ -1,0 +1,1 @@
+5:26: a spread comes once, first in the literal: `{ ...o, x: 1 }` [object-spread]

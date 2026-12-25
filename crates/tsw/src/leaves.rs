@@ -8,7 +8,7 @@ use oxc_ast::ast::{
 use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
-use crate::closures::is_array_method;
+use crate::check::is_array_method;
 use crate::syntax::unparen;
 
 #[derive(Clone, Default)]

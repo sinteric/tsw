@@ -286,6 +286,1157 @@ export function price(cents: i64, whole: boolean): string {
 }
 ```
 
+## The form of a program
+
+A program declares its names and types, and the compiler refuses a form it does
+not know where it stands.
+
+### `known-name`
+
+A name in the code is declared in the program, in the world or in this library.
+
+```ts reject known-name
+export function twice(n: i64): i64 {
+  return double(n);
+}
+```
+
+```ts fix known-name
+function double(n: i64): i64 {
+  return n * 2;
+}
+
+export function twice(n: i64): i64 {
+  return double(n);
+}
+```
+
+### `one-definition`
+
+A name is declared once: one function, type, class or parameter of a name.
+
+```ts reject one-definition
+function step(n: i64): i64 {
+  return n + 1;
+}
+
+export function first(n: i64): i64 {
+  return step(n);
+}
+
+type Row = { n: i64 };
+type Row = { m: i64 };
+```
+
+```ts fix one-definition
+function step(n: i64): i64 {
+  return n + 1;
+}
+
+type Row = { n: i64 };
+type Other = { m: i64 };
+
+export function first(n: i64): i64 {
+  const a: Row = { n: step(n) };
+  const b: Other = { m: a.n };
+  return b.m;
+}
+```
+
+### `type-mismatch`
+
+A value has the type its place wants.
+
+```ts reject type-mismatch
+export function label(n: i64): string {
+  const text: string = n;
+  return text;
+}
+```
+
+```ts fix type-mismatch
+export function label(n: i64): string {
+  const text: string = `${n}`;
+  return text;
+}
+```
+
+### `argument-count`
+
+A call passes as many arguments as the function takes.
+
+```ts reject argument-count
+function add(a: i64, b: i64): i64 {
+  return a + b;
+}
+
+export function next(n: i64): i64 {
+  return add(n);
+}
+```
+
+```ts fix argument-count
+function add(a: i64, b: i64): i64 {
+  return a + b;
+}
+
+export function next(n: i64): i64 {
+  return add(n, 1);
+}
+```
+
+### `every-path-returns`
+
+A function with a result returns a value on every path.
+
+```ts reject every-path-returns
+export function sign(n: i64): i64 {
+  if (n < 0) {
+    return -1;
+  }
+}
+```
+
+```ts fix every-path-returns
+export function sign(n: i64): i64 {
+  if (n < 0) {
+    return -1;
+  }
+  return 1;
+}
+```
+
+### `write-types`
+
+A parameter, a result and a field have their types written down.
+
+```ts reject write-types
+export function twice(n) {
+  return n * 2;
+}
+```
+
+```ts fix write-types
+export function twice(n: i64): i64 {
+  return n * 2;
+}
+```
+
+### `valid-syntax`
+
+A program is written in the syntax of TypeScript; a name that is a keyword and
+a `break` outside a loop are refused too.
+
+```ts reject valid-syntax
+export function run(n: i64): i64 {
+  if (n > 3 {
+    return 1;
+  }
+  return 0;
+}
+```
+
+```ts fix valid-syntax
+export function run(n: i64): i64 {
+  if (n > 3) {
+    return 1;
+  }
+  return 0;
+}
+```
+
+### `named-object-types`
+
+An object type has a name, so that two parts of a program mean the same
+one, and an object literal takes the type of its place.
+
+```ts reject named-object-types
+export function area(w: i64, h: i64): i64 {
+  const box = { w: w, h: h };
+  return box.w * box.h;
+}
+```
+
+```ts fix named-object-types
+type Box = { w: i64; h: i64 };
+
+export function area(w: i64, h: i64): i64 {
+  const box: Box = { w: w, h: h };
+  return box.w * box.h;
+}
+```
+
+### `no-any`
+
+`any` and `unknown` switch the checks off, so a value has a type of its own.
+
+```ts reject no-any
+export function show(x: any): string {
+  return `${x}`;
+}
+```
+
+```ts fix no-any
+export function show(x: i64): string {
+  return `${x}`;
+}
+```
+
+### `no-optional-fields`
+
+A field is always there. One that may hold nothing is `T | null`.
+
+```ts reject no-optional-fields
+type Person = { name: string; age?: i64 };
+
+export function age(n: i64): i64 {
+  const p: Person = { name: "a", age: n };
+  return p.age ?? 0;
+}
+```
+
+```ts fix no-optional-fields
+type Person = { name: string; age: i64 | null };
+
+export function age(n: i64): i64 {
+  const p: Person = { name: "a", age: n };
+  return p.age ?? 0;
+}
+```
+
+### `top-level-declarations`
+
+The top level of a file holds imports, types, constants, functions and
+classes, and runs nothing.
+
+```ts reject top-level-declarations
+export function one(): i64 {
+  return 1;
+}
+
+one();
+```
+
+```ts fix top-level-declarations
+function one(): i64 {
+  return 1;
+}
+
+export function start(): i64 {
+  return one();
+}
+```
+
+### `no-export-constant`
+
+The host calls functions, so a constant leaves through one.
+
+```ts reject no-export-constant
+export const LIMIT: i64 = 10;
+```
+
+```ts fix no-export-constant
+const LIMIT: i64 = 10;
+
+export function limit(): i64 {
+  return LIMIT;
+}
+```
+
+### `known-type-form`
+
+A type is a name, an array, a function type, a union with `null`, a union of
+strings or a union of object types with a `kind`.
+
+```ts reject known-type-form
+type Pair = [i64, i64];
+
+export function first(a: i64, b: i64): i64 {
+  const p: Pair = [a, b];
+  return p[0];
+}
+```
+
+```ts fix known-type-form
+type Pair = { a: i64; b: i64 };
+
+export function first(a: i64, b: i64): i64 {
+  const p: Pair = { a: a, b: b };
+  return p.a;
+}
+```
+
+### `type-argument-count`
+
+A generic type or function takes as many type arguments as it declares.
+
+```ts reject type-argument-count
+type Box<T> = { value: T };
+
+export function open(n: i64): i64 {
+  const b: Box<i64, i64> = { value: n };
+  return b.value;
+}
+```
+
+```ts fix type-argument-count
+type Box<T> = { value: T };
+
+export function open(n: i64): i64 {
+  const b: Box<i64> = { value: n };
+  return b.value;
+}
+```
+
+### `null-with-a-type`
+
+`null` alone does not say what else the value may be, so its place has a type.
+
+```ts reject null-with-a-type
+export function none(): i64 {
+  const x = null;
+  return x ?? 0;
+}
+```
+
+```ts fix null-with-a-type
+export function none(): i64 {
+  const x: i64 | null = null;
+  return x ?? 0;
+}
+```
+
+### `type-depth`
+
+A type alias does not stand for itself. A type that holds itself is an object
+type with a name.
+
+```ts reject type-depth
+type Tree = Tree[];
+
+export function count(): i64 {
+  const t: Tree = [];
+  return t.length;
+}
+```
+
+```ts fix type-depth
+type Tree = { below: Tree[] };
+
+export function count(): i64 {
+  const t: Tree = { below: [] };
+  return t.below.length;
+}
+```
+
+### `void-is-not-a-value`
+
+A function that returns nothing gives no value to keep or to pass.
+
+```ts reject void-is-not-a-value
+type Done = { result: void };
+
+export function run(n: i64): i64 {
+  return n;
+}
+```
+
+```ts fix void-is-not-a-value
+type Done = { result: i64 };
+
+export function run(n: i64): i64 {
+  const d: Done = { result: n };
+  return d.result;
+}
+```
+
+### `plain-fields`
+
+An object type lists fields, each `name: Type`.
+
+```ts reject plain-fields
+type Scores = { [name: string]: i64 };
+
+export function run(n: i64): i64 {
+  return n;
+}
+```
+
+```ts fix plain-fields
+type Score = { name: string; points: i64 };
+
+export function run(n: i64): i64 {
+  const all: Score[] = [{ name: "a", points: n }];
+  let sum = 0;
+  for (const s of all) {
+    sum += s.points;
+  }
+  return sum;
+}
+```
+
+### `kind-in-unions`
+
+Each member of a union of object types has a `kind` with its own string, and
+a literal of the union says which one it is.
+
+```ts reject kind-in-unions
+type Shape = { kind: "dot" } | { side: i64 };
+
+export function run(n: i64): i64 {
+  return n;
+}
+```
+
+```ts fix kind-in-unions
+type Shape = { kind: "dot" } | { kind: "box"; side: i64 };
+
+export function run(n: i64): i64 {
+  const s: Shape = { kind: "box", side: n };
+  return s.side;
+}
+```
+
+### `whole-characters`
+
+A string holds whole characters, so an escape does not write half of one.
+
+```ts reject whole-characters
+export function half(): string {
+  return "\uD83D";
+}
+```
+
+```ts fix whole-characters
+export function whole(): string {
+  return "\u{1F600}";
+}
+```
+
+### `readonly-types`
+
+`readonly` stands before an array type, and `Readonly<T>` around an object
+type or an array type.
+
+```ts reject readonly-types
+export function same(n: Readonly<i64>): i64 {
+  return n;
+}
+```
+
+```ts fix readonly-types
+type Row = { n: i64 };
+
+export function same(n: i64): i64 {
+  const r: Readonly<Row> = { n: n };
+  return r.n;
+}
+```
+
+### `plain-parameters`
+
+A parameter is a name with a type. The body takes an object apart.
+
+```ts reject plain-parameters
+type Point = { x: i64; y: i64 };
+
+function sum({ x, y }: Point): i64 {
+  return x + y;
+}
+
+export function run(n: i64): i64 {
+  const p: Point = { x: n, y: 1 };
+  return sum(p);
+}
+```
+
+```ts fix plain-parameters
+type Point = { x: i64; y: i64 };
+
+function sum(p: Point): i64 {
+  const { x, y } = p;
+  return x + y;
+}
+
+export function run(n: i64): i64 {
+  const p: Point = { x: n, y: 1 };
+  return sum(p);
+}
+```
+
+### `plain-members`
+
+A class member has a plain name and is public or `private`.
+
+```ts reject plain-members
+class Counter {
+  protected n: i64 = 0;
+  bump(): i64 {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+export function run(): i64 {
+  return new Counter().bump();
+}
+```
+
+```ts fix plain-members
+class Counter {
+  private n: i64 = 0;
+  bump(): i64 {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+export function run(): i64 {
+  const c = new Counter();
+  return c.bump();
+}
+```
+
+### `one-constructor`
+
+A class has one constructor, with a body, and it does not wait.
+
+```ts reject one-constructor
+class Box {
+  n: i64;
+  constructor(n: i64);
+  constructor(n: i64) {
+    this.n = n;
+  }
+}
+
+export function run(n: i64): i64 {
+  const b = new Box(n);
+  return b.n;
+}
+```
+
+```ts fix one-constructor
+class Box {
+  n: i64;
+  constructor(n: i64) {
+    this.n = n;
+  }
+}
+
+export function run(n: i64): i64 {
+  const b = new Box(n);
+  return b.n;
+}
+```
+
+### `no-constructor-return`
+
+A constructor makes `this` and returns nothing.
+
+```ts reject no-constructor-return
+class Box {
+  n: i64;
+  constructor(n: i64) {
+    this.n = n;
+    return;
+  }
+}
+
+export function run(n: i64): i64 {
+  const b = new Box(n);
+  return b.n;
+}
+```
+
+```ts fix no-constructor-return
+class Box {
+  n: i64;
+  constructor(n: i64) {
+    this.n = n;
+  }
+}
+
+export function run(n: i64): i64 {
+  const b = new Box(n);
+  return b.n;
+}
+```
+
+### `resource-methods-only`
+
+A host resource is a handle, so its class declares methods and no fields.
+
+```ts reject resource-methods-only
+declare class Item {
+  price: i64;
+}
+
+declare function getItem(id: i64): Item;
+
+export function price(id: i64): i64 {
+  return getItem(id).price;
+}
+```
+
+```ts fix resource-methods-only
+declare class Item {
+  price(): i64;
+}
+
+declare function getItem(id: i64): Item;
+
+export function price(id: i64): i64 {
+  const item = getItem(id);
+  return item.price();
+}
+```
+
+### `no-generators`
+
+A function returns once. A list of values is an array.
+
+```ts reject no-generators
+function* numbers(): i64 {
+  return 1;
+}
+
+export function run(): i64 {
+  return 1;
+}
+```
+
+```ts fix no-generators
+function numbers(): i64[] {
+  return [1, 2];
+}
+
+export function run(): i64 {
+  return numbers().length;
+}
+```
+
+### `host-takes-every-argument`
+
+A host function has no optional or default parameters: the program passes
+every value.
+
+```ts reject host-takes-every-argument
+declare function getNum(id: i64, extra?: i64): i64;
+
+export function run(n: i64): i64 {
+  return getNum(n);
+}
+```
+
+```ts fix host-takes-every-argument
+declare function getNum(id: i64): i64;
+
+export function run(n: i64): i64 {
+  return getNum(n);
+}
+```
+
+### `number-in-range`
+
+A number fits the type of its place.
+
+```ts reject number-in-range
+export function top(): u8 {
+  const x: u8 = 256;
+  return x;
+}
+```
+
+```ts fix number-in-range
+export function top(): u8 {
+  const x: u8 = 255;
+  return x;
+}
+```
+
+### `known-operator`
+
+An operator works on the types it is for, and `in`, `instanceof`, `**` and
+`>>>` are not part of the language.
+
+```ts reject known-operator
+export function both(a: boolean, b: boolean): boolean {
+  return a & b;
+}
+```
+
+```ts fix known-operator
+export function both(a: boolean, b: boolean): boolean {
+  return a && b;
+}
+```
+
+### `strict-equality`
+
+`==` converts its sides before it compares them. `===` does not.
+
+```ts reject strict-equality
+export function same(a: i64, b: i64): boolean {
+  return a == b;
+}
+```
+
+```ts fix strict-equality
+export function same(a: i64, b: i64): boolean {
+  return a === b;
+}
+```
+
+### `comparable-values`
+
+`===` compares numbers, strings and booleans, and `<` orders numbers and
+strings. Two objects are compared field by field.
+
+```ts reject comparable-values
+type Point = { x: i64; y: i64 };
+
+export function same(n: i64): boolean {
+  const a: Point = { x: n, y: 1 };
+  const b: Point = { x: 1, y: 1 };
+  return a === b;
+}
+```
+
+```ts fix comparable-values
+type Point = { x: i64; y: i64 };
+
+export function same(n: i64): boolean {
+  const a: Point = { x: n, y: 1 };
+  const b: Point = { x: 1, y: 1 };
+  return a.x === b.x && a.y === b.y;
+}
+```
+
+### `boolean-conditions`
+
+A condition is a boolean, so `0`, `""` and `null` say nothing by
+themselves.
+
+```ts reject boolean-conditions
+export function some(n: i64): i64 {
+  if (n) {
+    return 1;
+  }
+  return 0;
+}
+```
+
+```ts fix boolean-conditions
+export function some(n: i64): i64 {
+  if (n !== 0) {
+    return 1;
+  }
+  return 0;
+}
+```
+
+### `never-null`
+
+A test for `null` stands only where the value may be `null`.
+
+```ts reject never-null
+export function get(n: i64): i64 {
+  return n ?? 0;
+}
+```
+
+```ts fix never-null
+export function get(n: i64 | null): i64 {
+  return n ?? 0;
+}
+```
+
+### `object-spread`
+
+A spread stands once, first in an object literal, and copies an object of the
+same type.
+
+```ts reject object-spread
+type Row = { a: i64; b: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { a: n, b: 1 };
+  const s: Row = { b: 2, ...r };
+  return s.b;
+}
+```
+
+```ts fix object-spread
+type Row = { a: i64; b: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { a: n, b: 1 };
+  const s: Row = { ...r, b: 2 };
+  return s.b;
+}
+```
+
+### `known-field`
+
+A field in the code is a field of the type.
+
+```ts reject known-field
+type Row = { count: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { count: n };
+  return r.total;
+}
+```
+
+```ts fix known-field
+type Row = { count: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { count: n };
+  return r.count;
+}
+```
+
+### `every-field`
+
+An object literal gives every field of its type.
+
+```ts reject every-field
+type Row = { count: i64; name: string };
+
+export function run(n: i64): i64 {
+  const r: Row = { count: n };
+  return r.count;
+}
+```
+
+```ts fix every-field
+type Row = { count: i64; name: string };
+
+export function run(n: i64): i64 {
+  const r: Row = { count: n, name: "" };
+  return r.count;
+}
+```
+
+### `typed-empty-array`
+
+An empty array has no element to give its type, so its place says it.
+
+```ts reject typed-empty-array
+export function run(n: i64): i64 {
+  const xs = [];
+  return xs.length + n;
+}
+```
+
+```ts fix typed-empty-array
+export function run(n: i64): i64 {
+  const xs: i64[] = [];
+  return xs.length + n;
+}
+```
+
+### `no-type-assertions`
+
+`as` and `!` tell the compiler a type it cannot check. A test tells it one
+that holds.
+
+```ts reject no-type-assertions
+export function first(n: i64): i64 {
+  const xs: i64[] = [n];
+  return xs[0]!;
+}
+```
+
+```ts fix no-type-assertions
+export function first(n: i64): i64 {
+  const xs: i64[] = [n];
+  return xs[0] ?? 0;
+}
+```
+
+### `arrow-functions`
+
+A function inside a function is an arrow function.
+
+```ts reject arrow-functions
+export function run(n: i64): i64 {
+  const xs: i64[] = [1, 2];
+  const ys = xs.map(function (x: i64): i64 {
+    return x * n;
+  });
+  return ys.length;
+}
+```
+
+```ts fix arrow-functions
+export function run(n: i64): i64 {
+  const xs: i64[] = [1, 2];
+  const ys = xs.map((x) => x * n);
+  return ys.length;
+}
+```
+
+### `callable-values`
+
+Only a function is called.
+
+```ts reject callable-values
+export function run(n: i64): i64 {
+  const twice = n * 2;
+  return twice();
+}
+```
+
+```ts fix callable-values
+export function run(n: i64): i64 {
+  const twice = (): i64 => n * 2;
+  return twice();
+}
+```
+
+### `index-arrays`
+
+`a[i]` reads an array. A string gives a part of itself with `slice`.
+
+```ts reject index-arrays
+export function initial(s: string): string {
+  return s[0];
+}
+```
+
+```ts fix index-arrays
+export function initial(s: string): string {
+  return s.slice(0, 1);
+}
+```
+
+### `known-syntax`
+
+The parts of JavaScript that are not in the language are refused where they
+stand.
+
+```ts reject known-syntax
+type Row = { a: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { ["a"]: n };
+  return r.a;
+}
+```
+
+```ts fix known-syntax
+type Row = { a: i64 };
+
+export function run(n: i64): i64 {
+  const r: Row = { a: n };
+  return r.a;
+}
+```
+
+### `known-statement`
+
+`for ... in`, `do ... while` and `with` are not statements of the language.
+
+```ts reject known-statement
+export function count(n: i64): i64 {
+  let i = 0;
+  do {
+    i += 1;
+  } while (i < n);
+  return i;
+}
+```
+
+```ts fix known-statement
+export function count(n: i64): i64 {
+  let i = 1;
+  while (i < n) {
+    i += 1;
+  }
+  return i;
+}
+```
+
+### `let-or-const`
+
+`var` belongs to the whole function. `let` and `const` belong to their block.
+
+```ts reject let-or-const
+export function run(n: i64): i64 {
+  var x = n;
+  return x;
+}
+```
+
+```ts fix let-or-const
+export function run(n: i64): i64 {
+  const x = n;
+  return x;
+}
+```
+
+### `start-with-a-value`
+
+A variable has a value from its declaration on.
+
+```ts reject start-with-a-value
+export function run(n: i64): i64 {
+  let x: i64;
+  x = n;
+  return x;
+}
+```
+
+```ts fix start-with-a-value
+export function run(n: i64): i64 {
+  const x: i64 = n;
+  return x;
+}
+```
+
+### `only-let-changes`
+
+A parameter and a `const` keep their value. A value that changes is a `let`.
+
+```ts reject only-let-changes
+export function run(n: i64): i64 {
+  n += 1;
+  return n;
+}
+```
+
+```ts fix only-let-changes
+export function run(n: i64): i64 {
+  let m = n;
+  m += 1;
+  return m;
+}
+```
+
+### `assignment-is-a-statement`
+
+An assignment changes a variable and gives no value, so it stands alone.
+
+```ts reject assignment-is-a-statement
+export function run(n: i64): i64 {
+  let x = 0;
+  const y = (x = n);
+  return x + y;
+}
+```
+
+```ts fix assignment-is-a-statement
+export function run(n: i64): i64 {
+  let x = 0;
+  x = n;
+  const y = x;
+  return x + y;
+}
+```
+
+### `statement-does-something`
+
+A value that nothing uses is a mistake.
+
+```ts reject statement-does-something
+export function run(n: i64): i64 {
+  n + 1;
+  return n;
+}
+```
+
+```ts fix statement-does-something
+export function run(n: i64): i64 {
+  const m = n + 1;
+  return m;
+}
+```
+
+### `for-of-declares`
+
+`for ... of` declares its variable.
+
+```ts reject for-of-declares
+export function run(n: i64): i64 {
+  const xs: i64[] = [1, n];
+  let x = 0;
+  for (x of xs) {
+  }
+  return x;
+}
+```
+
+```ts fix for-of-declares
+export function run(n: i64): i64 {
+  const xs: i64[] = [1, n];
+  let last = 0;
+  for (const x of xs) {
+    last = x;
+  }
+  return last;
+}
+```
+
+### `switch-on-kinds`
+
+`switch` picks by the `kind` of a union or by a union of strings, so that
+every case is known. Other values are tested with `if`.
+
+```ts reject switch-on-kinds
+export function run(n: i64): i64 {
+  switch (n) {
+    default:
+      return 0;
+  }
+}
+```
+
+```ts fix switch-on-kinds
+export function run(n: i64): i64 {
+  if (n === 1) {
+    return 10;
+  }
+  return 0;
+}
+```
+
+### `case-forms`
+
+A `case` is a string of the union, each once, and each body but
+the last ends with `break`, `return` or `continue`. `default` has a body of its
+own.
+
+```ts reject case-forms
+type Size = "s" | "l";
+
+export function run(n: i64): i64 {
+  const size: Size = n > 3 ? "l" : "s";
+  switch (size) {
+    case "s":
+    default:
+      return 3;
+  }
+}
+```
+
+```ts fix case-forms
+type Size = "s" | "l";
+
+export function run(n: i64): i64 {
+  const size: Size = n > 3 ? "l" : "s";
+  switch (size) {
+    case "s":
+      return 1;
+    default:
+      return 3;
+  }
+}
+```
+
 ## Decimals
 
 `decimal` is an exact decimal number for money and other amounts that must

@@ -1,0 +1,1 @@
+1:8: a constant is not exported: export a function that returns it [no-export-constant]

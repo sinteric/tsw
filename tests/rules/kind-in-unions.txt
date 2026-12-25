@@ -1,0 +1,1 @@
+1:32: each union member needs `kind: "..."` [kind-in-unions]

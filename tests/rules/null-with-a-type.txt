@@ -1,0 +1,1 @@
+2:9: `null` needs a type: `let x: T | null = null` [null-with-a-type]

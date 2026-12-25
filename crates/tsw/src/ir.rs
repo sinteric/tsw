@@ -1,0 +1,313 @@
+use std::rc::Rc;
+
+use oxc_ast::ast::BinaryOperator;
+use oxc_span::Span;
+
+use crate::types::{Num, Ty};
+
+pub(crate) type LocalId = usize;
+pub(crate) type FuncId = usize;
+pub(crate) type HostId = usize;
+
+pub(crate) struct Host {
+    pub(crate) name: String,
+    pub(crate) params: Vec<Ty>,
+    pub(crate) ret: Ty,
+    pub(crate) asy: bool,
+}
+
+pub(crate) struct Export {
+    pub(crate) name: String,
+    pub(crate) func: FuncId,
+}
+
+#[derive(Clone)]
+pub(crate) struct Local {
+    pub(crate) ty: Ty,
+    pub(crate) cell: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Way {
+    Leaves,
+    Shares,
+}
+
+pub(crate) enum Src {
+    Cell(LocalId),
+    Value(Expr),
+}
+
+pub(crate) struct Capture {
+    pub(crate) src: Src,
+    pub(crate) inner: LocalId,
+}
+
+pub(crate) enum Shape {
+    Plain,
+    Ctor { this: LocalId },
+    Value { ty: usize, caps: Vec<Capture> },
+    Named { ty: usize, target: Target },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Target {
+    Func(FuncId),
+    Host(HostId),
+}
+
+pub(crate) struct Func {
+    pub(crate) name: String,
+    pub(crate) span: Span,
+    pub(crate) shape: Shape,
+    pub(crate) locals: Vec<Local>,
+    pub(crate) lams: Vec<Rc<Lam>>,
+    pub(crate) params: Vec<LocalId>,
+    pub(crate) ret: Ty,
+    pub(crate) asy: bool,
+    pub(crate) body: Vec<Stmt>,
+}
+
+pub(crate) struct Lam {
+    pub(crate) params: Vec<LocalId>,
+    pub(crate) ret: Ty,
+    pub(crate) body: LamBody,
+}
+
+pub(crate) enum LamBody {
+    Value(Expr),
+    Block(Vec<Stmt>),
+}
+
+pub(crate) struct Stmt {
+    pub(crate) kind: StmtKind,
+    pub(crate) span: Span,
+}
+
+pub(crate) enum StmtKind {
+    Let(LocalId, Expr),
+    Wait(Option<LocalId>, Wait),
+    Set(Place, Expr),
+    Bump(Place, BinaryOperator, Expr),
+    Expr(Expr),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    Loop(Box<Loop>),
+    Each(Box<ForOf>),
+    Switch(Box<Switch>),
+    Break,
+    Continue,
+    Return(Option<Expr>),
+    Block(Vec<Stmt>),
+}
+
+pub(crate) enum Wait {
+    Call(FuncId, Vec<Expr>),
+    Host(HostId, Vec<Expr>),
+    Value(Expr, Vec<Expr>),
+}
+
+pub(crate) enum Place {
+    Local(LocalId),
+    Field(Expr, usize),
+    Index(Expr, Expr),
+}
+
+pub(crate) struct Loop {
+    pub(crate) test: Option<Expr>,
+    pub(crate) step: Vec<Stmt>,
+    pub(crate) body: Vec<Stmt>,
+}
+
+pub(crate) struct ForOf {
+    pub(crate) list: Expr,
+    pub(crate) item: LocalId,
+    pub(crate) held: LocalId,
+    pub(crate) at: LocalId,
+    pub(crate) body: Vec<Stmt>,
+}
+
+pub(crate) struct Switch {
+    pub(crate) on: Expr,
+    pub(crate) by_kind: bool,
+    pub(crate) arms: Vec<Arm>,
+    pub(crate) rest: Option<Vec<Stmt>>,
+}
+
+pub(crate) struct Arm {
+    pub(crate) tests: Vec<usize>,
+    pub(crate) body: Vec<Stmt>,
+}
+
+pub(crate) struct Expr {
+    pub(crate) kind: Kind,
+    pub(crate) ty: Ty,
+    pub(crate) span: Span,
+}
+
+pub(crate) struct Step {
+    pub(crate) op: BinaryOperator,
+    pub(crate) right: Expr,
+    pub(crate) span: Span,
+}
+
+pub(crate) enum Piece {
+    One(Expr),
+    Spread(Expr),
+}
+
+pub(crate) enum Kind {
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Dec([u8; 16]),
+    Null,
+    Lit(usize),
+    Local(LocalId),
+    Fit(Box<Expr>),
+    Narrow(Box<Expr>, bool),
+    Field(Box<Expr>, usize),
+    Index(Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+    Flip(Box<Expr>),
+    Chain(Box<Expr>, Vec<Step>),
+    Join(Vec<Expr>),
+    Compare(BinaryOperator, Box<Expr>, Box<Expr>),
+    IsNull(Box<Expr>, bool),
+    HasTag(Box<Expr>, usize, bool),
+    All(Vec<Expr>),
+    Any(Vec<Expr>),
+    Pick(Box<[Expr; 3]>),
+    OrElse(Box<[Expr; 2]>),
+    Call(FuncId, Vec<Expr>),
+    Host(HostId, Vec<Expr>),
+    CallValue(Box<Expr>, Vec<Expr>),
+    Inline(usize, Vec<Expr>),
+    ToNum(Box<Expr>),
+    Object {
+        tag: Option<usize>,
+        from: Option<Box<Expr>>,
+        fields: Vec<(usize, Expr)>,
+    },
+    Array(Vec<Piece>),
+    Template(Vec<Bit>),
+    Lib(Lib, Vec<Expr>),
+    Each(Box<Each>),
+    Closure(FuncId),
+}
+
+pub(crate) enum Bit {
+    Text(String),
+    Value(Expr),
+}
+
+pub(crate) struct Each {
+    pub(crate) op: EachOp,
+    pub(crate) list: Expr,
+    pub(crate) back: Back,
+    pub(crate) start: Option<Expr>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EachOp {
+    ForEach,
+    Map,
+    Filter,
+    Some,
+    Every,
+    Find,
+    FindIndex,
+    Reduce,
+    Sort,
+    ToSorted,
+}
+
+pub(crate) enum Back {
+    Inline(Rc<Lam>),
+    Named(Target),
+    Value(Expr),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MathOp {
+    Round,
+    Sqrt,
+    Floor,
+    Ceil,
+    Abs,
+    Trunc,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DecOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Round,
+    Neg,
+    Abs,
+    Text,
+    Fixed,
+    Cmp,
+    Eq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Parse,
+    From,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Lib {
+    Length,
+    Push,
+    Includes,
+    IndexOf,
+    Slice,
+    Reverse,
+    ToReversed,
+    JoinArray,
+    Text(StrOp),
+    Dec(DecOp),
+    Math(MathOp),
+    Divide,
+    Assert,
+    Drop,
+    ParseInt,
+    ParseNum,
+    Fixed,
+    Places,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StrOp {
+    Includes,
+    IndexOf,
+    StartsWith,
+    EndsWith,
+    Slice,
+    Trim,
+    TrimStart,
+    TrimEnd,
+    Split,
+    Repeat,
+    PadStart,
+    PadEnd,
+    Lower,
+    Upper,
+}
+
+impl Expr {
+    pub(crate) fn new(kind: Kind, ty: Ty, span: Span) -> Expr {
+        Expr { kind, ty, span }
+    }
+
+    pub(crate) fn num(&self) -> Option<Num> {
+        self.ty.num()
+    }
+}

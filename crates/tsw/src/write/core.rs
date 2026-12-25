@@ -1,0 +1,155 @@
+use wasm_encoder::{BlockType, Instruction as I, ValType};
+
+use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
+use crate::sites::{STACK_SLOTS, TrapKind};
+use crate::types::{Ro, Ty};
+
+use super::Out;
+
+impl Out<'_> {
+    pub(crate) fn tid_of(&mut self, t: &Ty) -> i32 {
+        let key = match t.plain() {
+            Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => Ty::Union(u, Ro::Mut),
+            k @ (Ty::Struct(..) | Ty::Union(..) | Ty::Array(..)) => k,
+            _ => return TID_RAW,
+        };
+        let pos = match self.tids.iter().position(|x| *x == key) {
+            Some(p) => p,
+            None => {
+                self.tids.push(key);
+                self.tids.len() - 1
+            }
+        };
+        1 + pos as i32
+    }
+
+    pub(crate) fn type_idx(&mut self, p: Vec<ValType>, r: Vec<ValType>) -> u32 {
+        if let Some(i) = self.types.iter().position(|(a, b)| *a == p && *b == r) {
+            return i as u32;
+        }
+        self.types.push((p, r));
+        (self.types.len() - 1) as u32
+    }
+
+    pub(crate) fn block_type(&mut self, t: &Ty) -> BlockType {
+        let v = t.vals();
+        match v.len() {
+            0 => BlockType::Empty,
+            1 => BlockType::Result(v[0]),
+            _ => BlockType::FunctionType(self.type_idx(vec![], v)),
+        }
+    }
+
+    pub(crate) fn intern(&mut self, s: &str) -> i32 {
+        if let Some(p) = self.strings.get(s) {
+            return *p;
+        }
+        while !self.data.len().is_multiple_of(4) {
+            self.data.push(0);
+        }
+        let p = self.data.len() as i32;
+        self.data.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        self.data
+            .extend_from_slice(&(s.encode_utf16().count() as u32).to_le_bytes());
+        self.data.extend_from_slice(s.as_bytes());
+        self.strings.insert(s.to_owned(), p);
+        p
+    }
+
+    pub(crate) fn intern_dec(&mut self, bytes: [u8; 16]) -> i32 {
+        while !self.data.len().is_multiple_of(4) {
+            self.data.push(0);
+        }
+        let p = self.data.len() as i32;
+        self.data.extend_from_slice(&bytes);
+        p
+    }
+
+    pub(crate) fn e(&mut self, i: I<'static>) {
+        match i {
+            I::Call(_) | I::CallIndirect { .. } => {
+                let id = self.mark(TrapKind::Call);
+                if self.call_stack {
+                    self.code.extend([
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(STACK_SLOTS as i32 - 1),
+                        I::I32And,
+                        I::I32Const(2),
+                        I::I32Shl,
+                        I::I32Const(id),
+                        I::I32Store(ma(STACK_AT, 2)),
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Add,
+                        I::GlobalSet(G_DEPTH),
+                        i,
+                        I::GlobalGet(G_DEPTH),
+                        I::I32Const(1),
+                        I::I32Sub,
+                        I::GlobalSet(G_DEPTH),
+                    ]);
+                    return;
+                }
+            }
+            I::Unreachable => {
+                self.mark(TrapKind::Stop);
+            }
+            _ => {}
+        }
+        self.code.push(i);
+    }
+
+    pub(crate) fn mark(&mut self, kind: TrapKind) -> i32 {
+        let id = if self.cur_span.is_empty() {
+            crate::sites::site_value(0, kind)
+        } else {
+            self.sites.id(self.cur_span, kind)
+        };
+        self.code.push(I::I32Const(id));
+        self.code.push(I::GlobalSet(G_SITE));
+        id
+    }
+
+    pub(crate) fn trap(&mut self, kind: TrapKind) {
+        self.mark(kind);
+        self.code.push(I::Unreachable);
+    }
+
+    pub(crate) fn marked(&mut self, kind: TrapKind, i: I<'static>) {
+        self.mark(kind);
+        self.code.push(i);
+    }
+
+    pub(crate) fn new_local(&mut self, t: &Ty) -> u32 {
+        let idx = self.n_params + self.locals.len() as u32;
+        self.locals.extend(t.vals());
+        idx
+    }
+
+    pub(crate) fn zero(&mut self, v: ValType) {
+        self.e(match v {
+            ValType::I64 => I::I64Const(0),
+            ValType::F64 => I::F64Const(0.0.into()),
+            ValType::F32 => I::F32Const(0.0.into()),
+            _ => I::I32Const(0),
+        });
+    }
+
+    pub(crate) fn get_vals(&mut self, idx: u32, t: &Ty) {
+        for k in 0..t.vals().len() as u32 {
+            self.e(I::LocalGet(idx + k));
+        }
+    }
+
+    pub(crate) fn set_vals(&mut self, idx: u32, t: &Ty) {
+        for k in (0..t.vals().len() as u32).rev() {
+            self.e(I::LocalSet(idx + k));
+        }
+    }
+
+    pub(crate) fn tmp(&mut self, v: ValType) -> u32 {
+        let idx = self.n_params + self.locals.len() as u32;
+        self.locals.push(v);
+        idx
+    }
+}

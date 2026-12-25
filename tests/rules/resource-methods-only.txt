@@ -1,0 +1,1 @@
+2:3: a resource class only declares methods [resource-methods-only]

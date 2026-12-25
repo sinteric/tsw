@@ -1,0 +1,1 @@
+3:10: `twice` here is a value of type i64, not a function: rename it to call the function `twice` [callable-values]

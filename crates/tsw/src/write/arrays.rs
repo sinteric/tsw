@@ -1,0 +1,245 @@
+use wasm_encoder::{BlockType, Instruction as I, ValType};
+
+use crate::ir::Expr;
+use crate::layout::{F_STREQ, ma};
+use crate::types::Ty;
+
+use super::Out;
+use super::stmt::element;
+
+impl<'c> Out<'c> {
+    pub(crate) fn slot_addr(&mut self, arr: u32, i: u32, el: &Ty) {
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::LocalGet(i));
+        self.e(I::I32Const(el.elem_shift() as i32));
+        self.e(I::I32Shl);
+        self.e(I::I32Add);
+    }
+
+    pub(crate) fn step_by(&mut self, i: u32, by: i32) {
+        self.e(I::LocalGet(i));
+        self.e(I::I32Const(by));
+        self.e(I::I32Add);
+        self.e(I::LocalSet(i));
+    }
+
+    pub(crate) fn held_array(&mut self, x: &'c Expr) -> (u32, u32) {
+        self.expr(x);
+        let (arr, n) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
+        self.e(I::LocalTee(arr));
+        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::LocalSet(n));
+        (arr, n)
+    }
+
+    pub(crate) fn array_search(&mut self, on: &'c Expr, x: &'c Expr, includes: bool) {
+        let el = element(&on.ty);
+        let (arr, n) = self.held_array(on);
+        self.expr(x);
+        let needle = self.new_local(el);
+        self.e(I::LocalSet(needle));
+        let (found, i) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
+        let at = self.new_local(el);
+        for i in [
+            I::I32Const(-1),
+            I::LocalSet(found),
+            I::I32Const(0),
+            I::LocalSet(i),
+            I::Block(BlockType::Empty),
+            I::Loop(BlockType::Empty),
+            I::LocalGet(i),
+            I::LocalGet(n),
+            I::I32GeU,
+            I::BrIf(1),
+        ] {
+            self.e(i);
+        }
+        self.slot_addr(arr, i, el);
+        self.load(el, 0);
+        self.e(I::LocalSet(at));
+        self.same(el, at, needle, includes);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::LocalGet(i));
+        self.e(I::LocalSet(found));
+        self.e(I::Br(2));
+        self.e(I::End);
+        self.step_by(i, 1);
+        self.e(I::Br(0));
+        self.e(I::End);
+        self.e(I::End);
+        self.e(I::LocalGet(found));
+        if includes {
+            self.e(I::I32Const(0));
+            self.e(I::I32GeS);
+        } else {
+            self.e(I::I64ExtendI32S);
+        }
+    }
+
+    fn same(&mut self, el: &Ty, x: u32, y: u32, nan_is_nan: bool) {
+        self.e(I::LocalGet(x));
+        self.e(I::LocalGet(y));
+        match el {
+            Ty::Num(n) => {
+                self.num_eq(*n, true);
+                if n.is_float() && nan_is_nan {
+                    self.e(I::LocalGet(x));
+                    self.e(I::LocalGet(x));
+                    self.num_eq(*n, false);
+                    self.e(I::LocalGet(y));
+                    self.e(I::LocalGet(y));
+                    self.num_eq(*n, false);
+                    self.e(I::I32And);
+                    self.e(I::I32Or);
+                }
+            }
+            Ty::Str => self.e(I::Call(self.fb + F_STREQ)),
+            _ => self.e(I::I32Eq),
+        }
+    }
+
+    pub(crate) fn array_slice(&mut self, args: &'c [Expr]) {
+        let el = element(&args[0].ty);
+        self.expr(&args[0]);
+        let (arr, n) = (self.tmp(ValType::I32), self.tmp(ValType::I64));
+        self.e(I::LocalTee(arr));
+        self.e(I::I64Load32U(ma(0, 2)));
+        self.e(I::LocalSet(n));
+        let start = if let Some(x) = args.get(1) {
+            self.slice_bound(x, n)
+        } else {
+            let zero = self.tmp(ValType::I64);
+            self.e(I::I64Const(0));
+            self.e(I::LocalSet(zero));
+            zero
+        };
+        let end = args.get(2).map_or(n, |x| self.slice_bound(x, n));
+        let count = self.tmp(ValType::I32);
+        for i in [
+            I::LocalGet(end),
+            I::LocalGet(start),
+            I::I64Sub,
+            I::I64Const(0),
+            I::LocalGet(end),
+            I::LocalGet(start),
+            I::I64GtS,
+            I::Select,
+            I::I32WrapI64,
+            I::LocalSet(count),
+        ] {
+            self.e(i);
+        }
+        let from = self.tmp(ValType::I32);
+        self.e(I::LocalGet(start));
+        self.e(I::I32WrapI64);
+        self.e(I::LocalSet(from));
+        let h = self.copy_of(arr, from, count, el);
+        self.e(I::LocalGet(h));
+    }
+
+    pub(crate) fn copy_of(&mut self, arr: u32, from: u32, count: u32, el: &Ty) -> u32 {
+        let h = self.new_array(el, count, count);
+        self.e(I::LocalGet(h));
+        self.e(I::I32Load(ma(8, 2)));
+        self.slot_addr(arr, from, el);
+        self.e(I::LocalGet(count));
+        self.e(I::I32Const(el.elem_shift() as i32));
+        self.e(I::I32Shl);
+        self.e(I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        });
+        h
+    }
+
+    fn slice_bound(&mut self, x: &'c Expr, n: u32) -> u32 {
+        self.expr(x);
+        let (v, out) = (self.tmp(ValType::I64), self.tmp(ValType::I64));
+        for i in [
+            I::LocalSet(v),
+            I::LocalGet(n),
+            I::LocalGet(v),
+            I::I64Add,
+            I::LocalTee(out),
+            I::I64Const(0),
+            I::LocalGet(out),
+            I::I64Const(0),
+            I::I64GtS,
+            I::Select,
+            I::LocalGet(v),
+            I::LocalGet(n),
+            I::LocalGet(v),
+            I::LocalGet(n),
+            I::I64LtS,
+            I::Select,
+            I::LocalGet(v),
+            I::I64Const(0),
+            I::I64LtS,
+            I::Select,
+            I::LocalSet(out),
+        ] {
+            self.e(i);
+        }
+        out
+    }
+
+    pub(crate) fn array_reverse(&mut self, on: &'c Expr, copy: bool) {
+        let el = element(&on.ty);
+        let (arr, n) = self.held_array(on);
+        let dst = if copy { self.new_array(el, n, n) } else { arr };
+        let (i, j) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
+        for op in [
+            I::I32Const(0),
+            I::LocalSet(i),
+            I::LocalGet(n),
+            I::I32Const(1),
+            I::I32Sub,
+            I::LocalSet(j),
+            I::Block(BlockType::Empty),
+            I::Loop(BlockType::Empty),
+            I::LocalGet(j),
+            I::LocalGet(i),
+            if copy { I::I32LtS } else { I::I32LeS },
+            I::BrIf(1),
+        ] {
+            self.e(op);
+        }
+        let (a, b) = (self.new_local(el), self.new_local(el));
+        for (at, v) in [(i, a), (j, b)] {
+            self.slot_addr(arr, at, el);
+            self.load(el, 0);
+            self.set_vals(v, el);
+        }
+        for (at, v) in [(i, b), (j, a)] {
+            self.slot_addr(dst, at, el);
+            self.get_vals(v, el);
+            self.store(el, 0);
+        }
+        self.step_by(i, 1);
+        self.step_by(j, -1);
+        self.e(I::Br(0));
+        self.e(I::End);
+        self.e(I::End);
+        self.e(I::LocalGet(dst));
+    }
+
+    pub(crate) fn js_round(&mut self) {
+        let x = self.tmp(ValType::F64);
+        let r = self.tmp(ValType::F64);
+        self.e(I::LocalTee(x));
+        self.e(I::F64Floor);
+        self.e(I::LocalTee(r));
+        self.e(I::F64Const(1.0.into()));
+        self.e(I::F64Add);
+        self.e(I::LocalGet(r));
+        self.e(I::LocalGet(x));
+        self.e(I::LocalGet(r));
+        self.e(I::F64Sub);
+        self.e(I::F64Const(0.5.into()));
+        self.e(I::F64Ge);
+        self.e(I::Select);
+        self.e(I::LocalGet(x));
+        self.e(I::F64Copysign);
+    }
+}

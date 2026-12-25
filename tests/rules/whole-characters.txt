@@ -1,0 +1,1 @@
+2:10: this string has a lone surrogate (`\uD800`-`\uDFFF` without its pair); write the whole character [whole-characters]
