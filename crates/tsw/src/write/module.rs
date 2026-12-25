@@ -19,7 +19,7 @@ use crate::layout::{
 use crate::runtime::{self, helpers};
 use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL};
 use crate::types::{Ty, slot_off};
-use crate::{R, casemap, decops, err, numparse, strops, text};
+use crate::{R, casemap, decops, err_rule, numparse, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
 
@@ -104,8 +104,9 @@ impl Out<'_> {
         let heap_base = inbox + inbox_len;
         let pages = (heap_base as u64 + 16).div_ceil(1 << 16);
         if pages > MAX_PAGES {
-            return err(
+            return err_rule(
                 Span::default(),
+                "program-size",
                 format!(
                     "the program's text, tables and host inbox take {heap_base} bytes, more than the 4 GiB a wasm memory holds"
                 ),

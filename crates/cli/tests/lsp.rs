@@ -176,6 +176,46 @@ fn an_error_in_an_imported_file_shows_on_that_file() {
     assert!(c.child.wait().expect("server ends").success(), "clean exit");
 }
 
+#[test]
+fn each_error_shows_on_its_file_and_its_fix_at_its_place() {
+    let dir = folder("many");
+    std::fs::write(
+        dir.join("half.ts"),
+        "export function half(n: i64): i64 {\n  return n / 2;\n}\n",
+    )
+    .expect("written");
+    let main = format!("file://{}/main.ts", dir.display());
+    let half = format!("file://{}/half.ts", dir.display());
+    let mut c = Client::start();
+    c.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    c.recv();
+    c.send(&json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": { "uri": main, "languageId": "typescript", "version": 1,
+            "text": "import { half } from \"./half.ts\";\nexport function run(n: i64): i64 {\n  const a = decimal(\"1\").add(0.3);\n  const b = decimal(\"2\").add(0.5);\n  return half(n);\n}\n" }
+    }}));
+    let in_half = c.diagnostics_for(&half);
+    assert_eq!(in_half.len(), 1, "{in_half:?}");
+    let d = c.diagnostics_for(&main);
+    assert_eq!(d.len(), 2, "{d:?}");
+    c.send(
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+            "textDocument": { "uri": main },
+            "range": d[1]["range"],
+            "context": { "diagnostics": [d[1]] },
+        }}),
+    );
+    let a = c.recv();
+    assert_eq!(a["result"].as_array().map(Vec::len), Some(1), "{a}");
+    assert_eq!(
+        a["result"][0]["edit"]["changes"][&main][0]["newText"], "decimal(\"0.5\")",
+        "{a}"
+    );
+    c.send(&json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown" }));
+    c.recv();
+    c.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
+    assert!(c.child.wait().expect("server ends").success(), "clean exit");
+}
+
 fn world_diagnostics(world: &str, dir: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
     let uri = format!("file://{}/main.ts", dir.display());
     let mut c = Client::start();

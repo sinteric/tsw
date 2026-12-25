@@ -5,10 +5,14 @@ and as fast as possible, and that AI and people use well. It is written as
 TypeScript, because TypeScript fits that goal; being in TypeScript is not by
 itself a reason for something to be in tsw. It is made for embedding.
 
-`tsw::compile(src)` returns the module or the first error with its
+`tsw::compile(src)` returns the module or the errors, the first one with its
 line and column. `tsw::compile_files(entry, &read)` compiles a program in
 several files: `read` gives a file's text by its path, the compiler follows
-the imports from `entry`, and the first error also names its file.
+the imports from `entry`, and each error also names its file.
+A `CompileError` is the first error; its `more` holds the others in the order
+of the text, up to 100 in all, and `all()` goes through every one. Text that
+does not parse gives one error, and errors in declarations come before those in
+function bodies, which are checked once the declarations are right.
 
 The module's memory may grow to the 4 GiB a WebAssembly memory holds. The
 host sets each app's limit with the engine's store limits,
@@ -109,17 +113,17 @@ call, so the budget covers the work between two awaits.
     `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
     section readers and writers.
   - `crates/cli`: the `tsw` command (`cargo run -p tsw-cli -- <command>`).
-    `tsw check <entry.ts>` compiles a program and reports the first error;
+    `tsw check <entry.ts>` compiles a program and reports its errors;
     `tsw build <entry.ts> -o <out.wasm>` writes the module (`--strip-sites`
-    drops the trap table and keeps the interface, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the error's fix and
+    drops the trap table and keeps the interface, `--call-stack` keeps the ring of call sites); `tsw fix <entry.ts>` applies the first fix that the errors have and
     compiles again until no error has a fix left, then writes the files
     (`--dry-run` writes nothing); `tsw site <module.wasm> [<site>]` prints the
     source place of a trap site; `tsw dts <file.wit>` prints a
     world's declarations, its exports as `export declare function` lines; `tsw lsp` is a language server on
     stdin and stdout. The server checks the file being edited as the main file
     of its program, reading its imports from the editor or the disk, and
-    publishes the first error, with its code and its rule's link, on the file
-    it is in; a code action applies the error's fix. Positions are in UTF-16,
+    publishes every error, with its code and its rule's link, on the file
+    it is in; a code action at an error applies its fix. Positions are in UTF-16,
     as LSP counts them. `initializationOptions.world` names a WIT file to
     check against; when it does not load, the server says so with
     `window/showMessage` and shows that error on every file it checks. A

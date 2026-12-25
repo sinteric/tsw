@@ -169,10 +169,11 @@ fn report(a: &Args, r: &Result<Output, CompileError>, extra: Value) -> ExitCode 
         }
         Err(e) => {
             if a.json {
-                let v = json!({ "ok": false, "errors": [error_json(e)] });
+                let v =
+                    json!({ "ok": false, "errors": e.all().map(error_json).collect::<Vec<_>>() });
                 println!("{}", merged(v, &extra));
             } else {
-                print_error(e);
+                e.all().for_each(print_error);
             }
             ExitCode::from(1)
         }
@@ -227,7 +228,10 @@ fn fix(a: &Args) -> Result<ExitCode, String> {
         };
         let r = compile_over(entry, &opts, &texts);
         let Err(e) = &r else { break r };
-        let (Some(f), Some(file)) = (&e.fix, &e.file) else {
+        let fixable = e
+            .all()
+            .find_map(|e| Some((e, e.fix.as_ref()?, e.file.as_ref()?)));
+        let Some((e, f, file)) = fixable else {
             break r;
         };
         if applied.len() == MAX_FIXES {

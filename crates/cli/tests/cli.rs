@@ -132,6 +132,65 @@ fn errors_name_the_file_in_a_program_of_several_files() {
     assert_eq!(v["errors"][0]["line"], 2, "{v}");
 }
 
+const TWO_FILES: [(&str, &str); 2] = [
+    (
+        "main.ts",
+        "import { half } from \"./half.ts\";\nexport function run(n: i64): i64 {\n  const k: string = n;\n  return half(missing) / 2;\n}\n",
+    ),
+    (
+        "half.ts",
+        "export function half(n: i64): i64 {\n  return n / 2;\n}\n",
+    ),
+];
+
+#[test]
+fn every_error_of_a_program_is_reported() {
+    let d = folder(&TWO_FILES);
+    let (code, v) = json(&["check", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 1, "{v}");
+    let places: Vec<String> = v["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let word = |k: &str| e[k].as_str().unwrap_or_default().to_owned();
+            format!(
+                "{}:{}:{} {}",
+                word("file"),
+                e["line"],
+                e["col"],
+                word("code")
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            "half.ts:2:10 int-division",
+            "main.ts:3:21 type-mismatch",
+            "main.ts:4:15 known-name",
+        ]
+    );
+    let (_, _, text) = run(&["check", &path(&d, "main.ts")]);
+    assert!(
+        text.contains("half.ts:2:10") && text.contains("main.ts:4:15"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_error_without_a_fix_does_not_hide_the_fix_of_a_later_one() {
+    let d = folder(&[(
+        "main.ts",
+        "export function run(n: i64): i64 {\n  const a: string = n;\n  const d = decimal(\"1\").add(0.1);\n  return n;\n}\n",
+    )]);
+    let (code, v) = json(&["fix", &path(&d, "main.ts"), "--json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["fixed"][0]["code"], "decimal-literal", "{v}");
+    assert_eq!(v["errors"][0]["code"], "type-mismatch", "{v}");
+    assert_eq!(v["errors"].as_array().map(Vec::len), Some(1), "{v}");
+}
+
 #[test]
 fn build_writes_a_module_whose_sites_read_back() {
     let d = folder(&[("main.ts", GOOD)]);

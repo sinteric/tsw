@@ -11,7 +11,7 @@ use crate::{RULES_URL, compile_over};
 struct Server {
     open: BTreeMap<PathBuf, String>,
     shown: BTreeSet<PathBuf>,
-    errors: BTreeMap<PathBuf, CompileError>,
+    errors: BTreeMap<PathBuf, Vec<CompileError>>,
     world: Option<World>,
     world_error: Option<String>,
 }
@@ -128,24 +128,28 @@ impl Server {
         let r = match &self.world_error {
             Some(msg) => Err(CompileError {
                 msg: msg.clone(),
-                file: None,
                 line: 1,
                 col: 1,
-                fix: None,
-                rule: None,
+                ..CompileError::default()
             }),
             None => compile_over(&entry.to_string_lossy(), &opts, &texts),
         };
         self.errors.clear();
-        let mut now = BTreeMap::new();
-        if let Err(e) = r {
+        let mut now: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
+        let found = r.err().map_or_else(Vec::new, |mut e| {
+            let more = std::mem::take(&mut e.more);
+            std::iter::once(e).chain(more).collect()
+        });
+        for e in found {
             let at = e
                 .file
                 .as_ref()
                 .map_or_else(|| entry.to_path_buf(), |f| dir.join(f));
             let text = self.text(&at);
-            now.insert(at.clone(), vec![diagnostic(&e, &text)]);
-            self.errors.insert(at, e);
+            now.entry(at.clone())
+                .or_default()
+                .push(diagnostic(&e, &text));
+            self.errors.entry(at).or_default().push(e);
         }
         let stale: Vec<PathBuf> = self
             .shown
@@ -179,31 +183,41 @@ impl Server {
             return json!([]);
         };
         let p = path_of(uri);
-        let Some(e) = self.errors.get(&p) else {
-            return json!([]);
-        };
-        let Some(f) = &e.fix else {
+        let Some(errors) = self.errors.get(&p) else {
             return json!([]);
         };
         let text = self.text(&p);
-        let (Some(old), Some(start), Some(end)) = (
-            text.get(f.start..f.end),
-            position(&text, f.start),
-            position(&text, f.end),
-        ) else {
-            return json!([]);
-        };
-        json!([{
-            "title": format!("Replace `{old}` with `{}`", f.text),
-            "kind": "quickfix",
-            "isPreferred": true,
-            "diagnostics": [diagnostic(e, &text)],
-            "edit": { "changes": { uri: [{
-                "range": { "start": start, "end": end },
-                "newText": f.text,
-            }] } },
-        }])
+        let near = |e: &&CompileError| touches(&params["range"], &diagnostic(e, &text)["range"]);
+        let actions = errors
+            .iter()
+            .filter(near)
+            .filter_map(|e| action(uri, &text, e));
+        Value::Array(actions.collect())
     }
+}
+
+fn touches(asked: &Value, shown: &Value) -> bool {
+    let at = |v: &Value| Some((v["line"].as_u64()?, v["character"].as_u64()?));
+    let (Some(from), Some(to)) = (at(&asked["start"]), at(&asked["end"])) else {
+        return true;
+    };
+    at(&shown["start"]).is_some_and(|s| s <= to) && at(&shown["end"]).is_some_and(|e| from <= e)
+}
+
+fn action(uri: &str, text: &str, e: &CompileError) -> Option<Value> {
+    let f = e.fix.as_ref()?;
+    let old = text.get(f.start..f.end)?;
+    let (start, end) = (position(text, f.start)?, position(text, f.end)?);
+    Some(json!({
+        "title": format!("Replace `{old}` with `{}`", f.text),
+        "kind": "quickfix",
+        "isPreferred": true,
+        "diagnostics": [diagnostic(e, text)],
+        "edit": { "changes": { uri: [{
+            "range": { "start": start, "end": end },
+            "newText": f.text,
+        }] } },
+    }))
 }
 
 fn diagnostic(e: &CompileError, text: &str) -> Value {
