@@ -28,8 +28,8 @@ export function sliced(s: string): string {
 }
 
 export function compare(s: string): string {
-  const long = "abcdefghijklmnopqrstuvwxyz";
-  const other = "abcdefghijklmnopqrstuvwxyZ";
+  const long: string = "abcdefghijklmnopqrstuvwxyz";
+  const other: string = "abcdefghijklmnopqrstuvwxyZ";
   const near = s + "x";
   return [
     `${s === s.slice(0)}`,

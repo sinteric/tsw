@@ -8,10 +8,9 @@ use harness::{
 const REFUSED: &[(&str, &str)] = &[
     ("rules.md fix checked-per-use", "TS2365"),
     ("rules.md fix no-type-constraints", "TS2339"),
-    ("tests/corpus/units.ts", "TS2367"),
 ];
 
-const REFUSED_GENERATED: &[&str] = &["TS2367"];
+const REFUSED_GENERATED: &[&str] = &[];
 
 fn written() -> Vec<Source> {
     let mut out: Vec<Source> = sources()

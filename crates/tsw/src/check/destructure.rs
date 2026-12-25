@@ -83,7 +83,9 @@ impl<'s> Check<'s> {
             let x = Expr::new(Kind::Field(Box::new(whole), i), ft, p.span);
             let new = NewVar {
                 mutable,
-                lit: None,
+                read: false,
+                known: None,
+                fixed: None,
                 ro_init: None,
                 frozen: self.alias_frozen(init, &ty)?,
             };

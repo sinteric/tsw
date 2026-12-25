@@ -1,0 +1,107 @@
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Value {
+    Str(Rc<str>),
+    Num(u64),
+    Bool(bool),
+}
+
+impl Value {
+    pub(crate) fn num(v: f64) -> Value {
+        Value::Num(if v == 0.0 { 0 } else { v.to_bits() })
+    }
+
+    pub(crate) fn truthy(&self) -> bool {
+        match self {
+            Value::Str(s) => !s.is_empty(),
+            Value::Num(bits) => *bits != 0,
+            Value::Bool(b) => *b,
+        }
+    }
+
+    pub(crate) fn shown(&self) -> String {
+        match self {
+            Value::Str(s) => format!("\"{s}\""),
+            Value::Num(bits) => f64::from_bits(*bits).to_string(),
+            Value::Bool(b) => b.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Known {
+    pub(crate) vals: Rc<[Value]>,
+    pub(crate) fresh: bool,
+    pub(crate) sure: bool,
+}
+
+impl Known {
+    pub(crate) fn one(v: Value) -> Known {
+        Known {
+            vals: Rc::new([v]),
+            fresh: true,
+            sure: true,
+        }
+    }
+
+    pub(crate) fn text(s: &str) -> Known {
+        Known::one(Value::Str(s.into()))
+    }
+
+    pub(crate) fn none() -> Known {
+        Known::of(vec![], true)
+    }
+
+    pub(crate) fn of(vals: Vec<Value>, fresh: bool) -> Known {
+        Known {
+            vals: vals.into(),
+            fresh,
+            sure: true,
+        }
+    }
+
+    pub(crate) fn kept(&self) -> Known {
+        let mut vals = self.vals.to_vec();
+        vals.sort_unstable();
+        Known {
+            sure: false,
+            ..Known::of(vals, self.fresh)
+        }
+    }
+
+    pub(crate) fn only(&self, keep: impl Fn(&Value) -> bool) -> Known {
+        let vals = self.vals.iter().filter(|v| keep(v)).cloned().collect();
+        Known {
+            sure: self.sure,
+            ..Known::of(vals, self.fresh)
+        }
+    }
+
+    pub(crate) fn or(&self, other: &Known) -> Known {
+        let more = other.vals.iter().filter(|v| !self.vals.contains(v));
+        let vals = self.vals.iter().chain(more).cloned().collect();
+        let old = |k: &Known| !k.fresh && !k.is_empty();
+        Known {
+            sure: self.sure && other.sure,
+            ..Known::of(vals, !old(self) && !old(other))
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.vals.is_empty()
+    }
+
+    pub(crate) fn within(&self, other: &Known) -> bool {
+        self.vals.iter().all(|v| other.vals.contains(v))
+    }
+
+    pub(crate) fn meets(&self, other: &Known) -> bool {
+        self.vals.iter().any(|v| other.vals.contains(v))
+    }
+
+    pub(crate) fn shown(&self, or: &str) -> String {
+        let all: Vec<String> = self.vals.iter().map(Value::shown).collect();
+        all.join(or)
+    }
+}

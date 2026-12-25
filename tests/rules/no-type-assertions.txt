@@ -1,1 +1,1 @@
-3:10: `!` is not allowed: check `!== null` or use `??` [no-type-assertions]
+3:10: `as` is not allowed [no-type-assertions]

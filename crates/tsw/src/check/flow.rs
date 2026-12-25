@@ -1,9 +1,86 @@
 use std::collections::BTreeMap;
 
-use crate::ir::LocalId;
+use crate::ir::{Expr, Kind, LocalId};
+use crate::known::{Known, Value};
 use crate::types::Ty;
 
 use super::Check;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Fact {
+    pub(crate) ty: Ty,
+    pub(crate) known: Option<Known>,
+}
+
+impl Fact {
+    pub(crate) fn of(x: &Expr) -> Fact {
+        Fact::new(x.ty.clone(), x.known.clone())
+    }
+
+    pub(crate) fn there(x: &Expr) -> Fact {
+        match &x.kind {
+            Kind::NotNull(x) => Fact::of(x),
+            _ => Fact::of(x),
+        }
+    }
+
+    pub(crate) fn new(ty: Ty, known: Option<Known>) -> Fact {
+        let none = known.as_ref().is_some_and(|k| k.vals.is_empty());
+        match ty {
+            Ty::Null(_) | Ty::NullLit if none => Fact::bare(Ty::NullLit),
+            _ if none => Fact::bare(Ty::Never),
+            ty => Fact { ty, known },
+        }
+    }
+
+    pub(crate) fn bare(ty: Ty) -> Fact {
+        Fact { ty, known: None }
+    }
+
+    pub(crate) fn element(t: &Ty) -> Fact {
+        match t {
+            Ty::Array(el, _, known) => Fact {
+                ty: (**el).clone(),
+                known: known.as_deref().cloned(),
+            },
+            _ => unreachable!("elements belong to an array"),
+        }
+    }
+
+    pub(crate) fn list(self) -> Ty {
+        Ty::list(self.ty, self.known)
+    }
+
+    pub(crate) fn or_null(self) -> Fact {
+        Fact {
+            ty: self.ty.or_null(),
+            ..self
+        }
+    }
+
+    pub(crate) fn given(self) -> Fact {
+        if self.known.as_ref().is_some_and(Known::is_empty) {
+            return Fact::bare(self.ty);
+        }
+        let one = self.known.as_ref().is_some_and(|k| k.vals.len() == 1);
+        if one && self.is_new() && !matches!(self.ty, Ty::Null(_)) {
+            return Fact::bare(self.ty);
+        }
+        self
+    }
+
+    pub(crate) fn is_new(&self) -> bool {
+        self.known.as_ref().is_some_and(|k| k.fresh)
+    }
+
+    pub(crate) fn not_null(self) -> Fact {
+        match self.ty {
+            Ty::Null(t) => Fact { ty: *t, ..self },
+            Ty::NullLit => Fact::bare(Ty::Never),
+            ty => Fact { ty, ..self },
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Path<'s> {
@@ -11,12 +88,12 @@ pub(crate) struct Path<'s> {
     pub(crate) names: Vec<&'s str>,
 }
 
-type Known = BTreeMap<LocalId, Vec<(Vec<String>, Ty)>>;
+type Facts = BTreeMap<LocalId, Vec<(Vec<String>, Fact)>>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Flow {
     pub(crate) live: bool,
-    known: Known,
+    facts: Facts,
     unset: Vec<String>,
 }
 
@@ -32,50 +109,53 @@ impl Flow {
         Flow::default()
     }
 
-    pub(crate) fn get(&self, p: &Path<'_>) -> Option<&Ty> {
-        self.known
+    pub(crate) fn get(&self, p: &Path<'_>) -> Option<&Fact> {
+        self.facts
             .get(&p.root)?
             .iter()
             .find(|(n, _)| same(n, &p.names))
             .map(|(_, t)| t)
     }
 
-    pub(crate) fn learn(&mut self, p: &Path<'_>, t: Ty) {
-        let at = self.known.entry(p.root).or_default();
-        at.retain(|(n, _)| !starts(n, &p.names));
-        at.push((p.names.iter().map(|n| (*n).to_owned()).collect(), t));
+    pub(crate) fn learn(&mut self, p: &Path<'_>, f: Fact) {
+        if !self.live {
+            return;
+        }
+        let at = self.facts.entry(p.root).or_default();
+        at.retain(|(n, _)| !same(n, &p.names));
+        at.push((p.names.iter().map(|n| (*n).to_owned()).collect(), f));
     }
 
     pub(crate) fn forget(&mut self, p: &Path<'_>) {
         if p.names.is_empty() {
-            self.known.remove(&p.root);
+            self.facts.remove(&p.root);
             return;
         }
-        if let Some(at) = self.known.get_mut(&p.root) {
+        if let Some(at) = self.facts.get_mut(&p.root) {
             at.retain(|(n, _)| !starts(n, &p.names));
             if at.is_empty() {
-                self.known.remove(&p.root);
+                self.facts.remove(&p.root);
             }
         }
     }
 
     pub(crate) fn forget_root(&mut self, root: LocalId) {
-        self.known.remove(&root);
+        self.facts.remove(&root);
     }
 
-    pub(crate) fn closed(&self, lets: &[LocalId]) -> Flow {
-        let mut known = Known::new();
-        for (root, at) in &self.known {
-            if lets.contains(root) {
+    pub(crate) fn closed(&self, lets: &[(LocalId, u32)], start: u32) -> Flow {
+        let mut facts = Facts::new();
+        for (root, at) in &self.facts {
+            if lets.iter().any(|(id, last)| id == root && *last > start) {
                 continue;
             }
             if let Some(whole) = at.iter().find(|(n, _)| n.is_empty()) {
-                known.insert(*root, vec![whole.clone()]);
+                facts.insert(*root, vec![whole.clone()]);
             }
         }
         Flow {
             live: true,
-            known,
+            facts,
             unset: self.unset.clone(),
         }
     }
@@ -113,9 +193,9 @@ impl Check<'_> {
         if !b.live || a == b {
             return a;
         }
-        let mut known = Known::new();
-        for (root, at) in &a.known {
-            let Some(other) = b.known.get(root) else {
+        let mut facts = Facts::new();
+        for (root, at) in &a.facts {
+            let Some(other) = b.facts.get(root) else {
                 continue;
             };
             let mut kept = vec![];
@@ -128,7 +208,7 @@ impl Check<'_> {
                 }
             }
             if !kept.is_empty() {
-                known.insert(*root, kept);
+                facts.insert(*root, kept);
             }
         }
         let mut unset = a.unset;
@@ -139,26 +219,141 @@ impl Check<'_> {
         }
         Flow {
             live: true,
-            known,
+            facts,
             unset,
         }
     }
 
-    fn wider(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+    fn wider(&self, a: &Fact, b: &Fact) -> Option<Fact> {
+        let known = match (&a.ty, &b.ty) {
+            (Ty::Never | Ty::NullLit, _) => b.known.clone(),
+            (_, Ty::Never | Ty::NullLit) => a.known.clone(),
+            _ => match (&a.known, &b.known) {
+                (Some(x), Some(y)) => Some(x.or(y)),
+                _ => None,
+            },
+        };
+        let ty = self.wider_ty(&a.ty, &b.ty)?;
+        let known = known.filter(|k| !self.every_value(&ty, k));
+        Some(Fact { ty, known })
+    }
+
+    pub(crate) fn wider_ty(&self, a: &Ty, b: &Ty) -> Option<Ty> {
         match (a, b) {
             (a, b) if a == b => Some(a.clone()),
+            (Ty::Never, t) | (t, Ty::Never) => Some(t.clone()),
+            (Ty::NullLit, t) | (t, Ty::NullLit) => Some(t.clone().or_null()),
+            (Ty::Null(a), Ty::Null(b)) => self.wider_ty(a, b).map(Ty::or_null),
+            (Ty::Null(a), b) | (b, Ty::Null(a)) => self.wider_ty(a, b).map(Ty::or_null),
             (
-                Ty::Variant(u, _, r) | Ty::Cases(u, _, r),
-                Ty::Variant(w, _, q) | Ty::Cases(w, _, q),
+                Ty::Variant(u, _, r) | Ty::Cases(u, _, r) | Ty::Union(u, r),
+                Ty::Variant(w, _, q) | Ty::Cases(w, _, q) | Ty::Union(w, q),
             ) if u == w && r == q => {
                 let mut all = self.t.cases_of(a);
                 all.extend(self.t.cases_of(b));
                 all.sort_unstable();
                 all.dedup();
-                (all.len() < self.t.unions[*u].variants.len())
-                    .then(|| self.t.of_cases(*u, &all, *r))
+                Some(self.t.of_cases(*u, &all, *r))
             }
             _ => None,
+        }
+    }
+
+    pub(crate) fn every_value(&self, t: &Ty, k: &Known) -> bool {
+        match t {
+            Ty::Null(t) => self.every_value(t, k),
+            Ty::Bool => k.vals.len() == 2,
+            Ty::Lits(set) => k.vals.len() == self.t.lits[*set].members.len(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn values(&self, f: &Fact) -> Option<Known> {
+        if f.known.is_some() {
+            return f.known.clone();
+        }
+        let vals = match &f.ty {
+            Ty::Null(t) => return self.values(&Fact::bare((**t).clone())),
+            Ty::Never | Ty::NullLit => vec![],
+            Ty::Bool => vec![Value::Bool(true), Value::Bool(false)],
+            Ty::Lits(set) => {
+                let ms = &self.t.lits[*set].members;
+                ms.iter().map(|m| Value::Str(m.as_str().into())).collect()
+            }
+            _ => return None,
+        };
+        Some(Known::of(vals, false))
+    }
+
+    pub(crate) fn own(&self, x: &Expr) -> Fact {
+        match &x.kind {
+            Kind::Null => Fact::bare(Ty::NullLit),
+            Kind::Fit(from) => self.own(from),
+            Kind::Pick(arms) => self
+                .wider(&self.own(&arms[1]), &self.own(&arms[2]))
+                .unwrap_or_else(|| Fact::of(x)),
+            Kind::OrElse(sides) => self
+                .wider(&self.own(&sides[0]).not_null(), &self.own(&sides[1]))
+                .unwrap_or_else(|| Fact::of(x)),
+            _ => Fact::of(x),
+        }
+    }
+
+    pub(crate) fn exact(&self, ty: &Ty, x: &Expr) -> Fact {
+        let own = self.own(x);
+        let none = own.ty == Ty::NullLit;
+        let known = own.known.clone().or_else(|| none.then(Known::none));
+        Fact {
+            ty: self.exact_ty(ty, &own.ty),
+            known: known.filter(|k| !self.every_value(ty, k)),
+        }
+    }
+
+    fn exact_ty(&self, ty: &Ty, own: &Ty) -> Ty {
+        let cases = self.t.cases_of(own);
+        match ty {
+            Ty::Null(t) => self.exact_ty(t, own).or_null(),
+            Ty::Union(u, r) if !cases.is_empty() => self.t.of_cases(*u, &cases, *r),
+            t => t.clone(),
+        }
+    }
+
+    pub(crate) fn both(&self, a: Fact, b: &Fact) -> Fact {
+        let ty = self.wider_ty(&a.ty, &b.ty).unwrap_or_else(|| a.ty.clone());
+        let known = match (&a.known, &b.known) {
+            (Some(x), Some(y)) => Some(x.or(y)),
+            _ => None,
+        };
+        let known = known.filter(|k| !self.every_value(&ty, k));
+        Fact { ty, known }
+    }
+
+    pub(crate) fn assigned(&self, declared: &Ty, x: &Expr) -> Option<Fact> {
+        let own = self.own(x);
+        if own.ty == Ty::Never {
+            return None;
+        }
+        let (ty, holds) = self.reduced(declared, &own.ty);
+        let known = self.values(&own).filter(|_| holds).map(|k| Known {
+            fresh: k.fresh && matches!(declared, Ty::Bool),
+            ..k
+        });
+        let known = known.filter(|k| !self.every_value(&ty, k));
+        (ty != *declared || known.is_some()).then_some(Fact { ty, known })
+    }
+
+    fn reduced(&self, declared: &Ty, own: &Ty) -> (Ty, bool) {
+        match (declared, own) {
+            (Ty::Null(_), Ty::NullLit) => (Ty::NullLit, false),
+            (Ty::Null(t), Ty::Null(o)) => {
+                let (ty, holds) = self.reduced(t, o);
+                (ty.or_null(), holds)
+            }
+            (Ty::Null(t), o) => self.reduced(t, o),
+            (Ty::Union(u, r), Ty::Variant(w, ..) | Ty::Cases(w, ..)) if u == w => {
+                (self.t.of_cases(*u, &self.t.cases_of(own), *r), false)
+            }
+            (t, _) => (t.clone(), matches!(t, Ty::Lits(_) | Ty::Bool)),
         }
     }
 

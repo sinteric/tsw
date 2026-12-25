@@ -31,11 +31,11 @@ pub(crate) fn tag_width(n: usize) -> u32 {
 impl Out<'_> {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
-            Ty::Void | Ty::NullLit => return None,
+            Ty::Void | Ty::NullLit | Ty::Never => return None,
             Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
-            Ty::Array(el, _) => Wit::List(Box::new(self.wit(el)?)),
+            Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
             Ty::Null(x) => Wit::Option(Box::new(self.wit(x)?)),
             Ty::Struct(i, _) => Wit::Record(
                 self.t.structs[*i]
@@ -108,7 +108,7 @@ impl Out<'_> {
 
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {
         match t {
-            Ty::Void | Ty::NullLit => vec![],
+            Ty::Void | Ty::NullLit | Ty::Never => vec![],
             Ty::Num(n) => vec![n.val()],
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
@@ -176,7 +176,7 @@ impl Out<'_> {
 
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
         match t {
-            Ty::Void | Ty::NullLit => (0, 1),
+            Ty::Void | Ty::NullLit | Ty::Never => (0, 1),
             Ty::Num(n) => (n.bytes(), n.bytes()),
             Ty::Dec => (16, 8),
             Ty::Bool => (1, 1),

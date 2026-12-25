@@ -632,7 +632,7 @@ impl Gen<'_> {
             self.w(" })");
             return;
         }
-        if t == Ty::F64 || self.chance(50) {
+        if t != Ty::I64 || self.chance(50) {
             let _ = write!(self.out, "pick<{name}>(");
         } else {
             self.w("pick(");
@@ -676,6 +676,16 @@ impl Gen<'_> {
         self.w("(");
         self.expr(t, d + 1);
         let _ = write!(self.out, " {op} ");
+        self.expr(t, d + 1);
+        self.w(")");
+    }
+
+    fn equal(&mut self, t: Ty, same: bool, d: u32) {
+        let _ = write!(self.out, "(pick<{}>(true, ", t.name());
+        self.expr(t, d + 1);
+        self.w(", ");
+        self.leaf(t);
+        self.w(if same { ") === " } else { ") !== " });
         self.expr(t, d + 1);
         self.w(")");
     }
@@ -957,8 +967,10 @@ impl Gen<'_> {
         match self.pick(10) {
             0 | 1 => {
                 let t = if self.chance(70) { Ty::I64 } else { Ty::F64 };
-                let op = ["<", "<=", ">", ">=", "===", "!=="][self.pick(6)];
-                self.binary(t, op, d);
+                match self.pick(6) {
+                    k @ 0..4 => self.binary(t, ["<", "<=", ">", ">="][k], d),
+                    k => self.equal(t, k == 4, d),
+                }
             }
             2 => self.binary(Ty::Bool, "&&", d),
             3 => self.binary(Ty::Bool, "||", d),
@@ -972,10 +984,11 @@ impl Gen<'_> {
                     self.leaf(Ty::Bool);
                 }
             }
-            6 => self.binary(Ty::Bool, "===", d),
+            6 => self.equal(Ty::Bool, true, d),
             7 => {
-                self.w("(");
+                self.w("(pick<string>(true, ");
                 self.template(d);
+                self.w(", \"\")");
                 let op = if self.chance(50) { " === " } else { " !== " };
                 self.w(op);
                 self.template(d);

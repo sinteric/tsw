@@ -16,7 +16,7 @@ use super::{C, Check, Fail, Frame, fail};
 pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,
-    pub(crate) lit: Option<&'s str>,
+    pub(crate) written: bool,
 }
 
 impl<'s> Check<'s> {
@@ -113,11 +113,8 @@ impl<'s> Check<'s> {
                 "a module constant holds a value made of literals",
             );
         }
-        let lit = match (&d.type_annotation, unparen(init)) {
-            (None, Expression::StringLiteral(s)) => s.value.as_str(),
-            _ => None,
-        };
-        Ok(ConstDef { init, ty, lit })
+        let written = d.type_annotation.is_some();
+        Ok(ConstDef { init, ty, written })
     }
 
     pub(crate) fn apart(
@@ -221,9 +218,6 @@ impl<'s> Check<'s> {
         let Some(def) = self.consts[k].clone() else {
             return Err(Fail::Told);
         };
-        if let Some(e) = self.lit_use(def.lit, exp, span) {
-            return Ok(e);
-        }
         let outer = std::mem::replace(&mut self.in_const, true);
         let r = self.expr_as(def.init, &def.ty);
         self.in_const = outer;
@@ -231,7 +225,11 @@ impl<'s> Check<'s> {
         if !outer {
             e.ty = def.ty.deep();
         }
-        Ok(e)
+        if def.written {
+            e.known = None;
+        }
+        e.span = span;
+        Ok(self.as_lits(e, exp))
     }
 }
 

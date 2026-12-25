@@ -7,6 +7,7 @@ use crate::ir::{Expr, FuncId, Kind, Lib, Target};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Num, Ty};
 
+use super::cond::Test;
 use super::generic::Early;
 use super::{C, Check, Fail, Name, fail};
 
@@ -224,8 +225,13 @@ impl<'s> Check<'s> {
         Ok(Some(match name {
             "idiv" => self.idiv_call(c, args, exp)?,
             "assert" => {
-                let out = self.arguments(name, None, &[Ty::Bool], args, vec![], c.span)?;
-                Expr::new(Kind::Lib(Lib::Assert, out), Ty::Void, c.span)
+                let [a] = args else {
+                    return takes(c.span, "`assert`", 1);
+                };
+                let Test { x, yes, .. } = self.value_test(a)?;
+                let x = self.fit(x, &Ty::Bool, a.span())?;
+                self.f().flow = yes;
+                Expr::new(Kind::Lib(Lib::Assert, vec![x]), Ty::Void, c.span)
             }
             "drop" => self.drop_call(c, args)?,
             "decimal" | "parseDecimal" | "toDecimal" => self.dec_builtin(c, name, args)?,

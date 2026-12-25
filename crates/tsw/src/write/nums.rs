@@ -34,6 +34,25 @@ impl Out<'_> {
         });
     }
 
+    pub(crate) fn num_truthy(&mut self, n: Num) {
+        match n.val() {
+            ValType::F64 => {
+                self.e(I::F64Abs);
+                self.e(I::F64Const(0.0.into()));
+                self.e(I::F64Gt);
+            }
+            ValType::F32 => {
+                self.e(I::F32Abs);
+                self.e(I::F32Const(0.0.into()));
+                self.e(I::F32Gt);
+            }
+            _ => {
+                self.num_const_int(n, 0);
+                self.num_eq(n, false);
+            }
+        }
+    }
+
     pub(crate) fn num_order(&mut self, n: Num, op: B) {
         let s = n.signed();
         self.e(match (n.val(), op) {

@@ -693,6 +693,11 @@ impl Printer<'_> {
                 self.expr(&a.argument)?;
                 self.w(")");
             }
+            Expression::TSNonNullExpression(x) => {
+                self.w("__there(");
+                self.expr(&x.expression)?;
+                self.w(")");
+            }
             Expression::ObjectExpression(o) => self.object(o)?,
             Expression::ArrowFunctionExpression(f) => self.arrow(f)?,
             Expression::ArrayExpression(a) => self.array(a)?,
@@ -755,6 +760,8 @@ impl Printer<'_> {
         let op = match b.operator {
             BinaryOperator::StrictEquality => "===",
             BinaryOperator::StrictInequality => "!==",
+            BinaryOperator::Equality => "==",
+            BinaryOperator::Inequality => "!=",
             BinaryOperator::LessThan => "<",
             BinaryOperator::LessEqualThan => "<=",
             BinaryOperator::GreaterThan => ">",

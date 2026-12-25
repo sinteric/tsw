@@ -10,6 +10,7 @@ use crate::ir::{Expr, Func, Host, Kind, Place, Shape, Stmt, StmtKind};
 use crate::types::{FnSig, Method, Ro, Ty};
 
 use super::decl::{Job, Work};
+use super::flow::Fact;
 use super::{C, Check, Frame, fail};
 
 type CtorParams<'s> = (Vec<Ty>, Vec<Option<&'s Expression<'s>>>);
@@ -370,7 +371,7 @@ impl<'s> Check<'s> {
             .flat_map(|m| &m.value.params.items)
             .zip(&sig.params)
         {
-            params.push(self.bind_param(prm, t));
+            params.push(self.bind_param(prm, &Fact::bare(t.clone())));
         }
         let fields = self.t.structs[self.t.classes[ci].st].fields.clone();
         let names = fields.iter().map(|(n, _)| n.clone()).collect();

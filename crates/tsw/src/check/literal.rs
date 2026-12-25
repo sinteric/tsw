@@ -2,9 +2,11 @@ use oxc_ast::ast::{Expression, NumericLiteral, StringLiteral};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind};
+use crate::known::{Known, Value};
 use crate::syntax::{float_text, int_text, unparen};
 use crate::types::{Num, Ty};
 
+use super::flow::Fact;
 use super::resolve::LONE;
 use super::{C, Check, fail, fail_fix};
 
@@ -37,6 +39,14 @@ fn place(exp: Option<&Ty>) -> Option<Num> {
     }
 }
 
+fn plain_read(x: &Expr) -> bool {
+    match &x.kind {
+        Kind::Local(_) | Kind::Str(_) | Kind::Lit(_) => !matches!(x.ty, Ty::Null(_)),
+        Kind::Narrow(from, false) => matches!(from.kind, Kind::Local(_)),
+        _ => false,
+    }
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn number(
         &self,
@@ -65,7 +75,8 @@ impl<'s> Check<'s> {
                     format!("{shown} does not fit in an f32, whose largest value is 3.4028235e38"),
                 );
             }
-            return Ok(Expr::new(Kind::Float(v), Ty::Num(k), span));
+            let known = Some(Known::one(Value::num(v)));
+            return Ok(Expr::new(Kind::Float(v), Ty::Num(k), span).with(known));
         }
         let name = k.name();
         let a = if name.starts_with('u') { "a" } else { "an" };
@@ -81,7 +92,8 @@ impl<'s> Check<'s> {
             .map(|m| if neg { -m } else { m });
         let edge = match v {
             Some(v) if (k.min()..=k.max()).contains(&v) => {
-                return Ok(Expr::new(Kind::Int(v), Ty::Num(k), span));
+                let known = Some(Known::one(Value::num(v as f64)));
+                return Ok(Expr::new(Kind::Int(v), Ty::Num(k), span).with(known));
             }
             Some(v) if v < k.min() => format!("smallest value is {}", k.min()),
             _ => format!("largest value is {}", k.max()),
@@ -102,20 +114,57 @@ impl<'s> Check<'s> {
 
     pub(crate) fn string(&self, text: Option<&str>, span: Span) -> C<Expr> {
         match text {
-            Some(t) => Ok(Expr::new(Kind::Str(t.to_owned()), Ty::Str, span)),
+            Some(t) => {
+                Ok(Expr::new(Kind::Str(t.to_owned()), Ty::Str, span).with(Some(Known::text(t))))
+            }
             None => fail(span, "whole-characters", LONE),
         }
     }
 
-    pub(crate) fn lit_use(&self, lit: Option<&str>, exp: Option<&Ty>, span: Span) -> Option<Expr> {
-        let set = exp?.plain_lits()?;
-        let k = self.t.lit_index(set, lit?)?;
-        Some(Expr::new(Kind::Lit(k), Ty::Lits(set), span))
+    pub(crate) fn fits_lits(&self, f: &Fact, want: &Ty) -> Option<usize> {
+        let set = want.plain_lits()?;
+        let from = match &f.ty {
+            Ty::Null(t) if matches!(want, Ty::Null(_)) => t,
+            t => t,
+        };
+        if !matches!(from, Ty::Str | Ty::Lits(_)) {
+            return None;
+        }
+        let all = self.values(f)?.vals.iter().all(|v| match v {
+            Value::Str(s) => self.t.lit_index(set, s).is_some(),
+            _ => false,
+        });
+        all.then_some(set)
+    }
+
+    pub(crate) fn as_lits(&self, x: Expr, want: Option<&Ty>) -> Expr {
+        let Some(set) = want.and_then(|t| self.fits_lits(&Fact::of(&x), t)) else {
+            return x;
+        };
+        let known = self.values(&Fact::of(&x));
+        let ty = match x.ty {
+            Ty::Null(_) => Ty::Lits(set).or_null(),
+            _ => Ty::Lits(set),
+        };
+        let single = match known.as_ref().map(|k| &k.vals[..]) {
+            Some([Value::Str(s)]) if x.ty != ty && plain_read(&x) => self.t.lit_index(set, s),
+            _ => None,
+        };
+        let span = x.span;
+        let kind = match single {
+            Some(k) => Kind::Lit(k),
+            None if x.ty == ty => return x,
+            None => Kind::Fit(Box::new(x)),
+        };
+        Expr::new(kind, ty, span).with(known)
     }
 
     pub(crate) fn lit_const(&self, set: usize, text: &str, span: Span) -> C<Expr> {
-        match self.lit_use(Some(text), Some(&Ty::Lits(set)), span) {
-            Some(e) => Ok(e),
+        match self.t.lit_index(set, text) {
+            Some(k) => {
+                let known = Known::of(vec![Value::Str(text.into())], false);
+                Ok(Expr::new(Kind::Lit(k), Ty::Lits(set), span).with(Some(known)))
+            }
             None => self.unknown_lit(set, text, span),
         }
     }
@@ -168,32 +217,25 @@ impl<'s> Check<'s> {
         fail(span, "known-literal", msg)
     }
 
-    pub(crate) fn both_lits(&mut self, a: usize, b: usize, span: Span) -> C<Ty> {
+    pub(crate) fn both_lits(&mut self, a: usize, b: usize) -> Ty {
         if self.t.lits_fit(b, a) {
-            return Ok(Ty::Lits(a));
+            return Ty::Lits(a);
         }
         let mut all = self.t.lits[a].members.clone();
-        let shared = self.t.lits[b].members.iter().any(|m| all.contains(m));
-        if !shared {
-            return fail(
-                span,
-                "known-literal",
-                format!(
-                    "{} and {} share no literal, so this test is always the same",
-                    self.t.lits_name(a),
-                    self.t.lits_name(b)
-                ),
-            );
-        }
         for m in &self.t.lits[b].members {
             if !all.contains(m) {
                 all.push(m.clone());
             }
         }
-        Ok(Ty::Lits(self.t.lit_set(all)))
+        Ty::Lits(self.t.lit_set(all))
     }
 
-    pub(crate) fn lit_case(&self, set: usize, t: &'s Expression<'s>, seen: &[usize]) -> C<usize> {
+    pub(crate) fn lit_case(
+        &self,
+        (set, members): (usize, &[usize]),
+        t: &'s Expression<'s>,
+        seen: &[usize],
+    ) -> C<usize> {
         let Expression::StringLiteral(s) = unparen(t) else {
             return fail(
                 t.span(),
@@ -206,6 +248,11 @@ impl<'s> Check<'s> {
             Some(k) if seen.contains(&k) => {
                 fail(t.span(), "one-definition", "this case appears twice")
             }
+            Some(k) if !members.contains(&k) => fail(
+                t.span(),
+                "known-literal",
+                format!("this is never \"{text}\" here, so this case never runs"),
+            ),
             Some(k) => Ok(k),
             None => self.unknown_lit(set, text, s.span),
         }

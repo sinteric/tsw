@@ -231,7 +231,7 @@ impl<'s> Check<'s> {
             }
             TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
                 match self.resolve(&o.type_annotation)? {
-                    Ty::Array(el, _) => Ty::Array(el, true),
+                    Ty::Array(el, _, k) => Ty::Array(el, true, k),
                     _ => {
                         return fail(
                             o.span,
@@ -302,7 +302,7 @@ impl<'s> Check<'s> {
             ("ReadonlyArray", [t]) => {
                 let el = self.resolve(t)?;
                 match array_of(el, span)? {
-                    Ty::Array(el, _) => Ok(Ty::Array(el, true)),
+                    Ty::Array(el, _, k) => Ok(Ty::Array(el, true, k)),
                     _ => unreachable!("array_of gives an array"),
                 }
             }

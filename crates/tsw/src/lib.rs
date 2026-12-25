@@ -21,6 +21,8 @@ mod files;
 #[cfg(feature = "compile")]
 mod ir;
 #[cfg(feature = "compile")]
+mod known;
+#[cfg(feature = "compile")]
 mod layout;
 #[cfg(feature = "compile")]
 mod leaves;

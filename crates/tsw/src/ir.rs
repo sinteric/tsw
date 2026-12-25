@@ -3,6 +3,7 @@ use std::rc::Rc;
 use oxc_ast::ast::BinaryOperator;
 use oxc_span::Span;
 
+use crate::known::Known;
 use crate::types::{Num, Ty};
 
 pub(crate) type LocalId = usize;
@@ -142,6 +143,19 @@ pub(crate) struct Expr {
     pub(crate) kind: Kind,
     pub(crate) ty: Ty,
     pub(crate) span: Span,
+    pub(crate) known: Option<Known>,
+}
+
+pub(crate) struct Held {
+    pub(crate) value: Expr,
+    pub(crate) at: LocalId,
+    pub(crate) kept: Expr,
+}
+
+pub(crate) struct Short {
+    pub(crate) and: bool,
+    pub(crate) parts: Vec<Held>,
+    pub(crate) last: Expr,
 }
 
 pub(crate) struct Step {
@@ -175,6 +189,9 @@ pub(crate) enum Kind {
     Join(Vec<Expr>),
     Compare(BinaryOperator, Box<Expr>, Box<Expr>),
     IsNull(Box<Expr>, bool),
+    NotNull(Box<Expr>),
+    Truthy(Box<Expr>),
+    Short(Box<Short>),
     HasTag(Box<Expr>, usize, bool),
     All(Vec<Expr>),
     Any(Vec<Expr>),
@@ -304,7 +321,16 @@ pub(crate) enum StrOp {
 
 impl Expr {
     pub(crate) fn new(kind: Kind, ty: Ty, span: Span) -> Expr {
-        Expr { kind, ty, span }
+        Expr {
+            kind,
+            ty,
+            span,
+            known: None,
+        }
+    }
+
+    pub(crate) fn with(self, known: Option<Known>) -> Expr {
+        Expr { known, ..self }
     }
 
     pub(crate) fn num(&self) -> Option<Num> {

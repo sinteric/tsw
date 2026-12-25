@@ -1,1 +1,1 @@
-2:7: condition must be boolean, got i64 (no truthiness) [boolean-conditions]
+2:18: this condition is a literal, so it is always the same: test a value that can change [boolean-conditions]

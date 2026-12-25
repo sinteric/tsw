@@ -99,7 +99,7 @@ impl Check<'_> {
                     Name::Bad => true,
                 });
             }
-            f.lets.retain(|id| *id < at.locals);
+            f.lets.retain(|(id, _)| *id < at.locals);
             f.this = f.this.filter(|id| *id < at.locals);
             f.locals.truncate(at.locals);
             f.lams.truncate(at.lams);

@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use wasm_encoder::{Instruction, ValType};
 
+use crate::known::Known;
 use crate::layout::ma;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -19,11 +20,12 @@ pub(crate) enum Ty {
     Dec,
     Void,
     NullLit,
+    Never,
     Struct(usize, Ro),
     Union(usize, Ro),
     Variant(usize, usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
-    Array(Box<Ty>, bool),
+    Array(Box<Ty>, bool, Option<Rc<Known>>),
     Null(Box<Ty>),
     Res(usize),
     Fn(usize),
@@ -52,7 +54,7 @@ impl Ty {
         let mut t = self;
         for _ in 0..=MAX_TYPE_DEPTH {
             match t {
-                Ty::Array(el, _) | Ty::Null(el) => t = el,
+                Ty::Array(el, ..) | Ty::Null(el) => t = el,
                 _ => return false,
             }
         }
@@ -61,13 +63,18 @@ impl Ty {
 
     pub(crate) fn or_null(self) -> Ty {
         match self {
-            Ty::Null(_) => self,
+            Ty::Null(_) | Ty::NullLit => self,
+            Ty::Never => Ty::NullLit,
             t => Ty::Null(Box::new(t)),
         }
     }
 
     pub(crate) fn arr(el: Ty) -> Ty {
-        Ty::Array(Box::new(el), false)
+        Ty::Array(Box::new(el), false, None)
+    }
+
+    pub(crate) fn list(el: Ty, known: Option<Known>) -> Ty {
+        Ty::Array(Box::new(el), false, known.map(|k| Rc::new(k.kept())))
     }
 
     pub(crate) fn is_ptr(&self) -> bool {
@@ -90,7 +97,7 @@ impl Ty {
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
             Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Deep),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
-            Ty::Array(el, _) => Ty::Array(Box::new(el.deep()), true),
+            Ty::Array(el, _, k) => Ty::Array(Box::new(el.deep()), true, k.clone()),
             Ty::Null(t) => Ty::Null(Box::new(t.deep())),
             t => t.clone(),
         }
@@ -102,7 +109,7 @@ impl Ty {
             Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
             Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Mut),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
-            Ty::Array(el, _) => Ty::arr(el.plain()),
+            Ty::Array(el, ..) => Ty::arr(el.plain()),
             Ty::Null(t) => Ty::Null(Box::new(t.plain())),
             t => t.clone(),
         }
@@ -113,7 +120,7 @@ impl Ty {
             Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
                 *r == Ro::Deep
             }
-            Ty::Array(_, ro) => *ro,
+            Ty::Array(_, ro, _) => *ro,
             _ => false,
         }
     }
@@ -143,7 +150,7 @@ impl Ty {
     }
     pub(crate) fn vals(&self) -> Vec<ValType> {
         match self {
-            Ty::Void | Ty::NullLit => vec![],
+            Ty::Void | Ty::NullLit | Ty::Never => vec![],
             Ty::Null(t) if t.is_ptr() => vec![ValType::I32],
             Ty::Null(t) => vec![t.scalar_vt().unwrap(), ValType::I32],
             t if t.is_ptr() => vec![ValType::I32],

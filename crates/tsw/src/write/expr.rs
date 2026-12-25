@@ -41,6 +41,9 @@ impl<'c> Out<'c> {
             | Kind::Chain(..)
             | Kind::Compare(..)
             | Kind::IsNull(..)
+            | Kind::NotNull(_)
+            | Kind::Truthy(_)
+            | Kind::Short(_)
             | Kind::HasTag(..)
             | Kind::All(_)
             | Kind::Any(_)
@@ -218,7 +221,21 @@ impl<'c> Out<'c> {
 
     fn narrow(&mut self, from: &Ty, to: &Ty, check: bool) {
         match (from, to) {
-            (Ty::Null(a), Ty::Null(b)) if a == b => {}
+            (from, Ty::Never) => {
+                self.drop_vals(from);
+                self.trap(TrapKind::Assert);
+            }
+            (Ty::Null(t), Ty::NullLit) => self.is_nothing(t, check),
+            (Ty::Null(a), Ty::Null(b)) if check && a != b => {
+                let p = self.tmp(ValType::I32);
+                self.e(I::LocalTee(p));
+                self.e(I::If(BlockType::Empty));
+                self.e(I::LocalGet(p));
+                self.narrow(a, b, check);
+                self.e(I::Drop);
+                self.e(I::End);
+                self.e(I::LocalGet(p));
+            }
             (Ty::Null(a), b) if !matches!(b, Ty::Null(_)) => {
                 self.not_null(a, check);
                 self.narrow(a, b, check);
@@ -231,6 +248,25 @@ impl<'c> Out<'c> {
             }
             _ => {}
         }
+    }
+
+    fn is_nothing(&mut self, t: &Ty, check: bool) {
+        if check {
+            self.e(I::I32Eqz);
+            self.stop_if_zero();
+        } else {
+            self.e(I::Drop);
+        }
+        if !t.is_ptr() {
+            self.e(I::Drop);
+        }
+    }
+
+    pub(crate) fn there(&mut self, t: &Ty) {
+        let Ty::Null(t) = t else {
+            unreachable!("only a nullable value is asserted")
+        };
+        self.not_null(t, true);
     }
 
     fn not_null(&mut self, t: &Ty, check: bool) {
@@ -250,10 +286,10 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn stop_if_zero(&mut self) {
+    pub(crate) fn stop_if_zero(&mut self) {
         self.e(I::I32Eqz);
         self.e(I::If(BlockType::Empty));
-        self.e(I::Unreachable);
+        self.trap(TrapKind::Assert);
         self.e(I::End);
     }
 

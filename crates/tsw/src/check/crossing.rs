@@ -14,7 +14,7 @@ impl Check<'_> {
             Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Res(_) | Ty::Void | Ty::Dec | Ty::Places => {
                 Ok(())
             }
-            Ty::Array(el, _) => self.crossing_in(el, span, seen),
+            Ty::Array(el, ..) => self.crossing_in(el, span, seen),
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
@@ -28,7 +28,7 @@ impl Check<'_> {
                 }
                 Ok(())
             }
-            Ty::NullLit => fail(
+            Ty::NullLit | Ty::Never => fail(
                 span,
                 "null-with-a-type",
                 "`null` alone cannot cross to the host",

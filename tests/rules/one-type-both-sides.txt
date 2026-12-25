@@ -1,0 +1,2 @@
+2:16: `&&` gives its left side when that is false or empty, so this is i64 or boolean: write `!!n && ok` [one-type-both-sides]
+fix 2:16: `n && ok` -> `(!!n && ok)`

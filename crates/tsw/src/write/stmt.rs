@@ -409,7 +409,7 @@ pub(crate) fn count(ss: &[Stmt]) -> i64 {
 
 pub(crate) fn element(t: &Ty) -> &Ty {
     match t {
-        Ty::Array(el, _) => el,
+        Ty::Array(el, ..) => el,
         _ => unreachable!("only an array has elements"),
     }
 }

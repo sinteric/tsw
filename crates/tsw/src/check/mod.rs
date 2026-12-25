@@ -8,6 +8,7 @@ use oxc_span::Span;
 
 use crate::CompileError;
 use crate::ir::{self, FuncId, HostId, Lam, LocalId};
+use crate::known::{Known, Value};
 use crate::leaves::Sharing;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
@@ -20,15 +21,18 @@ mod calls;
 mod chain;
 mod class;
 mod cond;
+mod constant;
 mod consts;
 mod crossing;
 mod decimal;
 mod decl;
 mod destructure;
+mod equal;
 mod expr;
 mod fit;
 mod flow;
 mod generic;
+mod held;
 mod literal;
 mod loops;
 mod members;
@@ -46,7 +50,7 @@ pub(crate) use arrays::is_array_method;
 pub(crate) use values::kept_in_env;
 
 use consts::ConstDef;
-use flow::Flow;
+use flow::{Fact, Flow};
 use generic::{GenCx, GenDecl, GenFn};
 use resolve::Alias;
 
@@ -77,17 +81,20 @@ pub(crate) fn fail_fix<T>(
 }
 
 #[derive(Clone)]
-pub(crate) struct Var<'s> {
+pub(crate) struct Var {
     pub(crate) id: LocalId,
     pub(crate) mutable: bool,
-    pub(crate) lit: Option<&'s str>,
+    pub(crate) last: u32,
+    pub(crate) read: Option<u32>,
+    pub(crate) known: Option<Known>,
+    pub(crate) fixed: Option<Value>,
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
 }
 
 #[derive(Clone)]
-pub(crate) enum Name<'s> {
-    Var(Var<'s>),
+pub(crate) enum Name {
+    Var(Var),
     Lam(usize),
     Bad,
 }
@@ -97,7 +104,7 @@ pub(crate) struct LocalFn<'s> {
     pub(crate) lam: usize,
     pub(crate) open: bool,
     pub(crate) params: Vec<Ty>,
-    pub(crate) ret: Ty,
+    pub(crate) ret: Fact,
     pub(crate) written_ret: bool,
     pub(crate) arrow: &'s ArrowFunctionExpression<'s>,
     pub(crate) sets: Vec<LocalId>,
@@ -106,6 +113,7 @@ pub(crate) struct LocalFn<'s> {
 
 pub(crate) struct Returns {
     pub(crate) want: Option<Ty>,
+    pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,
     pub(crate) each: bool,
 }
@@ -118,6 +126,7 @@ pub(crate) struct LoopFlow {
 }
 
 pub(crate) struct Closure {
+    pub(crate) start: u32,
     pub(crate) way: ir::Way,
     pub(crate) caps: Vec<ir::Capture>,
     pub(crate) named: Option<Span>,
@@ -128,7 +137,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) locals: Vec<ir::Local>,
     pub(crate) lams: Vec<Rc<Lam>>,
     pub(crate) fns: Vec<LocalFn<'s>>,
-    pub(crate) names: HashMap<SymbolId, Name<'s>>,
+    pub(crate) names: HashMap<SymbolId, Name>,
     pub(crate) this: Option<LocalId>,
     pub(crate) class: Option<usize>,
     pub(crate) ctor: bool,
@@ -139,7 +148,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) loops: Vec<LoopFlow>,
     pub(crate) closure: Option<Closure>,
     pub(crate) sets: Vec<LocalId>,
-    pub(crate) lets: Vec<LocalId>,
+    pub(crate) lets: Vec<(LocalId, u32)>,
 }
 
 impl Frame<'_> {

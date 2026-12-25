@@ -50,6 +50,7 @@ function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
 function __not(a, t) { __int(a, 0n, "~"); return (t ?? "i64")[0] === "u" ? __hi(t) ^ a : ~a; }
+function __there(x) { if (x === null) __trap("a value marked ! is null"); return x; }
 function __neg(a, t) {
   if (typeof a === "bigint") return __chk(-a, t);
   if (typeof a === "number") return -a;

@@ -84,7 +84,7 @@ impl<'s> Check<'s> {
             t => t,
         };
         match (from, to) {
-            (Ty::Array(fe, _), Ty::Array(te, _)) => {
+            (Ty::Array(fe, ..), Ty::Array(te, ..)) => {
                 if self.t.assignable(fe, te) {
                     return Some(format!("[...{x}]"));
                 }
@@ -224,7 +224,9 @@ impl<'s> Check<'s> {
         el: &Ty,
         whole: bool,
     ) -> C<()> {
-        let Ty::Array(se, _) = at else { unreachable!() };
+        let Ty::Array(se, ..) = at else {
+            unreachable!()
+        };
         let (sn, en) = (self.name(se), self.name(el));
         if se.plain() != el.plain() {
             return fail(
@@ -239,7 +241,7 @@ impl<'s> Check<'s> {
         } else {
             (
                 arg.span(),
-                self.copy_text(x, at, &Ty::Array(Box::new(el.clone()), true), 0),
+                self.copy_text(x, at, &Ty::Array(Box::new(el.clone()), true, None), 0),
             )
         };
         let how = match &fix {
@@ -290,7 +292,7 @@ fn has_ro(t: &Ty) -> bool {
         Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
             *r != Ro::Mut
         }
-        Ty::Array(el, ro) => *ro || has_ro(el),
+        Ty::Array(el, ro, _) => *ro || has_ro(el),
         Ty::Null(t) => has_ro(t),
         _ => false,
     }
@@ -301,7 +303,7 @@ fn has_parts(t: &Ty) -> bool {
         Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
             *r == Ro::Parts
         }
-        Ty::Array(el, _) => has_parts(el),
+        Ty::Array(el, ..) => has_parts(el),
         Ty::Null(t) => has_parts(t),
         _ => false,
     }

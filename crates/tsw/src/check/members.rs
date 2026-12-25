@@ -5,6 +5,7 @@ use crate::ir::{Expr, Kind, Lib};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Ro, Ty};
 
+use super::flow::Fact;
 use super::generic::Early;
 use super::{C, Check, fail};
 
@@ -181,15 +182,19 @@ impl<'s> Check<'s> {
             );
         }
         let on = self.expr(&c.object, None)?;
-        let el = self.indexed(&on.ty, c.span)?;
+        let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         let kind = Kind::Index(Box::new(on), Box::new(at));
-        Ok(Expr::new(kind, el.or_null(), c.span))
+        let x = Expr::new(kind, el.ty, c.span).with(el.known);
+        Ok(match self.path_of_index(c)? {
+            Some(p) => self.narrowed(&p, x, true),
+            None => x,
+        })
     }
 
-    pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Ty> {
+    pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Fact> {
         match t {
-            Ty::Array(el, _) => Ok((**el).clone()),
+            Ty::Array(..) => Ok(Fact::element(t)),
             Ty::Null(_) => self.maybe_null(t, span),
             _ => fail(
                 span,

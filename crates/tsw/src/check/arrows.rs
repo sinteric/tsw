@@ -11,6 +11,7 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::calls::Args;
+use super::flow::Fact;
 use super::{C, Check, Fail, LocalFn, Name, Returns, Var, fail};
 
 impl<'s> Check<'s> {
@@ -58,14 +59,14 @@ impl<'s> Check<'s> {
     pub(crate) fn bind_given(
         &mut self,
         f: &'s ArrowFunctionExpression<'s>,
-        given: &[Ty],
+        given: &[Fact],
     ) -> Vec<LocalId> {
         let named = f.params.items.iter().map(Some);
         let mut out = vec![];
         for (t, p) in given.iter().zip(named.chain(std::iter::repeat(None))) {
             out.push(match p {
                 Some(p) => self.bind_param(p, t),
-                None => self.new_local(t.clone()),
+                None => self.new_local(t.ty.clone()),
             });
         }
         out
@@ -74,12 +75,12 @@ impl<'s> Check<'s> {
     fn inline(
         &mut self,
         f: &'s ArrowFunctionExpression<'s>,
-        given: &[Ty],
+        given: &[Fact],
         want: Option<Ty>,
         each: bool,
-    ) -> C<Rc<Lam>> {
+    ) -> C<(Rc<Lam>, Fact)> {
         let from = self.fr().sets.len();
-        let closed = self.fr().flow.closed(&self.fr().lets);
+        let closed = self.fr().flow.closed(&self.fr().lets, f.span.start);
         let fr = self.f();
         let flow = std::mem::replace(&mut fr.flow, closed);
         let loops = std::mem::take(&mut fr.loops);
@@ -96,8 +97,8 @@ impl<'s> Check<'s> {
             let root = fr.sets[i];
             fr.flow.forget_root(root);
         }
-        let (body, ret) = made?;
-        Ok(Rc::new(Lam { params, ret, body }))
+        let (body, ret, gives) = made?;
+        Ok((Rc::new(Lam { params, ret, body }), gives))
     }
 
     fn inline_body(
@@ -105,21 +106,23 @@ impl<'s> Check<'s> {
         f: &'s ArrowFunctionExpression<'s>,
         want: Option<Ty>,
         each: bool,
-    ) -> C<(LamBody, Ty)> {
+    ) -> C<(LamBody, Ty, Fact)> {
         let e = match &f.body {
             ArrowFunctionBody::FunctionBody(b) => {
-                let (body, ret) = self.inline_block(f, b, want, each)?;
-                return Ok((LamBody::Block(body), ret));
+                let (body, ret, gives) = self.inline_block(f, b, want, each)?;
+                return Ok((LamBody::Block(body), ret, gives));
             }
             e => e
                 .as_expression()
                 .expect("an arrow body is a block or an expression"),
         };
         if each {
-            return Ok((LamBody::Block(self.expr_stmt(e)?), Ty::Void));
+            let body = LamBody::Block(self.expr_stmt(e)?);
+            return Ok((body, Ty::Void, Fact::bare(Ty::Void)));
         }
         if let Some(t) = want {
-            return Ok((LamBody::Value(self.expr_as(e, &t)?), t));
+            let body = LamBody::Value(self.expr_as(e, &t)?);
+            return Ok((body, t.clone(), Fact::bare(t)));
         }
         let x = self.expr(e, None)?;
         if x.ty == Ty::NullLit {
@@ -130,7 +133,8 @@ impl<'s> Check<'s> {
             );
         }
         let ty = x.ty.clone().value();
-        Ok((LamBody::Value(self.convert(x, &ty)), ty))
+        let gives = self.exact(&ty, &x).given();
+        Ok((LamBody::Value(self.convert(x, &ty)), ty, gives))
     }
 
     fn inline_block(
@@ -139,10 +143,11 @@ impl<'s> Check<'s> {
         body: &'s FunctionBody<'s>,
         want: Option<Ty>,
         each: bool,
-    ) -> C<(Vec<Stmt>, Ty)> {
+    ) -> C<(Vec<Stmt>, Ty, Fact)> {
         let told = self.diags.len();
         self.f().returns.push(Returns {
             want: if each { Some(Ty::Void) } else { want },
+            gives: None,
             lam: true,
             each,
         });
@@ -159,7 +164,8 @@ impl<'s> Check<'s> {
                 "not every path returns a value",
             );
         }
-        Ok((out, ret))
+        let gives = r.gives.map_or_else(|| Fact::bare(ret.clone()), Fact::given);
+        Ok((out, ret, gives))
     }
 
     pub(crate) fn define_local(
@@ -219,7 +225,7 @@ impl<'s> Check<'s> {
             lam: usize::MAX,
             open: true,
             params: params.clone(),
-            ret: want.clone().unwrap_or(Ty::Void),
+            ret: Fact::bare(want.clone().unwrap_or(Ty::Void)),
             written_ret: want.is_some(),
             arrow: f,
             sets: vec![],
@@ -227,9 +233,10 @@ impl<'s> Check<'s> {
         });
         fr.names.insert(sym, Name::Lam(k));
         let dropped = want == Some(Ty::Void) && f.return_type.is_none();
-        let made = self.inline(f, &params, want, dropped);
+        let given: Vec<Fact> = params.into_iter().map(Fact::bare).collect();
+        let made = self.inline(f, &given, want, dropped);
         let fr = self.f();
-        let lam = match made {
+        let (lam, gives) = match made {
             Ok(lam) => lam,
             Err(e) => {
                 fr.names.insert(sym, Name::Bad);
@@ -241,7 +248,7 @@ impl<'s> Check<'s> {
         let def = &mut fr.fns[k];
         def.lam = at;
         def.open = false;
-        def.ret = lam.ret.clone();
+        def.ret = gives;
         def.sets = sets;
         fr.lams.push(lam);
         Ok(())
@@ -278,17 +285,18 @@ impl<'s> Check<'s> {
             out.push(self.expr_as(a, t)?);
         }
         let def = self.ready_local(k, span)?;
-        Ok(Expr::new(Kind::Inline(def.lam, out), def.ret, span))
+        let Fact { ty, known } = def.ret;
+        Ok(Expr::new(Kind::Inline(def.lam, out), ty, span).with(known))
     }
 
     pub(crate) fn back(
         &mut self,
         e: &'s Expression<'s>,
-        given: &[Ty],
+        given: &[Fact],
         want: Option<&Ty>,
         each: bool,
         span: Span,
-    ) -> C<(Back, Ty)> {
+    ) -> C<(Back, Fact)> {
         let (back, ret) = match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
                 self.plain_arrow(f)?;
@@ -297,8 +305,7 @@ impl<'s> Check<'s> {
                     Some(rt) => Some(self.resolve(&rt.type_annotation)?),
                     None => want.cloned(),
                 };
-                let lam = self.inline(f, &ps, rt, each)?;
-                let ret = lam.ret.clone();
+                let (lam, ret) = self.inline(f, &ps, rt, each)?;
                 return Ok((Back::Inline(lam), ret));
             }
             Expression::Identifier(id) => match self.lookup(id)? {
@@ -335,8 +342,8 @@ impl<'s> Check<'s> {
             }
         };
         if each {
-            self.not_ignored(&ret, span)?;
-            return Ok((back, Ty::Void));
+            self.not_ignored(&ret.ty, span)?;
+            return Ok((back, Fact::bare(Ty::Void)));
         }
         Ok((back, ret))
     }
@@ -345,9 +352,9 @@ impl<'s> Check<'s> {
         &self,
         x: Expr,
         e: &'s Expression<'s>,
-        given: &[Ty],
+        given: &[Fact],
         span: Span,
-    ) -> C<(Back, Ty)> {
+    ) -> C<(Back, Fact)> {
         if !super::calls::is_fn(&x.ty) {
             return fail(
                 e.span(),
@@ -368,10 +375,10 @@ impl<'s> Check<'s> {
             );
         }
         self.passes(&ft.params, given, (&shown, "but this method passes"), span)?;
-        Ok((Back::Value(x), ft.ret.clone()))
+        Ok((Back::Value(x), Fact::bare(ft.ret.clone())))
     }
 
-    fn named_back(&self, n: &'s str, at: Span, given: &[Ty], span: Span) -> C<(Back, Ty)> {
+    fn named_back(&self, n: &'s str, at: Span, given: &[Fact], span: Span) -> C<(Back, Fact)> {
         if self.gfns.contains_key(n) {
             return fail(
                 at,
@@ -394,10 +401,16 @@ impl<'s> Check<'s> {
         }
         let shown = format!("`{n}`");
         self.passes(&sig.params, given, (&shown, "but this method passes"), span)?;
-        Ok((Back::Named(target), sig.ret.clone()))
+        Ok((Back::Named(target), Fact::bare(sig.ret.clone())))
     }
 
-    fn passes(&self, params: &[Ty], given: &[Ty], (shown, but): (&str, &str), span: Span) -> C<()> {
+    fn passes(
+        &self,
+        params: &[Ty],
+        given: &[Fact],
+        (shown, but): (&str, &str),
+        span: Span,
+    ) -> C<()> {
         if params.len() > given.len() {
             return fail(
                 span,
@@ -409,7 +422,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        for (t, p) in given.iter().zip(params) {
+        for (t, p) in given.iter().map(|f| &f.ty).zip(params) {
             if !self.same_value(t, p) {
                 return fail(
                     span,
@@ -426,7 +439,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn given_params(&mut self, f: &'s ArrowFunctionExpression<'s>, given: &[Ty]) -> C<Vec<Ty>> {
+    fn given_params(&mut self, f: &'s ArrowFunctionExpression<'s>, given: &[Fact]) -> C<Vec<Fact>> {
         if f.params.items.len() > given.len() {
             return fail(
                 f.params.span,
@@ -440,6 +453,7 @@ impl<'s> Check<'s> {
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
+            let t = &mut t.ty;
             if !self.same_value(t, &pt) {
                 return fail(
                     p.span,
@@ -471,10 +485,10 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn bind_var(&mut self, b: &'s BindingIdentifier<'s>, v: Var<'s>) {
+    pub(crate) fn bind_var(&mut self, b: &'s BindingIdentifier<'s>, v: Var) {
         let sym = b.symbol_id.get().expect("a binding has a symbol");
         if v.mutable {
-            self.f().lets.push(v.id);
+            self.f().lets.push((v.id, v.last));
         }
         self.f().names.insert(sym, Name::Var(v));
     }

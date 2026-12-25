@@ -1,7 +1,7 @@
 use oxc_ast::ast::BinaryOperator as B;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Expr, Kind};
+use crate::ir::{Expr, Kind, Short};
 use crate::layout::{F_ALLOC, F_CONCAT, F_SCMP, F_SJOIN, F_STREQ, TID_RAW, ma};
 use crate::types::Ty;
 
@@ -41,6 +41,15 @@ impl<'c> Out<'c> {
                 self.expr(a);
                 self.is_null(&a.ty, *equal);
             }
+            Kind::NotNull(a) => {
+                self.expr(a);
+                self.there(&a.ty);
+            }
+            Kind::Truthy(a) => {
+                self.expr(a);
+                self.truthy(&a.ty);
+            }
+            Kind::Short(s) => self.short(s, &x.ty),
             Kind::HasTag(a, v, equal) => {
                 self.expr(a);
                 self.e(I::I32Load(ma(0, 2)));
@@ -59,6 +68,7 @@ impl<'c> Out<'c> {
         let same = matches!(op, B::StrictEquality | B::StrictInequality);
         let equal = op == B::StrictEquality;
         match t {
+            Ty::Null(t) => self.same_maybe(t, equal),
             Ty::Num(n) if same => self.num_eq(*n, equal),
             Ty::Num(n) => self.num_order(*n, op),
             Ty::Str if same => {
@@ -101,6 +111,111 @@ impl<'c> Out<'c> {
         if equal {
             self.e(I::I32Eqz);
         }
+    }
+
+    fn same_maybe(&mut self, t: &Ty, equal: bool) {
+        let (l, r) = (self.new_local(t), self.new_local(t));
+        let (at_l, at_r) = if t.is_ptr() {
+            (l, r)
+        } else {
+            (self.tmp(ValType::I32), self.tmp(ValType::I32))
+        };
+        for (val, at) in [(r, at_r), (l, at_l)] {
+            self.e(I::LocalSet(at));
+            if val != at {
+                self.e(I::LocalSet(val));
+            }
+        }
+        self.e(I::LocalGet(at_l));
+        self.e(I::I32Eqz);
+        self.e(I::LocalGet(at_r));
+        self.e(I::I32Eqz);
+        self.e(I::I32Or);
+        self.e(I::If(BlockType::Result(ValType::I32)));
+        self.e(I::LocalGet(at_l));
+        self.e(I::I32Eqz);
+        self.e(I::LocalGet(at_r));
+        self.e(I::I32Eqz);
+        self.e(I::I32Eq);
+        self.e(I::Else);
+        self.e(I::LocalGet(l));
+        self.e(I::LocalGet(r));
+        self.compare(B::StrictEquality, t);
+        self.e(I::End);
+        if !equal {
+            self.e(I::I32Eqz);
+        }
+    }
+
+    fn truthy(&mut self, t: &Ty) {
+        match t {
+            Ty::Null(t) if t.is_ptr() => {
+                let p = self.tmp(ValType::I32);
+                self.e(I::LocalTee(p));
+                if **t == Ty::Str {
+                    self.e(I::If(BlockType::Result(ValType::I32)));
+                    self.e(I::LocalGet(p));
+                    self.truthy(t);
+                    self.e(I::Else);
+                    self.e(I::I32Const(0));
+                    self.e(I::End);
+                } else {
+                    self.e(I::I32Const(0));
+                    self.e(I::I32Ne);
+                }
+            }
+            Ty::Null(t) => {
+                let tag = self.tmp(ValType::I32);
+                self.e(I::LocalSet(tag));
+                self.truthy(t);
+                self.e(I::I32Const(0));
+                self.e(I::LocalGet(tag));
+                self.e(I::Select);
+            }
+            Ty::Num(n) => self.num_truthy(*n),
+            Ty::Str => {
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::I32Const(0));
+                self.e(I::I32Ne);
+            }
+            Ty::Lits(set) => match self.t.lit_index(*set, "") {
+                Some(k) => {
+                    self.e(I::I32Const(k as i32));
+                    self.e(I::I32Ne);
+                }
+                None => self.always(t),
+            },
+            Ty::NullLit => self.e(I::I32Const(0)),
+            Ty::Never => self.e(I::Unreachable),
+            Ty::Bool => {}
+            t => self.always(t),
+        }
+    }
+
+    fn always(&mut self, t: &Ty) {
+        self.drop_vals(t);
+        self.e(I::I32Const(1));
+    }
+
+    fn short(&mut self, s: &'c Short, ty: &Ty) {
+        let bt = self.block_type(ty);
+        self.e(I::Block(bt));
+        for p in &s.parts {
+            self.expr(&p.value);
+            let at = self.var(p.at);
+            self.set_vals(at, &p.value.ty);
+            self.get_vals(at, &p.value.ty);
+            self.truthy(&p.value.ty);
+            if s.and {
+                self.e(I::I32Eqz);
+            }
+            self.e(I::If(BlockType::Empty));
+            self.expr(&p.kept);
+            self.e(I::Br(1));
+            self.e(I::End);
+        }
+        self.expr(&s.last);
+        self.e(I::End);
     }
 
     fn all_or_any(&mut self, parts: &'c [Expr], all: bool) {

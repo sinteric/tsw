@@ -1,5 +1,7 @@
 use wasm_encoder::{Instruction as I, ValType};
 
+use crate::layout::F_STREQ;
+use crate::sites::TrapKind;
 use crate::types::Ty;
 
 use super::Out;
@@ -29,6 +31,38 @@ impl Out<'_> {
         if values.iter().enumerate().any(|(k, v)| *v != k as i32) {
             self.select_by(&values);
         }
+        if values.contains(&-1) {
+            self.stop_if_missing();
+        }
+    }
+
+    fn stop_if_missing(&mut self) {
+        let k = self.tmp(ValType::I32);
+        self.e(I::LocalTee(k));
+        self.e(I::I32Const(-1));
+        self.e(I::I32Ne);
+        self.stop_if_zero();
+        self.e(I::LocalGet(k));
+    }
+
+    fn find_lit(&mut self, set: usize) {
+        let text = self.tmp(ValType::I32);
+        let at = self.tmp(ValType::I32);
+        self.e(I::LocalSet(text));
+        self.e(I::I32Const(-1));
+        self.e(I::LocalSet(at));
+        for (k, m) in self.t.lits[set].members.clone().iter().enumerate() {
+            let m = self.intern(m);
+            self.e(I::I32Const(k as i32));
+            self.e(I::LocalGet(at));
+            self.e(I::LocalGet(text));
+            self.e(I::I32Const(m));
+            self.e(I::Call(self.fb + F_STREQ));
+            self.e(I::Select);
+            self.e(I::LocalSet(at));
+        }
+        self.e(I::LocalGet(at));
+        self.stop_if_missing();
     }
 
     pub(crate) fn widen(&mut self, set: usize) {
@@ -46,6 +80,8 @@ impl Out<'_> {
         match (from, to) {
             (Ty::Lits(a), Ty::Lits(b)) => self.remap(*a, *b),
             (Ty::Lits(a), Ty::Str) => self.widen(*a),
+            (Ty::Str, Ty::Lits(b)) => self.find_lit(*b),
+            (Ty::Never, _) => self.trap(TrapKind::Assert),
             (Ty::Null(x), Ty::Null(y)) => self.coerce_inside(x, y),
             (Ty::NullLit, Ty::Null(_)) => {
                 for v in to.vals() {
@@ -63,18 +99,32 @@ impl Out<'_> {
     }
 
     fn coerce_inside(&mut self, from: &Ty, to: &Ty) {
-        if from == to || !matches!(from, Ty::Lits(_)) {
+        if from == to || !matches!((from, to), (Ty::Lits(_), _) | (_, Ty::Lits(_))) {
             return;
         }
-        let tag = self.tmp(ValType::I32);
-        self.e(I::LocalSet(tag));
-        self.coerce(from, to);
-        if to.is_ptr() {
-            self.e(I::I32Const(0));
-            self.e(I::LocalGet(tag));
-            self.e(I::Select);
+        let there = self.tmp(ValType::I32);
+        let val = if from.is_ptr() {
+            there
         } else {
-            self.e(I::LocalGet(tag));
+            self.tmp(ValType::I32)
+        };
+        self.e(I::LocalSet(there));
+        if val != there {
+            self.e(I::LocalSet(val));
         }
+        self.e(I::LocalGet(there));
+        let bt = self.block_type(&Ty::Null(Box::new(to.clone())));
+        self.e(I::If(bt));
+        self.e(I::LocalGet(val));
+        self.coerce(from, to);
+        if !to.is_ptr() {
+            self.e(I::I32Const(1));
+        }
+        self.e(I::Else);
+        self.e(I::I32Const(0));
+        if !to.is_ptr() {
+            self.e(I::I32Const(0));
+        }
+        self.e(I::End);
     }
 }
