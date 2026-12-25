@@ -1,1 +1,0 @@
-2:13: a local function needs parameter types: `(x: i64) => ...` [local-function-types]

@@ -1,7 +1,7 @@
 use oxc_ast::ast::BinaryOperator;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Expr, ForOf, LocalId, Loop, Place, Stmt, StmtKind, Switch};
+use crate::ir::{ArmTest, Expr, ForOf, LocalId, Loop, On, Place, Stmt, StmtKind, Switch};
 use crate::layout::{F_ALLOC, F_CONCAT, ma};
 use crate::types::Ty;
 
@@ -266,7 +266,36 @@ impl<'c> Out<'c> {
         }
     }
 
+    fn do_while(&mut self, l: &'c Loop, n: i64) {
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Break);
+        if n > 0 {
+            self.test_or_rewind(None, n, n);
+            self.e(I::I32Eqz);
+            self.e(I::BrIf(0));
+        }
+        self.e(I::Loop(BlockType::Empty));
+        self.spend();
+        self.labels.push(Label::Other);
+        self.e(I::Block(BlockType::Empty));
+        self.labels.push(Label::Continue);
+        self.stmts(&l.body);
+        self.labels.pop();
+        self.e(I::End);
+        if let Some(test) = &l.test {
+            self.expr(test);
+            self.e(I::BrIf(0));
+        }
+        self.labels.pop();
+        self.e(I::End);
+        self.labels.pop();
+        self.e(I::End);
+    }
+
     fn loop_stmt(&mut self, l: &'c Loop, n: i64) {
+        if l.after {
+            return self.do_while(l, n);
+        }
         let whole = !l.step.is_empty();
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
@@ -362,17 +391,25 @@ impl<'c> Out<'c> {
 
     fn switch(&mut self, sw: &'c Switch, n: i64) {
         let tag = self.tmp(ValType::I32);
-        self.expr(&sw.on);
-        if sw.by_kind {
-            self.e(I::I32Load(ma(0, 2)));
+        match &sw.on {
+            On::Tests => {}
+            On::Lit(x) => {
+                self.expr(x);
+                self.e(I::LocalSet(tag));
+            }
+            On::Kind(x) => {
+                self.expr(x);
+                self.e(I::I32Load(ma(0, 2)));
+                self.e(I::LocalSet(tag));
+            }
         }
-        self.e(I::LocalSet(tag));
         self.e(I::Block(BlockType::Empty));
         self.labels.push(Label::Break);
-        let arms = sw.arms.iter().map(|a| (Some(&a.tests), &a.body));
-        for (tests, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
-            let test = |s: &mut Self| match tests {
-                Some(tests) => s.is_one_of(tag, tests),
+        let arms = sw.arms.iter().map(|a| (Some(&a.test), &a.body));
+        for (test, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
+            let test = |s: &mut Self| match test {
+                Some(ArmTest::Cases(tests)) => s.is_one_of(tag, tests),
+                Some(ArmTest::When(x)) => s.expr(x),
                 None => s.e(I::I32Const(1)),
             };
             if n > 0 {

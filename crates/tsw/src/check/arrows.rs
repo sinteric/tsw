@@ -1,97 +1,98 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    ArrowFunctionBody, ArrowFunctionExpression, BindingIdentifier, BindingPattern, Expression,
-    FunctionBody,
+    ArrowFunctionExpression, BindingIdentifier, Expression, FormalParameters, Statement,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt};
+use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::Ty;
+use crate::types::{FnSig, Ty};
 
 use super::calls::Args;
-use super::flow::Fact;
+use super::flow::{Fact, Flow};
+use super::infer::{Body, Code};
+use super::stmt::NewVar;
 use super::{C, Check, Fail, LocalFn, Name, Returns, Var, fail};
 
 impl<'s> Check<'s> {
-    pub(crate) fn arrow_form(&self, f: &'s ArrowFunctionExpression<'s>) -> C<()> {
-        if f.type_parameters.is_some() {
-            return fail(
-                f.span,
-                "no-generic-arrow",
-                "generic arrow functions are not supported: write a top-level generic function, `function f<T>(x: T): T { ... }`",
-            );
-        }
-        if f.params.rest.is_some() {
-            return fail(
-                f.span,
-                "plain-parameters",
-                "rest parameters are not supported",
-            );
-        }
-        for p in &f.params.items {
-            if !matches!(p.pattern, BindingPattern::BindingIdentifier(_)) {
-                return fail(p.span, "plain-parameters", "destructuring is not supported");
-            }
+    pub(crate) fn arrow_form(&self, code: Code<'s>) -> C<()> {
+        self.plain_form(code)?;
+        for p in &code.params().items {
             if p.optional || p.initializer.is_some() {
                 return fail(
                     p.span,
                     "plain-parameters",
-                    "optional and default parameters are not supported: pass every argument",
+                    "optional and default parameters are not supported in a function value: pass every argument",
                 );
             }
         }
         Ok(())
     }
 
-    fn plain_arrow(&self, f: &'s ArrowFunctionExpression<'s>) -> C<()> {
-        if f.r#async {
+    pub(crate) fn plain_form(&self, code: Code<'s>) -> C<()> {
+        if code.generics().is_some() {
             return fail(
-                f.span,
-                "no-async-arrow",
-                "an async arrow function needs a function type returning `Promise` where it stands, like `const f: (x: i64) => Promise<i64> = async (x) => ...`, or write a top-level `async function`",
+                code.span(),
+                "no-generic-arrow",
+                "a function inside a function is not generic: write a top-level generic function, `function f<T>(x: T): T { ... }`",
             );
         }
-        self.arrow_form(f)
+        if code.params().rest.is_some() {
+            return fail(
+                code.span(),
+                "plain-parameters",
+                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
+            );
+        }
+        code.plain()
     }
 
     pub(crate) fn bind_given(
         &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
+        ps: &'s FormalParameters<'s>,
         given: &[Fact],
-    ) -> Vec<LocalId> {
-        let named = f.params.items.iter().map(Some);
+    ) -> (Vec<LocalId>, Vec<Stmt>) {
+        let named = ps.items.iter().map(Some);
         let mut out = vec![];
+        let mut first = vec![];
         for (t, p) in given.iter().zip(named.chain(std::iter::repeat(None))) {
             out.push(match p {
-                Some(p) => self.bind_param(p, t),
+                Some(p) => self.bind_param(p, t, &mut first),
                 None => self.new_local(t.ty.clone()),
             });
         }
-        out
+        (out, first)
     }
 
     fn inline(
         &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
+        code: Code<'s>,
         given: &[Fact],
         want: Option<Ty>,
         each: bool,
     ) -> C<(Rc<Lam>, Fact)> {
         let from = self.fr().sets.len();
-        let closed = self.fr().flow.closed(&self.fr().lets, f.span.start);
+        let arrow = matches!(code, Code::Arrow(..));
+        let closed = if arrow {
+            self.fr().flow.closed(&self.fr().lets, code.span().start)
+        } else {
+            Flow::start()
+        };
         let fr = self.f();
         let flow = std::mem::replace(&mut fr.flow, closed);
         let loops = std::mem::take(&mut fr.loops);
         let ctor = std::mem::replace(&mut fr.ctor, false);
+        let bare = fr.bare;
+        fr.bare = bare || !arrow;
         fr.inline += 1;
-        let params = self.bind_given(f, given);
-        let made = self.inline_body(f, want, each);
+        let (params, first) = self.bind_given(code.params(), given);
+        let made = self.inline_body(code, first, want, each);
         let fr = self.f();
         fr.flow = flow;
         fr.loops = loops;
         fr.ctor = ctor;
+        fr.bare = bare;
         fr.inline -= 1;
         for i in from..fr.sets.len() {
             let root = fr.sets[i];
@@ -103,26 +104,37 @@ impl<'s> Check<'s> {
 
     fn inline_body(
         &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
+        code: Code<'s>,
+        mut first: Vec<Stmt>,
         want: Option<Ty>,
         each: bool,
     ) -> C<(LamBody, Ty, Fact)> {
-        let e = match &f.body {
-            ArrowFunctionBody::FunctionBody(b) => {
-                let (body, ret, gives) = self.inline_block(f, b, want, each)?;
-                return Ok((LamBody::Block(body), ret, gives));
+        let e = match code.body() {
+            Body::Block(ss) => {
+                let (body, ret, gives) = self.inline_block(code, ss, want, each)?;
+                first.extend(body);
+                return Ok((LamBody::Block(first), ret, gives));
             }
-            e => e
-                .as_expression()
-                .expect("an arrow body is a block or an expression"),
+            Body::Value(e) => e,
         };
         if each {
-            let body = LamBody::Block(self.expr_stmt(e)?);
-            return Ok((body, Ty::Void, Fact::bare(Ty::Void)));
+            first.extend(self.expr_stmt(e)?);
+            return Ok((LamBody::Block(first), Ty::Void, Fact::bare(Ty::Void)));
         }
+        let (x, ty, gives) = self.arrow_value(e, want)?;
+        let body = if first.is_empty() {
+            LamBody::Value(x)
+        } else {
+            let (kind, span) = (StmtKind::Return(Some(x)), e.span());
+            first.push(Stmt { kind, span });
+            LamBody::Block(first)
+        };
+        Ok((body, ty, gives))
+    }
+
+    fn arrow_value(&mut self, e: &'s Expression<'s>, want: Option<Ty>) -> C<(Expr, Ty, Fact)> {
         if let Some(t) = want {
-            let body = LamBody::Value(self.expr_as(e, &t)?);
-            return Ok((body, t.clone(), Fact::bare(t)));
+            return Ok((self.expr_as(e, &t)?, t.clone(), Fact::bare(t)));
         }
         let x = self.expr(e, None)?;
         if x.ty == Ty::NullLit {
@@ -134,85 +146,67 @@ impl<'s> Check<'s> {
         }
         let ty = x.ty.clone().value();
         let gives = self.exact(&ty, &x).given();
-        Ok((LamBody::Value(self.convert(x, &ty)), ty, gives))
+        Ok((self.convert(x, &ty), ty, gives))
     }
 
     fn inline_block(
         &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
-        body: &'s FunctionBody<'s>,
+        code: Code<'s>,
+        body: &'s [Statement<'s>],
         want: Option<Ty>,
         each: bool,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
-        let told = self.diags.len();
-        self.f().returns.push(Returns {
+        let returns = Returns {
             want: if each { Some(Ty::Void) } else { want },
+            found: None,
             gives: None,
             lam: true,
             each,
-        });
-        let out = self.stmts(&body.statements);
-        let r = self.f().returns.pop().expect("the entry pushed above");
-        if self.diags.len() > told {
-            return Err(Fail::Told);
+        };
+        self.body_of(body, returns, code.span())
+    }
+
+    fn local_params(&mut self, code: Code<'s>, ft: Option<&FnSig>) -> C<Vec<Ty>> {
+        let mut params = vec![];
+        for (i, p) in code.params().items.iter().enumerate() {
+            params.push(match ft {
+                Some(ft) if p.type_annotation.is_none() => ft.params[i].clone(),
+                _ => self.param_type(p)?,
+            });
         }
-        let ret = r.want.unwrap_or(Ty::Void);
-        if ret != Ty::Void && self.live() {
-            return fail(
-                f.span,
-                "every-path-returns",
-                "not every path returns a value",
-            );
+        if let Some(ft) = ft {
+            params.extend(ft.params[params.len()..].iter().cloned());
         }
-        let gives = r.gives.map_or_else(|| Fact::bare(ret.clone()), Fact::given);
-        Ok((out, ret, gives))
+        Ok(params)
     }
 
     pub(crate) fn define_local(
         &mut self,
         b: &'s BindingIdentifier<'s>,
-        f: &'s ArrowFunctionExpression<'s>,
-        mutable: bool,
+        code: Code<'s>,
         typed: Option<usize>,
-        span: Span,
+        out: &mut Vec<Stmt>,
     ) -> C<()> {
         let sym = b.symbol_id.get().expect("a binding has a symbol");
         self.f().names.insert(sym, Name::Bad);
-        if mutable {
-            let name = b.name.as_str();
-            return fail(
-                span,
-                "local-function-const",
-                format!(
-                    "a `let` that holds a function needs its type, `let {name}: (x: i64) => i64 = ...`; a local function that does not change is a const, `const {name} = (...) => ...`"
-                ),
-            );
+        let again = self.sharing.recursive.contains(&code.span().start);
+        if again || code.asy() {
+            return self.define_value(b, code, typed, out);
+        }
+        if let Some(k) = typed {
+            self.async_fits(code, k)?;
         }
         let ft = typed.map(|k| Rc::clone(&self.t.fns[k]));
         if let Some(ft) = &ft {
-            self.arrow_form(f)?;
-            self.arrow_fits(f, &ft.params, &ft.ret)?;
+            self.arrow_form(code)?;
+            self.arrow_fits(code, &ft.params, &ft.ret)?;
         } else {
-            self.plain_arrow(f)?;
+            self.plain_form(code)?;
         }
-        let mut params = vec![];
-        for (i, p) in f.params.items.iter().enumerate() {
-            params.push(match (&p.type_annotation, &ft) {
-                (Some(ta), _) => self.resolve(&ta.type_annotation)?,
-                (None, Some(ft)) => ft.params[i].clone(),
-                (None, None) => {
-                    return fail(
-                        p.span,
-                        "local-function-types",
-                        "a local function needs parameter types: `(x: i64) => ...`",
-                    );
-                }
-            });
-        }
-        if let Some(ft) = &ft {
-            params.extend(ft.params[params.len()..].iter().cloned());
-        }
-        let want = match (&f.return_type, &ft) {
+        let params = self.local_params(code, ft.as_deref())?;
+        let defaults = self.fn_defaults(code, &params)?;
+        self.local_defaults.insert(sym, Rc::clone(&defaults));
+        let want = match (code.ret(), &ft) {
             (Some(rt), _) => Some(self.resolve(&rt.type_annotation)?),
             (None, Some(ft)) => Some(ft.ret.clone()),
             (None, None) => None,
@@ -223,57 +217,62 @@ impl<'s> Check<'s> {
         let flow = fr.flow.clone();
         fr.fns.push(LocalFn {
             lam: usize::MAX,
-            open: true,
             params: params.clone(),
+            defaults,
             ret: Fact::bare(want.clone().unwrap_or(Ty::Void)),
             written_ret: want.is_some(),
-            arrow: f,
+            code,
             sets: vec![],
             flow,
         });
-        fr.names.insert(sym, Name::Lam(k));
-        let dropped = want == Some(Ty::Void) && f.return_type.is_none();
+        let dropped = want == Some(Ty::Void) && code.ret().is_none();
         let given: Vec<Fact> = params.into_iter().map(Fact::bare).collect();
-        let made = self.inline(f, &given, want, dropped);
+        let (lam, gives) = self.inline(code, &given, want, dropped)?;
         let fr = self.f();
-        let (lam, gives) = match made {
-            Ok(lam) => lam,
-            Err(e) => {
-                fr.names.insert(sym, Name::Bad);
-                return Err(e);
-            }
-        };
         let sets = fr.sets[from..].to_vec();
         let at = fr.lams.len();
         let def = &mut fr.fns[k];
         def.lam = at;
-        def.open = false;
         def.ret = gives;
         def.sets = sets;
         fr.lams.push(lam);
+        fr.names.insert(sym, Name::Lam(k));
         Ok(())
     }
 
-    fn ready_local(&mut self, k: usize, span: Span) -> C<LocalFn<'s>> {
+    fn define_value(
+        &mut self,
+        b: &'s BindingIdentifier<'s>,
+        code: Code<'s>,
+        typed: Option<usize>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let x = match typed {
+            Some(k) => self.value_of(code, k, Some(b))?,
+            None => self.untyped_value(code, Some(b))?,
+        };
+        let new = NewVar::constant();
+        let ty = x.ty.clone();
+        self.let_value(x, &ty, b, &new, b.span, out);
+        Ok(())
+    }
+
+    fn ready_local(&mut self, k: usize) -> LocalFn<'s> {
         let def = self.fr().fns[k].clone();
-        if def.open {
-            return fail(
-                span,
-                "no-recursive-local",
-                "a local function cannot call itself: make it a top-level function",
-            );
-        }
         let fr = self.f();
         for root in &def.sets {
             fr.flow.forget_root(*root);
             fr.sets.push(*root);
         }
-        Ok(def)
+        def
     }
 
     pub(crate) fn call_local(&mut self, k: usize, args: Args<'_, 's>, span: Span) -> C<Expr> {
-        let params = self.fr().fns[k].params.clone();
-        if args.len() != params.len() {
+        let def = &self.fr().fns[k];
+        let (params, defaults) = (def.params.clone(), Rc::clone(&def.defaults));
+        let left = defaults.get(args.len()..).unwrap_or_default();
+        let filled = left.iter().flatten().count();
+        if args.len() + filled != params.len() {
             return fail(
                 span,
                 "argument-count",
@@ -281,10 +280,15 @@ impl<'s> Check<'s> {
             );
         }
         let mut out = vec![];
-        for (a, t) in args.iter().zip(&params) {
+        for (a, t) in args
+            .iter()
+            .copied()
+            .chain(left.iter().copied().flatten())
+            .zip(&params)
+        {
             out.push(self.expr_as(a, t)?);
         }
-        let def = self.ready_local(k, span)?;
+        let def = self.ready_local(k);
         let Fact { ty, known } = def.ret;
         Ok(Expr::new(Kind::Inline(def.lam, out), ty, span).with(known))
     }
@@ -299,19 +303,23 @@ impl<'s> Check<'s> {
     ) -> C<(Back, Fact)> {
         let (back, ret) = match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
-                self.plain_arrow(f)?;
+                let code = Code::Arrow(f, None);
+                if f.r#async {
+                    return no_async_back(f.span);
+                }
+                self.arrow_form(code)?;
                 let ps = self.given_params(f, given)?;
                 let rt = match &f.return_type {
                     Some(rt) => Some(self.resolve(&rt.type_annotation)?),
                     None => want.cloned(),
                 };
-                let (lam, ret) = self.inline(f, &ps, rt, each)?;
+                let (lam, ret) = self.inline(code, &ps, rt, each)?;
                 return Ok((Back::Inline(lam), ret));
             }
             Expression::Identifier(id) => match self.lookup(id)? {
                 Some(Name::Bad) => return Err(Fail::Told),
                 Some(Name::Lam(k)) => {
-                    let def = self.ready_local(k, id.span)?;
+                    let def = self.ready_local(k);
                     self.passes(&def.params, given, ("this function", "but gets"), span)?;
                     let lam = Rc::clone(&self.fr().lams[def.lam]);
                     (Back::Inline(lam), def.ret)
@@ -378,7 +386,7 @@ impl<'s> Check<'s> {
         Ok((Back::Value(x), Fact::bare(ft.ret.clone())))
     }
 
-    fn named_back(&self, n: &'s str, at: Span, given: &[Fact], span: Span) -> C<(Back, Fact)> {
+    fn named_back(&mut self, n: &'s str, at: Span, given: &[Fact], span: Span) -> C<(Back, Fact)> {
         if self.gfns.contains_key(n) {
             return fail(
                 at,
@@ -399,9 +407,10 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        let gives = self.result_of(target)?;
         let shown = format!("`{n}`");
         self.passes(&sig.params, given, (&shown, "but this method passes"), span)?;
-        Ok((Back::Named(target), Fact::bare(sig.ret.clone())))
+        Ok((Back::Named(target), gives))
     }
 
     fn passes(
@@ -492,4 +501,12 @@ impl<'s> Check<'s> {
         }
         self.f().names.insert(sym, Name::Var(v));
     }
+}
+
+fn no_async_back<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "no-async-callback",
+        "an array callback runs to the end without waiting: loop with `for (const x of xs)` and await inside",
+    )
 }

@@ -13,6 +13,13 @@ use super::{C, Check, Fail, Name, fail};
 
 pub(crate) type Args<'a, 's> = &'a [&'s Expression<'s>];
 
+pub(crate) fn func_of(target: Target) -> Option<FuncId> {
+    match target {
+        Target::Func(f) => Some(f),
+        Target::Host(_) => None,
+    }
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn plain_args(
         &self,
@@ -119,6 +126,7 @@ impl<'s> Check<'s> {
                             ),
                         );
                     }
+                    let args = self.with_defaults(id, &args);
                     self.call_value(f, callee, &args, c.span)
                 }
             },
@@ -200,16 +208,13 @@ impl<'s> Check<'s> {
         if sig.asy {
             return self.unawaited(c.span, name, false);
         }
-        let func = match target {
-            Target::Func(f) => Some(f),
-            Target::Host(_) => None,
-        };
-        let out = self.arguments(name, func, &sig.params, args, early, c.span)?;
+        let gives = self.result_of(target)?;
+        let out = self.arguments(name, func_of(target), &sig.params, args, early, c.span)?;
         let kind = match target {
             Target::Func(f) => Kind::Call(f, out),
             Target::Host(h) => Kind::Host(h, out),
         };
-        Ok(Expr::new(kind, sig.ret.clone(), c.span))
+        Ok(Expr::new(kind, gives.ty, c.span).with(gives.known))
     }
 
     fn builtin_call(
@@ -342,7 +347,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        Ok((Target::Func(md.func), Rc::clone(&md.sig)))
+        Ok((Target::Func(md.func), Rc::clone(&self.sigs[md.func])))
     }
 
     fn class_method(
@@ -364,9 +369,10 @@ impl<'s> Check<'s> {
             };
             return self.unawaited(c.span, &format!("{shown}.{method}"), true);
         }
+        let gives = self.result_of(Target::Func(func))?;
         let rest = self.arguments(method, Some(func), &sig.params, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
-        Ok(Expr::new(Kind::Call(func, out), sig.ret.clone(), c.span))
+        Ok(Expr::new(Kind::Call(func, out), gives.ty, c.span).with(gives.known))
     }
 
     fn res_method(

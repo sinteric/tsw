@@ -83,6 +83,7 @@ impl Check<'_> {
         self.jobs.truncate(m.jobs);
         for f in m.funcs..self.done.len() {
             self.defaults.remove(&f);
+            self.open.remove(&f);
         }
         self.done.truncate(m.funcs);
         self.sigs.truncate(m.funcs);
@@ -119,6 +120,7 @@ impl<'s> Check<'s> {
         let told = self.diags.len();
         match f(self) {
             Ok(t) if self.diags.len() == told => Some(t),
+            _ if !self.needs.is_empty() => None,
             _ => {
                 self.undo(&m);
                 None

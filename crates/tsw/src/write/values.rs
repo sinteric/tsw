@@ -20,7 +20,7 @@ struct Slots {
 
 impl<'c> Out<'c> {
     fn caps(&self, f: FuncId) -> &'c [Capture] {
-        match &self.funcs[f].shape {
+        match &self.func(f).shape {
             Shape::Value { caps, .. } => caps,
             _ => &[],
         }
@@ -30,6 +30,7 @@ impl<'c> Out<'c> {
         let mut copied = vec![];
         for c in self.caps(f) {
             match &c.src {
+                Src::Me => {}
                 Src::Cell(id) => copied.push((self.var(*id), ValType::I32)),
                 Src::Value(x) => {
                     self.expr(x);
@@ -47,7 +48,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalTee(env));
         self.e(I::I32Const(slot));
         self.e(I::I32Store(ma(0, 2)));
-        if self.funcs[f].asy {
+        if self.func(f).asy {
             self.e(I::LocalGet(env));
             self.e(I::I32Const(slot + 1));
             self.e(I::I32Store(ma(4, 2)));
@@ -62,14 +63,14 @@ impl<'c> Out<'c> {
 
     fn cap_vals(&self, f: FuncId, c: &Capture) -> Vec<ValType> {
         match c.src {
-            Src::Cell(_) => vec![ValType::I32],
-            Src::Value(_) => self.funcs[f].locals[c.inner].ty.vals(),
+            Src::Cell(_) | Src::Me => vec![ValType::I32],
+            Src::Value(_) => self.func(f).locals[c.inner].ty.vals(),
         }
     }
 
     fn value_params(&self, f: FuncId) -> Vec<ValType> {
         let mut out = vec![ValType::I32];
-        out.extend(match self.funcs[f].shape {
+        out.extend(match self.func(f).shape {
             Shape::Value { ty, .. } | Shape::Named { ty, .. } => {
                 self.t.fns[ty].params.iter().flat_map(Ty::vals).collect()
             }
@@ -79,7 +80,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn lift(&mut self, f: FuncId) -> (Sig, WFunction) {
-        let func = &self.funcs[f];
+        let func = self.func(f);
         let pv = self.value_params(f);
         if func.asy {
             return self.start_lift(f, pv);
@@ -112,6 +113,11 @@ impl<'c> Out<'c> {
         let mut off = 8;
         for c in self.caps(f) {
             let at = self.var(c.inner);
+            if let Src::Me = c.src {
+                self.e(I::LocalGet(0));
+                self.e(I::LocalSet(at));
+                continue;
+            }
             for (k, v) in (at..).zip(self.cap_vals(f, c)) {
                 self.e(I::LocalGet(0));
                 self.load_vt(v, off);
@@ -125,7 +131,7 @@ impl<'c> Out<'c> {
         let caps = self.caps(f);
         self.begin_fn(&Ty::Void);
         self.n_params = pv.len() as u32;
-        let locals = &self.funcs[f].locals;
+        let locals = &self.func(f).locals;
         if caps.iter().any(|c| kept_in_env(&locals[c.inner].ty)) {
             self.e(I::LocalGet(0));
             self.e(I::Call(self.fb + F_THAW));
@@ -133,6 +139,10 @@ impl<'c> Out<'c> {
         }
         let mut off = 8;
         for c in caps {
+            if let Src::Me = c.src {
+                self.e(I::LocalGet(0));
+                continue;
+            }
             for v in self.cap_vals(f, c) {
                 self.e(I::LocalGet(0));
                 self.load_vt(v, off);
@@ -148,7 +158,7 @@ impl<'c> Out<'c> {
     }
 
     fn async_of(&self, f: FuncId) -> FuncId {
-        match self.funcs[f].shape {
+        match self.func(f).shape {
             Shape::Named {
                 target: Target::Func(g),
                 ..

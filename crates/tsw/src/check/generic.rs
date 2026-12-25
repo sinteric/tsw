@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, Function, MethodDefinitionKind, TSInterfaceDeclaration,
-    TSType, TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration,
-    TSTypeParameterInstantiation, TSTypeReference,
+    Class, ClassElement, Expression, MethodDefinitionKind, TSInterfaceDeclaration, TSType,
+    TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
+    TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
 use std::rc::Rc;
@@ -11,6 +11,7 @@ use crate::ir::{Expr, Target};
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
 use super::flow::Fact;
+use super::infer::Code;
 use super::resolve::is_object_union;
 use super::undo::Made;
 use super::{C, Check, Fail, fail, fail_fix};
@@ -54,7 +55,7 @@ pub(crate) struct Pending<'s> {
 
 #[derive(Clone)]
 pub(crate) struct GenFn<'s> {
-    pub(crate) f: &'s Function<'s>,
+    pub(crate) code: Code<'s>,
     pub(crate) params: Vec<&'s str>,
     pub(crate) host: bool,
 }
@@ -340,15 +341,15 @@ impl<'s> Check<'s> {
         if let Some(t) = self.fn_insts.get(&key) {
             return Ok(*t);
         }
-        let GenFn { f, params, host } = self.gfns[n].clone();
+        let GenFn { code, params, host } = self.gfns[n].clone();
         let iname = self.inst_name(n, &key.1);
         let g = self.child_gen(n, &iname, &params, &key.1, "called", span)?;
         let t = self.in_gen(g, |s| {
-            if host {
+            if let (true, Code::Fn(f)) = (host, code) {
                 return Ok(Target::Host(s.host_decl(f, &iname)?));
             }
-            let sig = s.fn_sig(f)?;
-            Ok(Target::Func(s.push_fn(f, &iname, sig, None)))
+            let (sig, open) = s.fn_sig(code)?;
+            Ok(Target::Func(s.push_fn(code, &iname, sig, open, None)))
         })?;
         self.made.push(Made::Fn(key.clone()));
         self.fn_insts.insert(key, t);
@@ -598,12 +599,12 @@ impl<'s> Check<'s> {
         args: &[&'s Expression<'s>],
         span: Span,
     ) -> C<(Target, Early)> {
-        let (f, params) = {
+        let (code, params) = {
             let g = &self.gfns[n];
-            (g.f, g.params.clone())
+            (g.code, g.params.clone())
         };
-        let pats: Vec<Option<&'s TSType<'s>>> = f
-            .params
+        let pats: Vec<Option<&'s TSType<'s>>> = code
+            .params()
             .items
             .iter()
             .map(|p| p.type_annotation.as_ref().map(|t| &t.type_annotation))
@@ -612,7 +613,7 @@ impl<'s> Check<'s> {
             name: n,
             params: &params,
             pats,
-            gives: f.return_type.as_ref().map(|t| &t.type_annotation),
+            gives: code.ret().map(|t| &t.type_annotation),
         };
         let (targs, early) = self.type_args(&takes, explicit, args, span)?;
         Ok((self.inst_fn(n, targs, span)?, early))

@@ -1,1 +1,1 @@
-3:14: destructuring is not supported in a parameter: name it, and take the fields in the body [plain-parameters]
+1:1: `...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])` [plain-parameters]

@@ -1,11 +1,13 @@
-use oxc_ast::ast::{Expression, SwitchCase, SwitchStatement};
+use oxc_ast::ast::{BinaryOperator, Expression, SwitchCase, SwitchStatement};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Arm, Expr, Kind, Stmt, StmtKind, Switch};
+use crate::ir::{self, Arm, ArmTest, Expr, Kind, Stmt, StmtKind, Switch};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
+use super::cond::Test;
+use super::equal::Pair;
 use super::flow::{Fact, Flow, Path};
 use super::{C, Check, LoopFlow, fail};
 
@@ -21,7 +23,10 @@ enum On<'s> {
         members: Vec<usize>,
         path: Option<Path<'s>>,
     },
+    Values,
 }
+
+type Arms = (Vec<Arm>, Option<Vec<Stmt>>);
 
 impl<'s> Check<'s> {
     fn switched(&mut self, sw: &'s SwitchStatement<'s>) -> C<(Expr, On<'s>)> {
@@ -54,11 +59,15 @@ impl<'s> Check<'s> {
                 let path = self.path_of(&sw.discriminant)?;
                 Ok((value, On::Lits { set, members, path }))
             }
+            Ty::Str | Ty::Bool | Ty::Num(_) => Ok((value, On::Values)),
+            Ty::Null(ref t) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
+                Ok((value, On::Values))
+            }
             _ => fail(
                 sw.discriminant.span(),
                 "switch-on-kinds",
                 format!(
-                    "switch works on `x.kind` of a union or on a string union, not on {}",
+                    "switch works on `x.kind` of a union, on text, numbers and booleans, not on {}",
                     self.name(&value.ty)
                 ),
             ),
@@ -71,7 +80,7 @@ impl<'s> Check<'s> {
         ms.filter(|(_, m)| there(m)).map(|(k, _)| k).collect()
     }
 
-    fn held(&mut self, on: Expr, out: &mut Vec<Stmt>) -> Expr {
+    pub(crate) fn held(&mut self, on: Expr, out: &mut Vec<Stmt>) -> Expr {
         if let Kind::Local(id) = on.kind
             && !self.fr().lets.iter().any(|(l, _)| *l == id)
         {
@@ -145,6 +154,7 @@ impl<'s> Check<'s> {
                 let vs = &self.t.unions[*union].variants;
                 cases.iter().map(|v| (*v, vs[*v].kind.as_str())).collect()
             }
+            On::Values => vec![],
             On::Lits { set, members, .. } => {
                 let ms = &self.t.lits[*set].members;
                 members.iter().map(|k| (*k, ms[*k].as_str())).collect()
@@ -154,13 +164,17 @@ impl<'s> Check<'s> {
 
     pub(crate) fn switch(&mut self, sw: &'s SwitchStatement<'s>, out: &mut Vec<Stmt>) -> C<()> {
         let (value, on) = self.switched(sw)?;
-        let value = self.held(value, out);
+        let known = value.known.clone();
+        let value = self.held(value, out).with(known);
         let start = self.fr().flow.clone();
         self.f().loops.push(LoopFlow {
             switch: true,
             ..LoopFlow::default()
         });
-        let made = self.arms(sw, &on, &start);
+        let made = match on {
+            On::Values => self.value_arms(sw, &value),
+            _ => self.arms(sw, &on, &start),
+        };
         let own = self.f().loops.pop().expect("the switch pushed above");
         let end = self.fr().flow.clone();
         self.f().flow = self.join(end, own.breaks);
@@ -186,8 +200,11 @@ impl<'s> Check<'s> {
         }
         out.push(Stmt {
             kind: StmtKind::Switch(Box::new(Switch {
-                on: value,
-                by_kind: matches!(on, On::Kinds { .. }),
+                on: match on {
+                    On::Kinds { .. } => ir::On::Kind(value),
+                    On::Lits { .. } => ir::On::Lit(value),
+                    On::Values => ir::On::Tests,
+                },
                 arms,
                 rest,
             })),
@@ -196,34 +213,17 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn arms(
-        &mut self,
-        sw: &'s SwitchStatement<'s>,
-        on: &On<'s>,
-        start: &Flow,
-    ) -> C<(Vec<Arm>, Option<Vec<Stmt>>)> {
+    fn arms(&mut self, sw: &'s SwitchStatement<'s>, on: &On<'s>, start: &Flow) -> C<Arms> {
         let mut arms = vec![];
         let mut rest = None;
         let mut seen = vec![];
         let mut group = vec![];
-        if let Some(i) = sw.cases.iter().position(|c| c.test.is_none())
-            && let Some(after) = sw.cases.get(i + 1)
-        {
-            return fail(
-                after.span,
-                "default-last",
-                "`default` is the last case of a switch: move it after the others",
-            );
-        }
+        default_last(sw)?;
         for (i, c) in sw.cases.iter().enumerate() {
             let last = i + 1 == sw.cases.len();
             let Some(t) = &c.test else {
                 if !group.is_empty() {
-                    return fail(
-                        c.span,
-                        "case-forms",
-                        "default cannot share a body with cases",
-                    );
+                    return shared_default(c.span);
                 }
                 let left: Vec<usize> = self
                     .all_cases(on)
@@ -238,6 +238,7 @@ impl<'s> Check<'s> {
             let v = match on {
                 On::Kinds { union, cases, .. } => self.case_kind((*union, cases), t, &seen)?,
                 On::Lits { set, members, .. } => self.lit_case((*set, members), t, &seen)?,
+                On::Values => unreachable!("a switch on values has its own arms"),
             };
             seen.push(v);
             group.push(v);
@@ -247,12 +248,12 @@ impl<'s> Check<'s> {
             self.arm_flow(start, on, &group);
             let body = self.arm_body(c, last);
             arms.push(Arm {
-                tests: std::mem::take(&mut group),
+                test: ArmTest::Cases(std::mem::take(&mut group)),
                 body,
             });
         }
         if !group.is_empty() {
-            return fail(sw.span, "case-forms", "trailing case without a body");
+            return no_body(sw.span);
         }
         if rest.is_none() {
             let left: Vec<String> = self
@@ -264,6 +265,123 @@ impl<'s> Check<'s> {
             missing(sw.span, &left)?;
         }
         Ok((arms, rest))
+    }
+
+    fn value_arms(&mut self, sw: &'s SwitchStatement<'s>, value: &Expr) -> C<Arms> {
+        let mut arms = vec![];
+        let mut rest = None;
+        let mut tests: Vec<Expr> = vec![];
+        let mut hit = Flow::dead();
+        let mut miss = self.fr().flow.clone();
+        default_last(sw)?;
+        for (i, c) in sw.cases.iter().enumerate() {
+            let last = i + 1 == sw.cases.len();
+            let Some(t) = &c.test else {
+                if !tests.is_empty() {
+                    return shared_default(c.span);
+                }
+                self.f().flow = std::mem::replace(&mut miss, Flow::dead());
+                rest = Some(self.arm_body(c, last));
+                continue;
+            };
+            self.f().flow = miss;
+            let made = self.case_test(sw, value, t);
+            let Test { x, yes, no } = self.told(made).unwrap_or_else(|| Test {
+                x: Expr::new(Kind::Bool(false), Ty::Bool, t.span()),
+                yes: self.fr().flow.clone(),
+                no: self.fr().flow.clone(),
+            });
+            miss = no;
+            tests.push(x);
+            hit = self.join(hit, yes);
+            if c.consequent.is_empty() {
+                continue;
+            }
+            self.f().flow = std::mem::replace(&mut hit, Flow::dead());
+            let test = ArmTest::When(any(std::mem::take(&mut tests), t.span()));
+            let body = self.arm_body(c, last);
+            arms.push(Arm { test, body });
+        }
+        if !tests.is_empty() {
+            return no_body(sw.span);
+        }
+        let left = match self.path_of(&sw.discriminant)? {
+            Some(p) => miss.get(&p).is_none_or(|f| f.ty != Ty::Never),
+            None => true,
+        };
+        if left {
+            self.join_flow(miss);
+        }
+        Ok((arms, rest))
+    }
+
+    fn case_test(
+        &mut self,
+        sw: &'s SwitchStatement<'s>,
+        value: &Expr,
+        t: &'s Expression<'s>,
+    ) -> C<Test> {
+        if let Expression::BooleanLiteral(b) = unparen(&sw.discriminant)
+            && b.value
+        {
+            let test = self.cond(t)?;
+            self.can_be_true(&test.x)?;
+            return Ok(test);
+        }
+        let mut now = self.expr(&sw.discriminant, None)?;
+        let Kind::Local(id) = value.kind else {
+            unreachable!("a switched value is held in a local")
+        };
+        let held = Expr::new(Kind::Local(id), value.ty.clone(), value.span);
+        now.kind = if now.ty == value.ty {
+            held.kind
+        } else {
+            Kind::Narrow(Box::new(held), false)
+        };
+        if let Expression::NullLiteral(_) = unparen(t) {
+            return self.is_null_test(&sw.discriminant, now, true, t.span());
+        }
+        let hint = now.ty.clone();
+        let r = self.expr(t, Some(&hint))?;
+        let pair = Pair {
+            left: &sw.discriminant,
+            right: t,
+            op: BinaryOperator::StrictEquality,
+            by_case: true,
+            span: t.span(),
+        };
+        self.can_be_same(t.span(), &Fact::of(value), &Fact::of(&r))?;
+        self.same_test(&pair, now, r)
+    }
+
+    fn can_be_true(&self, x: &Expr) -> C<()> {
+        match &x.kind {
+            Kind::Any(parts) => return parts.iter().try_for_each(|p| self.can_be_true(p)),
+            Kind::All(parts) => return parts.last().map_or(Ok(()), |p| self.can_be_true(p)),
+            _ => {}
+        }
+        let ty = match &x.kind {
+            Kind::Truthy(on) => match &on.ty {
+                Ty::Null(t) => &**t,
+                t => t,
+            },
+            _ => &Ty::Bool,
+        };
+        if *ty != Ty::Bool {
+            return fail(
+                x.span,
+                "comparable-values",
+                format!(
+                    "`switch (true)` takes the case that is `true`, and this is {}: write a comparison, such as `x !== null` or `x === 1`",
+                    self.name(ty)
+                ),
+            );
+        }
+        let never = Value::Bool(false);
+        if x.known.as_ref().is_some_and(|k| *k.vals == [never.clone()]) {
+            return fail(x.span, "known-literal", "this case is never true");
+        }
+        Ok(())
     }
 
     fn arm_body(&mut self, c: &'s SwitchCase<'s>, last: bool) -> Vec<Stmt> {
@@ -289,4 +407,32 @@ fn missing(span: Span, left: &[String]) -> C<()> {
         "every-case",
         format!("switch is not exhaustive: missing {}", left.join(", ")),
     )
+}
+
+fn any(mut tests: Vec<Expr>, span: Span) -> Expr {
+    if tests.len() > 1 {
+        return Expr::new(Kind::Any(tests), Ty::Bool, span);
+    }
+    tests.pop().expect("an arm has a test")
+}
+
+fn no_body<T>(span: Span) -> C<T> {
+    fail(span, "case-forms", "trailing case without a body")
+}
+
+fn shared_default<T>(span: Span) -> C<T> {
+    fail(span, "case-forms", "default cannot share a body with cases")
+}
+
+fn default_last(sw: &SwitchStatement<'_>) -> C<()> {
+    if let Some(i) = sw.cases.iter().position(|c| c.test.is_none())
+        && let Some(after) = sw.cases.get(i + 1)
+    {
+        return fail(
+            after.span,
+            "default-last",
+            "`default` is the last case of a switch: move it after the others",
+        );
+    }
+    Ok(())
 }

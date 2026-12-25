@@ -4,17 +4,19 @@ use std::fmt::Write as _;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
-    AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern,
-    CallExpression, Class, ClassElement, ComputedMemberExpression, Declaration, Expression,
-    ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
+    AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, CallExpression, Class,
+    ClassElement, ComputedMemberExpression, Declaration, Expression, ForStatement,
+    ForStatementInit, ForStatementLeft, FormalParameters, Function, LabelIdentifier,
     LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectPropertyKind,
     PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
-    TSNamespaceDeclarationBody, TSType, TemplateLiteral, UnaryExpression, UnaryOperator,
-    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    TSNamespaceDeclarationBody, TemplateLiteral, UnaryExpression, UnaryOperator, UpdateOperator,
+    VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
-use tsw::{NumberAt, Wit};
+use tsw::{Interface, NumberAt, Wit};
+
+mod pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -33,12 +35,6 @@ pub struct Export {
     pub is_async: bool,
 }
 
-#[derive(Debug)]
-pub struct Js {
-    pub code: String,
-    pub exports: Vec<Export>,
-}
-
 fn tag(w: &Wit) -> &'static str {
     match w {
         Wit::S8 => "i8",
@@ -54,7 +50,7 @@ fn tag(w: &Wit) -> &'static str {
     }
 }
 
-pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<Js, String> {
+pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<String, String> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {
@@ -68,63 +64,54 @@ pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<Js, String> {
             .collect(),
         out: String::new(),
         fresh: 0,
+        global: false,
     };
-    let mut exports = Vec::new();
     for s in &ret.program.body {
         match s {
             Statement::ExportDeclaration(x) => {
-                let d = &x.declaration;
-                if let Declaration::FunctionDeclaration(f) = d
-                    && let Some(e) = export_sig(src, f)
-                {
-                    exports.push(e);
+                if let Declaration::VariableDeclaration(_) = &x.declaration {
+                    p.global = true;
                 }
-                p.decl(d)?;
+                p.decl(&x.declaration)?;
+                p.global = false;
             }
             Statement::ImportDeclaration(_) => {}
             other => p.stmt(other)?,
         }
     }
-    Ok(Js {
-        code: p.out,
-        exports,
-    })
+    Ok(p.out)
 }
 
-fn export_sig(src: &str, f: &Function) -> Option<Export> {
-    let name = f.id.as_ref()?.name.to_string();
-    let mut params = Vec::new();
-    for prm in &f.params.items {
-        params.push(scalar(src, &prm.type_annotation.as_ref()?.type_annotation)?);
+pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
+    let mut out = vec![];
+    for item in &iface.exports {
+        let result = iface.export(&format!("{}$result", item.name));
+        let given = result.map_or(&item.result, |r| &r.result);
+        let params: Option<Vec<Scalar>> = item.params.iter().map(scalar).collect();
+        let ret = given.as_ref().map_or(Some(Scalar::Void), scalar);
+        if item.name.contains(['$', '[']) || item.name.starts_with("__") {
+            continue;
+        }
+        if let (Some(params), Some(ret)) = (params, ret) {
+            out.push(Export {
+                name: item.name.clone(),
+                params,
+                ret,
+                is_async: result.is_some(),
+            });
+        }
     }
-    let ret_ty = &f.return_type.as_ref()?.type_annotation;
-    let ret = if f.r#async {
-        let TSType::TSTypeReference(r) = ret_ty else {
-            return None;
-        };
-        let arg = r.type_arguments.as_ref()?.params.first()?;
-        scalar(src, arg)?
-    } else {
-        scalar(src, ret_ty)?
-    };
-    Some(Export {
-        name,
-        params,
-        ret,
-        is_async: f.r#async,
-    })
+    out
 }
 
-fn scalar(src: &str, t: &TSType) -> Option<Scalar> {
-    let span = t.span();
-    match src.get(span.start as usize..span.end as usize)?.trim() {
-        "i64" => Some(Scalar::I64),
-        "f64" | "number" => Some(Scalar::F64),
-        "boolean" => Some(Scalar::Bool),
-        "string" => Some(Scalar::Str),
-        "void" => Some(Scalar::Void),
-        _ => None,
-    }
+fn scalar(w: &Wit) -> Option<Scalar> {
+    Some(match w {
+        Wit::S64 => Scalar::I64,
+        Wit::F64 => Scalar::F64,
+        Wit::Bool => Scalar::Bool,
+        Wit::String => Scalar::Str,
+        _ => return None,
+    })
 }
 
 struct Printer<'s> {
@@ -132,6 +119,7 @@ struct Printer<'s> {
     numbers: HashMap<(u32, u32), &'static str>,
     out: String,
     fresh: u32,
+    global: bool,
 }
 
 type R = Result<(), String>;
@@ -245,10 +233,7 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
-                return Err("parameter is not a plain name".into());
-            };
-            self.w(&b.name);
+            self.pattern(&prm.pattern)?;
             if let Some(d) = &prm.initializer {
                 self.w(" = ");
                 self.expr(d)?;
@@ -310,6 +295,7 @@ impl Printer<'_> {
 
     fn var_decl(&mut self, v: &VariableDeclaration) -> R {
         self.w(match v.kind {
+            _ if self.global => "var ",
             VariableDeclarationKind::Const => "const ",
             _ => "let ",
         });
@@ -317,14 +303,7 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
-            match &d.id {
-                BindingPattern::BindingIdentifier(b) => self.w(&b.name),
-                BindingPattern::ObjectPattern(o) => {
-                    let text = &self.src[o.span.start as usize..o.span.end as usize];
-                    self.w(text);
-                }
-                _ => return Err("this destructuring is not printed".into()),
-            }
+            self.pattern(&d.id)?;
             if let Some(init) = &d.init {
                 self.w(" = ");
                 self.expr(init)?;
@@ -370,6 +349,13 @@ impl Printer<'_> {
                 self.expr(&wh.test)?;
                 self.w(") ");
                 self.block(&wh.body)?;
+            }
+            Statement::DoWhileStatement(wh) => {
+                self.w("do ");
+                self.block(&wh.body)?;
+                self.w("while (");
+                self.expr(&wh.test)?;
+                self.w(");\n");
             }
             Statement::ForStatement(f) => self.for_stmt(f)?,
             Statement::ForOfStatement(f) => {
@@ -511,7 +497,12 @@ impl Printer<'_> {
         ty: &str,
     ) -> R {
         let Some(target) = left.as_simple_assignment_target() else {
-            return Err("destructuring assignment is not printed".into());
+            self.w("(");
+            self.target(left)?;
+            self.w(" = ");
+            self.expr(right)?;
+            self.w(")");
+            return Ok(());
         };
         if op == AssignmentOperator::Assign {
             return match target {

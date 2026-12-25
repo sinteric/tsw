@@ -1,1 +1,1 @@
-1:23: parameter needs a type [write-types]
+1:23: parameter needs a type: `n: T` [write-types]

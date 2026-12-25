@@ -103,7 +103,7 @@ fn a_constructor_takes_no_optional_or_rest_parameter() {
     let e = refused(
         "class C {\n  n: i64;\n  constructor(...xs: i64[]) {\n    this.n = 1;\n  }\n}\nexport function run(): i64 {\n  return new C().n;\n}\n",
     );
-    assert!(e.msg.contains("rest parameters"), "{e}");
+    assert!(e.msg.contains("`...rest` parameters"), "{e}");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn a_host_function_takes_every_argument() {
         ("declare function h(x: i64 = 3): i64;\n", "drop the default"),
         (
             "declare function h(...xs: i64[]): i64;\n",
-            "rest parameters",
+            "`...rest` parameters",
         ),
         (
             "declare function h(this: i64, x: i64): i64;\n",

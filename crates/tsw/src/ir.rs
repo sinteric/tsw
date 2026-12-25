@@ -37,6 +37,7 @@ pub(crate) enum Way {
 pub(crate) enum Src {
     Cell(LocalId),
     Value(Expr),
+    Me,
 }
 
 pub(crate) struct Capture {
@@ -115,6 +116,7 @@ pub(crate) enum Place {
 
 pub(crate) struct Loop {
     pub(crate) test: Option<Expr>,
+    pub(crate) after: bool,
     pub(crate) step: Vec<Stmt>,
     pub(crate) body: Vec<Stmt>,
 }
@@ -127,16 +129,26 @@ pub(crate) struct ForOf {
     pub(crate) body: Vec<Stmt>,
 }
 
+pub(crate) enum On {
+    Kind(Expr),
+    Lit(Expr),
+    Tests,
+}
+
 pub(crate) struct Switch {
-    pub(crate) on: Expr,
-    pub(crate) by_kind: bool,
+    pub(crate) on: On,
     pub(crate) arms: Vec<Arm>,
     pub(crate) rest: Option<Vec<Stmt>>,
 }
 
 pub(crate) struct Arm {
-    pub(crate) tests: Vec<usize>,
+    pub(crate) test: ArmTest,
     pub(crate) body: Vec<Stmt>,
+}
+
+pub(crate) enum ArmTest {
+    Cases(Vec<usize>),
+    When(Expr),
 }
 
 pub(crate) struct Expr {

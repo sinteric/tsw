@@ -50,7 +50,7 @@ pub(crate) enum Label {
 pub(crate) struct Out<'c> {
     pub(crate) t: Types,
     pub(crate) hosts: &'c [Host],
-    pub(crate) funcs: &'c [Func],
+    pub(crate) funcs: &'c [Option<Func>],
     pub(crate) spaces: &'c HashSet<String>,
     pub(crate) types: Vec<Sig>,
     pub(crate) strings: HashMap<String, i32>,
@@ -189,7 +189,7 @@ impl<'c> Out<'c> {
             let done = self.lift(f);
             let made = self.made.take();
             built.push(done, made);
-            if self.funcs[f].asy {
+            if self.func(f).asy {
                 built.push(self.lift_resume(f), None);
             }
         }
@@ -249,8 +249,14 @@ impl<'c> Out<'c> {
         self.body_span = None;
     }
 
+    pub(crate) fn func(&self, f: FuncId) -> &'c Func {
+        self.funcs[f]
+            .as_ref()
+            .expect("a function in use has its body")
+    }
+
     pub(crate) fn open_fn(&mut self, f: FuncId, first: u32, free: u32) {
-        let func = &self.funcs[f];
+        let func = self.func(f);
         self.begin_fn(&func.ret);
         self.func = Some(func);
         self.body_span = Some(func.span);
@@ -299,7 +305,7 @@ impl<'c> Out<'c> {
     }
 
     fn body(&mut self, f: FuncId) -> (Sig, WFunction) {
-        let func = &self.funcs[f];
+        let func = self.func(f);
         self.open_fn(f, 0, 0);
         let made = match func.shape {
             Shape::Ctor { this } => {
@@ -336,7 +342,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn params_of(&self, f: FuncId) -> Vec<ValType> {
-        let func = &self.funcs[f];
+        let func = self.func(f);
         let params = func.params.iter();
         params.flat_map(|p| func.locals[*p].ty.vals()).collect()
     }

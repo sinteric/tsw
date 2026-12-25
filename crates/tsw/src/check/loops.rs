@@ -1,13 +1,14 @@
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, Expression, ForOfStatement, ForStatement, ForStatementInit,
+    BindingPattern, DoWhileStatement, Expression, ForOfStatement, ForStatement, ForStatementInit,
     ForStatementLeft, WhileStatement,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, ForOf, Loop, Stmt, StmtKind};
+use crate::ir::{Expr, ForOf, Kind, Loop, Stmt, StmtKind};
 use crate::types::Ty;
 
 use super::cond::Test;
+use super::destructure::From;
 use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
 use super::{C, Check, LoopFlow, fail};
@@ -74,6 +75,24 @@ impl<'s> Check<'s> {
             s.join_continues();
             let made = Loop {
                 test: Some(test),
+                after: false,
+                step: vec![],
+                body,
+            };
+            (made, no)
+        });
+        StmtKind::Loop(Box::new(made))
+    }
+
+    pub(crate) fn do_while(&mut self, w: &'s DoWhileStatement<'s>) -> StmtKind {
+        let made = self.run_loop(w.span, |s| {
+            let body = s.block(&w.body);
+            s.join_continues();
+            let Test { x: test, yes, no } = s.test(&w.test);
+            s.f().flow = yes;
+            let made = Loop {
+                test: Some(test),
+                after: true,
                 step: vec![],
                 body,
             };
@@ -112,7 +131,13 @@ impl<'s> Check<'s> {
                 s.told(r)
             });
             let step = step.unwrap_or_default();
-            (Loop { test, step, body }, no)
+            let made = Loop {
+                test,
+                after: false,
+                step,
+                body,
+            };
+            (made, no)
         });
         out.push(Stmt {
             kind: StmtKind::Loop(Box::new(made)),
@@ -121,7 +146,7 @@ impl<'s> Check<'s> {
         Ok(StmtKind::Block(out))
     }
 
-    fn for_of_var(f: &'s ForOfStatement<'s>) -> C<(&'s BindingIdentifier<'s>, bool)> {
+    fn for_of_var(f: &'s ForOfStatement<'s>) -> C<(&'s BindingPattern<'s>, bool)> {
         if f.r#await {
             return fail(
                 f.span,
@@ -140,14 +165,7 @@ impl<'s> Check<'s> {
         let [d] = v.declarations.as_slice() else {
             return fail(v.span, "for-of-declares", "for-of declares one variable");
         };
-        let BindingPattern::BindingIdentifier(b) = &d.id else {
-            return fail(
-                d.span,
-                "destructure-names",
-                "destructuring is not supported",
-            );
-        };
-        Ok((b, mutable))
+        Ok((&d.id, mutable))
     }
 
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
@@ -174,32 +192,39 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn for_of(&mut self, f: &'s ForOfStatement<'s>) -> C<StmtKind> {
-        let (b, mutable) = Self::for_of_var(f)?;
+        let (p, mutable) = Self::for_of_var(f)?;
         let items = self.for_of_items(&f.right);
         let Some((list, el)) = self.told(items) else {
-            let ForStatementLeft::VariableDeclaration(v) = &f.left else {
-                unreachable!("checked above")
-            };
-            self.no_names(&v.declarations[0].id);
+            self.no_names(p);
             let item = |s: &mut Self| (s.block(&f.body), Flow::dead());
             self.run_loop(f.span, item);
             return Ok(StmtKind::Block(vec![]));
         };
         let held = self.new_local(list.ty.clone());
         let at = self.new_local(Ty::I64);
+        let frozen = self.alias_frozen(&f.right, &el.ty)?;
         let new = NewVar {
             mutable,
             read: false,
-            known: el.known.filter(|k| !(mutable && k.fresh)),
+            known: el.known.clone().filter(|k| !(mutable && k.fresh)),
             fixed: None,
             ro_init: None,
-            frozen: self.alias_frozen(&f.right, &el.ty)?,
+            frozen,
         };
         let (item, body) = self.run_loop(f.span, |s| {
             let done = s.fr().flow.clone();
             let item = s.new_local(el.ty.clone());
-            s.declare(b, item, &new);
-            let body = s.block(&f.body);
+            let mut body = vec![];
+            if let BindingPattern::BindingIdentifier(b) = p {
+                s.declare(b, item, &new);
+            } else {
+                let x = Expr::new(Kind::Local(item), el.ty.clone(), p.span());
+                let from = From::item(x.with(el.known.clone()), frozen);
+                let r = s.bind(p, from, mutable, &mut body);
+                s.told(r);
+                s.no_names(p);
+            }
+            body.extend(s.block(&f.body));
             s.join_continues();
             ((item, body), done)
         });

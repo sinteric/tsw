@@ -1,19 +1,18 @@
 use std::rc::Rc;
 
-use oxc_ast::ast::{ArrowFunctionBody, ArrowFunctionExpression, Expression, IdentifierReference};
+use oxc_ast::ast::{ArrowFunctionExpression, BindingIdentifier, Expression, IdentifierReference};
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{
-    Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Stmt, StmtKind, Target, Way,
-};
+use crate::ir::{Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Target, Way};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::expr::root_ident;
 use super::flow::{Fact, Path};
+use super::infer::Code;
 use super::undo::Made;
-use super::{C, Check, Closure, Fail, Frame, Name, Var, fail, fail_fix};
+use super::{C, Check, Closure, Frame, Name, Var, fail, fail_fix};
 
 pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
@@ -21,6 +20,16 @@ pub(crate) fn kept_in_env(t: &Ty) -> bool {
         Ty::Null(x) => res(x),
         t => res(t),
     }
+}
+
+struct Lift<'s> {
+    code: Code<'s>,
+    me: Option<SymbolId>,
+    sig: FnSig,
+    open: bool,
+    way: Way,
+    named: Option<Span>,
+    at: Span,
 }
 
 impl<'s> Check<'s> {
@@ -42,16 +51,7 @@ impl<'s> Check<'s> {
                     .and_then(|k| self.lam_value(j, k, way, span));
                 self.frames.extend(deeper);
                 let x = made?;
-                Var {
-                    id: self.captured(at, x.ty.clone(), Src::Value(x)),
-                    mutable: false,
-                    last: 0,
-                    read: None,
-                    known: None,
-                    fixed: None,
-                    ro_init: None,
-                    frozen: false,
-                }
+                Var::constant(self.captured(at, x.ty.clone(), Src::Value(x)))
             }
             Some(Name::Var(v)) => self.capture_var(&v, at, way, span)?,
         };
@@ -117,12 +117,18 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn find_this(&mut self, at: usize, span: Span) -> C<Option<LocalId>> {
+        if self.frames[at].bare {
+            return Ok(None);
+        }
         if let Some(id) = self.frames[at].this {
             return Ok(Some(id));
         }
         let Some(c) = &self.frames[at].closure else {
             return Ok(None);
         };
+        if c.bare {
+            return Ok(None);
+        }
         let way = c.way;
         let Some(outer) = self.find_this(at - 1, span)? else {
             return Ok(None);
@@ -175,26 +181,10 @@ impl<'s> Check<'s> {
     fn lam_fn_ty(&mut self, j: usize, want: Option<usize>, at: Span) -> C<usize> {
         let def = self.fr().fns[j].clone();
         let name = self.text(at);
-        if def.open {
-            return fail(
-                at,
-                "no-recursive-local",
-                "a local function cannot call itself: make it a top-level function",
-            );
-        }
         let Some(k) = want else {
-            if !def.written_ret {
-                return fail(
-                    at,
-                    "function-value-type",
-                    format!(
-                        "`{name}` is used as a value here, so its type must be known: give it a return type, `const {name} = (...): T => ...`"
-                    ),
-                );
-            }
             return Ok(self.t.fn_index(FnSig {
                 params: def.params,
-                ret: def.ret.ty,
+                ret: def.ret.ty.value(),
                 asy: false,
             }));
         };
@@ -224,10 +214,18 @@ impl<'s> Check<'s> {
 
     fn lam_value(&mut self, j: usize, k: usize, way: Way, at: Span) -> C<Expr> {
         let def = &self.fr().fns[j];
-        let (arrow, flow) = (def.arrow, def.flow.clone());
+        let (code, flow) = (def.code, def.flow.clone());
         let now = std::mem::replace(&mut self.f().flow, flow);
         let named = (way == Way::Leaves).then_some(at);
-        let made = self.lift(arrow, k, way, named, at);
+        let made = self.lift(Lift {
+            code,
+            me: None,
+            sig: (*self.t.fns[k]).clone(),
+            open: false,
+            way,
+            named,
+            at,
+        });
         self.f().flow = now;
         made
     }
@@ -259,38 +257,61 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn untyped_arrow(&mut self, f: &'s ArrowFunctionExpression<'s>) -> C<Expr> {
+    pub(crate) fn untyped_value(
+        &mut self,
+        code: Code<'s>,
+        me: Option<&'s BindingIdentifier<'s>>,
+    ) -> C<Expr> {
+        match me {
+            Some(_) => self.plain_form(code)?,
+            None => self.arrow_form(code)?,
+        }
         let mut params = vec![];
-        for p in &f.params.items {
+        for p in &code.params().items {
+            if me.is_some() {
+                params.push(self.param_type(p)?);
+                continue;
+            }
             let Some(ta) = &p.type_annotation else {
                 return fail(
-                    f.span,
+                    code.span(),
                     "function-value-type",
-                    "a function used as a value needs a known type: put it where a function type is written, or type its parameters and its result, `(x: i64): i64 => ...`",
+                    "a function used as a value needs a known type: put it where a function type is written, or type its parameters, `(x: i64) => ...`",
                 );
             };
             params.push(self.resolve(&ta.type_annotation)?);
         }
-        let ret = match &f.return_type {
-            Some(rt) if f.r#async => match self.promise_of(&rt.type_annotation)? {
+        let ret = match code.ret() {
+            Some(rt) if code.asy() => match self.promise_of(&rt.type_annotation)? {
                 Some(t) => t,
                 None => return self.needs_promise(rt.type_annotation.span()),
             },
             Some(rt) => self.resolve(&rt.type_annotation)?,
-            None => {
-                return fail(
-                    f.span,
-                    "function-value-type",
-                    "a function used as a value needs a known type: put it where a function type is written, or give it a result type, `(x: i64): i64 => ...`",
-                );
-            }
+            None => Ty::Void,
         };
-        let k = self.t.fn_index(FnSig {
+        if let Some(s) = me.and_then(|b| b.symbol_id.get()) {
+            let defaults = self.fn_defaults(code, &params)?;
+            self.local_defaults.insert(s, defaults);
+        }
+        let sig = FnSig {
             params,
             ret,
-            asy: f.r#async,
-        });
-        self.value_arrow(f, k)
+            asy: code.asy(),
+        };
+        let again = self.sharing.recursive.contains(&code.span().start);
+        let open = code.ret().is_none() && !(again && code.gives_nothing());
+        if let (true, true, Some(b)) = (again, open, me) {
+            return Self::needs_result(&b.name, b.span);
+        }
+        self.lift(Lift {
+            code,
+            me: me.and_then(|b| b.symbol_id.get()),
+            sig,
+            open,
+            way: self.arrow_way(code),
+            named: me.filter(|_| again).map(|b| b.span),
+            at: code.span(),
+        })
     }
 
     fn named_value(&mut self, n: &'s str, at: Span, k: usize) -> C<Expr> {
@@ -307,6 +328,7 @@ impl<'s> Check<'s> {
             }
             return fail(at, "known-name", format!("unknown `{n}`"));
         };
+        self.settled(target)?;
         let sig = self.target_sig(target);
         let want = self.name(&Ty::Fn(k));
         if sig.params != ft.params || sig.ret != ft.ret {
@@ -373,49 +395,72 @@ impl<'s> Check<'s> {
     }
 
     fn value_arrow(&mut self, f: &'s ArrowFunctionExpression<'s>, k: usize) -> C<Expr> {
+        self.value_of(Code::Arrow(f, None), k, None)
+    }
+
+    pub(crate) fn value_of(
+        &mut self,
+        code: Code<'s>,
+        k: usize,
+        me: Option<&'s BindingIdentifier<'s>>,
+    ) -> C<Expr> {
         let ft = Rc::clone(&self.t.fns[k]);
-        if f.r#async != ft.asy {
+        self.async_fits(code, k)?;
+        self.arrow_form(code)?;
+        self.arrow_fits(code, &ft.params, &ft.ret)?;
+        self.lift(Lift {
+            code,
+            me: me.and_then(|b| b.symbol_id.get()),
+            sig: (*ft).clone(),
+            open: false,
+            way: self.arrow_way(code),
+            named: None,
+            at: code.span(),
+        })
+    }
+
+    fn arrow_way(&self, code: Code<'s>) -> Way {
+        if self.sharing.shared.contains(&code.span().start) {
+            Way::Shares
+        } else {
+            Way::Leaves
+        }
+    }
+
+    pub(crate) fn async_fits(&self, code: Code<'s>, k: usize) -> C<()> {
+        let asy = self.t.fns[k].asy;
+        let span = code.span();
+        if code.asy() != asy {
             let want = self.name(&Ty::Fn(k));
-            if ft.asy {
+            if asy {
                 return fail_fix(
-                    f.span,
+                    span,
                     "async-matches-type",
                     format!("this place wants {want}: write `async` before the arrow"),
-                    Some((Span::new(f.span.start, f.span.start), "async ".to_owned())),
+                    Some((Span::new(span.start, span.start), "async ".to_owned())),
                 );
             }
             return fail(
-                f.span,
+                span,
                 "async-matches-type",
                 format!(
                     "this function is async, but this place wants {want}: drop `async` and `await`, or give the place a type returning `Promise`"
                 ),
             );
         }
-        self.arrow_form(f)?;
-        self.arrow_fits(f, &ft.params, &ft.ret)?;
-        let way = if self.sharing.shared.contains(&f.span.start) {
-            Way::Shares
-        } else {
-            Way::Leaves
-        };
-        self.lift(f, k, way, None, f.span)
+        Ok(())
     }
 
-    pub(crate) fn arrow_fits(
-        &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
-        ps: &[Ty],
-        ret: &Ty,
-    ) -> C<()> {
-        if f.params.items.len() > ps.len() {
+    pub(crate) fn arrow_fits(&mut self, code: Code<'s>, ps: &[Ty], ret: &Ty) -> C<()> {
+        let items = &code.params().items;
+        if items.len() > ps.len() {
             return fail(
-                f.params.span,
+                code.params().span,
                 "argument-count",
                 format!("the host passes {} argument(s)", ps.len()),
             );
         }
-        for (p, t) in f.params.items.iter().zip(ps) {
+        for (p, t) in items.iter().zip(ps) {
             let Some(ta) = &p.type_annotation else {
                 continue;
             };
@@ -432,10 +477,10 @@ impl<'s> Check<'s> {
                 );
             }
         }
-        let Some(rt) = &f.return_type else {
+        let Some(rt) = code.ret() else {
             return Ok(());
         };
-        let got = if f.r#async {
+        let got = if code.asy() {
             match self.promise_of(&rt.type_annotation)? {
                 Some(t) => t,
                 None => return self.needs_promise(rt.type_annotation.span()),
@@ -457,80 +502,62 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn lift(
-        &mut self,
-        f: &'s ArrowFunctionExpression<'s>,
-        k: usize,
-        way: Way,
-        named: Option<Span>,
-        at: Span,
-    ) -> C<Expr> {
-        let ft = Rc::clone(&self.t.fns[k]);
-        let func = self.reserve(Rc::clone(&ft));
+    fn lift(&mut self, l: Lift<'s>) -> C<Expr> {
+        let Lift {
+            code,
+            me,
+            sig,
+            open,
+            way,
+            named,
+            at,
+        } = l;
+        let func = self.reserve(Rc::new(sig.clone()));
         let mut fr = Frame::new();
         fr.class = self.fr().class;
-        fr.asy = ft.asy;
+        fr.asy = sig.asy;
         fr.closure = Some(Closure {
-            start: f.span.start,
+            start: match code {
+                Code::Arrow(f, _) => f.span.start,
+                Code::Fn(_) => 0,
+            },
+            bare: matches!(code, Code::Fn(_)),
             way,
             caps: vec![],
             named,
             why: self.sharing.why.get(&at.start).copied(),
         });
         self.frames.push(fr);
-        let given: Vec<Fact> = ft.params.iter().cloned().map(Fact::bare).collect();
-        let params = self.bind_given(f, &given);
-        let body = self.lifted_body(f, &ft.ret);
+        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let (params, mut first) = self.bind_given(code.params(), &given);
+        if let Some(sym) = me {
+            let ty = Ty::Fn(self.t.fn_index(sig.clone()));
+            let id = self.captured(self.frames.len() - 1, ty, Src::Me);
+            self.f().names.insert(sym, Name::Var(Var::constant(id)));
+        }
+        let body = self.code_body(code, (!open).then_some(&sig.ret));
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);
+        let (body, ret, _) = body?;
+        first.extend(body);
+        let asy = sig.asy;
+        let ty = self.t.fn_index(FnSig {
+            ret: ret.clone(),
+            ..sig
+        });
+        self.sigs[func] = Rc::clone(&self.t.fns[ty]);
         self.done[func] = Some(Func {
             name: "function value".to_owned(),
-            span: f.span,
-            shape: Shape::Value { ty: k, caps },
+            span: code.span(),
+            shape: Shape::Value { ty, caps },
             locals: fr.locals,
             lams: fr.lams,
             params,
-            ret: ft.ret.clone(),
-            asy: ft.asy,
-            body: body?,
+            ret,
+            asy,
+            body: first,
         });
-        Ok(Expr::new(Kind::Closure(func), Ty::Fn(k), at))
-    }
-
-    fn lifted_body(&mut self, f: &'s ArrowFunctionExpression<'s>, ret: &Ty) -> C<Vec<Stmt>> {
-        let e = match &f.body {
-            ArrowFunctionBody::FunctionBody(b) => {
-                let told = self.diags.len();
-                let body = self.fn_body(&b.statements, ret, f.span);
-                return if self.diags.len() > told {
-                    Err(Fail::Told)
-                } else {
-                    Ok(body)
-                };
-            }
-            e => e
-                .as_expression()
-                .expect("an arrow body is a block or an expression"),
-        };
-        if *ret == Ty::Void {
-            return self.expr_stmt(e);
-        }
-        let mut out = vec![];
-        let x = match e {
-            Expression::AwaitExpression(a) => {
-                let got = self.await_into(a, &mut out)?;
-                self.fit(got, ret, e.span())?
-            }
-            _ => {
-                self.note_slot(e, false);
-                self.expr_as(e, ret)?
-            }
-        };
-        out.push(Stmt {
-            kind: StmtKind::Return(Some(x)),
-            span: e.span(),
-        });
-        Ok(out)
+        Ok(Expr::new(Kind::Closure(func), Ty::Fn(ty), at))
     }
 
     fn frozen_name(&mut self, e: &'s Expression<'s>) -> C<Option<&'s IdentifierReference<'s>>> {

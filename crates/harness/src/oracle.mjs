@@ -158,6 +158,13 @@ function __set(a, i, v) {
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;
 }
+function __at(a, i) {
+  return {
+    set v(x) {
+      __set(a, i, x);
+    },
+  };
+}
 function __upd(a, i, f) {
   if (!__inRange(a, i)) __trap("index out of range");
   const j = Number(i);

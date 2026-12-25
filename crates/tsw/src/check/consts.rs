@@ -8,7 +8,7 @@ use crate::ir::Expr;
 use crate::syntax::{builtin, unparen};
 use crate::types::Ty;
 
-use super::decl::taken_name;
+use super::decl::{const_fn, taken_name};
 use super::resolve::Alias;
 use super::{C, Check, Fail, Frame, fail};
 
@@ -22,7 +22,7 @@ pub(crate) struct ConstDef<'s> {
 impl<'s> Check<'s> {
     pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>]) {
         for v in decls {
-            for d in &v.declarations {
+            for d in v.declarations.iter().filter(|d| const_fn(v, d).is_none()) {
                 if let BindingPattern::BindingIdentifier(b) = &d.id {
                     self.later_consts.push(b.name.as_str());
                 }
@@ -38,7 +38,7 @@ impl<'s> Check<'s> {
                 self.told::<()>(r);
                 continue;
             }
-            for d in &v.declarations {
+            for d in v.declarations.iter().filter(|d| const_fn(v, d).is_none()) {
                 let r = self.module_const(d);
                 self.told(r);
             }

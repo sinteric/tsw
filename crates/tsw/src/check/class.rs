@@ -11,6 +11,7 @@ use crate::types::{FnSig, Method, Ro, Ty};
 
 use super::decl::{Job, Work};
 use super::flow::Fact;
+use super::infer::Code;
 use super::{C, Check, Frame, fail};
 
 type CtorParams<'s> = (Vec<Ty>, Vec<Option<&'s Expression<'s>>>);
@@ -197,7 +198,12 @@ impl<'s> Check<'s> {
         self.note_defaults(func, ctor_defaults);
         let work = Work::Ctor { class: ci, c };
         let gcx = self.gcx.clone();
-        self.jobs.push(Job { func, gcx, work });
+        self.jobs.push(Job {
+            func,
+            gcx,
+            work,
+            ran: false,
+        });
         Ok(())
     }
 
@@ -220,7 +226,7 @@ impl<'s> Check<'s> {
             return fail(
                 r.span,
                 "plain-parameters",
-                "rest parameters are not supported",
+                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
             );
         }
         let mut out = vec![];
@@ -233,11 +239,8 @@ impl<'s> Check<'s> {
                     "parameter properties are not supported: declare the field and assign it",
                 );
             }
-            let Some(ta) = &prm.type_annotation else {
-                return fail(prm.span, "write-types", "parameter needs a type");
-            };
-            let t = self.resolve(&ta.type_annotation)?;
-            ds.push(self.param_default(&m.value, prm, &t)?);
+            let t = self.param_type(prm)?;
+            ds.push(self.param_default(prm, &t)?);
             out.push(t);
         }
         Ok((out, ds))
@@ -250,7 +253,8 @@ impl<'s> Check<'s> {
         mname: &str,
         m: &'s MethodDefinition<'s>,
     ) -> C<()> {
-        let sig = self.fn_sig(&m.value)?;
+        let code = Code::Fn(&m.value);
+        let (sig, open) = self.fn_sig(code)?;
         let st = self.t.classes[ci].st;
         if self.t.classes[ci].methods.iter().any(|x| x.name == mname)
             || self.t.structs[st].fields.iter().any(|(n, _)| n == mname)
@@ -262,13 +266,11 @@ impl<'s> Check<'s> {
             );
         }
         let fname = format!("{cname}.{mname}");
-        let func = self.push_fn(&m.value, &fname, sig, Some(ci));
-        let sig = Rc::clone(&self.sigs[func]);
+        let func = self.push_fn(code, &fname, sig, open, Some(ci));
         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
         Rc::make_mut(&mut self.t.classes[ci]).methods.push(Method {
             name: mname.to_owned(),
             func,
-            sig,
             private,
         });
         Ok(())
@@ -337,7 +339,7 @@ impl<'s> Check<'s> {
                 );
             }
             let sig = self.host_sig(&m.value)?;
-            self.crossing_sig(&m.value, &sig)?;
+            self.crossing_sig(Code::Fn(&m.value), &sig)?;
             let mut params = vec![Ty::Res(ri)];
             params.extend(sig.params);
             let h = self.new_host(Host {
@@ -365,14 +367,11 @@ impl<'s> Check<'s> {
         let this = self.new_local(sig.ret.clone());
         self.f().this = Some(this);
         let m = constructor(c);
-        let mut params = vec![];
-        for (prm, t) in m
-            .iter()
-            .flat_map(|m| &m.value.params.items)
-            .zip(&sig.params)
-        {
-            params.push(self.bind_param(prm, &Fact::bare(t.clone())));
-        }
+        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let (params, first) = match m {
+            Some(m) => self.bind_given(&m.value.params, &given),
+            None => (vec![], vec![]),
+        };
         let fields = self.t.structs[self.t.classes[ci].st].fields.clone();
         let names = fields.iter().map(|(n, _)| n.clone()).collect();
         self.f().flow.unset(names);
@@ -392,8 +391,10 @@ impl<'s> Check<'s> {
                 self.f().flow.set_field(&fields[i].0);
             }
         }
+        body.extend(first);
         if let Some(b) = m.and_then(|m| m.value.body.as_ref()) {
-            body.extend(self.fn_body(&b.statements, &Ty::Void, c.span));
+            let r = self.fn_body(&b.statements, Some(&Ty::Void), c.span);
+            body.extend(self.told(r).map_or_else(Vec::new, |r| r.0));
         }
         if self.diags.len() == told {
             let r = self.all_set(c.span);

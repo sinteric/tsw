@@ -38,7 +38,7 @@ impl<'c> Out<'c> {
                 lam.ret.clone()
             }
             Back::Named(Target::Func(f)) => {
-                let func = &self.funcs[*f];
+                let func = self.func(*f);
                 self.give(&given[..func.params.len()]);
                 self.e(I::Call(self.fn_at[*f].idx));
                 func.ret.clone()

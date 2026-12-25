@@ -119,18 +119,21 @@ impl<'s> Check<'s> {
         self.member_of(on, m)
     }
 
-    pub(crate) fn member_of(&mut self, on: Expr, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
-        let name = m.property.name.as_str();
+    pub(crate) fn member(&self, on: Expr, name: &str, span: Span) -> C<Expr> {
         if name == "length" && matches!(on.ty, Ty::Str | Ty::Lits(_) | Ty::Array(..)) {
             let on = match on.ty {
                 Ty::Lits(_) => self.convert(on, &Ty::Str),
                 _ => on,
             };
             let kind = Kind::Lib(Lib::Length, vec![on]);
-            return Ok(Expr::new(kind, Ty::I64, m.span));
+            return Ok(Expr::new(kind, Ty::I64, span));
         }
-        let (i, ty) = self.readable(&on.ty, name, m.span)?;
-        let x = Expr::new(Kind::Field(Box::new(on), i), ty, m.span);
+        let (i, ty) = self.readable(&on.ty, name, span)?;
+        Ok(Expr::new(Kind::Field(Box::new(on), i), ty, span))
+    }
+
+    pub(crate) fn member_of(&mut self, on: Expr, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
+        let x = self.member(on, m.property.name.as_str(), m.span)?;
         Ok(match self.path_of_member(m)? {
             Some(p) => self.narrowed(&p, x, true),
             None => x,

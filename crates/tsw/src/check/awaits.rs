@@ -5,13 +5,14 @@ use crate::ir::{Expr, Kind, Stmt, StmtKind, Target, Wait};
 use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 
-use super::calls::{Args, is_fn, no_type_args, takes};
+use super::calls::{Args, func_of, is_fn, no_type_args, takes};
+use super::flow::Fact;
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
 const AWAIT_IN_ASYNC: &str = "await-in-async";
 const AWAIT_ALONE: &str = "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`; put the value in a `const` first, then use it";
 
-type Waited = (Wait, Ty);
+type Waited = (Wait, Fact);
 
 impl<'s> Check<'s> {
     fn can_wait(&self) -> bool {
@@ -124,7 +125,7 @@ impl<'s> Check<'s> {
             return direct_call(a.span);
         };
         let args = self.plain_args(&c.arguments, c.span)?;
-        let (wait, ret) = self.waited(a, c, &args)?;
+        let (wait, Fact { ty: ret, known }) = self.waited(a, c, &args)?;
         self.note_num(a.span, &ret);
         let id = (ret != Ty::Void).then(|| self.new_local(ret.clone()));
         out.push(Stmt {
@@ -132,7 +133,7 @@ impl<'s> Check<'s> {
             span: a.span,
         });
         let kind = id.map_or(Kind::Null, Kind::Local);
-        Ok(Expr::new(kind, ret, a.span))
+        Ok(Expr::new(kind, ret, a.span).with(known))
     }
 
     fn waited(
@@ -155,7 +156,8 @@ impl<'s> Check<'s> {
                     Some(Name::Var(v)) => {
                         let x = self.var_value(&v, id.span);
                         if is_fn(&x.ty) {
-                            return self.wait_value(x, callee, c, args);
+                            let args = self.with_defaults(id, args);
+                            return self.wait_value(x, callee, c, &args);
                         }
                         format!("value of type {}", self.name(&x.ty))
                     }
@@ -205,8 +207,9 @@ impl<'s> Check<'s> {
         if !sig.asy {
             return not_async(a, c, n);
         }
-        let out = self.arguments(n, None, &sig.params, args, early, c.span)?;
-        Ok((wait_on(target, out), sig.ret.clone()))
+        let gives = self.result_of(target)?;
+        let out = self.arguments(n, func_of(target), &sig.params, args, early, c.span)?;
+        Ok((wait_on(target, out), gives))
     }
 
     fn wait_member(
@@ -241,9 +244,10 @@ impl<'s> Check<'s> {
         if !sig.asy {
             return not_async(a, c, method);
         }
-        let rest = self.arguments(method, None, &sig.params, args, vec![], c.span)?;
+        let gives = self.result_of(target)?;
+        let rest = self.arguments(method, func_of(target), &sig.params, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
-        Ok((wait_on(target, out), sig.ret.clone()))
+        Ok((wait_on(target, out), gives))
     }
 
     fn wait_value(
@@ -270,7 +274,7 @@ impl<'s> Check<'s> {
             return takes(c.span, &shown, sig.params.len());
         }
         let out = self.arguments("", None, &sig.params, args, vec![], c.span)?;
-        Ok((Wait::Value(f, out), sig.ret.clone()))
+        Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
     }
 }
 

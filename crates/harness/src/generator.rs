@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+mod forms;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {
     I64,
@@ -28,6 +30,9 @@ struct Func {
     name: String,
     params: Vec<Ty>,
     ret: Ty,
+    least: usize,
+    rec: bool,
+    local: bool,
 }
 
 struct Gen<'b> {
@@ -44,6 +49,8 @@ struct Gen<'b> {
     loops: u32,
     in_async: bool,
     hands: bool,
+    inside: u32,
+    first: String,
 }
 
 const INTS: [&str; 14] = [
@@ -129,6 +136,8 @@ pub fn generate(bytes: &[u8]) -> String {
         loops: 0,
         in_async: false,
         hands: false,
+        inside: 0,
+        first: String::new(),
     };
     g.program();
     g.out
@@ -340,6 +349,7 @@ impl Gen<'_> {
         self.depth = 0;
         self.loops = 0;
         let count = 1 + self.pick(6);
+        let shared = self.funcs.len();
         for _ in 0..count {
             self.stmt(ret);
         }
@@ -347,8 +357,16 @@ impl Gen<'_> {
         self.w("return ");
         self.expr(ret, 0);
         self.w(";\n}\n\n");
+        self.funcs.truncate(shared);
         if !export {
-            self.funcs.push(Func { name, params, ret });
+            self.funcs.push(Func {
+                name,
+                least: params.len(),
+                params,
+                ret,
+                rec: false,
+                local: false,
+            });
         }
     }
 
@@ -357,12 +375,14 @@ impl Gen<'_> {
         self.depth += 1;
         let saved = self.vars.len();
         let saved_arrays = self.arrays.len();
+        let saved_funcs = self.funcs.len();
         let count = 1 + self.pick(3);
         for _ in 0..count {
             self.stmt(ret);
         }
         self.vars.truncate(saved);
         self.arrays.truncate(saved_arrays);
+        self.funcs.truncate(saved_funcs);
         self.depth -= 1;
         self.indent();
         self.w("}");
@@ -383,17 +403,15 @@ impl Gen<'_> {
     fn stmt(&mut self, ret: Ty) {
         self.indent();
         let nested = self.depth < 3;
-        match self.pick(12) {
+        match self.pick(16) {
+            12..=15 => self.form(ret),
             0..=2 => {
                 let t = self.ty();
                 let name = self.name("v");
                 let mutable = self.chance(70);
                 let tn = self.tname(t);
-                let _ = write!(
-                    self.out,
-                    "{} {name}: {tn} = ",
-                    if mutable { "let" } else { "const" },
-                );
+                let kw = if mutable { "let" } else { "const" };
+                let _ = write!(self.out, "{kw} {name}: {tn} = ");
                 self.expr(t, 0);
                 self.w(";\n");
                 self.vars.push(Var {
@@ -701,11 +719,16 @@ impl Gen<'_> {
         let name = self.funcs[f].name.clone();
         let params = self.funcs[f].params.clone();
         let _ = write!(self.out, "{name}(");
-        for (k, p) in params.iter().enumerate() {
+        let (least, rec) = (self.funcs[f].least, self.funcs[f].rec);
+        let given = least + self.pick(params.len() - least + 1);
+        for (k, p) in params.iter().take(given).enumerate() {
             if k > 0 {
                 self.w(", ");
             }
+            let start = rec && k == 0;
+            self.w(if start { "(" } else { "" });
             self.expr(*p, d + 1);
+            self.w(if start { ") % 6" } else { "" });
         }
         self.w(")");
         true
@@ -1032,9 +1055,14 @@ impl Gen<'_> {
 
     fn kept(&mut self, params: &[Ty], d: u32) {
         let saved = self.vars.clone();
+        let funcs = std::mem::take(&mut self.funcs);
+        let (locals, top) = funcs.into_iter().partition(|f| f.local);
+        self.funcs = top;
         self.vars.retain(|v| !v.mutable && !v.name.starts_with('i'));
         self.lambda(params, Ty::I64, d);
         self.vars = saved;
+        let locals: Vec<Func> = locals;
+        self.funcs.extend(locals);
     }
 
     fn lambda(&mut self, params: &[Ty], ret: Ty, d: u32) {

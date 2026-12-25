@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    Argument, BinaryOperator, CallExpression, Expression, IdentifierReference,
-    MethodDefinitionKind, TSType, TSTypeName, VariableDeclarationKind,
+    Argument, BinaryOperator, CallExpression, Expression, FormalParameters, Function,
+    IdentifierReference, MethodDefinitionKind, TSType, TSTypeName, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -18,6 +19,8 @@ pub(crate) struct Sharing {
     pub(crate) cells: HashSet<u32>,
     pub(crate) why: HashMap<u32, Span>,
     pub(crate) last: HashMap<u32, u32>,
+    pub(crate) recursive: HashSet<u32>,
+    pub(crate) needs: HashMap<u32, Vec<u32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -66,7 +69,23 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     && let Some(b) = d.id.get_binding_identifier()
                     && let Some(s) = b.symbol_id.get()
                 {
-                    f.local_fns.insert(s, (a.span, a.r#async));
+                    let once = a.r#async || w.recursive(s, a.span);
+                    if once && !a.r#async {
+                        out.recursive.insert(a.span.start);
+                    }
+                    if !w.fns.contains_key(&n.id()) {
+                        f.local_fns.insert(s, (a.span, once));
+                    }
+                }
+            }
+            AstKind::Function(g) => {
+                if let Some(s) = w.nested(n.id(), g) {
+                    let once = w.recursive(s, g.span);
+                    if once {
+                        out.recursive.insert(g.span.start);
+                    }
+                    out.needs.insert(g.span.start, w.needs(s, g.span));
+                    f.local_fns.insert(s, (g.span, once || g.r#async));
                 }
             }
             AstKind::IdentifierReference(id) => {
@@ -134,25 +153,68 @@ fn judge(u: Use, leaves: &HashMap<SymbolId, Span>) -> Judged {
 }
 
 impl<'s> Walk<'_, 's> {
+    fn nested(&self, id: NodeId, f: &Function<'_>) -> Option<SymbolId> {
+        let nodes = self.sem.nodes();
+        let top = matches!(
+            nodes.parent_kind(id),
+            AstKind::Program(_) | AstKind::ExportDeclaration(_) | AstKind::MethodDefinition(_)
+        );
+        let named = f.id.as_ref().filter(|_| !top && f.is_declaration())?;
+        named.symbol_id.get()
+    }
+
+    fn recursive(&self, s: SymbolId, code: Span) -> bool {
+        let scoping = self.sem.scoping();
+        scoping
+            .get_resolved_references(s)
+            .any(|r| inside(code, self.sem.nodes().get_node(r.node_id()).kind().span()))
+    }
+
+    fn needs(&self, f: SymbolId, code: Span) -> Vec<u32> {
+        let scoping = self.sem.scoping();
+        let scope = scoping.symbol_scope_id(f);
+        let beside = scoping.iter_bindings_in(scope).filter(|s| *s != f);
+        beside
+            .filter(|s| self.recursive(*s, code))
+            .map(|s| scoping.symbol_span(s).start)
+            .collect()
+    }
+
     fn collect_fns(&mut self) {
         for n in self.sem.nodes().iter() {
-            if let AstKind::Function(f) = n.kind()
-                && f.body.is_some()
-                && let Some(key) = self.fn_key(n.id())
-            {
-                let ps = f
-                    .params
-                    .items
-                    .iter()
-                    .map(|p| {
-                        p.pattern
-                            .get_binding_identifier()
-                            .and_then(|b| b.symbol_id.get())
-                    })
-                    .collect();
-                self.fns.insert(n.id(), (key, ps));
-            }
+            let found = match n.kind() {
+                AstKind::Function(f) if f.body.is_some() => {
+                    self.fn_key(n.id()).map(|key| (key, &*f.params))
+                }
+                AstKind::VariableDeclarator(d) => self.top_arrow(n.id(), d),
+                _ => None,
+            };
+            let Some((key, ps)) = found else {
+                continue;
+            };
+            let ps = ps.items.iter().map(|p| {
+                p.pattern
+                    .get_binding_identifier()
+                    .and_then(|b| b.symbol_id.get())
+            });
+            self.fns.insert(n.id(), (key, ps.collect()));
         }
+    }
+
+    fn top_arrow<'a>(
+        &self,
+        id: NodeId,
+        d: &'a VariableDeclarator<'a>,
+    ) -> Option<(String, &'a FormalParameters<'a>)> {
+        let nodes = self.sem.nodes();
+        let above = nodes.parent_kind(nodes.parent_id(id));
+        if !matches!(above, AstKind::Program(_) | AstKind::ExportDeclaration(_)) {
+            return None;
+        }
+        let Some(Expression::ArrowFunctionExpression(f)) = d.init.as_ref().map(unparen) else {
+            return None;
+        };
+        Some((d.id.get_binding_identifier()?.name.to_string(), &f.params))
     }
 
     fn param_leaves(&self) -> HashMap<SymbolId, Span> {
@@ -213,8 +275,9 @@ impl<'s> Walk<'_, 's> {
                 (true, Some(s)) => {
                     out.why.insert(arrow.start, s);
                 }
-                _ if into => f.todo.push(*arrow),
-                _ => {}
+                (true, None) => f.todo.push(*arrow),
+                (false, _) if into => f.todo.push(*arrow),
+                (false, _) => {}
             }
         }
     }

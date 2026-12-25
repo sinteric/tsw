@@ -1,14 +1,76 @@
 use oxc_ast::ast::{
-    ArrayPatternElement, BindingPattern, Expression, PropertyKey, VariableDeclarator,
+    ArrayAssignmentTarget, ArrayAssignmentTargetElement, ArrayExpression, ArrayPattern,
+    ArrayPatternElement, AssignmentExpression, AssignmentTarget, AssignmentTargetMaybeDefault,
+    AssignmentTargetProperty, BindingPattern, Expression, ObjectAssignmentTarget, ObjectPattern,
+    PropertyKey, VariableDeclarator,
 };
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Stmt, StmtKind};
+use crate::ir::{Expr, Kind, Lib, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::Ty;
 
+use super::assign::Rhs;
+use super::flow::{Fact, Path};
 use super::stmt::NewVar;
-use super::{C, Check, fail, fail_fix};
+use super::{C, Check, fail};
+
+const RULE: &str = "destructure-names";
+
+pub(crate) struct From<'s> {
+    x: Expr,
+    path: Option<Path<'s>>,
+    frozen: bool,
+}
+
+impl From<'_> {
+    pub(crate) fn value(x: Expr) -> Self {
+        From {
+            x,
+            path: None,
+            frozen: false,
+        }
+    }
+
+    pub(crate) fn item(x: Expr, frozen: bool) -> Self {
+        From {
+            x,
+            path: None,
+            frozen,
+        }
+    }
+}
+
+struct Source<'s> {
+    id: LocalId,
+    ty: Ty,
+    path: Option<Path<'s>>,
+    frozen: bool,
+}
+
+impl<'s> Source<'s> {
+    fn whole(&self, span: Span) -> Expr {
+        Expr::new(Kind::Local(self.id), self.ty.clone(), span)
+    }
+
+    fn part(&self, name: &'s str) -> Option<Path<'s>> {
+        self.path.clone().map(|mut p| {
+            p.names.push(name);
+            p
+        })
+    }
+}
+
+fn each_value<'s>(a: &'s ArrayExpression<'s>) -> Option<Vec<&'s Expression<'s>>> {
+    a.elements.iter().map(|e| e.as_expression()).collect()
+}
+
+fn literal_of<'s>(e: Option<&'s Expression<'s>>) -> Option<Vec<&'s Expression<'s>>> {
+    match e.map(unparen) {
+        Some(Expression::ArrayExpression(a)) => each_value(a),
+        _ => None,
+    }
+}
 
 impl<'s> Check<'s> {
     pub(crate) fn destructure(
@@ -17,9 +79,6 @@ impl<'s> Check<'s> {
         mutable: bool,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let BindingPattern::ObjectPattern(op) = &d.id else {
-            return self.array_pattern(d);
-        };
         let Some(init) = &d.init else {
             return fail(
                 d.span,
@@ -27,105 +86,379 @@ impl<'s> Check<'s> {
                 "a variable needs an initial value",
             );
         };
-        if let Some(r) = &op.rest {
-            return fail(
-                r.span,
-                "destructure-names",
-                "`...rest` in a pattern is not supported: name each field, `const { a, b } = p`",
-            );
+        if let (BindingPattern::ArrayPattern(ap), None, Some(vals)) =
+            (&d.id, &d.type_annotation, literal_of(Some(init)))
+            && ap.rest.is_none()
+        {
+            let parts = self.each_apart(&vals, ap.elements.len(), ap.span, out)?;
+            for (el, x) in ap.elements.iter().zip(parts) {
+                if let Some(p) = el.as_binding_pattern() {
+                    self.bind(p, From::value(x), mutable, out)?;
+                }
+            }
+            return Ok(());
         }
         let written = match &d.type_annotation {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
             None => None,
         };
-        let from = self.initial(init, written.as_ref(), out)?;
-        if !matches!(from.ty, Ty::Struct(..) | Ty::Variant(..)) {
+        let from = self.source_code(init, written.as_ref(), out)?;
+        self.bind(&d.id, from, mutable, out)
+    }
+
+    fn source_code(
+        &mut self,
+        init: &'s Expression<'s>,
+        written: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> C<From<'s>> {
+        let x = self.initial(init, written, out)?;
+        let frozen = self.alias_frozen(init, &x.ty)?;
+        let path = match written {
+            None => self.path_of(init)?,
+            Some(_) => None,
+        };
+        Ok(From { x, path, frozen })
+    }
+
+    fn each_apart(
+        &mut self,
+        vals: &[&'s Expression<'s>],
+        names: usize,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> C<Vec<Expr>> {
+        if names > vals.len() {
             return fail(
-                init.span(),
-                "destructure-names",
+                span,
+                RULE,
                 format!(
-                    "`{{ ... }}` takes fields from a record, not {}",
-                    self.name(&from.ty)
+                    "this list has {} value(s), and the pattern names {names}",
+                    vals.len()
                 ),
             );
         }
-        let ot = from.ty.clone();
-        let src = self.new_local(ot.clone());
-        out.push(Stmt {
-            kind: StmtKind::Let(src, from),
-            span: d.span,
-        });
+        let mut parts = vec![];
+        for v in vals {
+            let x = self.expr(v, None)?;
+            let known = x.known.clone();
+            let ty = match x.ty.clone() {
+                Ty::NullLit => return null_needs_type(v.span()),
+                Ty::Void => return fail(v.span(), "void-is-not-a-value", "void value"),
+                t => t.value(),
+            };
+            let id = self.new_local(ty.clone());
+            let kind = StmtKind::Let(id, self.convert(x, &ty));
+            let span = v.span();
+            out.push(Stmt { kind, span });
+            parts.push(Expr::new(Kind::Local(id), ty, span).with(known));
+        }
+        Ok(parts)
+    }
+
+    pub(crate) fn bind(
+        &mut self,
+        p: &'s BindingPattern<'s>,
+        from: From<'s>,
+        mutable: bool,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let b = match p {
+            BindingPattern::BindingIdentifier(b) => b,
+            BindingPattern::ObjectPattern(op) => return self.bind_fields(op, from, mutable, out),
+            BindingPattern::ArrayPattern(ap) => return self.bind_elements(ap, from, mutable, out),
+            BindingPattern::AssignmentPattern(a) => return no_default(a.right.span()),
+        };
+        let From { x, frozen, .. } = from;
+        let ty = match x.ty.clone() {
+            Ty::NullLit => return null_needs_type(b.span),
+            t if mutable => t.value(),
+            t => t,
+        };
+        let new = NewVar {
+            mutable,
+            read: matches!(x.kind, Kind::Index(..)),
+            known: x.known.clone().filter(|k| !(mutable && k.fresh)),
+            frozen: frozen && super::kept_in_env(&ty),
+            ..NewVar::constant()
+        };
+        self.let_value(x, &ty, b, &new, b.span, out);
+        Ok(())
+    }
+
+    fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> Source<'s> {
+        let From { x, path, frozen } = from;
+        let held = self.held(x, out);
+        let Kind::Local(id) = held.kind else {
+            unreachable!("a held value is a local")
+        };
+        Source {
+            id,
+            ty: held.ty,
+            path,
+            frozen,
+        }
+    }
+
+    fn bind_fields(
+        &mut self,
+        op: &'s ObjectPattern<'s>,
+        from: From<'s>,
+        mutable: bool,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        if let Some(r) = &op.rest {
+            return no_rest(r.span);
+        }
+        let src = self.source(from, out);
         for p in &op.properties {
-            let PropertyKey::StaticIdentifier(k) = &p.key else {
-                return fail(
-                    p.key.span(),
-                    "destructure-names",
-                    "name the field: `const { a } = p`",
-                );
-            };
-            let key = k.name.as_str();
-            let BindingPattern::BindingIdentifier(b) = &p.value else {
-                return fail(
-                    p.value.span(),
-                    "destructure-names",
-                    format!(
-                        "a pattern names fields one level deep, with no defaults: `const {{ {key} }} = p`, then read deeper fields or use `??`"
-                    ),
-                );
-            };
-            let (i, ft) = self.readable(&ot, key, p.span)?;
-            let ty = if mutable {
-                ft.clone().value()
-            } else {
-                ft.clone()
-            };
-            let whole = Expr::new(Kind::Local(src), ot.clone(), p.span);
-            let x = Expr::new(Kind::Field(Box::new(whole), i), ft, p.span);
-            let new = NewVar {
-                mutable,
-                read: false,
-                known: None,
-                fixed: None,
-                ro_init: None,
-                frozen: self.alias_frozen(init, &ty)?,
-            };
-            self.let_value(x, &ty, b, &new, p.span, out);
+            if let BindingPattern::AssignmentPattern(a) = &p.value {
+                return no_default(a.right.span());
+            }
+            let part = self.field_of(&src, &p.key, p.span)?;
+            self.bind(&p.value, part, mutable, out)?;
         }
         Ok(())
     }
 
-    fn array_pattern(&self, d: &'s VariableDeclarator<'s>) -> C<()> {
-        let BindingPattern::ArrayPattern(ap) = &d.id else {
-            return fail(
-                d.span,
-                "destructure-names",
-                "this pattern is not supported: name the variable",
-            );
-        };
-        let fix = match d.init.as_ref().map(unparen) {
-            Some(Expression::Identifier(src)) if ap.rest.is_none() => {
-                let mut parts = vec![];
-                for (i, el) in ap.elements.iter().enumerate() {
-                    match el {
-                        ArrayPatternElement::Elision(_) => {}
-                        ArrayPatternElement::BindingIdentifier(b) => {
-                            parts.push(format!("{} = {}[{i}]", b.name, src.name));
-                        }
-                        _ => {
-                            parts.clear();
-                            break;
-                        }
-                    }
-                }
-                (!parts.is_empty()).then(|| (d.span, parts.join(", ")))
-            }
-            _ => None,
-        };
-        fail_fix(
-            ap.span,
-            "no-array-destructuring",
-            "an array can be shorter than the pattern, so `[a, b] = xs` is not checked: read each element, `const a = xs[0];`, which is `T | null`",
-            fix,
-        )
+    fn bind_elements(
+        &mut self,
+        ap: &'s ArrayPattern<'s>,
+        from: From<'s>,
+        mutable: bool,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let src = self.source(from, out);
+        self.is_list(&src.ty, ap.span)?;
+        for (i, el) in ap.elements.iter().enumerate() {
+            let (p, or) = match el {
+                ArrayPatternElement::Elision(_) => continue,
+                ArrayPatternElement::AssignmentPattern(a) => (&a.left, Some(&a.right)),
+                el => (el.to_binding_pattern(), None),
+            };
+            let part = self.element_of(&src, i, or, el.span())?;
+            self.bind(p, part, mutable, out)?;
+        }
+        if let Some(r) = &ap.rest {
+            let part = self.rest_of(&src, ap.elements.len(), r.span);
+            self.bind(&r.argument, part, mutable, out)?;
+        }
+        Ok(())
     }
+
+    fn is_list(&self, t: &Ty, span: Span) -> C<()> {
+        match t {
+            Ty::Array(..) => Ok(()),
+            Ty::Null(_) => self.maybe_null(t, span),
+            t => fail(
+                span,
+                RULE,
+                format!(
+                    "`[ ... ]` takes elements from an array, not {}",
+                    self.name(t)
+                ),
+            ),
+        }
+    }
+
+    fn field_of(&self, src: &Source<'s>, key: &'s PropertyKey<'s>, span: Span) -> C<From<'s>> {
+        let PropertyKey::StaticIdentifier(k) = key else {
+            return fail(key.span(), RULE, "name the field: `const { a } = p`");
+        };
+        let name = k.name.as_str();
+        let x = self.member(src.whole(span), name, span)?;
+        let path = src.part(name);
+        let x = match &path {
+            Some(p) => self.narrowed(p, x, true),
+            None => x,
+        };
+        Ok(From {
+            x,
+            path,
+            frozen: src.frozen,
+        })
+    }
+
+    fn element_of(
+        &mut self,
+        src: &Source<'s>,
+        i: usize,
+        or: Option<&'s Expression<'s>>,
+        span: Span,
+    ) -> C<From<'s>> {
+        let el = Fact::element(&src.ty);
+        let at = Expr::new(Kind::Int(i as i128), Ty::I64, span);
+        let kind = Kind::Index(Box::new(src.whole(span)), Box::new(at));
+        let maybe = el.clone().or_null();
+        let x = Expr::new(kind, maybe.ty, span).with(maybe.known);
+        if let Some(or) = or {
+            if matches!(el.ty, Ty::Null(_)) {
+                return fail(
+                    or.span(),
+                    RULE,
+                    "a default fills in for a missing element, and here an element may also be `null`: name it without a default and use `??`",
+                );
+            }
+            let or = self.expr_as(or, &el.ty)?;
+            let kind = Kind::OrElse(Box::new([x, or]));
+            return Ok(From {
+                x: Expr::new(kind, el.ty, span),
+                path: None,
+                frozen: src.frozen,
+            });
+        }
+        let path = src.part(self.alloc.alloc_str(&i.to_string()));
+        let x = match &path {
+            Some(p) => self.narrowed(p, x, true),
+            None => x,
+        };
+        Ok(From {
+            x,
+            path,
+            frozen: src.frozen,
+        })
+    }
+
+    fn rest_of(&self, src: &Source<'s>, from: usize, span: Span) -> From<'s> {
+        let at = Expr::new(Kind::Int(from as i128), Ty::I64, span);
+        let kind = Kind::Lib(Lib::Slice, vec![src.whole(span), at]);
+        let ty = Fact::element(&src.ty).list();
+        From {
+            x: Expr::new(kind, ty, span),
+            path: None,
+            frozen: src.frozen,
+        }
+    }
+
+    pub(crate) fn assign_parts(
+        &mut self,
+        a: &'s AssignmentExpression<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        if let (AssignmentTarget::ArrayAssignmentTarget(t), Some(vals)) =
+            (&a.left, literal_of(Some(&a.right)))
+            && t.rest.is_none()
+        {
+            let parts = self.each_apart(&vals, t.elements.len(), t.span, out)?;
+            for (el, x) in t.elements.iter().zip(parts) {
+                match target_of(el) {
+                    Some((to, None)) => self.assign_to(to, From::value(x), a.span, out)?,
+                    Some((_, Some(or))) => return no_default(or.span()),
+                    None => {}
+                }
+            }
+            return Ok(());
+        }
+        let from = self.source_code(&a.right, None, out)?;
+        self.assign_to(&a.left, from, a.span, out)
+    }
+
+    fn assign_to(
+        &mut self,
+        t: &'s AssignmentTarget<'s>,
+        from: From<'s>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        match t {
+            AssignmentTarget::ArrayAssignmentTarget(t) => self.assign_elements(t, from, out),
+            AssignmentTarget::ObjectAssignmentTarget(t) => self.assign_fields(t, from, out),
+            t => self.change(
+                t.to_simple_assignment_target(),
+                (None, Rhs::Made(from.x)),
+                span,
+                out,
+            ),
+        }
+    }
+
+    fn assign_elements(
+        &mut self,
+        t: &'s ArrayAssignmentTarget<'s>,
+        from: From<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let src = self.source(from, out);
+        self.is_list(&src.ty, t.span)?;
+        for (i, el) in t.elements.iter().enumerate() {
+            if let Some((to, or)) = target_of(el) {
+                let part = self.element_of(&src, i, or, el.span())?;
+                self.assign_to(to, part, el.span(), out)?;
+            }
+        }
+        if let Some(r) = &t.rest {
+            let part = self.rest_of(&src, t.elements.len(), r.span);
+            self.assign_to(&r.target, part, r.span, out)?;
+        }
+        Ok(())
+    }
+
+    fn assign_fields(
+        &mut self,
+        t: &'s ObjectAssignmentTarget<'s>,
+        from: From<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        if let Some(r) = &t.rest {
+            return no_rest(r.span);
+        }
+        let src = self.source(from, out);
+        for p in &t.properties {
+            match p {
+                AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+                    if let Some(or) = &p.init {
+                        return no_default(or.span());
+                    }
+                    let name = p.binding.name.as_str();
+                    let x = self.member(src.whole(p.span), name, p.span)?;
+                    self.change_local(&p.binding, (None, Rhs::Made(x)), p.span, out)?;
+                }
+                AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
+                    let to = match &p.binding {
+                        AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
+                            return no_default(d.init.span());
+                        }
+                        to => to.to_assignment_target(),
+                    };
+                    let part = self.field_of(&src, &p.name, p.span)?;
+                    self.assign_to(to, part, p.span, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+type Slot<'s> = (&'s AssignmentTarget<'s>, Option<&'s Expression<'s>>);
+
+fn target_of<'s>(el: &'s ArrayAssignmentTargetElement<'s>) -> Option<Slot<'s>> {
+    Some(match el {
+        ArrayAssignmentTargetElement::Elision(_) => return None,
+        ArrayAssignmentTargetElement::AssignmentTargetWithDefault(d) => (&d.binding, Some(&d.init)),
+        el => (el.to_assignment_target(), None),
+    })
+}
+
+fn null_needs_type<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "null-with-a-type",
+        "`null` needs a type: `let x: T | null = null`",
+    )
+}
+
+fn no_default<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        RULE,
+        "this value is always there, so the default is never used: drop it",
+    )
+}
+
+fn no_rest<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        RULE,
+        "`...rest` in a pattern is not supported: name each field, `const { a, b } = p`",
+    )
 }
