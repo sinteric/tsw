@@ -290,7 +290,7 @@ fn a_panicking_host_function_is_an_error() {
         let mut p = h.instantiate(&out, ()).expect("instantiate");
         let r: Result<i64, Error> = p.call("f", (1_i64,));
         assert!(
-            matches!(&r, Err(Error::Host(m)) if m.to_string().contains("fails on 1")),
+            matches!(&r, Err(Error::Host(m)) if m.error.to_string().contains("fails on 1")),
             "{e:?}: {r:?}"
         );
         assert_eq!(p.call::<(i64,), i64>("f", (0,)).expect("after"), 1, "{e:?}");

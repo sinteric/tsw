@@ -15,7 +15,7 @@ mod wasmtime_engine;
 mod world;
 
 pub use engine::Engine;
-pub use error::{Error, Stop, Trap};
+pub use error::{Error, HostError, Stop, Trap};
 pub use host::{
     Answer, Async, Cx, DEFAULT_NESTED, FnRet, GuestFn, Host, HostFn, IntoAsyncFunc, IntoFunc, Kept,
     Res, Resource, Ticket,

@@ -132,6 +132,11 @@ impl<T: 'static> Host<T> {
         self.add_export::<A, R>(name, true)
     }
 
+    pub fn open_exports(&mut self) -> &mut Self {
+        self.open_exports = true;
+        self
+    }
+
     fn add_export<A: Args, R: Ret>(&mut self, name: &str, is_async: bool) -> &mut Self {
         if A::AT_RUN_TIME || R::AT_RUN_TIME {
             self.misnamed.push(format!(
@@ -258,6 +263,7 @@ impl<T: 'static> Host<T> {
         type_uses(&w.types, &uses)?;
         w.resources = resources(handles, &methods)?;
         w.exports.clone_from(&self.exports);
+        w.open_exports = self.open_exports;
         Ok(w)
     }
 }

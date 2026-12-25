@@ -5,7 +5,7 @@ use tsw::{TrapKind, TrapSite};
 #[derive(Debug)]
 pub enum Error {
     Trap(Box<Trap>),
-    Host(Box<dyn std::error::Error + Send + Sync>),
+    Host(Box<HostError>),
     Link(String),
     Abi { want: u32, got: Option<u32> },
     Type(String),
@@ -50,9 +50,20 @@ pub struct Trap {
     pub stack: Vec<TrapSite>,
 }
 
+#[derive(Debug)]
+pub struct HostError {
+    pub error: Box<dyn std::error::Error + Send + Sync>,
+    pub site: Option<TrapSite>,
+    pub stack: Vec<TrapSite>,
+}
+
 impl Error {
     pub fn host(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
-        Error::Host(e.into())
+        Error::Host(Box::new(HostError {
+            error: e.into(),
+            site: None,
+            stack: Vec::new(),
+        }))
     }
 
     pub fn trap(&self) -> Option<&Trap> {
@@ -71,22 +82,33 @@ impl Error {
     }
 }
 
+fn place(s: &TrapSite) -> String {
+    let file = s.file.as_deref().unwrap_or("main.ts");
+    format!("{file}:{}:{}", s.line, s.col)
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Trap(t) => match &t.site {
                 Some(s) => write!(
                     f,
-                    "the program stopped: {} at {}:{}:{} ({:?})",
+                    "the program stopped: {} at {} ({:?})",
                     t.message,
-                    s.file.as_deref().unwrap_or("main.ts"),
-                    s.line,
-                    s.col,
+                    place(s),
                     s.kind
                 ),
                 None => write!(f, "the program stopped: {}", t.message),
             },
-            Error::Host(e) => write!(f, "host function failed: {e}"),
+            Error::Host(e) => match &e.site {
+                Some(s) => write!(
+                    f,
+                    "the host function called at {} failed: {}",
+                    place(s),
+                    e.error
+                ),
+                None => write!(f, "host function failed: {}", e.error),
+            },
             Error::Link(m) => write!(f, "cannot link the program: {m}"),
             Error::Abi { want, got } => match got {
                 Some(g) => write!(

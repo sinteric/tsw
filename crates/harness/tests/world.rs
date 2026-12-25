@@ -531,3 +531,43 @@ fn a_variant_in_the_world_is_a_tagged_union() {
     tsw::compile_for(src, &w).expect("compiles");
     assert_eq!(World::from_declarations(&d).expect("reads back"), w);
 }
+
+#[test]
+fn a_world_with_open_exports_takes_exports_it_does_not_name() {
+    let text = "world app {
+  import loadNum: async func(k: s64) -> s64;
+  export total: func(n: s64) -> s64;
+  export *;
+}";
+    let w = World::parse(text).expect("parses");
+    assert!(w.open_exports);
+    let total = "export function total(n: i64): i64 {\n  return n;\n}\n";
+    let own = "type Mail = { id: i64; subject: string };\n\nexport async function inbox(k: i64): Promise<Mail[]> {\n  const v = await loadNum(k);\n  return [{ id: v, subject: \"a\" }];\n}\n";
+    let out = tsw::compile_for(&format!("{total}{own}"), &w).expect("compiles");
+    let inbox = out
+        .interface
+        .export("inbox$result")
+        .expect("the interface has the export");
+    assert_eq!(
+        inbox.result,
+        Some(Wit::List(Box::new(Wit::Record(vec![
+            ("id".to_owned(), Wit::S64),
+            ("subject".to_owned(), Wit::String),
+        ]))))
+    );
+    let e = fails(own, &w);
+    assert_eq!(e.rule, Some("export-matches-world"));
+    let e = fails(&total.replace("i64", "f64"), &w);
+    assert_eq!(e.rule, Some("export-matches-world"));
+    let closed = World::parse(&text.replace("  export *;\n", "")).expect("parses");
+    let e = fails(&format!("{total}{own}"), &closed);
+    assert_eq!(e.rule, Some("export-matches-world"));
+
+    let d = w.declarations();
+    assert!(d.ends_with("export * from \"app\";\n"), "{d}");
+    assert_eq!(World::from_declarations(&d).expect("reads back"), w);
+    assert_eq!(
+        World::from_declarations("\nexport * from \"lib\";\n").expect_err("another module"),
+        "line 2: a world whose program may export anything writes it `export * from \"app\";`"
+    );
+}

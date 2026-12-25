@@ -117,11 +117,22 @@ macro_rules! engine_glue {
                         self.data_mut()
                     }
 
+                    fn has_global(&mut self, g: Global) -> bool {
+                        handles(self.data())
+                            .is_ok_and(|h| h.globals.get(g as usize).is_some_and(Option::is_some))
+                    }
+
                     fn global(&mut self, g: Global) -> Result<i32, Error> {
                         match global(self.data(), g)?.get(&mut *self) {
                             WVal::I32(x) => Ok(x),
                             v => Err(Error::Link(format!("`{}` is {v:?}, not i32", g.name()))),
                         }
+                    }
+
+                    fn set_global(&mut self, g: Global, v: i32) -> Result<(), Error> {
+                        global(self.data(), g)?
+                            .set(&mut *self, WVal::I32(v))
+                            .map_err(Error::engine)
                     }
 
                     fn global_i64(&mut self, g: Global) -> Result<i64, Error> {

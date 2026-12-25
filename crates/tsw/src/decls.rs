@@ -1,5 +1,5 @@
 use crate::wit::{FuncType, WIT_DEPTH, Wit};
-use crate::world::{World, WorldFunc, WorldParam, WorldResource, WorldType};
+use crate::world::{OPEN_EXPORTS, World, WorldFunc, WorldParam, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -60,7 +60,7 @@ fn lex(text: &str) -> Result<Lexed, String> {
             toks.push((Tok::Arrow, line, i));
             continue;
         }
-        if "{}()<>[]|:;,=".contains(c) {
+        if "{}()<>[]|:;,=*".contains(c) {
             toks.push((Tok::Punct(c), line, i));
             continue;
         }
@@ -212,6 +212,9 @@ impl Reader<'_> {
 
     fn export(&mut self) -> Result<(), String> {
         self.word("export")?;
+        if self.is_punct('*') {
+            return self.open_exports();
+        }
         self.word("declare")?;
         self.word("function")?;
         let line = self.line();
@@ -232,6 +235,21 @@ impl Reader<'_> {
             result: f.result,
             is_async: f.is_async,
         });
+        Ok(())
+    }
+
+    fn open_exports(&mut self) -> Result<(), String> {
+        self.punct('*')?;
+        self.word("from")?;
+        if self.peek() != Some(&Tok::Text("app".to_owned())) {
+            return Err(format!(
+                "line {}: a world whose program may export anything writes it `{OPEN_EXPORTS}`",
+                self.line()
+            ));
+        }
+        self.at += 1;
+        self.punct(';')?;
+        self.world.open_exports = true;
         Ok(())
     }
 

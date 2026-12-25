@@ -188,6 +188,9 @@ pub(crate) fn check(
         let Some(id) = &f.id else { continue };
         let name = id.name.as_str();
         let Some(want) = world.exports.iter().find(|w| w.name == name) else {
+            if world.open_exports {
+                continue;
+            }
             return err_rule_fix(
                 id.span,
                 RULE,

@@ -433,3 +433,88 @@ fn stripping_sites_keeps_a_module_with_long_section_sizes_valid() {
     );
     assert_eq!(stripped, tsw::strip_sites(&out.wasm));
 }
+
+const HOST_FAILS: &str = r#"
+declare function save(n: i64): i64;
+declare function tryThenSave(f: (n: i64) => i64): i64;
+function half(n: i64): i64 {
+  assert(n % 2 === 0);
+  return save(idiv(n, 2));
+}
+export function outer(n: i64): i64 {
+  const a = 1;
+  return tryThenSave((k) => half(k)) + a;
+}
+export function inner(n: i64): i64 {
+  return half(n) + 1;
+}
+"#;
+
+#[test]
+fn a_failed_host_function_names_the_call_in_the_source() {
+    let out = tsw::compile_with(
+        HOST_FAILS,
+        &tsw::Options {
+            call_stack: true,
+            ..tsw::Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile: {e:?}"));
+    for e in Engine::ALL {
+        let mut h = Host::<i64>::new(*e);
+        h.func(
+            "save",
+            |_: &mut Cx<'_, i64>, n: i64| -> Result<i64, Error> {
+                if n > 10 {
+                    return Err(Error::host("too large"));
+                }
+                Ok(n)
+            },
+        );
+        h.func(
+            "tryThenSave",
+            |cx: &mut Cx<'_, i64>, f: GuestFn<(i64,), i64>| -> Result<i64, Error> {
+                let k = *cx.data();
+                match cx.call(&f, (k,)) {
+                    Err(e @ Error::Host(_)) => Err(e),
+                    Err(_) => Err(Error::host("not even")),
+                    Ok(_) => Err(Error::host("not saved")),
+                }
+            },
+        );
+        let mut p = h.instantiate(&out, 0).expect("instantiate");
+        let fails = |p: &mut tsw_host::Program<i64>, k: i64, f: &str| {
+            *p.data_mut() = k;
+            match p.call::<(i64,), i64>(f, (k,)) {
+                Err(Error::Host(h)) => (
+                    h.error.to_string(),
+                    h.site.map(|s| s.line),
+                    h.stack.iter().map(|s| s.line).collect::<Vec<_>>(),
+                ),
+                r => panic!("{e:?}: {r:?}"),
+            }
+        };
+        let seen =
+            |m: &str, line: usize, stack: &[usize]| (m.to_owned(), Some(line), stack.to_vec());
+        assert_eq!(
+            fails(&mut p, 40, "inner"),
+            seen("too large", 6, &[6, 13]),
+            "{e:?}"
+        );
+        assert_eq!(
+            fails(&mut p, 40, "outer"),
+            seen("too large", 6, &[6, 10, 10]),
+            "{e:?}"
+        );
+        assert_eq!(
+            fails(&mut p, 4, "outer"),
+            seen("not saved", 10, &[10]),
+            "{e:?}"
+        );
+        assert_eq!(
+            fails(&mut p, 3, "outer"),
+            seen("not even", 10, &[10]),
+            "{e:?}"
+        );
+    }
+}

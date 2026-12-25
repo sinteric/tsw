@@ -216,7 +216,21 @@ fn a_failed_host_function_stays_a_host_error() {
             let Error::Host(inner) = &err else {
                 panic!("{e:?} sites={sites}: not a host error: {err}");
             };
-            assert!(inner.downcast_ref::<Refused>().is_some(), "{e:?}: {err}");
+            assert!(
+                inner.error.downcast_ref::<Refused>().is_some(),
+                "{e:?}: {err}"
+            );
+            assert_eq!(
+                inner.site.as_ref().map(|s| (s.line, s.col, s.kind)),
+                sites.then_some((45, 10, TrapKind::Call)),
+                "{e:?}"
+            );
+            let text = if sites {
+                "the host function called at main.ts:45:10 failed: refused"
+            } else {
+                "host function failed: refused"
+            };
+            assert_eq!(err.to_string(), text, "{e:?}");
         }
     }
 }

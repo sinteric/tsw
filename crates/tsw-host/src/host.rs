@@ -7,7 +7,8 @@ use tsw::{FuncType, Interface, TrapSite, Wit, WorldExport, WorldParam};
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{
-    Block, Engine, FuncInfo, Guest, HostCall, Import, Limits, Raw, RawFn, RawTy, Shape, stopped,
+    Block, Engine, FuncInfo, Global, Guest, HostCall, Import, Limits, Raw, RawFn, RawTy, Shape,
+    stopped,
 };
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
@@ -758,9 +759,19 @@ fn enter<T>(g: &mut dyn Guest<T>, func: usize, raw: &[Raw]) -> Result<Vec<Raw>, 
             format!("the host called back into the program more than {max} levels deep"),
         ));
     }
+    let site = g.global(Global::Site)?;
+    let depth = if g.has_global(Global::Depth) {
+        Some(g.global(Global::Depth)?)
+    } else {
+        None
+    };
     g.state().rt.nested += 1;
     let out = g.invoke(func, raw);
     g.state().rt.nested -= 1;
+    g.set_global(Global::Site, site)?;
+    if let Some(d) = depth {
+        g.set_global(Global::Depth, d)?;
+    }
     out
 }
 
@@ -871,6 +882,7 @@ pub struct Host<T> {
     pub(crate) fns: HashMap<String, Registered<T>>,
     pub(crate) resources: Vec<String>,
     pub(crate) exports: Vec<WorldExport>,
+    pub(crate) open_exports: bool,
     pub(crate) types: Vec<(String, Wit)>,
     pub(crate) last: Option<String>,
     pub(crate) misnamed: Vec<String>,
@@ -903,6 +915,7 @@ impl<T: 'static> Host<T> {
             fns: HashMap::new(),
             resources: Vec::new(),
             exports: Vec::new(),
+            open_exports: false,
             types: Vec::new(),
             last: None,
             misnamed: Vec::new(),

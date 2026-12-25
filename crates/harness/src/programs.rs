@@ -101,7 +101,7 @@ pub fn with_world(src: &str) -> String {
     let host: String = w
         .declarations()
         .lines()
-        .filter(|l| !l.starts_with("export declare "))
+        .filter(|l| !l.starts_with("export "))
         .map(|l| format!("{l}\n"))
         .collect();
     format!("{host}{src}")

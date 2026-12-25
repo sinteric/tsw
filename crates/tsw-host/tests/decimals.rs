@@ -26,7 +26,7 @@ fn book(_: &mut Cx<'_, St>, ls: Vec<Line>) -> Result<Decimal, Error> {
     ls.iter().try_fold(Decimal::ZERO, |sum, l| {
         sum.checked_add(l.amount)
             .and_then(|s| s.checked_add(l.fee.unwrap_or(Decimal::ZERO)))
-            .ok_or_else(|| Error::Host("the book is too large".into()))
+            .ok_or_else(|| Error::host("the book is too large"))
     })
 }
 
