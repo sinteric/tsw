@@ -9,6 +9,7 @@ use crate::types::{Num, Ty};
 use crate::visit::each_expr;
 
 use super::Out;
+use super::nums::MAX_EXACT;
 
 pub(crate) const FIXED_ROOM: usize = 1 << 20;
 
@@ -106,6 +107,9 @@ impl<'c> Out<'c> {
                 Fixed::Bits(self.lit_id(&set.members[*k]) as u64)
             }
             (Kind::Fit(from), to) => self.fixed_as(self.fixed_value(from)?, &from.ty, to)?,
+            (Kind::ToNum(a), Ty::Num(to)) => {
+                Fixed::Bits(folds::converted(a.num()?, *to, self.fixed_bits(a)?)?)
+            }
             (Kind::Neg(a), Ty::Num(n)) => Fixed::Bits(folds::negated(*n, self.fixed_bits(a)?)?),
             (Kind::Chain(a, steps), Ty::Num(n)) => self.fixed_chain(*n, a, steps)?,
             (Kind::Flip(a), Ty::Num(n)) => Fixed::Bits(folds::flipped(*n, self.fixed_bits(a)?)?),
@@ -306,6 +310,16 @@ impl<'c> Out<'c> {
                 matches!(v, Fixed::Bits(x) if x == u64::from(*b)).then_some(v)?
             }
             (Ty::Never, _) => return None,
+            (Ty::Num(a), Ty::Num(Num::F64)) if !a.is_float() => {
+                let Fixed::Bits(x) = v else { return None };
+                let v = if a.signed() {
+                    i128::from(x as i64)
+                } else {
+                    i128::from(x)
+                };
+                let exact = v.unsigned_abs() <= MAX_EXACT as u128;
+                Fixed::Bits(exact.then_some(v as f64)?.to_bits())
+            }
             (Ty::Null(x), Ty::Null(y)) => match inside(v) {
                 Some(v) => present(self.fixed_as(v, x, y)?, y),
                 None => Fixed::Nothing,

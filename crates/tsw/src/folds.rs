@@ -89,6 +89,7 @@ fn double_step(op: B, a: f64, b: f64) -> Option<f64> {
         B::Subtraction => a - b,
         B::Multiplication => a * b,
         B::Division => a / b,
+        B::Remainder => a % b,
         _ => return None,
     })
 }
@@ -99,6 +100,7 @@ fn single_step(op: B, a: f32, b: f32) -> Option<f32> {
         B::Subtraction => a - b,
         B::Multiplication => a * b,
         B::Division => a / b,
+        B::Remainder => a % b,
         _ => return None,
     })
 }
@@ -113,6 +115,30 @@ pub(crate) fn step(op: B, n: Num, a: u64, b: u64) -> Option<u64> {
         n => {
             let v = int_step(op, n, int(a, n), int(b, n))?;
             (n.min()..=n.max()).contains(&v).then_some(v as u64)
+        }
+    }
+}
+
+pub(crate) fn converted(from: Num, to: Num, bits: u64) -> Option<u64> {
+    let float = match from {
+        Num::F64 => Some(f64::from_bits(bits)),
+        Num::F32 => Some(f64::from(f32::from_bits(bits as u32))),
+        _ => None,
+    };
+    match (float, to) {
+        (Some(v), Num::F64) => Some(v.to_bits()),
+        (Some(v), Num::F32) => Some(u64::from((v as f32).to_bits())),
+        (Some(v), to) => {
+            let whole = v.trunc();
+            let held = whole as i128;
+            let fits = !v.is_nan() && (to.min()..=to.max()).contains(&held);
+            fits.then_some(held as u64)
+        }
+        (None, Num::F64) => Some((int(bits, from) as f64).to_bits()),
+        (None, Num::F32) => Some(u64::from((int(bits, from) as f32).to_bits())),
+        (None, to) => {
+            let v = int(bits, from);
+            (to.min()..=to.max()).contains(&v).then_some(v as u64)
         }
     }
 }

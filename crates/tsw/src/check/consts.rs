@@ -10,7 +10,8 @@ use std::rc::Rc;
 use crate::ir::{Expr, Func, FuncId, Kind, Shape, Stmt, StmtKind};
 use crate::known::Known;
 use crate::syntax::{builtin, ident_of, unparen};
-use crate::types::{FnSig, Ty};
+use crate::types::{FnSig, Num, Ty};
+use crate::widenings;
 
 use super::decl::{const_fn, taken_name};
 use super::frozen::const_inner;
@@ -126,6 +127,7 @@ impl<'s> Check<'s> {
                 "a module constant holds a value made of literals",
             );
         }
+        widenings::in_expr(&self.t, &x, &mut self.widenings);
         let held = holds_object(&ty).then(|| {
             let known = x.known.clone().filter(|_| !written);
             (self.held_const(name, d.span, frame, x, ty.deep()), known)
@@ -167,9 +169,16 @@ impl<'s> Check<'s> {
     ) -> C<(Frame<'s>, Expr)> {
         self.frames.push(Frame::new());
         let outer = std::mem::replace(&mut self.in_const, in_const);
-        let r = match want {
-            Some(t) => self.expr_as(init, t),
-            None => self.expr(init, None),
+        let r = loop {
+            let m = self.mark();
+            let r = match want {
+                Some(t) => self.expr_as(init, t),
+                None => self.expr(init, None),
+            };
+            if self.widened.is_empty() || !self.keep_widened_in(init.span()) {
+                break r;
+            }
+            self.undo(&m);
         };
         self.in_const = outer;
         let frame = self.frames.pop().expect("the frame pushed above");
@@ -257,6 +266,14 @@ impl<'s> Check<'s> {
                 None => not_constant(a.span),
             },
             Expression::CallExpression(c) if decimal_text(c) => Ok(()),
+            Expression::CallExpression(c) if converts(c) => {
+                c.arguments
+                    .iter()
+                    .try_for_each(|a| match a.as_expression() {
+                        Some(e) => self.const_shape(e, me),
+                        None => not_constant(a.span()),
+                    })
+            }
             other => not_constant(other.span()),
         }
     }
@@ -279,6 +296,7 @@ impl<'s> Check<'s> {
         if def.written {
             e.known = None;
         }
+        e.loose = !def.written && self.loose(def.init, &e);
         e.span = span;
         Ok(self.as_lits(e, exp))
     }
@@ -287,6 +305,10 @@ impl<'s> Check<'s> {
 fn decimal_text(c: &CallExpression<'_>) -> bool {
     ident_of(&c.callee) == Some("decimal")
         && matches!(&c.arguments[..], [Argument::StringLiteral(_)])
+}
+
+fn converts(c: &CallExpression<'_>) -> bool {
+    ident_of(&c.callee).is_some_and(|name| Num::ALL.iter().any(|n| n.conv() == name))
 }
 
 fn not_constant<T>(span: Span) -> C<T> {

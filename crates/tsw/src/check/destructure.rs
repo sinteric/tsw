@@ -14,6 +14,7 @@ use super::assign::Rhs;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
 use super::stmt::NewVar;
+use super::widen::Origin;
 use super::{C, Check, fail};
 
 const RULE: &str = "destructure-names";
@@ -21,22 +22,25 @@ const RULE: &str = "destructure-names";
 pub(crate) struct From<'s> {
     x: Expr,
     path: Option<Path<'s>>,
+    origin: Option<Origin<'s>>,
     frozen: bool,
 }
 
-impl From<'_> {
-    pub(crate) fn value(x: Expr) -> Self {
+impl<'s> From<'s> {
+    pub(crate) fn value(x: Expr, origin: Option<Origin<'s>>) -> Self {
         From {
             x,
             path: None,
+            origin,
             frozen: false,
         }
     }
 
-    pub(crate) fn item(x: Expr, frozen: bool) -> Self {
+    pub(crate) fn item(x: Expr, origin: Origin<'s>, frozen: bool) -> Self {
         From {
             x,
             path: None,
+            origin: Some(origin),
             frozen,
         }
     }
@@ -46,6 +50,7 @@ struct Source<'s> {
     id: LocalId,
     ty: Ty,
     path: Option<Path<'s>>,
+    origin: Option<Origin<'s>>,
     frozen: bool,
 }
 
@@ -92,9 +97,10 @@ impl<'s> Check<'s> {
             && ap.rest.is_none()
         {
             let parts = self.each_apart(&vals, ap.elements.len(), ap.span, out)?;
-            for (el, x) in ap.elements.iter().zip(parts) {
+            for ((el, x), v) in ap.elements.iter().zip(parts).zip(&vals) {
                 if let Some(p) = el.as_binding_pattern() {
-                    self.bind(p, From::value(x), mutable, out)?;
+                    let from = From::value(x, Some(Origin::of(v)));
+                    self.bind(p, from, mutable, out)?;
                 }
             }
             return Ok(());
@@ -119,7 +125,13 @@ impl<'s> Check<'s> {
             None => self.path_of(init)?,
             Some(_) => None,
         };
-        Ok(From { x, path, frozen })
+        let origin = written.is_none().then(|| Origin::of(init));
+        Ok(From {
+            x,
+            path,
+            origin,
+            frozen,
+        })
     }
 
     fn each_apart(
@@ -170,7 +182,9 @@ impl<'s> Check<'s> {
             BindingPattern::ArrayPattern(ap) => return self.bind_elements(ap, from, mutable, out),
             BindingPattern::AssignmentPattern(a) => return no_default(a.right.span()),
         };
-        let From { x, frozen, .. } = from;
+        let From {
+            x, frozen, origin, ..
+        } = from;
         let ty = match x.ty.clone() {
             Ty::NullLit => return null_needs_type(b.span),
             t if mutable => t.value(),
@@ -181,14 +195,22 @@ impl<'s> Check<'s> {
             read: matches!(x.kind, Kind::Index(..)),
             known: x.known.clone().filter(|k| !(mutable && k.fresh)),
             frozen: frozen && super::kept_in_env(&ty),
+            loose: x.loose
+                || x.ty == Ty::I64 && origin.as_ref().is_some_and(|o| self.loose_origin(o)),
             ..NewVar::constant()
         };
+        self.note_origin(b, origin);
         self.let_value(x, &ty, b, &new, b.span, out);
         Ok(())
     }
 
     fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> Source<'s> {
-        let From { x, path, frozen } = from;
+        let From {
+            x,
+            path,
+            origin,
+            frozen,
+        } = from;
         let held = self.held(x, out);
         let Kind::Local(id) = held.kind else {
             unreachable!("a held value is a local")
@@ -197,6 +219,7 @@ impl<'s> Check<'s> {
             id,
             ty: held.ty,
             path,
+            origin,
             frozen,
         }
     }
@@ -271,6 +294,7 @@ impl<'s> Check<'s> {
         let name = k.name.as_str();
         let x = self.member(src.whole(span), name, span)?;
         let path = src.part(name);
+        let origin = src.origin.as_ref().map(|o| o.field(name));
         let x = match &path {
             Some(p) => self.narrowed(p, x, true),
             None => x,
@@ -278,6 +302,7 @@ impl<'s> Check<'s> {
         Ok(From {
             x,
             path,
+            origin,
             frozen: src.frozen,
         })
     }
@@ -289,11 +314,13 @@ impl<'s> Check<'s> {
         or: Option<&'s Expression<'s>>,
         span: Span,
     ) -> C<From<'s>> {
+        let origin = src.origin.as_ref().map(Origin::element);
         if let Some(spots) = src.ty.spots() {
             let x = self.spot_at(src.whole(span), spots, i as f64, span)?;
             return Ok(From {
                 x,
                 path: None,
+                origin,
                 frozen: src.frozen,
             });
         }
@@ -315,6 +342,7 @@ impl<'s> Check<'s> {
             return Ok(From {
                 x: Expr::new(kind, el.ty, span),
                 path: None,
+                origin,
                 frozen: src.frozen,
             });
         }
@@ -326,6 +354,7 @@ impl<'s> Check<'s> {
         Ok(From {
             x,
             path,
+            origin,
             frozen: src.frozen,
         })
     }
@@ -345,6 +374,7 @@ impl<'s> Check<'s> {
         From {
             x: Expr::new(kind, ty, span),
             path: None,
+            origin: src.origin.clone(),
             frozen: src.frozen,
         }
     }
@@ -371,6 +401,7 @@ impl<'s> Check<'s> {
         Ok(From {
             x: Expr::new(kind, Ty::Struct(to, Ro::Mut), span),
             path: None,
+            origin: src.origin.clone(),
             frozen: false,
         })
     }
@@ -387,7 +418,7 @@ impl<'s> Check<'s> {
             let parts = self.each_apart(&vals, t.elements.len(), t.span, out)?;
             for (el, x) in t.elements.iter().zip(parts) {
                 match target_of(el) {
-                    Some((to, None)) => self.assign_to(to, From::value(x), a.span, out)?,
+                    Some((to, None)) => self.assign_to(to, From::value(x, None), a.span, out)?,
                     Some((_, Some(or))) => return no_default(or.span()),
                     None => {}
                 }

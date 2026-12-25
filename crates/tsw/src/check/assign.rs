@@ -7,9 +7,10 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::{Ro, Ty};
+use crate::types::{Num, Ro, Ty};
 
 use super::flow::{Fact, Path};
+use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
 
 pub(crate) enum Rhs<'s> {
@@ -65,7 +66,9 @@ impl<'s> Check<'s> {
             }
             let v = self.changeable(id)?;
             let got = self.await_into(w, out)?;
-            let x = self.fit(got, self.local_ty(v.id), w.span)?;
+            let declared = self.local_ty(v.id).clone();
+            let from = self.origin_of(self.symbol(id));
+            let x = self.put(from, got, &declared, w.span)?;
             return self.set_local(&v, x, a.span, out);
         }
         if op.is_none()
@@ -181,19 +184,22 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let v = self.changeable(id)?;
         let declared = self.local_ty(v.id).clone();
+        let from = self.origin_of(self.symbol(id));
         let x = match op {
             None => match rhs {
-                Rhs::Code(r) => self.expr_as(r, &declared)?,
+                Rhs::Code(r) => self.put_code(from, r, &Fact::bare(declared))?,
                 Rhs::Made(x) => {
                     let at = x.span;
-                    self.fit(x, &declared, at)?
+                    self.put(from, x, &declared, at)?
                 }
                 Rhs::One => unreachable!("`++` has an operator"),
             },
             Some(op) => {
                 let now = self.var_value(&v, id.span);
                 let ty = now.ty.clone();
-                let right = self.operand(op, &ty, rhs, span)?;
+                let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
+                    return Ok(());
+                };
                 let kind = if ty == Ty::Str {
                     Kind::Join(vec![now, right])
                 } else {
@@ -205,8 +211,59 @@ impl<'s> Check<'s> {
         self.set_local(&v, x, span, out)
     }
 
-    fn operand(&mut self, op: B, t: &Ty, rhs: Rhs<'s>, span: Span) -> C<Expr> {
+    fn put(&mut self, from: Option<Origin<'s>>, x: Expr, want: &Ty, at: Span) -> C<Expr> {
+        let ty = x.ty.clone();
+        let done = self.fit(x, want, at);
+        match from {
+            Some(from) if done.is_err() && self.widen(&from, want, &ty) => {
+                Ok(self.assumed(want, at))
+            }
+            _ => done,
+        }
+    }
+
+    pub(crate) fn put_code(
+        &mut self,
+        from: Option<Origin<'s>>,
+        e: &'s Expression<'s>,
+        want: &Fact,
+    ) -> C<Expr> {
+        let done = self.elem_as(e, want);
+        let (Err(_), Some(from)) = (&done, from) else {
+            return done;
+        };
+        let own = self.tried(|s| s.expr(e, None).map(|x| x.ty));
+        if own.is_some_and(|own| self.widen(&from, &want.ty, &own)) {
+            return Ok(self.assumed(&want.ty, e.span()));
+        }
+        done
+    }
+
+    fn operand(
+        &mut self,
+        (op, t): (B, &Ty),
+        rhs: Rhs<'s>,
+        from: Option<Origin<'s>>,
+        loose: bool,
+        span: Span,
+    ) -> C<Option<Expr>> {
         let x = match rhs {
+            Rhs::Code(r) if t.num().is_some() => {
+                let hint = if op == B::Division && t.int().is_some() {
+                    &Ty::F64
+                } else {
+                    t
+                };
+                let loose = loose && super::chain::on_bits(op);
+                let x = self.expr(r, (!loose).then_some(hint))?;
+                if (x.ty == Ty::F64 || op == B::Division) && t.int().is_some() {
+                    return self.becomes_number((op, t), &x, from, span);
+                }
+                if loose && *t == Ty::I64 && self.loose(r, &x) {
+                    return self.loose_bits(op.as_str(), r, from);
+                }
+                self.fit(x, t, r.span())?
+            }
             Rhs::Code(r) if op == B::Addition && *t == Ty::Str => {
                 let x = self.expr(r, Some(t))?;
                 self.mixed_add(t, &x.ty, span)?;
@@ -222,12 +279,44 @@ impl<'s> Check<'s> {
         };
         self.note_num(span, t);
         self.arith_ok(op, t, span)?;
-        Ok(x)
+        Ok(Some(x))
+    }
+
+    fn becomes_number(
+        &mut self,
+        (op, t): (B, &Ty),
+        x: &Expr,
+        from: Option<Origin<'s>>,
+        span: Span,
+    ) -> C<Option<Expr>> {
+        if x.num().is_some() && from.is_some_and(|from| self.widen(&from, t, &Ty::F64)) {
+            return Ok(None);
+        }
+        let name = self.name(t);
+        if op == B::Division {
+            return fail(
+                span,
+                "int-division",
+                format!(
+                    "`/` gives a number, and this holds {name}: `idiv(a, b)` divides whole numbers and drops the rest"
+                ),
+            );
+        }
+        fail(
+            x.span,
+            "no-mixed-numbers",
+            format!(
+                "this holds {name}, and `{}` with {} gives a number: convert the value with `{}(...)`, or make this a `number` where it is declared",
+                op.as_str(),
+                self.name(&x.ty),
+                t.num().unwrap_or(Num::I64).conv()
+            ),
+        )
     }
 
     fn change_place(
         &mut self,
-        place: Place,
+        (place, from): (Place, Option<Origin<'s>>),
         to: &Fact,
         (op, rhs): Change<'s>,
         span: Span,
@@ -237,10 +326,10 @@ impl<'s> Check<'s> {
         let (kind, own) = match op {
             None => {
                 let x = match rhs {
-                    Rhs::Code(r) => self.elem_as(r, to)?,
+                    Rhs::Code(r) => self.put_code(from, r, to)?,
                     Rhs::Made(x) => {
                         let at = x.span;
-                        let x = self.fit(x, t, at)?;
+                        let x = self.put(from, x, t, at)?;
                         self.within(x, to)?
                     }
                     Rhs::One => unreachable!("`++` has an operator"),
@@ -252,7 +341,10 @@ impl<'s> Check<'s> {
                 if let Some(k) = &to.known {
                     return self.outside(k, t, span);
                 }
-                let x = self.operand(op, t, rhs, span)?;
+                let loose = from.as_ref().is_some_and(|from| self.loose_origin(from));
+                let Some(x) = self.operand((op, t), rhs, from, loose, span)? else {
+                    return Ok(None);
+                };
                 (StmtKind::Bump(place, op, x), None)
             }
         };
@@ -304,7 +396,8 @@ impl<'s> Check<'s> {
             ty: ft,
             known: self.known_field(&on.ty, name),
         };
-        let own = self.change_place(Place::Field(on, i), &to, by, span, out)?;
+        let from = Origin::of(&m.object).field(name);
+        let own = self.change_place((Place::Field(on, i), Some(from)), &to, by, span, out)?;
         if on_this.is_some() {
             self.f().flow.set_field(name);
         }
@@ -367,7 +460,8 @@ impl<'s> Check<'s> {
         self.writable(&c.object, &on.ty)?;
         let el = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;
-        let own = self.change_place(Place::Index(on, at), &el, by, span, out)?;
+        let from = Origin::of(&c.object).element();
+        let own = self.change_place((Place::Index(on, at), Some(from)), &el, by, span, out)?;
         if let Some(p) = self.path_of_index(c)? {
             self.f().flow.forget(&p);
             let f = own.unwrap_or(el);

@@ -145,7 +145,8 @@ impl Checker {
         };
         let out = tsw::compile_with(src, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
-        let js = to_js(src, &out.numbers).map_err(|e| fail(format!("printer: {e}"), ""))?;
+        let js = to_js(src, &out.numbers, &out.widened)
+            .map_err(|e| fail(format!("printer: {e}"), ""))?;
         self.compare(out, js, args_for, &fail)
     }
 
@@ -170,7 +171,7 @@ impl Checker {
         let mut code = String::new();
         for m in &out.modules {
             let src = read(&m.path).unwrap_or_default();
-            let js = to_js(&src, &m.numbers)
+            let js = to_js(&src, &m.numbers, &m.widened)
                 .map_err(|e| fail(format!("printer: {}: {e}", m.path), ""))?;
             code.push_str(&js);
         }

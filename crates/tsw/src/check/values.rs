@@ -8,8 +8,9 @@ use crate::ir::{Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, T
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
+use super::arrows::Given;
 use super::expr::root_ident;
-use super::flow::{Fact, Path};
+use super::flow::Path;
 use super::infer::Code;
 use super::undo::Made;
 use super::{C, Check, Closure, Frame, Name, Var, fail, fail_fix};
@@ -528,7 +529,7 @@ impl<'s> Check<'s> {
             why: self.sharing.why.get(&at.start).copied(),
         });
         self.frames.push(fr);
-        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let given: Vec<Given<'s>> = sig.params.iter().cloned().map(Given::bare).collect();
         let (params, mut first) = self.bind_given(code.params(), &given);
         if let Some(sym) = me {
             let ty = Ty::Fn(self.t.fn_index(sig.clone()));

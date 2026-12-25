@@ -28,42 +28,61 @@ below the code's `###` heading, and their errors carry the code above.
   literal that does not fit its type is an error: `256` is not a `u8`, and
   `1.5` is not an integer. `0x1F`, `0o17` and `0b101` are integers like
   `31`, `_` may group digits, and `-9223372036854775808` is the smallest
-  `i64`.
-- Two number types never mix by themselves, see
-  [`no-mixed-numbers`](#no-mixed-numbers). `toI8`, `toI16`, `toI32`,
-  `toI64`, `toU8`, `toU16`, `toU32`, `toU64`, `toF32` and `toF64` convert
-  any number to their type. A conversion to an integer type cuts a float
+  `i64`. A number does not start with `0` before other digits, as in `010`.
+- A whole number becomes a `number` where it meets one: `price * count` with
+  a `count` of `i64` is a `number`, and so are `n > 0.5`, `cond ? 1 : x` and
+  an `i64` given to a `number` parameter, field or element. A whole number
+  past 2^53, which a `number` cannot hold exactly, stops the program there
+  instead of rounding. A `number` never becomes a whole number by itself, and
+  no other two number types mix, see
+  [`no-mixed-numbers`](#no-mixed-numbers).
+- `/` always gives a `number`, as in TypeScript: `1 / 2` is `0.5`. `idiv(a,
+  b)` divides whole numbers and drops the rest.
+- A variable, a list or an object whose numbers have no written type starts
+  whole and becomes a `number` when a `number` is put into it: `let sum = 0`
+  is one after `sum += 0.5`, and so are the elements of `const xs = [1, 2]`
+  after `xs.push(2.5)` or when `xs` is given to a `number[]` parameter. It is
+  that type from its first line.
+- `toI8`, `toI16`, `toI32`, `toI64`, `toU8`, `toU16`, `toU32`, `toU64`,
+  `toF32` and `toF64` convert any number to their type. A conversion to an integer type cuts a float
   toward zero and stops the program when the value is NaN or outside the
   type's range: `toU8(255.9)` is `255`, and `toU8(256)` and `toU8(-1)`
   stop. A conversion to `f32` rounds to the nearest `f32`, and one past its
-  range gives infinity.
+  range gives infinity. `toF64` rounds a whole number past 2^53 to the
+  nearest `f64`.
 - On an integer type, `+ - *`, unary `-` and `<<` stop the program when the
   result is outside the type's range, and so does `idiv` of the smallest
   value of a signed type by `-1`. `<<` and `>>` take a shift count from 0 to
   one less than the type's bits and stop the program on any other; `>>` on
   an unsigned type shifts in zeros. `~` flips the bits within the type.
-  `%` and `idiv` are for integer types, and `/` for `f64` and `f32`.
+  `<<`, `>>`, `&`, `|`, `^` and `~` need a value whose integer type is
+  written, see [`bits-need-a-type`](#bits-need-a-type). `idiv` is for integer
+  types.
+- `%` gives the rest of a division with the sign of the left side, exact, as
+  JavaScript does: `-7 % 3` is `-1` and `7.5 % 2` is `1.5`. On an integer
+  type `x % 0` stops the program, and on a float it is NaN.
 - `f32` arithmetic rounds each result to the nearest `f32`, as
   `Math.fround` does in JavaScript.
-- `Math.sqrt`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round`,
-  `Math.abs`, `Math.min` and `Math.max` work on `f64` or `f32` and give the
-  same type. `Math.round` rounds as JavaScript does: a half goes up, so
+- `Math.sqrt`, `Math.floor`, `Math.ceil`, `Math.trunc` and `Math.round` give
+  a `number`, or an `f32` for an `f32`. `Math.abs`, `Math.min` and
+  `Math.max` give the type of their numbers, so `Math.max(n, 0)` of an `i64`
+  is an `i64`; `Math.min` and `Math.max` take one number or more. `Math.round` rounds as JavaScript does: a half goes up, so
   `-2.5` gives `-2`.
 - `${x}` writes an integer in decimal and an `f64` as JavaScript does. An
   `f32` is written with the fewest digits that read back as the same `f32`,
   laid out as JavaScript lays out a number, so an `f32` of `0.1` is written
   `0.1`.
-- `parseInt(s)` reads a whole `i64` from a string and gives `i64 | null`;
-  `parseInt(s, 10)` is the same. `parseFloat(s)` and `Number(s)` read an
-  `f64` and give `f64 | null`. They are stricter than JavaScript: the whole
-  string must be the number, with no spaces, so `"12abc"`, `" 1"`, `""`,
-  `"Infinity"`, `"NaN"` and `"0x10"` give `null` where JavaScript gives a
-  number, `NaN` or `0`. A number is read only when it is exact: `parseInt`
-  gives `null` outside the `i64` range, and `parseFloat` gives `null` when
-  the digits do not fit in 53 bits or the power of ten is past 22 after
-  moving the point, as in `"1e23"` or `"0.30000000000000004"`. Read money
-  with `parseDecimal`, see [Decimals](#decimals).
-- `x.toFixed(n)` writes an `f64` with `n` digits after the point, as
+- `parseI64(s)` reads a whole number from a string and gives `i64 | null`,
+  and `parseF64(s)` reads an `f64` and gives `f64 | null`. The whole string
+  must be the number, with no spaces, so `"12abc"`, `" 1"`, `""`,
+  `"Infinity"`, `"NaN"` and `"0x10"` give `null`. A number is read only when
+  it is exact: `parseI64` gives `null` outside the `i64` range, and
+  `parseF64` gives `null` when the digits do not fit in 53 bits or the power
+  of ten is past 22 after moving the point, as in `"1e23"` or
+  `"0.30000000000000004"`. JavaScript's `parseInt`, `parseFloat` and
+  `Number` are not part of tsw, see [`strict-parse`](#strict-parse). Read
+  money with `parseDecimal`, see [Decimals](#decimals).
+- `x.toFixed(n)` writes a number with `n` digits after the point, as
   JavaScript does: it rounds the exact value of `x` half up, so
   `(1.005).toFixed(2)` gives `"1.00"`, because `1.005` is stored a little
   below it.
@@ -137,8 +156,8 @@ below the code's `###` heading, and their errors carry the code above.
 
 ### `int-division`
 
-`/` is for `f64` and `f32`. Integer division is spelled out, so that
-rounding is always visible.
+`/` gives a `number`, so its result does not go into a whole number by
+itself. Integer division is spelled out, so that rounding is always visible.
 
 ```ts reject int-division
 export function half(n: i64): i64 {
@@ -152,37 +171,76 @@ export function half(n: i64): i64 {
 }
 ```
 
-### `f64-remainder`
-
-`%` is for integer types, not `f64` or `f32`.
-
-```ts reject f64-remainder
-export function frac(x: f64): f64 {
-  return x % 1.0;
+```ts example
+export function mean(xs: i64[]): number {
+  let sum = 0;
+  for (const x of xs) {
+    sum += x;
+  }
+  return xs.length === 0 ? 0 : sum / xs.length;
 }
-```
 
-```ts fix f64-remainder
-export function frac(x: f64): f64 {
-  return x - toF64(toI64(x));
+export function three(): string {
+  return `${mean([1, 2, 4])} ${1 / 2} ${idiv(7, 2)} ${7.5 % 2} ${-7 % 3}`;
 }
 ```
 
 ### `no-mixed-numbers`
 
-Two number types never mix by themselves: `i64` and `f64`, `u8` and `i64`,
-`f32` and `f64`. Convert one side with `toF64`, `toI64` or the conversion to
-the other type.
+A `number` never becomes a whole number by itself, since that would drop the
+part after the point. Convert it with `toI64`, or with the conversion to the
+other type.
 
 ```ts reject no-mixed-numbers
-export function scale(n: i64, x: f64): f64 {
-  return n * x;
+export function count(x: number): i64 {
+  const n: i64 = Math.floor(x);
+  return n + 1;
 }
 ```
 
 ```ts fix no-mixed-numbers
-export function scale(n: i64, x: f64): f64 {
-  return toF64(n) * x;
+export function count(x: number): i64 {
+  const n: i64 = toI64(Math.floor(x));
+  return n + 1;
+}
+```
+
+The other way needs nothing: a whole number becomes a `number` where it meets
+one.
+
+```ts example
+type Line = { price: number; count: i64 };
+
+function total(lines: Line[]): number {
+  let sum = 0;
+  for (const line of lines) {
+    sum += line.price * line.count;
+  }
+  return sum;
+}
+
+export function bill(): string {
+  const lines = [{ price: 2.5, count: 3 }, { price: 10, count: 1 }];
+  const prices = [1, 2];
+  prices.push(0.5);
+  return `${total(lines)} ${prices.reduce((a, b) => a + b, 0)}`;
+}
+```
+
+#### `integer-types-stay-apart`
+
+Two integer types never mix by themselves, and neither does `f32` with another
+type.
+
+```ts reject integer-types-stay-apart
+export function shift(n: i64, by: u8): i64 {
+  return n + by;
+}
+```
+
+```ts fix integer-types-stay-apart
+export function shift(n: i64, by: u8): i64 {
+  return n + toI64(by);
 }
 ```
 
@@ -205,55 +263,82 @@ export function bytes(n: i64): string {
 }
 ```
 
-#### `literal-takes-its-place`
+### `bits-need-a-type`
 
-A number without a type is `i64`. Give it the type where it is declared,
-so that it can meet an `f64`.
+`<<`, `>>`, `&`, `|`, `^` and `~` work on the bits of a number, so what they
+give depends on how many bits it has. JavaScript cuts every number to 32 bits
+first. tsw does not, so the type is written.
 
-```ts reject literal-takes-its-place
-export function price(x: number): number {
-  const rate = 2;
-  return x * rate;
+```ts reject bits-need-a-type
+export function hash(xs: i64[]): i64 {
+  let h = 0;
+  for (const x of xs) {
+    h = (h << 5) ^ x;
+  }
+  return h;
 }
 ```
 
-```ts fix literal-takes-its-place
-export function price(x: number): number {
-  const rate: number = 2;
-  return x * rate;
+```ts fix bits-need-a-type
+export function hash(xs: i64[]): i64 {
+  let h: i64 = 0;
+  for (const x of xs) {
+    h = (h << 5) ^ x;
+  }
+  return h;
+}
+```
+
+### `strict-parse`
+
+JavaScript's `parseInt`, `parseFloat` and `Number` make a number out of text
+that is not one: `parseInt("12abc")` is `12` and `Number("")` is `0`.
+`parseI64` and `parseF64` read the whole text and give `null` when it is not a
+number.
+
+```ts reject strict-parse
+export function age(text: string): i64 {
+  return parseInt(text, 10) ?? 0;
+}
+```
+
+```ts fix strict-parse
+export function age(text: string): i64 {
+  return parseI64(text) ?? 0;
 }
 ```
 
 ### `parse-reads-text`
 
-`parseInt`, `parseFloat` and `Number` read a number from a string. A number
-needs no reading: convert it.
+`parseI64` and `parseF64` read a number from a string. A number needs no
+reading: convert it.
 
 ```ts reject parse-reads-text
 export function whole(x: f64): i64 {
-  return parseInt(x) ?? 0;
+  return parseI64(x) ?? 0;
 }
 ```
 
 ```ts fix parse-reads-text
 export function whole(x: f64): i64 {
-  return toI64(Math.trunc(x));
+  return toI64(x);
 }
 ```
 
 ### `to-fixed-f64`
 
-`toFixed` is for `f64` and `decimal`. Convert an `i64` with `toF64` first.
+`toFixed` is for `number`, `decimal` and whole numbers. Convert an `f32` with
+`toF64` first.
 
 ```ts reject to-fixed-f64
-export function label(n: i64): string {
-  return n.toFixed(2);
+export function label(x: f32): string {
+  return x.toFixed(2);
 }
 ```
 
 ```ts fix to-fixed-f64
-export function label(n: i64): string {
-  return toF64(n).toFixed(2);
+export function label(x: f32): string {
+  return toF64(x).toFixed(2);
 }
 ```
 
@@ -2209,7 +2294,8 @@ export function label(x: f64): string {
   `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
   it to the host.
 - It takes the type written on it. With no type, a number is `i64` and a
-  decimal number is `f64`, as for a local `const`; an object needs its type.
+  number with a point is `f64`, as for a local `const`, and it becomes a
+  `number` in the same way.
 - A constant uses only the constants above it, as in JavaScript, where a
   constant read before its line stops the module.
 - An object or array constant is readonly all the way down: `STEPS` above is

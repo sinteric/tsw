@@ -21,9 +21,8 @@ declare function toF32(x: number): f32;
 declare function toF64(x: number): f64;
 
 declare function idiv(a: number, b: number): number;
-declare function parseInt(s: string, radix?: 10): i64 | null;
-declare function parseFloat(s: string): f64 | null;
-declare function Number(s: string): f64 | null;
+declare function parseI64(s: string): i64 | null;
+declare function parseF64(s: string): f64 | null;
 
 declare function assert(condition: boolean): asserts condition;
 declare function drop(resource: object): void;
@@ -65,8 +64,8 @@ interface Math {
   trunc(x: number): number;
   round(x: number): number;
   abs(x: number): number;
-  min(a: number, b: number): number;
-  max(a: number, b: number): number;
+  min(first: number, ...rest: number[]): number;
+  max(first: number, ...rest: number[]): number;
 }
 
 declare const Math: Math;

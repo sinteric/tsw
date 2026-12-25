@@ -91,6 +91,8 @@ pub(crate) fn builtin(n: &str) -> bool {
             | "parseDecimal"
             | "toDecimal"
             | "places"
+            | "parseI64"
+            | "parseF64"
             | "parseInt"
             | "parseFloat"
             | "Number"

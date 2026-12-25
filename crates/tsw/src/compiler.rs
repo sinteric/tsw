@@ -88,9 +88,17 @@ pub struct NumberAt {
     pub wit: Wit,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidenAt {
+    pub start: u32,
+    pub end: u32,
+    pub fields: Vec<String>,
+}
+
 pub struct Output {
     pub wasm: Vec<u8>,
     pub numbers: Vec<NumberAt>,
+    pub widened: Vec<WidenAt>,
     pub interface: Interface,
     pub modules: Vec<Module>,
     pub sites: Vec<TrapSite>,
@@ -99,6 +107,7 @@ pub struct Output {
 pub struct Module {
     pub path: String,
     pub numbers: Vec<NumberAt>,
+    pub widened: Vec<WidenAt>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -171,8 +180,13 @@ impl Prelude {
             n.start -= bytes as u32;
             n.end -= bytes as u32;
         }
+        for w in &mut out.widened {
+            w.start -= bytes as u32;
+            w.end -= bytes as u32;
+        }
         for m in &mut out.modules {
             m.numbers.clone_from(&out.numbers);
+            m.widened.clone_from(&out.widened);
         }
         for s in &mut out.sites {
             s.start -= bytes;
@@ -236,21 +250,32 @@ pub fn compile_files_with(
         .map(|u| Module {
             path: u.path.clone(),
             numbers: vec![],
+            widened: vec![],
         })
         .collect();
+    let unit = |start: u32| {
+        let i = b.units.partition_point(|u| u.start <= start as usize);
+        let i = i.saturating_sub(1);
+        (i, b.units[i].start as u32)
+    };
     for n in &out.numbers {
-        let i = b
-            .units
-            .partition_point(|u| u.start <= n.start as usize)
-            .saturating_sub(1);
-        let base = b.units[i].start as u32;
+        let (i, base) = unit(n.start);
         modules[i].numbers.push(NumberAt {
             start: n.start - base,
             end: n.end - base,
             wit: n.wit.clone(),
         });
     }
+    for w in &out.widened {
+        let (i, base) = unit(w.start);
+        modules[i].widened.push(WidenAt {
+            start: w.start - base,
+            end: w.end - base,
+            fields: w.fields.clone(),
+        });
+    }
     out.numbers = modules.last().map_or_else(Vec::new, |m| m.numbers.clone());
+    out.widened = modules.last().map_or_else(Vec::new, |m| m.widened.clone());
     out.modules = modules;
     b.relocate_sites(&mut out.sites);
     Ok(with_sites(out))
@@ -325,7 +350,7 @@ fn compile_here(
 ) -> Result<Output, CompileError> {
     let at = |e| locate(src, e);
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
+    let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
     if let Some(d) = ret.diagnostics.first() {
         let span = d
             .labels
@@ -371,6 +396,15 @@ fn compile_here(
             wit: n.wit(),
         })
         .collect();
+    let widened: Vec<WidenAt> = checked
+        .widenings
+        .iter()
+        .map(|w| WidenAt {
+            start: w.start,
+            end: w.end,
+            fields: w.fields.clone(),
+        })
+        .collect();
     let Written {
         wasm,
         interface,
@@ -388,12 +422,14 @@ fn compile_here(
     let modules = vec![Module {
         path: String::new(),
         numbers: numbers.clone(),
+        widened: widened.clone(),
     }];
     Ok(Output {
         sites,
         interface,
         modules,
         numbers,
+        widened,
         wasm,
     })
 }

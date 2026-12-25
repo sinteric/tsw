@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Ieee32, Ieee64, Instruction as I, ValType};
 
-use crate::ir::{Expr, Kind, Lam, LamBody, Lib};
+use crate::ir::{Expr, Kind, Lam, LamBody, Lib, MathOp};
 use crate::layout::{F_SLEN, ma};
 use crate::sites::TrapKind;
 use crate::types::{Num, Ty};
@@ -49,6 +49,9 @@ impl<'c> Out<'c> {
             | Kind::Pick(_)
             | Kind::OrElse(_) => self.operator(x),
             Kind::Local(id) => self.get_local(*id),
+            Kind::Fit(from) if matches!(from.kind, Kind::Int(_)) && x.ty == Ty::F64 => {
+                self.whole_literal(from);
+            }
             Kind::Fit(from) => {
                 self.expr(from);
                 self.coerce(&from.ty, &x.ty);
@@ -359,7 +362,7 @@ impl<'c> Out<'c> {
             Lib::Math(op) => {
                 let n = x.num().expect("Math works on numbers");
                 self.expr(&args[0]);
-                if args.len() == 1 {
+                if args.len() == 1 && !matches!(op, MathOp::Min | MathOp::Max) {
                     self.math(op, n);
                 }
                 for a in &args[1..] {

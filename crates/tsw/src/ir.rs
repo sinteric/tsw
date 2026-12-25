@@ -156,6 +156,7 @@ pub(crate) struct Expr {
     pub(crate) ty: Ty,
     pub(crate) span: Span,
     pub(crate) known: Option<Known>,
+    pub(crate) loose: bool,
 }
 
 pub(crate) struct Held {
@@ -339,6 +340,7 @@ impl Expr {
             ty,
             span,
             known: None,
+            loose: false,
         }
     }
 

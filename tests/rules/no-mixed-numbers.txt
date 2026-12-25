@@ -1,1 +1,2 @@
-2:10: cannot mix i64 and f64: convert one side with `toI64(...)` or `toF64(...)`; a number written without a type, like `const k = 2`, is i64 [no-mixed-numbers]
+2:18: expected i64, got f64: a number does not become an i64 by itself, so convert it, `toI64(Math.floor(x))`, which drops the part after the point [no-mixed-numbers]
+fix 2:18: `Math.floor(x)` -> `toI64(Math.floor(x))`

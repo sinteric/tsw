@@ -124,7 +124,6 @@ fn a_switch_on_values_checks_every_case() {
         errors(src),
         [
             "3:10 comparable-values",
-            "5:10 number-in-range",
             "7:10 never-null",
             "13:10 comparable-values",
         ]

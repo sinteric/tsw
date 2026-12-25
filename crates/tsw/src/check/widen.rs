@@ -1,0 +1,312 @@
+use oxc_ast::ast::{ArrayExpressionElement, CallExpression, Expression, ObjectPropertyKind};
+use oxc_semantic::SymbolId;
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{Expr, Kind};
+use crate::syntax::{flexible, unparen};
+use crate::types::{Num, Ty};
+
+use super::Check;
+use super::infer::{Body, Code};
+use super::objlit::key_name;
+
+const MAX_DEPTH: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Field(String),
+    Element,
+}
+
+#[derive(Clone)]
+pub(crate) struct Origin<'s> {
+    pub(crate) at: &'s Expression<'s>,
+    pub(crate) path: Vec<Step>,
+}
+
+impl<'s> Origin<'s> {
+    pub(crate) fn of(at: &'s Expression<'s>) -> Origin<'s> {
+        Origin { at, path: vec![] }
+    }
+
+    pub(crate) fn part(&self, step: Step) -> Origin<'s> {
+        let mut path = self.path.clone();
+        path.push(step);
+        Origin { at: self.at, path }
+    }
+
+    pub(crate) fn element(&self) -> Origin<'s> {
+        self.part(Step::Element)
+    }
+
+    pub(crate) fn field(&self, name: &str) -> Origin<'s> {
+        self.part(Step::Field(name.to_owned()))
+    }
+}
+
+pub(crate) fn number_of(t: &Ty) -> Option<Ty> {
+    match t {
+        Ty::Num(n) if !n.is_float() => Some(Ty::F64),
+        Ty::Null(t) => number_of(t).map(Ty::or_null),
+        _ => None,
+    }
+}
+
+pub(crate) fn mixed(a: Num, b: Num) -> Option<Num> {
+    match (a, b) {
+        (a, b) if a == b => Some(a),
+        (Num::F64, n) | (n, Num::F64) if !n.is_float() => Some(Num::F64),
+        _ => None,
+    }
+}
+
+fn keeps_elements(method: &str) -> bool {
+    matches!(
+        method,
+        "slice" | "filter" | "sort" | "toSorted" | "reverse" | "toReversed"
+    )
+}
+
+fn with<'a>(first: Step, rest: &[Step], buf: &'a mut Vec<Step>) -> &'a [Step] {
+    buf.push(first);
+    buf.extend_from_slice(rest);
+    buf
+}
+
+impl<'s> Check<'s> {
+    fn places(
+        &self,
+        at: &'s Expression<'s>,
+        path: &[Step],
+        depth: usize,
+        one: bool,
+    ) -> Option<Vec<&'s Expression<'s>>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let at = unparen(at);
+        let Some((first, rest)) = path.split_first() else {
+            return Some(vec![at]);
+        };
+        let go = |e, path: &[Step]| self.places(e, path, depth + 1, one);
+        let mut buf = vec![];
+        match (at, first) {
+            (Expression::ObjectExpression(o), Step::Field(name)) => {
+                o.properties.iter().rev().find_map(|p| match p {
+                    ObjectPropertyKind::ObjectProperty(p) => {
+                        let own = key_name(&p.key) == Some(name.as_str());
+                        own.then(|| go(&p.value, rest)).flatten()
+                    }
+                    ObjectPropertyKind::SpreadProperty(s) => go(&s.argument, path),
+                    ObjectPropertyKind::MethodProperty(_) => None,
+                })
+            }
+            (Expression::ArrayExpression(a), Step::Element) => {
+                let mut out = vec![];
+                for el in &a.elements {
+                    out.extend(match el {
+                        ArrayExpressionElement::SpreadElement(s) => go(&s.argument, path)?,
+                        ArrayExpressionElement::Elision(_) => return None,
+                        el => go(el.to_expression(), rest)?,
+                    });
+                    if one {
+                        break;
+                    }
+                }
+                Some(out)
+            }
+            (Expression::ConditionalExpression(c), _) => {
+                let mut out = go(&c.consequent, path)?;
+                if !one {
+                    out.extend(go(&c.alternate, path)?);
+                }
+                Some(out)
+            }
+            (Expression::LogicalExpression(l), _) => {
+                let mut out = go(&l.right, path)?;
+                if !one {
+                    out.extend(go(&l.left, path)?);
+                }
+                Some(out)
+            }
+            (Expression::TSNonNullExpression(x), _) => go(&x.expression, path),
+            (Expression::StaticMemberExpression(m), _) => {
+                let own = Step::Field(m.property.name.to_string());
+                go(&m.object, with(own, path, &mut buf))
+            }
+            (Expression::ComputedMemberExpression(c), _) => {
+                go(&c.object, with(Step::Element, path, &mut buf))
+            }
+            (Expression::Identifier(id), _) => {
+                let sym = self.symbol(id)?;
+                let from = match self.origins.get(&sym) {
+                    Some(from) => from.clone(),
+                    None => self.const_origin(id.name.as_str())?,
+                };
+                go(from.at, &[from.path.as_slice(), path].concat())
+            }
+            (Expression::CallExpression(c), _) => {
+                let (e, path) = self.made_by(c, path)?;
+                go(e, &path)
+            }
+            _ => None,
+        }
+    }
+
+    fn made_by(
+        &self,
+        c: &'s CallExpression<'s>,
+        path: &[Step],
+    ) -> Option<(&'s Expression<'s>, Vec<Step>)> {
+        let Expression::StaticMemberExpression(m) = unparen(&c.callee) else {
+            return None;
+        };
+        let mut buf = vec![];
+        match m.property.name.as_str() {
+            name if keeps_elements(name) => Some((&m.object, path.to_vec())),
+            "find" => Some((&m.object, with(Step::Element, path, &mut buf).to_vec())),
+            "map" => {
+                let (Step::Element, rest) = path.split_first()? else {
+                    return None;
+                };
+                let f = c.arguments.first()?.as_expression()?;
+                let Expression::ArrowFunctionExpression(f) = unparen(f) else {
+                    return None;
+                };
+                match Code::Arrow(f, None).body() {
+                    Body::Value(e) => Some((e, rest.to_vec())),
+                    Body::Block(_) => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn const_origin(&self, name: &str) -> Option<Origin<'s>> {
+        let def = self.consts[*self.const_names.get(name)?].as_ref()?;
+        (!def.written).then(|| Origin::of(def.init))
+    }
+
+    fn numbers_wanted(&self, have: &Ty, need: &Ty, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
+        if path.len() > MAX_DEPTH {
+            return;
+        }
+        match (have, need) {
+            (Ty::Num(a), Ty::Num(Num::F64)) if !a.is_float() => out.push(path.clone()),
+            (Ty::Null(a), Ty::Null(b)) => self.numbers_wanted(a, b, path, out),
+            (Ty::Null(a), b) => self.numbers_wanted(a, b, path, out),
+            (a, Ty::Null(b)) => self.numbers_wanted(a, b, path, out),
+            (Ty::Array(a, ..), Ty::Array(b, ..)) => {
+                path.push(Step::Element);
+                self.numbers_wanted(a, b, path, out);
+                path.pop();
+            }
+            (Ty::Struct(a, _), Ty::Struct(b, _)) if a != b => {
+                for (name, need) in self.t.fields(*b) {
+                    let Some(p) = self.t.field_named(*a, name) else {
+                        continue;
+                    };
+                    path.push(Step::Field(name.clone()));
+                    self.numbers_wanted(&self.t.fields(*a)[p].1, need, path, out);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn widen(&mut self, from: &Origin<'s>, have: &Ty, need: &Ty) -> bool {
+        let mut wanted = vec![];
+        self.numbers_wanted(have, need, &mut vec![], &mut wanted);
+        let mut marks: Vec<Span> = vec![];
+        for w in wanted {
+            let path = [from.path.as_slice(), &w].concat();
+            let Some(all) = self.places(from.at, &path, 0, false) else {
+                return false;
+            };
+            marks.extend(all.iter().map(|e| e.span()));
+        }
+        marks.retain(|s| !self.wide.contains(s));
+        let new = !marks.is_empty();
+        self.widened.extend(marks);
+        new
+    }
+
+    pub(crate) fn keep_widened_in(&mut self, at: Span) -> bool {
+        if !self.widened.iter().all(|s| at.contains_inclusive(*s)) {
+            return false;
+        }
+        self.wide.extend(self.widened.drain(..));
+        true
+    }
+
+    pub(crate) fn named_origin(&self, e: &'s Expression<'s>) -> Option<Origin<'s>> {
+        let Expression::Identifier(id) = unparen(e) else {
+            return None;
+        };
+        let own = self.origin_of(self.symbol(id));
+        own.or_else(|| self.const_origin(id.name.as_str()))
+    }
+
+    pub(crate) fn declared_at(&self, from: &Origin<'s>) -> Option<(u32, &'s str)> {
+        if !from.path.is_empty() {
+            return None;
+        }
+        let before = self.src.get(..from.at.span().start as usize)?.trim_end();
+        let before = before.strip_suffix('=')?.trim_end();
+        let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let start = before.trim_end_matches(part).len();
+        let name = &before[start..];
+        (!name.is_empty()).then_some((before.len() as u32, name))
+    }
+
+    pub(crate) fn origin_of(&self, sym: Option<SymbolId>) -> Option<Origin<'s>> {
+        self.origins.get(&sym?).cloned()
+    }
+
+    pub(crate) fn assumed(&self, ty: &Ty, span: Span) -> Expr {
+        Expr::new(Kind::Null, ty.clone(), span)
+    }
+
+    pub(crate) fn as_widened(&self, at: Span, x: Expr) -> Expr {
+        match number_of(&x.ty) {
+            Some(t) if self.wide.contains(&at) => self.convert(x, &t),
+            _ => x,
+        }
+    }
+
+    pub(crate) fn loose(&self, e: &'s Expression<'s>, x: &Expr) -> bool {
+        x.loose || x.ty == Ty::I64 && self.loose_code(e)
+    }
+
+    pub(crate) fn loose_code(&self, e: &'s Expression<'s>) -> bool {
+        let e = unparen(e);
+        matches!(
+            e,
+            Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
+        ) && self.loose_origin(&Origin {
+            at: e,
+            path: vec![],
+        })
+    }
+
+    pub(crate) fn loose_origin(&self, from: &Origin<'s>) -> bool {
+        let mut path = from.path.clone();
+        let mut at = unparen(from.at);
+        loop {
+            at = match at {
+                Expression::StaticMemberExpression(m) => {
+                    path.insert(0, Step::Field(m.property.name.to_string()));
+                    unparen(&m.object)
+                }
+                Expression::ComputedMemberExpression(c) => {
+                    path.insert(0, Step::Element);
+                    unparen(&c.object)
+                }
+                _ => break,
+            };
+        }
+        let all = self.places(at, &path, 0, true).unwrap_or_default();
+        all.first().is_some_and(|e| flexible(self.src, e))
+    }
+}

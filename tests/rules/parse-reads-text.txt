@@ -1,1 +1,1 @@
-2:19: `parseInt` reads a number from a string, not from f64: a number needs no reading; to change its type use a conversion like `toF64(n)` or `toI64(x)` [parse-reads-text]
+2:19: `parseI64` reads a number from a string, not from f64: a number needs no reading; to change its type use a conversion like `toF64(n)` or `toI64(x)` [parse-reads-text]

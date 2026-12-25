@@ -110,7 +110,12 @@ call, so the budget covers the work between two awaits.
     follows what each place is known to hold along the paths through a body,
     by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and every
-    refusal is a `fail` or `fail_fix` with its rule's id. `write/fixed.rs`
+    refusal is a `fail` or `fail_fix` with its rule's id. `check/widen.rs`
+    makes a number that nobody gave a type a `number` when one is put into
+    it: it follows a variable, a list or an object back to the numbers it
+    started with, marks them, and the body is checked again from the start,
+    or the whole program when they are in a module constant.
+    `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
     out in the data section. Without the feature the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
@@ -366,7 +371,11 @@ call, so the budget covers the work between two awaits.
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     with the type of each expression whose type is a number other than
     `i64` from the compiler's `Output::numbers` (each a `tsw::NumberAt`:
-    the expression's start and end and its WIT type),
+    the expression's start and end and its WIT type), and with a conversion
+    at each whole number that becomes a `number` by itself, from
+    `Output::widened` (each a `tsw::WidenAt`: the expression's start and end,
+    and the names of the fields when a spread copies whole numbers into
+    `number` fields),
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs. `harness::canon` is wasmtime
     glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
@@ -663,7 +672,10 @@ that `crates/harness/package-lock.json` pins.
   read or does not match the host, every number type as an argument and
   a result, in records, lists and options, as an async answer and as `Val`,
   and a small type's overflow stopping where it happens (in
-  `crates/tsw-host/tests/numbers.rs`),
+  `crates/tsw-host/tests/numbers.rs`), a whole number past 2^53 stopping where
+  it would become a `number`, the exact remainder of floats against Rust's,
+  and the errors for a `number` put into a whole number (in
+  `crates/tsw-host/tests/mixed_numbers.rs`),
   tagged unions both ways
   (whole, in records, lists and options, as an async answer and past 16
   flat values, as `Val::Tagged`, their declarations read back, a case or
@@ -744,8 +756,9 @@ that `crates/harness/package-lock.json` pins.
 The Node side follows the language, not JavaScript: values of every integer
 type are BigInt, `+ - *`, unary `-`, `<<` and `idiv` trap outside the
 type's range, an `f32` is a Number rounded with `Math.fround` after each
-operation and written with the fewest digits that read back as it, mixing
-two number types is an error, and an index write out of range traps. The test host is defined twice,
+operation and written with the fewest digits that read back as it, a BigInt
+becomes a Number only where `Output::widened` says so and traps past 2^53,
+mixing two number types anywhere else is an error, and an index write out of range traps. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)

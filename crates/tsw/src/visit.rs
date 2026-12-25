@@ -97,6 +97,10 @@ fn exprs<'a>(xs: impl IntoIterator<Item = &'a Expr>, see: &mut impl FnMut(&'a Ex
     }
 }
 
+pub(crate) fn each_part<'a>(x: &'a Expr, see: &mut impl FnMut(&'a Expr)) {
+    expr(x, see);
+}
+
 fn expr<'a>(x: &'a Expr, see: &mut impl FnMut(&'a Expr)) {
     see(x);
     match &x.kind {

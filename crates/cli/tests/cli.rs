@@ -106,12 +106,12 @@ fn fix_applies_every_fix_and_writes_the_file() {
 fn fix_stops_at_an_error_with_no_fix() {
     let d = folder(&[(
         "main.ts",
-        "export function half(n: i64): i64 {\n  return n / 2;\n}\n",
+        "export function half(n: i64): i64 {\n  return n.half;\n}\n",
     )]);
     let (code, v) = json(&["fix", &path(&d, "main.ts"), "--json"]);
     assert_eq!(code, 1, "{v}");
     assert_eq!(v["fixed"].as_array().map(Vec::len), Some(0), "{v}");
-    assert_eq!(v["errors"][0]["code"], "int-division", "{v}");
+    assert_eq!(v["errors"][0]["code"], "known-field", "{v}");
 }
 
 #[test]

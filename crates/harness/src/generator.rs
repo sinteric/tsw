@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 mod forms;
+mod mixed;
 mod objects;
 
 pub use objects::generate_objects;
@@ -432,6 +433,7 @@ impl Gen<'_> {
                         _ => " = ",
                     };
                     let _ = write!(self.out, "{name}{op}");
+                    let t = if t == Ty::F64 { self.number() } else { t };
                     self.expr(t, 0);
                     self.w(";\n");
                 }
@@ -478,15 +480,16 @@ impl Gen<'_> {
                     mutable: false,
                 });
             }
+            11 if self.chance(40) => self.untyped_number(),
             11 if self.hands && self.chance(15) => {
                 self.w("later(");
                 self.kept(&[], 1);
                 self.w(");\n");
             }
             11 if self.chance(20) => {
-                self.w("assert(");
+                self.w("assert(pick<boolean>(true, ");
                 self.expr(Ty::Bool, 1);
-                self.w(");\n");
+                self.w(", true));\n");
             }
             _ => {
                 let t = self.ty();
@@ -737,6 +740,19 @@ impl Gen<'_> {
         true
     }
 
+    fn on_bits(&mut self, op: &str, d: u32) {
+        self.w("(toI64(");
+        self.expr(Ty::I64, d + 1);
+        let _ = write!(self.out, ") {op} ");
+        if op.len() == 2 && self.pick(4) > 0 {
+            let k = self.pick(9);
+            let _ = write!(self.out, "{k}");
+        } else {
+            self.expr(Ty::I64, d + 1);
+        }
+        self.w(")");
+    }
+
     fn int_expr(&mut self, d: u32) {
         match self.pick(21) {
             0 => self.binary(Ty::I64, "+", d),
@@ -745,14 +761,7 @@ impl Gen<'_> {
             3 => self.binary(Ty::I64, "%", d),
             4 => {
                 let op = ["&", "|", "^", "<<", ">>"][self.pick(5)];
-                if op.len() == 2 && self.pick(4) > 0 {
-                    self.w("(");
-                    self.expr(Ty::I64, d + 1);
-                    let k = self.pick(9);
-                    let _ = write!(self.out, " {op} {k})");
-                } else {
-                    self.binary(Ty::I64, op, d);
-                }
+                self.on_bits(op, d);
             }
             5 => {
                 self.w("-(");
@@ -840,7 +849,8 @@ impl Gen<'_> {
     }
 
     fn float_expr(&mut self, d: u32) {
-        match self.pick(10) {
+        match self.pick(13) {
+            10..=12 => self.mixed_expr(d),
             0 => self.binary(Ty::F64, "+", d),
             1 => self.binary(Ty::F64, "-", d),
             2 => self.binary(Ty::F64, "*", d),

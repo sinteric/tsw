@@ -1,11 +1,14 @@
 use oxc_ast::ast::BinaryOperator as B;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::MathOp;
+use crate::ir::{Expr, Kind, MathOp};
+use crate::layout::F_FREM;
 use crate::sites::TrapKind;
 use crate::types::Num;
 
 use super::Out;
+
+pub(crate) const MAX_EXACT: i64 = 1 << 53;
 
 fn small(n: Num) -> bool {
     !n.wide() && !n.is_float()
@@ -269,6 +272,10 @@ impl Out<'_> {
             return;
         }
         let f64 = n == Num::F64;
+        if op == B::Remainder {
+            self.float_remainder(f64);
+            return;
+        }
         self.e(match op {
             B::Addition if f64 => I::F64Add,
             B::Subtraction if f64 => I::F64Sub,
@@ -279,6 +286,20 @@ impl Out<'_> {
             B::Multiplication => I::F32Mul,
             _ => I::F32Div,
         });
+    }
+
+    fn float_remainder(&mut self, f64: bool) {
+        if !f64 {
+            let right = self.tmp(ValType::F64);
+            self.e(I::F64PromoteF32);
+            self.e(I::LocalSet(right));
+            self.e(I::F64PromoteF32);
+            self.e(I::LocalGet(right));
+        }
+        self.e(I::Call(self.fb + F_FREM));
+        if !f64 {
+            self.e(I::F32DemoteF64);
+        }
     }
 
     fn check_into(&mut self, v: u32, to: Num) {
@@ -335,6 +356,65 @@ impl Out<'_> {
         }
     }
 
+    pub(crate) fn exact_number(&mut self, from: Num) {
+        if from.wide() {
+            let v = self.tmp(ValType::I64);
+            self.e(I::LocalTee(v));
+            if from.signed() {
+                self.e(I::I64Const(MAX_EXACT));
+                self.e(I::I64Add);
+                self.e(I::I64Const(2 * MAX_EXACT));
+            } else {
+                self.e(I::I64Const(MAX_EXACT));
+            }
+            self.e(I::I64GtU);
+            self.e(I::If(BlockType::Empty));
+            self.trap(TrapKind::Convert);
+            self.e(I::End);
+            self.e(I::LocalGet(v));
+        }
+        self.num_convert(from, Num::F64);
+    }
+
+    pub(crate) fn whole_literal(&mut self, from: &Expr) {
+        let (Kind::Int(v), Some(n)) = (&from.kind, from.num()) else {
+            unreachable!("a whole literal is a number")
+        };
+        if v.unsigned_abs() <= MAX_EXACT as u128 {
+            self.num_const_int(Num::F64, *v);
+        } else {
+            self.num_const_int(n, *v);
+            self.exact_number(n);
+        }
+    }
+
+    fn int_abs(&mut self, n: Num) {
+        if !n.signed() {
+            return;
+        }
+        let x = self.tmp(n.val());
+        self.e(I::LocalTee(x));
+        self.num_const_int(n, 0);
+        self.num_order(n, B::LessThan);
+        self.e(I::If(BlockType::Result(n.val())));
+        self.e(I::LocalGet(x));
+        self.num_neg(n);
+        self.e(I::Else);
+        self.e(I::LocalGet(x));
+        self.e(I::End);
+    }
+
+    fn int_pick(&mut self, n: Num, op: B) {
+        let (a, b) = (self.tmp(n.val()), self.tmp(n.val()));
+        self.e(I::LocalSet(b));
+        self.e(I::LocalTee(a));
+        self.e(I::LocalGet(b));
+        self.e(I::LocalGet(a));
+        self.e(I::LocalGet(b));
+        self.num_order(n, op);
+        self.e(I::Select);
+    }
+
     fn int_convert(&mut self, from: Num, to: Num) {
         if from.min() >= to.min() && from.max() <= to.max() {
             if !from.wide() && to.wide() {
@@ -364,6 +444,15 @@ impl Out<'_> {
     }
 
     pub(crate) fn math(&mut self, op: MathOp, n: Num) {
+        if !n.is_float() {
+            match op {
+                MathOp::Abs => self.int_abs(n),
+                MathOp::Min => self.int_pick(n, B::LessThan),
+                MathOp::Max => self.int_pick(n, B::GreaterThan),
+                _ => unreachable!("only abs, min and max keep a whole number"),
+            }
+            return;
+        }
         let f32 = n == Num::F32;
         match op {
             MathOp::Round => {

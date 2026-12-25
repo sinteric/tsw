@@ -11,6 +11,7 @@ use super::cond::Test;
 use super::destructure::From;
 use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
+use super::widen::Origin;
 use super::{C, Check, LoopFlow, fail};
 
 impl<'s> Check<'s> {
@@ -203,6 +204,7 @@ impl<'s> Check<'s> {
         let held = self.new_local(list.ty.clone());
         let at = self.new_local(Ty::I64);
         let frozen = self.alias_frozen(&f.right, &el.ty)?;
+        let whole = Origin::of(&f.right).element();
         let new = NewVar {
             mutable,
             read: false,
@@ -210,6 +212,7 @@ impl<'s> Check<'s> {
             fixed: None,
             ro_init: None,
             frozen,
+            loose: el.ty == Ty::I64 && self.loose_origin(&whole),
         };
         let (item, body) = self.run_loop(f.span, |s| {
             let done = s.fr().flow.clone();
@@ -217,9 +220,10 @@ impl<'s> Check<'s> {
             let mut body = vec![];
             if let BindingPattern::BindingIdentifier(b) = p {
                 s.declare(b, item, &new);
+                s.note_origin(b, Some(whole.clone()));
             } else {
                 let x = Expr::new(Kind::Local(item), el.ty.clone(), p.span());
-                let from = From::item(x.with(el.known.clone()), frozen);
+                let from = From::item(x.with(el.known.clone()), whole.clone(), frozen);
                 let r = s.bind(p, from, mutable, &mut body);
                 s.told(r);
                 s.no_names(p);

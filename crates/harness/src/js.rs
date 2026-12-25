@@ -14,7 +14,7 @@ use oxc_ast::ast::{
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
-use tsw::{Interface, NumberAt, Wit};
+use tsw::{Interface, NumberAt, WidenAt, Wit};
 
 mod pattern;
 
@@ -50,7 +50,7 @@ fn tag(w: &Wit) -> &'static str {
     }
 }
 
-pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<String, String> {
+pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<String, String> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {
@@ -62,6 +62,7 @@ pub fn to_js(src: &str, numbers: &[NumberAt]) -> Result<String, String> {
             .iter()
             .map(|n| ((n.start, n.end), tag(&n.wit)))
             .collect(),
+        widened: widened.iter().map(|w| ((w.start, w.end), w)).collect(),
         out: String::new(),
         fresh: 0,
         global: false,
@@ -117,6 +118,7 @@ fn scalar(w: &Wit) -> Option<Scalar> {
 struct Printer<'s> {
     src: &'s str,
     numbers: HashMap<(u32, u32), &'static str>,
+    widened: HashMap<(u32, u32), &'s WidenAt>,
     out: String,
     fresh: u32,
     global: bool,
@@ -632,6 +634,21 @@ impl Printer<'_> {
     }
 
     fn expr(&mut self, e: &Expression) -> R {
+        let at = e.span();
+        let Some(w) = self.widened.get(&(at.start, at.end)).copied() else {
+            return self.plain(e);
+        };
+        self.w("__wide(");
+        self.plain(e)?;
+        for f in &w.fields {
+            self.w(", ");
+            self.w(&json_string(f));
+        }
+        self.w(")");
+        Ok(())
+    }
+
+    fn plain(&mut self, e: &Expression) -> R {
         match e {
             Expression::ParenthesizedExpression(p) => self.paren(&p.expression)?,
             Expression::NumericLiteral(n) => {
@@ -822,10 +839,23 @@ impl Printer<'_> {
                 return self.args_then(&c.arguments, &t);
             }
             Expression::Identifier(id) => self.w(match id.name.as_str() {
-                "parseInt" => "__pint",
-                "parseFloat" | "Number" => "__pnum",
+                "parseI64" => "__pint",
+                "parseF64" => "__pnum",
                 n => n,
             }),
+            Expression::StaticMemberExpression(m)
+                if ty != Some("f32")
+                    && matches!(&m.object, Expression::Identifier(o) if o.name == "Math")
+                    && matches!(m.property.name.as_str(), "min" | "max" | "abs") =>
+            {
+                let _ = write!(self.out, "__math.{}", m.property.name);
+                let t = if m.property.name == "abs" {
+                    self.typed(c.span)
+                } else {
+                    String::new()
+                };
+                return self.args_then(&c.arguments, &t);
+            }
             Expression::StaticMemberExpression(m)
                 if ty == Some("f32")
                     && matches!(&m.object, Expression::Identifier(o) if o.name == "Math") =>

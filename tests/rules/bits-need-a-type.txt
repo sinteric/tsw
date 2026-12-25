@@ -1,0 +1,2 @@
+4:10: `<<` works on the bits of an integer type, and no type is written for `h`: write one where it is declared, `h: i64`, or one with fewer bits, like `u32` [bits-need-a-type]
+fix 2:8: `` -> `: i64`

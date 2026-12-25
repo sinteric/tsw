@@ -41,9 +41,18 @@ export function h(): string { return TEXTS.a + TEXTS.b; }
 const BYTE: u8 = 200;
 const SMALL_I: i8 = -7;
 const BITS = {
-  a: -7 % 3, b: 6 & 3, c: 6 | 1, d: -6 ^ 3, e: 3 << 4, f: -33 >> 2, g: ~5,
+  a: -7 % 3, b: toI64(6) & 3, c: 6 | toI64(1), d: toI64(-6) ^ 3, e: toI64(3) << 4, f: toI64(-33) >> 2, g: ~toI64(5),
   h: ~BYTE, i: SMALL_I >> 1, j: "가" < "나", k: "b" <= "a", l: "\u{1F600}" < "\uFFFD",
 };
 export function k(): string {
   return `${BITS.a} ${BITS.b} ${BITS.c} ${BITS.d} ${BITS.e} ${BITS.f} ${BITS.g} ${BITS.h} ${BITS.i} ${BITS.j} ${BITS.k} ${BITS.l}`;
+}
+const MIXED = {
+  a: 1 / 4, b: 3 * 0.5, c: 7.5 % 2, d: -7 % 2.5, e: toU8(255.9), f: toF32(0.1), g: toF64(9007199254740993),
+  h: toI64(-1.5), i: 2 > 1.5, j: [1, 2.5, 3], k: { x: 1, y: 0.5 },
+};
+export function mixed(): string {
+  let sum = 0;
+  for (const x of MIXED.j) { sum += x; }
+  return `${MIXED.a} ${MIXED.b} ${MIXED.c} ${MIXED.d} ${MIXED.e} ${MIXED.f} ${MIXED.g} ${MIXED.h} ${MIXED.i} ${sum} ${MIXED.k.x + MIXED.k.y}`;
 }

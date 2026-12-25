@@ -7,9 +7,11 @@ use crate::ir::{Back, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
+use super::arrows::Given;
 use super::calls::Args;
 use super::flow::Fact;
-use super::{C, Check, fail};
+use super::widen::Origin;
+use super::{C, Check, Fail, fail};
 
 fn each_op(method: &str) -> Option<EachOp> {
     Some(match method {
@@ -48,9 +50,9 @@ impl<'s> Check<'s> {
             "slice" => self.array_slice(on, args, span),
             "reverse" | "toReversed" => self.array_reverse(on, m, args, span),
             _ => match each_op(method) {
-                Some(EachOp::Reduce) => self.reduce(on, args, exp, span),
+                Some(EachOp::Reduce) => self.reduce((on, &m.object), args, exp, span),
                 Some(op @ (EachOp::Sort | EachOp::ToSorted)) => self.sort(on, m, op, args, span),
-                Some(op) => self.each(on, op, method, args, exp, span),
+                Some(op) => self.each((on, &m.object), (op, method), args, exp, span),
                 None => self.no_method(&on.ty, method, m.span),
             },
         }
@@ -68,7 +70,8 @@ impl<'s> Check<'s> {
         let [a] = args else {
             return fail(span, "argument-count", "push takes one value");
         };
-        let x = self.elem_as(a, &Fact::element(&on.ty))?;
+        let from = Origin::of(obj).element();
+        let x = self.put_code(Some(from), a, &Fact::element(&on.ty))?;
         Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::Void, span))
     }
 
@@ -213,9 +216,8 @@ impl<'s> Check<'s> {
 
     fn each(
         &mut self,
-        list: Expr,
-        op: EachOp,
-        method: &str,
+        (list, code): (Expr, &'s Expression<'s>),
+        (op, method): (EachOp, &str),
         args: Args<'_, 's>,
         exp: Option<&Ty>,
         span: Span,
@@ -233,7 +235,8 @@ impl<'s> Check<'s> {
             (EachOp::Map | EachOp::ForEach, _) => None,
             _ => Some(Ty::Bool),
         };
-        let given = [el.clone(), Fact::bare(Ty::I64)];
+        let from = Origin::of(code).element();
+        let given = [Given::new(el.clone(), from), Given::bare(Ty::I64)];
         let (back, got) = self.back(f, &given, want.as_ref(), op == EachOp::ForEach, span)?;
         let mut known = None;
         let ty = match op {
@@ -309,7 +312,8 @@ impl<'s> Check<'s> {
                 );
             }
         }
-        let (back, got) = self.back(f, &[el.clone(), el.clone()], None, false, span)?;
+        let one = Given::new(el.clone(), Origin::of(&m.object).element());
+        let (back, got) = self.back(f, &[one.clone(), one], None, false, span)?;
         if got.ty.num().is_none() {
             return fail(
                 f.span(),
@@ -333,7 +337,13 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Each(Box::new(each)), ty, span))
     }
 
-    fn reduce(&mut self, list: Expr, args: Args<'_, 's>, exp: Option<&Ty>, span: Span) -> C<Expr> {
+    fn reduce(
+        &mut self,
+        (list, code): (Expr, &'s Expression<'s>),
+        args: Args<'_, 's>,
+        exp: Option<&Ty>,
+        span: Span,
+    ) -> C<Expr> {
         let [f, start] = *args else {
             return fail(
                 span,
@@ -347,9 +357,15 @@ impl<'s> Check<'s> {
             }
             e => e,
         };
-        let el = Fact::element(&list.ty);
-        let start = match exp {
-            Some(t) => self.expr_as(start, t)?,
+        let el = Given::new(Fact::element(&list.ty), Origin::of(code).element());
+        let x = match exp {
+            Some(t) => {
+                let whole = (*t == Ty::F64).then(|| self.whole_reduce(f, start, &el, span));
+                if let Some(Some((back, x))) = whole {
+                    return Ok(reduced(list, back, x, span));
+                }
+                self.expr_as(start, t)?
+            }
             None if !flexible(self.src, start) => {
                 let x = self.expr(start, None)?;
                 let ty = x.ty.clone().value();
@@ -358,47 +374,86 @@ impl<'s> Check<'s> {
             None => {
                 let whole = self.tried(|s| {
                     let x = s.expr_as(start, &Ty::I64)?;
-                    s.reduce_from(f, x, &el, span)
+                    s.reduce_from(f, (&x, start), &el, span)
+                        .map(|back| (back, x))
                 });
-                if let Some((back, start)) = whole {
-                    return Ok(reduced(list, back, start, span));
+                if let Some((back, x)) = whole {
+                    return Ok(reduced(list, back, x, span));
                 }
-                let ty = match &el.ty {
-                    Ty::Num(n) if *n != Num::I64 => el.ty.clone(),
+                let ty = match &el.fact.ty {
+                    Ty::Num(n) if *n != Num::I64 => el.fact.ty.clone(),
                     _ => Ty::F64,
                 };
                 self.expr_as(start, &ty)?
             }
         };
-        let (back, start) = self.reduce_from(f, start, &el, span)?;
-        Ok(reduced(list, back, start, span))
+        let known = self.tried(|s| s.reduce_from(f, (&x, start), &el, span));
+        let back = match known {
+            Some(back) => back,
+            None => match self.wider_start(f, (&x, start), &el, span) {
+                Some(back) => back,
+                None => self.reduce_from(f, (&x, start), &el, span)?,
+            },
+        };
+        Ok(reduced(list, back, x, span))
+    }
+
+    fn whole_reduce(
+        &mut self,
+        f: &'s Expression<'s>,
+        start: &'s Expression<'s>,
+        el: &Given<'s>,
+        span: Span,
+    ) -> Option<(Back, Expr)> {
+        self.tried(|s| {
+            let x = s.expr(start, Some(&Ty::F64))?;
+            if x.ty.int().is_none() {
+                return Err(Fail::Told);
+            }
+            let back = s.reduce_from(f, (&x, start), el, span)?;
+            Ok((back, x))
+        })
+    }
+
+    fn reduce_given((x, start): (&Expr, &'s Expression<'s>), el: &Given<'s>) -> [Given<'s>; 3] {
+        let sum = Given::new(Fact::bare(x.ty.clone()), Origin::of(start));
+        [sum, el.clone(), Given::bare(Ty::I64)]
+    }
+
+    fn wider_start(
+        &mut self,
+        f: &'s Expression<'s>,
+        (x, start): (&Expr, &'s Expression<'s>),
+        el: &Given<'s>,
+        span: Span,
+    ) -> Option<Back> {
+        let given = Self::reduce_given((x, start), el);
+        let (back, got) = self.tried(|s| s.back(f, &given, None, false, span))?;
+        self.widen(&Origin::of(start), &x.ty, &got.ty)
+            .then_some(back)
     }
 
     fn reduce_from(
         &mut self,
         f: &'s Expression<'s>,
-        start: Expr,
-        el: &Fact,
+        (x, start): (&Expr, &'s Expression<'s>),
+        el: &Given<'s>,
         span: Span,
-    ) -> C<(Back, Expr)> {
-        let ty = &start.ty;
+    ) -> C<Back> {
+        let ty = &x.ty;
         if matches!(ty, Ty::Void | Ty::NullLit) {
-            return fail(
-                start.span,
-                "null-with-a-type",
-                "the start value needs a type",
-            );
+            return fail(x.span, "null-with-a-type", "the start value needs a type");
         }
-        let given = [Fact::bare(ty.clone()), el.clone(), Fact::bare(Ty::I64)];
+        let given = Self::reduce_given((x, start), el);
         let (back, got) = self.back(f, &given, Some(ty), false, span)?;
-        if !self.t.assignable(&got.ty, ty) {
+        if !self.t.stored_alike(&got.ty, ty) {
             return fail(
                 span,
                 "type-mismatch",
                 format!("expected {}, got {}", self.name(ty), self.name(&got.ty)),
             );
         }
-        Ok((back, start))
+        Ok(back)
     }
 }
 
