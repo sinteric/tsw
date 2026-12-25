@@ -1,0 +1,1 @@
+4:8: for-of declares its variable: `for (const x of xs)` [for-of-declares]

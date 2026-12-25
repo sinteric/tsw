@@ -103,7 +103,7 @@ export function state(n: i64): i64 {
 }
 
 export function result(n: i64): i64 {
-  const r = n > 3 ? FAIL : { kind: "ok", value: n };
+  const r: Readonly<Res> = n > 3 ? FAIL : { kind: "ok", value: n };
   if (r.kind === "err") {
     return -r.code;
   }

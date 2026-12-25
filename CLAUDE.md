@@ -97,8 +97,14 @@ call, so the budget covers the work between two awaits.
   there too. `crates/harness/tests/tsc.rs` holds this, and its lists name the
   programs that `tsc` still refuses.
 - **The code**:
-  - `crates/tsw`: the compiler (parse with oxc, check and emit in one pass,
-    wasm-encoder), behind its `compile` feature, on by default. Without it the
+  - `crates/tsw`: the compiler, behind its `compile` feature, on by default.
+    `compiler.rs` runs its steps: oxc parses the text; `check/` reads every
+    declaration first, then checks each body and gives a typed program
+    (`ir.rs`: functions, statements and expressions, each with its type, every
+    conversion and copy written out); `write/` turns that program into wasm
+    with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
+    follows what each place is known to hold along the paths through a body,
+    and every refusal is a `fail` or `fail_fix` with its rule's id. Without it the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
     `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
     section readers and writers.
@@ -448,7 +454,7 @@ that `crates/harness/package-lock.json` pins.
 - `crates/tsw/tests/front_end.rs`: errors that the front end reports instead
   of panicking or overflowing its stack (a constructor without a body,
   nesting in a program of several files), the place of a name declared
-  twice, literal sets and trap sites when the type pass tries a step again,
+  twice, literal sets and trap sites when the checker tries a step again,
   and `Fix::apply` on a span outside the text, which gives `None`.
 - `crates/harness/tests/string_abi.rs`: strings passed to a kept function
   through `cabi_realloc`, with bytes that are not UTF-8 stopping the program.
@@ -555,7 +561,7 @@ that `crates/harness/package-lock.json` pins.
 - `crates/tsw/tests/parser_limits.rs`: nested angle brackets and parentheses
   rejected quickly, the fuzz input of issue 57 and more than 16 open `<(`
   stopped before parsing in `compile` and `compile_files`, while comparisons
-  and generic calls stay uncounted. `crates/tsw/tests/type_pass.rs`: when the type pass tries
+  and generic calls stay uncounted. `crates/tsw/tests/type_pass.rs`: when the checker tries
   a step again, no generic instance or kept function is left behind, so the
   wasm is the same as with the types written out.
 - `crates/web-probe/tests/native.rs`: the probe's programs compile natively

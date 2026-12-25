@@ -1,0 +1,357 @@
+use wasm_encoder::{BlockType, Ieee32, Ieee64, Instruction as I, ValType};
+
+use crate::ir::{Expr, Kind, Lam, LamBody, Lib};
+use crate::layout::{F_SLEN, ma};
+use crate::sites::TrapKind;
+use crate::types::{Num, Ty, slot_off, slots_size};
+
+use super::{Label, Out};
+
+impl<'c> Out<'c> {
+    pub(crate) fn expr(&mut self, x: &'c Expr) {
+        let prev = std::mem::replace(&mut self.cur_span, x.span);
+        self.expr_at(x);
+        self.cur_span = prev;
+    }
+
+    pub(crate) fn exprs(&mut self, xs: &'c [Expr]) {
+        for x in xs {
+            self.expr(x);
+        }
+    }
+
+    pub(crate) fn drop_vals(&mut self, t: &Ty) {
+        for _ in t.vals() {
+            self.e(I::Drop);
+        }
+    }
+
+    fn expr_at(&mut self, x: &'c Expr) {
+        match &x.kind {
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool(_)
+            | Kind::Str(_)
+            | Kind::Dec(_)
+            | Kind::Null
+            | Kind::Lit(_) => self.constant(x),
+            Kind::Not(_)
+            | Kind::Neg(_)
+            | Kind::Flip(_)
+            | Kind::Chain(..)
+            | Kind::Compare(..)
+            | Kind::IsNull(..)
+            | Kind::HasTag(..)
+            | Kind::All(_)
+            | Kind::Any(_)
+            | Kind::Pick(_)
+            | Kind::OrElse(_) => self.operator(x),
+            Kind::Local(id) => self.get_local(*id),
+            Kind::Fit(from) => {
+                self.expr(from);
+                self.coerce(&from.ty, &x.ty);
+            }
+            Kind::Narrow(from, check) => {
+                self.expr(from);
+                self.narrow(&from.ty, &x.ty, *check);
+            }
+            Kind::Field(on, i) => {
+                self.expr(on);
+                let (off, ty) = self.field_at(&on.ty, *i);
+                self.load(&ty, off);
+            }
+            Kind::Index(on, at) => self.index_get(on, at),
+            Kind::ToNum(from) => {
+                self.expr(from);
+                let (Ty::Num(a), Ty::Num(b)) = (&from.ty, &x.ty) else {
+                    unreachable!("only a number converts to a number")
+                };
+                self.num_convert(*a, *b);
+            }
+            Kind::Object { tag, from, fields } => {
+                self.object(&x.ty, *tag, from.as_deref(), fields);
+            }
+            Kind::Array(pieces) => self.array(super::stmt::element(&x.ty), pieces),
+            Kind::Join(parts) => self.join_parts(parts),
+            Kind::Template(bits) => self.template(bits),
+            Kind::Each(each) => self.each(each, &x.ty),
+            Kind::Lib(lib, args) => self.lib(*lib, args, x),
+            Kind::Call(f, args) => {
+                self.exprs(args);
+                self.e(I::Call(self.fn_at[*f].idx));
+            }
+            Kind::Host(h, args) => {
+                self.exprs(args);
+                let host = &self.hosts[*h];
+                self.call_import(self.host_at[*h].idx, &host.params, &host.ret);
+            }
+            Kind::CallValue(f, args) => self.call_value(f, args),
+            Kind::Inline(lam, args) => {
+                let func = self.func.expect("a function is being written");
+                let lam = &func.lams[*lam];
+                self.exprs(args);
+                for p in lam.params.iter().rev() {
+                    let at = self.var(*p);
+                    self.set_vals(at, self.local_ty(*p));
+                }
+                self.lam_body(lam);
+            }
+            Kind::Closure(f) => self.closure(*f),
+        }
+    }
+
+    fn constant(&mut self, x: &Expr) {
+        match (&x.kind, &x.ty) {
+            (Kind::Int(v), Ty::Num(n)) => self.num_const_int(*n, *v),
+            (Kind::Int(v), _) => self.e(I::I32Const(*v as i32)),
+            (Kind::Float(v), Ty::Num(Num::F32)) => {
+                self.e(I::F32Const(Ieee32::from(*v as f32)));
+            }
+            (Kind::Float(v), _) => self.e(I::F64Const(Ieee64::from(*v))),
+            (Kind::Bool(b), _) => self.e(I::I32Const(i32::from(*b))),
+            (Kind::Str(s), _) => {
+                let p = self.intern(s);
+                self.e(I::I32Const(p));
+            }
+            (Kind::Dec(bytes), _) => {
+                self.uses_dec = true;
+                let p = self.intern_dec(*bytes);
+                self.e(I::I32Const(p));
+            }
+            (Kind::Lit(k), _) => self.e(I::I32Const(*k as i32)),
+            _ => {
+                for v in x.ty.vals() {
+                    self.zero(v);
+                }
+            }
+        }
+    }
+
+    fn fields_of(&self, on: &Ty) -> (u32, &[(String, Ty)]) {
+        match on {
+            Ty::Struct(s, _) => (0, &self.t.structs[*s].fields),
+            Ty::Variant(u, v, _) => (8, &self.t.unions[*u].variants[*v].fields),
+            _ => unreachable!("only an object has fields"),
+        }
+    }
+
+    pub(crate) fn field_at(&self, on: &Ty, i: usize) -> (u32, Ty) {
+        let (base, fields) = self.fields_of(on);
+        (base + slot_off(fields, i), fields[i].1.clone())
+    }
+
+    pub(crate) fn object_size(&self, on: &Ty) -> u32 {
+        let (base, fields) = self.fields_of(on);
+        base + slots_size(fields)
+    }
+
+    pub(crate) fn load(&mut self, t: &Ty, off: u32) {
+        match t {
+            Ty::Null(x) if !x.is_ptr() => {
+                let a = self.tmp(ValType::I32);
+                self.e(I::LocalTee(a));
+                self.load(x, off);
+                self.e(I::LocalGet(a));
+                self.e(I::I32Load(ma(off + 8, 2)));
+            }
+            Ty::Num(n) => self.e(n.load(off)),
+            _ => self.e(I::I32Load(ma(off, 2))),
+        }
+    }
+
+    pub(crate) fn store(&mut self, t: &Ty, off: u32) {
+        match t {
+            Ty::Null(x) if !x.is_ptr() => {
+                let tag = self.tmp(ValType::I32);
+                let v = self.new_local(x);
+                let a = self.tmp(ValType::I32);
+                self.e(I::LocalSet(tag));
+                self.e(I::LocalSet(v));
+                self.e(I::LocalTee(a));
+                self.e(I::LocalGet(v));
+                self.store(x, off);
+                self.e(I::LocalGet(a));
+                self.e(I::LocalGet(tag));
+                self.e(I::I32Store(ma(off + 8, 2)));
+            }
+            Ty::Num(n) => self.e(n.store(off)),
+            _ => self.e(I::I32Store(ma(off, 2))),
+        }
+    }
+
+    fn index_get(&mut self, on: &'c Expr, at: &'c Expr) {
+        let el = super::stmt::element(&on.ty);
+        self.expr(on);
+        let arr = self.tmp(ValType::I32);
+        self.e(I::LocalSet(arr));
+        self.expr(at);
+        let ix = self.tmp(ValType::I64);
+        self.e(I::LocalSet(ix));
+        let inside = self.tmp(ValType::I32);
+        self.e(I::LocalGet(ix));
+        self.e(I::LocalGet(arr));
+        self.e(I::I64Load32U(ma(0, 2)));
+        self.e(I::I64LtU);
+        self.e(I::LocalSet(inside));
+        self.index_addr(arr, ix, el);
+        self.e(I::I32Const(crate::layout::ZERO_ADDR));
+        self.e(I::LocalGet(inside));
+        self.e(I::Select);
+        self.load(el, 0);
+        match el {
+            Ty::Null(x) if !x.is_ptr() => {
+                let tag = self.tmp(ValType::I32);
+                self.e(I::LocalSet(tag));
+                for v in x.vals() {
+                    self.zero(v);
+                }
+                self.e(I::LocalGet(inside));
+                self.e(I::Select);
+                self.e(I::LocalGet(tag));
+                self.e(I::LocalGet(inside));
+                self.e(I::I32And);
+            }
+            t if t.scalar_vt().is_some() => self.e(I::LocalGet(inside)),
+            _ => {}
+        }
+    }
+
+    fn narrow(&mut self, from: &Ty, to: &Ty, check: bool) {
+        match (from, to) {
+            (Ty::Null(a), Ty::Null(b)) if a == b => {}
+            (Ty::Null(a), b) if !matches!(b, Ty::Null(_)) => {
+                self.not_null(a, check);
+                self.narrow(a, b, check);
+            }
+            (Ty::Union(..) | Ty::Cases(..), Ty::Variant(_, v, _)) if check => {
+                self.one_of_kinds(&[*v]);
+            }
+            (Ty::Union(..) | Ty::Cases(..), Ty::Cases(_, vs, _)) if check => {
+                self.one_of_kinds(vs);
+            }
+            _ => {}
+        }
+    }
+
+    fn not_null(&mut self, t: &Ty, check: bool) {
+        if !check {
+            if !t.is_ptr() {
+                self.e(I::Drop);
+            }
+            return;
+        }
+        if t.is_ptr() {
+            let p = self.tmp(ValType::I32);
+            self.e(I::LocalTee(p));
+            self.stop_if_zero();
+            self.e(I::LocalGet(p));
+        } else {
+            self.stop_if_zero();
+        }
+    }
+
+    fn stop_if_zero(&mut self) {
+        self.e(I::I32Eqz);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::Unreachable);
+        self.e(I::End);
+    }
+
+    fn one_of_kinds(&mut self, kinds: &[usize]) {
+        let p = self.tmp(ValType::I32);
+        let tag = self.tmp(ValType::I32);
+        self.e(I::LocalTee(p));
+        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::LocalSet(tag));
+        self.is_one_of(tag, kinds);
+        self.stop_if_zero();
+        self.e(I::LocalGet(p));
+    }
+
+    pub(crate) fn lam_body(&mut self, lam: &'c Lam) {
+        let guarded = std::mem::replace(&mut self.guarded, true);
+        match &lam.body {
+            LamBody::Value(x) => {
+                self.expr(x);
+                if lam.ret == Ty::Void {
+                    self.drop_vals(&x.ty);
+                }
+            }
+            LamBody::Block(ss) => {
+                let bt = self.block_type(&lam.ret);
+                self.e(I::Block(bt));
+                self.labels.push(Label::Ret);
+                self.in_lams += 1;
+                self.stmts(ss);
+                self.in_lams -= 1;
+                self.labels.pop();
+                if lam.ret != Ty::Void {
+                    self.e(I::Unreachable);
+                }
+                self.e(I::End);
+            }
+        }
+        self.guarded = guarded;
+    }
+
+    fn lib(&mut self, lib: Lib, args: &'c [Expr], x: &Expr) {
+        match lib {
+            Lib::Length => {
+                self.exprs(args);
+                self.e(if args[0].ty == Ty::Str {
+                    I::Call(self.fb + F_SLEN)
+                } else {
+                    I::I64Load32U(ma(0, 2))
+                });
+            }
+            Lib::Push => self.push(&args[0], &args[1]),
+            Lib::Includes => self.array_search(&args[0], &args[1], true),
+            Lib::IndexOf => self.array_search(&args[0], &args[1], false),
+            Lib::Slice => self.array_slice(args),
+            Lib::Reverse => self.array_reverse(&args[0], false),
+            Lib::ToReversed => self.array_reverse(&args[0], true),
+            Lib::JoinArray => self.join_array(args),
+            Lib::Text(op) => self.string_op(op, args),
+            Lib::Dec(op) => self.decimal_op(op, args),
+            Lib::ParseInt | Lib::ParseNum | Lib::Fixed | Lib::Places => {
+                self.exprs(args);
+                self.number_text(lib);
+            }
+            Lib::Math(op) => {
+                let n = x.num().expect("Math works on numbers");
+                self.expr(&args[0]);
+                if args.len() == 1 {
+                    self.math(op, n);
+                }
+                for a in &args[1..] {
+                    self.expr(a);
+                    self.math(op, n);
+                }
+            }
+            Lib::Divide => {
+                self.exprs(args);
+                self.int_divide(x.num().expect("idiv works on integers"));
+            }
+            Lib::Assert => {
+                self.exprs(args);
+                self.e(I::I32Eqz);
+                self.e(I::If(BlockType::Empty));
+                self.trap(TrapKind::Assert);
+                self.e(I::End);
+            }
+            Lib::Drop => {
+                self.exprs(args);
+                let Ty::Res(r) = args[0].ty else {
+                    unreachable!("only a resource is dropped")
+                };
+                let host = self.t.resources[r].drop;
+                self.e(I::Call(self.host_at[host].idx));
+            }
+        }
+    }
+
+    pub(crate) fn flip(&mut self, n: Num) {
+        self.num_const_int(n, if n.signed() { -1 } else { n.max() });
+        self.e(if n.wide() { I::I64Xor } else { I::I32Xor });
+    }
+}

@@ -1,0 +1,1 @@
+4:12: `Box` takes 1 type argument(s), got 2 [type-argument-count]

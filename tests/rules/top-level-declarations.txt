@@ -1,0 +1,1 @@
+5:1: only functions, classes and types at top level [top-level-declarations]

@@ -1,0 +1,1 @@
+4:20: only `name: value` properties [known-syntax]

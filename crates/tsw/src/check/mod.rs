@@ -1,0 +1,342 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{ArrowFunctionExpression, Expression, IdentifierReference, Program};
+use oxc_semantic::{Scoping, SymbolId};
+use oxc_span::Span;
+
+use crate::CompileError;
+use crate::ir::{self, FuncId, HostId, Lam, LocalId};
+use crate::leaves::Sharing;
+use crate::types::{FnSig, Num, Ty};
+use crate::typetab::Types;
+
+mod arrays;
+mod arrows;
+mod assign;
+mod awaits;
+mod calls;
+mod chain;
+mod class;
+mod cond;
+mod consts;
+mod crossing;
+mod decimal;
+mod decl;
+mod destructure;
+mod expr;
+mod fit;
+mod flow;
+mod generic;
+mod literal;
+mod loops;
+mod members;
+mod numbers;
+mod readonly;
+mod resolve;
+mod sigs;
+mod stmt;
+mod strings;
+mod switch;
+mod undo;
+mod values;
+
+pub(crate) use arrays::is_array_method;
+pub(crate) use values::kept_in_env;
+
+use consts::ConstDef;
+use flow::Flow;
+use generic::{GenCx, GenDecl, GenFn};
+use resolve::Alias;
+
+pub(crate) enum Fail {
+    Told,
+    At(Box<CompileError>),
+}
+
+pub(crate) type C<T> = Result<T, Fail>;
+
+impl From<CompileError> for Fail {
+    fn from(e: CompileError) -> Fail {
+        Fail::At(Box::new(e))
+    }
+}
+
+pub(crate) fn fail<T>(span: Span, rule: &'static str, msg: impl Into<String>) -> C<T> {
+    fail_fix(span, rule, msg, None)
+}
+
+pub(crate) fn fail_fix<T>(
+    span: Span,
+    rule: &'static str,
+    msg: impl Into<String>,
+    fix: Option<(Span, String)>,
+) -> C<T> {
+    crate::err_rule_fix(span, rule, msg, fix).map_err(Fail::from)
+}
+
+#[derive(Clone)]
+pub(crate) struct Var<'s> {
+    pub(crate) id: LocalId,
+    pub(crate) mutable: bool,
+    pub(crate) lit: Option<&'s str>,
+    pub(crate) ro_init: Option<Span>,
+    pub(crate) frozen: bool,
+}
+
+#[derive(Clone)]
+pub(crate) enum Name<'s> {
+    Var(Var<'s>),
+    Lam(usize),
+    Bad,
+}
+
+#[derive(Clone)]
+pub(crate) struct LocalFn<'s> {
+    pub(crate) lam: usize,
+    pub(crate) open: bool,
+    pub(crate) params: Vec<Ty>,
+    pub(crate) ret: Ty,
+    pub(crate) written_ret: bool,
+    pub(crate) arrow: &'s ArrowFunctionExpression<'s>,
+    pub(crate) sets: Vec<LocalId>,
+    pub(crate) flow: Flow,
+}
+
+pub(crate) struct Returns {
+    pub(crate) want: Option<Ty>,
+    pub(crate) lam: bool,
+    pub(crate) each: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct LoopFlow {
+    pub(crate) breaks: Flow,
+    pub(crate) continues: Flow,
+    pub(crate) switch: bool,
+}
+
+pub(crate) struct Closure {
+    pub(crate) way: ir::Way,
+    pub(crate) caps: Vec<ir::Capture>,
+    pub(crate) named: Option<Span>,
+    pub(crate) why: Option<Span>,
+}
+
+pub(crate) struct Frame<'s> {
+    pub(crate) locals: Vec<ir::Local>,
+    pub(crate) lams: Vec<Rc<Lam>>,
+    pub(crate) fns: Vec<LocalFn<'s>>,
+    pub(crate) names: HashMap<SymbolId, Name<'s>>,
+    pub(crate) this: Option<LocalId>,
+    pub(crate) class: Option<usize>,
+    pub(crate) ctor: bool,
+    pub(crate) asy: bool,
+    pub(crate) inline: usize,
+    pub(crate) flow: Flow,
+    pub(crate) returns: Vec<Returns>,
+    pub(crate) loops: Vec<LoopFlow>,
+    pub(crate) closure: Option<Closure>,
+    pub(crate) sets: Vec<LocalId>,
+    pub(crate) lets: Vec<LocalId>,
+}
+
+impl Frame<'_> {
+    pub(crate) fn new() -> Self {
+        Frame {
+            locals: vec![],
+            lams: vec![],
+            fns: vec![],
+            names: HashMap::new(),
+            this: None,
+            class: None,
+            ctor: false,
+            asy: false,
+            inline: 0,
+            flow: Flow::start(),
+            returns: vec![],
+            loops: vec![],
+            closure: None,
+            sets: vec![],
+            lets: vec![],
+        }
+    }
+}
+
+pub(crate) struct Check<'s> {
+    pub(crate) src: &'s str,
+    pub(crate) alloc: &'s Allocator,
+    pub(crate) scoping: &'s Scoping,
+    pub(crate) sharing: &'s Sharing,
+    pub(crate) entry_from: u32,
+    pub(crate) t: Types,
+    pub(crate) diags: Vec<CompileError>,
+    pub(crate) spaces: HashSet<&'s str>,
+    pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
+    pub(crate) alias_depth: usize,
+    pub(crate) fns: HashMap<&'s str, FuncId>,
+    pub(crate) sigs: Vec<Rc<FnSig>>,
+    pub(crate) defaults: HashMap<FuncId, Rc<[Option<&'s Expression<'s>>]>>,
+    pub(crate) host_fns: HashMap<&'s str, HostId>,
+    pub(crate) hosts: Vec<ir::Host>,
+    pub(crate) gcx: GenCx<'s>,
+    pub(crate) gtypes: HashMap<&'s str, GenDecl<'s>>,
+    pub(crate) gfns: HashMap<&'s str, GenFn<'s>>,
+    pub(crate) ty_insts: HashMap<(&'s str, Vec<Ty>), Ty>,
+    pub(crate) inst_args: HashMap<Ty, (&'s str, Vec<Ty>)>,
+    pub(crate) fn_insts: HashMap<(&'s str, Vec<Ty>), ir::Target>,
+    pub(crate) pending: Vec<generic::Pending<'s>>,
+    pub(crate) ready: bool,
+    pub(crate) made: Vec<undo::Made<'s>>,
+    pub(crate) jobs: Vec<decl::Job<'s>>,
+    pub(crate) done: Vec<Option<ir::Func>>,
+    pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
+    pub(crate) consts: Vec<Option<ConstDef<'s>>>,
+    pub(crate) const_names: HashMap<&'s str, usize>,
+    pub(crate) later_consts: Vec<&'s str>,
+    pub(crate) in_const: bool,
+    pub(crate) numbers: Vec<((u32, u32), Num)>,
+    pub(crate) slot: Option<(Span, bool)>,
+    pub(crate) heads: HashMap<(usize, u32), Flow>,
+    pub(crate) frames: Vec<Frame<'s>>,
+}
+
+pub(crate) struct Checked {
+    pub(crate) types: Types,
+    pub(crate) hosts: Vec<ir::Host>,
+    pub(crate) funcs: Vec<ir::Func>,
+    pub(crate) exports: Vec<ir::Export>,
+    pub(crate) spaces: HashSet<String>,
+    pub(crate) numbers: BTreeMap<(u32, u32), Num>,
+}
+
+pub(crate) struct Input<'s> {
+    pub(crate) src: &'s str,
+    pub(crate) alloc: &'s Allocator,
+    pub(crate) scoping: &'s Scoping,
+    pub(crate) sharing: &'s Sharing,
+    pub(crate) entry_from: u32,
+}
+
+pub(crate) fn check<'s>(
+    p: &'s Program<'s>,
+    input: &Input<'s>,
+) -> Result<Checked, Vec<CompileError>> {
+    let mut cx = Check {
+        src: input.src,
+        alloc: input.alloc,
+        scoping: input.scoping,
+        sharing: input.sharing,
+        entry_from: input.entry_from,
+        t: Types::default(),
+        diags: vec![],
+        spaces: HashSet::new(),
+        aliases: HashMap::new(),
+        alias_depth: 0,
+        fns: HashMap::new(),
+        sigs: vec![],
+        defaults: HashMap::new(),
+        host_fns: HashMap::new(),
+        hosts: vec![],
+        gcx: GenCx::default(),
+        gtypes: HashMap::new(),
+        gfns: HashMap::new(),
+        ty_insts: HashMap::new(),
+        inst_args: HashMap::new(),
+        fn_insts: HashMap::new(),
+        pending: vec![],
+        ready: false,
+        made: vec![],
+        jobs: vec![],
+        done: vec![],
+        named: HashMap::new(),
+        consts: vec![],
+        const_names: HashMap::new(),
+        later_consts: vec![],
+        in_const: false,
+        numbers: vec![],
+        slot: None,
+        heads: HashMap::new(),
+        frames: vec![],
+    };
+    let exports = cx.program(p);
+    if !cx.diags.is_empty() {
+        cx.diags.sort_by_key(|e| e.col);
+        return Err(cx.diags);
+    }
+    Ok(Checked {
+        types: cx.t,
+        hosts: cx.hosts,
+        funcs: cx.done.into_iter().flatten().collect(),
+        exports,
+        spaces: cx.spaces.iter().map(|s| (*s).to_owned()).collect(),
+        numbers: cx.numbers.into_iter().collect(),
+    })
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn text(&self, span: Span) -> &'s str {
+        &self.src[span.start as usize..span.end as usize]
+    }
+
+    pub(crate) fn name(&self, t: &Ty) -> String {
+        self.t.name(t)
+    }
+
+    pub(crate) fn tell(&mut self, f: Fail) {
+        if let Fail::At(e) = f {
+            let e = self.labelled(*e);
+            let again = self
+                .diags
+                .iter()
+                .any(|d| d.col == e.col && d.rule == e.rule && d.msg == e.msg);
+            if !again {
+                self.diags.push(e);
+            }
+        }
+    }
+
+    pub(crate) fn told<T>(&mut self, r: C<T>) -> Option<T> {
+        match r {
+            Ok(t) => Some(t),
+            Err(f) => {
+                self.tell(f);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn f(&mut self) -> &mut Frame<'s> {
+        self.frames.last_mut().expect("a function is being checked")
+    }
+
+    pub(crate) fn fr(&self) -> &Frame<'s> {
+        self.frames.last().expect("a function is being checked")
+    }
+
+    pub(crate) fn symbol(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+        self.scoping.get_reference(id.reference_id()).symbol_id()
+    }
+
+    pub(crate) fn new_local(&mut self, ty: Ty) -> LocalId {
+        let f = self.f();
+        f.locals.push(ir::Local { ty, cell: false });
+        f.locals.len() - 1
+    }
+
+    pub(crate) fn qualify(&self, space: &str, name: &str) -> &'s str {
+        self.alloc.alloc_str(&format!("{space}.{name}"))
+    }
+
+    pub(crate) fn at(&self, span: Span) -> String {
+        let (l, c) = crate::line_col(self.src, span);
+        format!("{l}:{c}")
+    }
+
+    pub(crate) fn note_num(&mut self, span: Span, t: &Ty) {
+        if let Some(n) = t.num().filter(|n| *n != Num::I64) {
+            self.numbers.push(((span.start, span.end), n));
+        }
+    }
+}

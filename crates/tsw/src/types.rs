@@ -1,6 +1,5 @@
-use std::collections::HashMap;
+use std::rc::Rc;
 
-use oxc_ast::ast::TSType;
 use wasm_encoder::{Instruction, ValType};
 
 use crate::layout::ma;
@@ -23,6 +22,7 @@ pub(crate) enum Ty {
     Struct(usize, Ro),
     Union(usize, Ro),
     Variant(usize, usize, Ro),
+    Cases(usize, Rc<[usize]>, Ro),
     Array(Box<Ty>, bool),
     Null(Box<Ty>),
     Res(usize),
@@ -78,6 +78,7 @@ impl Ty {
                 | Ty::Struct(..)
                 | Ty::Union(..)
                 | Ty::Variant(..)
+                | Ty::Cases(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
         )
@@ -88,6 +89,7 @@ impl Ty {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Deep),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
             Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Deep),
+            Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
             Ty::Array(el, _) => Ty::Array(Box::new(el.deep()), true),
             Ty::Null(t) => Ty::Null(Box::new(t.deep())),
             t => t.clone(),
@@ -99,6 +101,7 @@ impl Ty {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
             Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Mut),
+            Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
             Ty::Array(el, _) => Ty::arr(el.plain()),
             Ty::Null(t) => Ty::Null(Box::new(t.plain())),
             t => t.clone(),
@@ -107,7 +110,9 @@ impl Ty {
 
     pub(crate) fn readonly(&self) -> bool {
         match self {
-            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) => *r == Ro::Deep,
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
+                *r == Ro::Deep
+            }
             Ty::Array(_, ro) => *ro,
             _ => false,
         }
@@ -115,14 +120,17 @@ impl Ty {
 
     pub(crate) fn parts_readonly(&self) -> bool {
         match self {
-            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) => *r != Ro::Mut,
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
+                *r != Ro::Mut
+            }
             _ => false,
         }
     }
 
     pub(crate) fn value(self) -> Ty {
         match self {
-            Ty::Variant(u, _, r) => Ty::Union(u, r),
+            Ty::Variant(u, _, r) | Ty::Cases(u, _, r) => Ty::Union(u, r),
+            Ty::Null(t) => Ty::Null(Box::new(t.value())),
             t => t,
         }
     }
@@ -182,10 +190,18 @@ pub(crate) struct StructDef {
     pub(crate) ro: Vec<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FnSig {
+    pub(crate) params: Vec<Ty>,
+    pub(crate) ret: Ty,
+    pub(crate) asy: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Method {
     pub(crate) name: String,
-    pub(crate) sig: FnSig,
+    pub(crate) func: usize,
+    pub(crate) sig: Rc<FnSig>,
     pub(crate) private: bool,
 }
 
@@ -193,25 +209,10 @@ pub(crate) struct Method {
 pub(crate) struct ClassDef {
     pub(crate) st: usize,
     pub(crate) methods: Vec<Method>,
-    pub(crate) ctor: u32,
+    pub(crate) ctor: usize,
     pub(crate) ctor_params: Vec<Ty>,
     pub(crate) readonly: Vec<bool>,
     pub(crate) private: Vec<bool>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum AsyncSig {
-    App { body: u32, frame: usize },
-    Host { result: u32 },
-}
-
-#[derive(Clone)]
-pub(crate) struct AsyncCx {
-    pub(crate) frame: usize,
-    pub(crate) fp: u32,
-    pub(crate) rs: u32,
-    pub(crate) next: i64,
-    pub(crate) slots: HashMap<u32, u32>,
 }
 
 #[derive(Clone)]
@@ -234,45 +235,10 @@ pub(crate) struct UnionDef {
 }
 
 #[derive(Clone)]
-pub(crate) struct FnSig {
-    pub(crate) idx: u32,
-    pub(crate) params: Vec<Ty>,
-    pub(crate) ret: Ty,
-    pub(crate) asy: Option<AsyncSig>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Local {
-    pub(crate) ty: Ty,
-    pub(crate) idx: u32,
-    pub(crate) mutable: bool,
-    pub(crate) lam: Option<usize>,
-    pub(crate) cell: bool,
-    pub(crate) lit: Option<std::rc::Rc<str>>,
-}
-
-#[derive(PartialEq, Clone, Copy)]
-pub(crate) enum Label {
-    Other,
-    Break,
-    Continue,
-    Ret,
-}
-
-#[derive(Clone)]
-pub(crate) enum Alias<'s> {
-    Struct(usize),
-    Union(usize),
-    Res(usize),
-    Plain(&'s TSType<'s>),
-}
-
-#[derive(Clone)]
 pub(crate) struct ResDef {
     pub(crate) name: String,
-    pub(crate) methods: Vec<(String, u32, Vec<Ty>, Ty)>,
-    pub(crate) asy_methods: Vec<(String, FnSig)>,
-    pub(crate) drop_idx: u32,
+    pub(crate) methods: Vec<(String, usize)>,
+    pub(crate) drop: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -424,11 +390,4 @@ impl Num {
             _ => ValType::I32,
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct Import {
-    pub(crate) name: String,
-    pub(crate) params: Vec<ValType>,
-    pub(crate) results: Vec<ValType>,
 }

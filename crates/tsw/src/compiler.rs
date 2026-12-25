@@ -3,11 +3,11 @@ use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{SourceType, Span};
 
-use crate::cx::Cx;
 use crate::sites::TrapSite;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
-use crate::{files, handlers, iface, layout, leaves, limits, sitetable, version, worldcheck};
+use crate::write::{self, Written};
+use crate::{check, files, iface, layout, leaves, limits, sitetable, version, worldcheck};
 
 pub const RUNTIME_HELPERS: usize = layout::N_HELPERS as usize;
 
@@ -321,61 +321,38 @@ fn compile_here(
             .labels
             .first()
             .map(|l| Span::new(l.offset(), l.offset() + l.len()));
-        return Err(error_at(
-            src,
-            span,
-            format!("semantic: {}", d.message),
-            None,
-        ));
+        let (msg, rule) = semantic_message(&d.message);
+        return Err(error_at(src, span, msg, rule));
     }
     let sharing = leaves::share(&sem.semantic);
-    let fresh = || {
-        let mut cx = Cx::new(
-            src,
-            &alloc,
-            handlers::free_names(&sem.semantic),
-            sharing.clone(),
-        );
-        cx.entry_from = from as u32;
-        cx.keep_call_stack(opts.call_stack);
-        cx
+    let input = check::Input {
+        src,
+        alloc: &alloc,
+        scoping: sem.semantic.scoping(),
+        sharing: &sharing,
+        entry_from: from as u32,
     };
-    let mut cx = fresh();
-    let mut wasm = cx.program(&ret.program, vec![]).map_err(at)?;
-    if !cx.late.is_empty() {
-        let late = std::mem::take(&mut cx.late);
-        cx = fresh();
-        wasm = cx.program(&ret.program, late).map_err(at)?;
-        if !cx.late.is_empty() {
-            return Err(CompileError {
-                msg: "internal: host imports changed between passes".into(),
-                line: 0,
-                col: 0,
-                fix: None,
-                rule: None,
-                file: None,
-            });
-        }
-    }
+    let checked = check::check(&ret.program, &input).map_err(|mut all| at(all.swap_remove(0)))?;
+    let numbers: Vec<NumberAt> = checked
+        .numbers
+        .iter()
+        .map(|((start, end), n)| NumberAt {
+            start: *start,
+            end: *end,
+            wit: n.wit(),
+        })
+        .collect();
+    let Written {
+        wasm,
+        interface,
+        sites,
+    } = write::write(&checked, src, opts.call_stack).map_err(at)?;
     wasmparser::Validator::new()
         .validate_all(&wasm)
         .map_err(|e| CompileError {
             msg: format!("internal: invalid wasm: {e}"),
-            line: 0,
-            col: 0,
-            fix: None,
-            rule: None,
-            file: None,
+            ..CompileError::default()
         })?;
-    let numbers: Vec<NumberAt> = std::mem::take(&mut cx.numbers)
-        .into_iter()
-        .map(|((start, end), n)| NumberAt {
-            start,
-            end,
-            wit: n.wit(),
-        })
-        .collect();
-    let interface = cx.interface();
     if let Some(w) = opts.world {
         worldcheck::check(&ret.program, from as u32, &interface, w).map_err(at)?;
     }
@@ -383,7 +360,6 @@ fn compile_here(
         path: String::new(),
         numbers: numbers.clone(),
     }];
-    let sites = cx.sites.borrow().resolve(src);
     Ok(Output {
         sites,
         interface,
@@ -402,7 +378,16 @@ pub(crate) fn syntax_message(text: &str) -> (String, Option<&'static str>) {
             Some("await-in-async"),
         );
     }
-    (format!("syntax: {text}"), None)
+    (format!("syntax: {text}"), Some("valid-syntax"))
+}
+
+pub(crate) fn semantic_message(text: &str) -> (String, Option<&'static str>) {
+    let rule = if text.ends_with("has already been declared") {
+        "one-definition"
+    } else {
+        "valid-syntax"
+    };
+    (format!("semantic: {text}"), Some(rule))
 }
 
 pub(crate) fn err<T>(span: Span, msg: impl Into<String>) -> R<T> {

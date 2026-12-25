@@ -1,0 +1,128 @@
+use crate::ir::Target;
+use crate::types::Ty;
+
+use super::flow::Flow;
+use super::{C, Check, Name};
+
+pub(crate) enum Made<'s> {
+    Type((&'s str, Vec<Ty>), Ty),
+    Fn((&'s str, Vec<Ty>)),
+    Named((Target, usize)),
+}
+
+struct FrameMark {
+    locals: usize,
+    lams: usize,
+    fns: usize,
+    caps: usize,
+    sets: usize,
+}
+
+pub(crate) struct Mark {
+    diags: usize,
+    numbers: usize,
+    made: usize,
+    jobs: usize,
+    funcs: usize,
+    structs: usize,
+    unions: usize,
+    classes: usize,
+    resources: usize,
+    hosts: usize,
+    frames: Vec<FrameMark>,
+    pub(crate) flow: Flow,
+}
+
+impl Check<'_> {
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            diags: self.diags.len(),
+            numbers: self.numbers.len(),
+            made: self.made.len(),
+            jobs: self.jobs.len(),
+            funcs: self.done.len(),
+            structs: self.t.structs.len(),
+            unions: self.t.unions.len(),
+            classes: self.t.classes.len(),
+            resources: self.t.resources.len(),
+            hosts: self.hosts.len(),
+            frames: self
+                .frames
+                .iter()
+                .map(|f| FrameMark {
+                    locals: f.locals.len(),
+                    lams: f.lams.len(),
+                    fns: f.fns.len(),
+                    caps: f.closure.as_ref().map_or(0, |c| c.caps.len()),
+                    sets: f.sets.len(),
+                })
+                .collect(),
+            flow: self.fr().flow.clone(),
+        }
+    }
+
+    pub(crate) fn undo(&mut self, m: &Mark) {
+        self.diags.truncate(m.diags);
+        self.numbers.truncate(m.numbers);
+        for made in self.made.drain(m.made..) {
+            match made {
+                Made::Type(key, t) => {
+                    self.ty_insts.remove(&key);
+                    if self.inst_args.get(&t) == Some(&key) {
+                        self.inst_args.remove(&t);
+                    }
+                }
+                Made::Fn(key) => {
+                    self.fn_insts.remove(&key);
+                }
+                Made::Named(key) => {
+                    self.named.remove(&key);
+                }
+            }
+        }
+        self.jobs.truncate(m.jobs);
+        for f in m.funcs..self.done.len() {
+            self.defaults.remove(&f);
+        }
+        self.done.truncate(m.funcs);
+        self.sigs.truncate(m.funcs);
+        self.t.structs.truncate(m.structs);
+        self.t.unions.truncate(m.unions);
+        self.t.classes.truncate(m.classes);
+        self.t.resources.truncate(m.resources);
+        self.hosts.truncate(m.hosts);
+        for (f, at) in self.frames.iter_mut().zip(&m.frames) {
+            if f.locals.len() > at.locals || f.fns.len() > at.fns {
+                f.names.retain(|_, n| match n {
+                    Name::Var(v) => v.id < at.locals,
+                    Name::Lam(k) => *k < at.fns,
+                    Name::Bad => true,
+                });
+            }
+            f.lets.retain(|id| *id < at.locals);
+            f.this = f.this.filter(|id| *id < at.locals);
+            f.locals.truncate(at.locals);
+            f.lams.truncate(at.lams);
+            f.fns.truncate(at.fns);
+            f.sets.truncate(at.sets);
+            if let Some(c) = &mut f.closure {
+                c.caps.truncate(at.caps);
+            }
+        }
+        self.f().flow = m.flow.clone();
+    }
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn tried<T>(&mut self, f: impl FnOnce(&mut Self) -> C<T>) -> Option<T> {
+        let m = self.mark();
+        let told = self.diags.len();
+        match f(self) {
+            Ok(t) if self.diags.len() == told => Some(t),
+            _ => {
+                self.undo(&m);
+                None
+            }
+        }
+    }
+}

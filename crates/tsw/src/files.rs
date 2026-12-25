@@ -271,13 +271,8 @@ fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
         let span = d.labels.first().map_or(Span::new(0, 0), |l| {
             Span::new(l.offset(), l.offset() + l.len())
         });
-        return Err(fail(
-            path,
-            &src,
-            span,
-            None,
-            format!("semantic: {}", d.message),
-        ));
+        let (msg, rule) = crate::semantic_message(&d.message);
+        return Err(fail(path, &src, span, rule, msg));
     }
     let bad = |span: Span, rule: &'static str, msg: String| fail(path, &src, span, Some(rule), msg);
     let mut imports = vec![];

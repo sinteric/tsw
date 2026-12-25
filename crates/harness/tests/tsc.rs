@@ -8,7 +8,6 @@ use harness::{
 const REFUSED: &[(&str, &str)] = &[
     ("rules.md fix checked-per-use", "TS2365"),
     ("rules.md fix no-type-constraints", "TS2339"),
-    ("tests/corpus/consts.ts", "TS2339"),
     ("tests/corpus/units.ts", "TS2367"),
 ];
 

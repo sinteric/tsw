@@ -1,0 +1,1 @@
+2:11: switch works on `x.kind` of a union or on a string union, not on i64 [switch-on-kinds]

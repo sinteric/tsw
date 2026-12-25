@@ -1,0 +1,211 @@
+use oxc_ast::ast::{
+    BindingIdentifier, BindingPattern, Expression, ForOfStatement, ForStatement, ForStatementInit,
+    ForStatementLeft, WhileStatement,
+};
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{Expr, ForOf, Loop, Stmt, StmtKind};
+use crate::types::Ty;
+
+use super::flow::Flow;
+use super::stmt::NewVar;
+use super::{C, Check, LoopFlow, fail};
+
+impl<'s> Check<'s> {
+    fn run_loop<T>(&mut self, at: Span, mut body: impl FnMut(&mut Self) -> (T, Flow)) -> T {
+        let key = (self.frames.len(), at.start);
+        let mut head = self.fr().flow.clone();
+        if let Some(known) = self.heads.get(&key).filter(|h| h.live && head.live) {
+            head = self.join(head, known.clone());
+        }
+        loop {
+            self.f().flow = head.clone();
+            let m = self.mark();
+            self.f().loops.push(LoopFlow::default());
+            let (made, exit) = body(self);
+            let own = self.f().loops.pop().expect("the loop pushed above");
+            let back = self.take_flow();
+            let next = self.join(head.clone(), back);
+            if next == head {
+                self.heads.insert(key, head);
+                self.f().flow = self.join(exit, own.breaks);
+                return made;
+            }
+            self.undo(&m);
+            head = next;
+        }
+    }
+
+    fn join_continues(&mut self) {
+        let own = self.f().loops.last_mut().expect("a loop is being checked");
+        let continues = std::mem::take(&mut own.continues);
+        self.join_flow(continues);
+    }
+
+    pub(crate) fn leave_loop(&mut self, out: bool, span: Span) -> C<()> {
+        let at = self.fr().loops.iter().rposition(|l| out || !l.switch);
+        let Some(at) = at else {
+            return fail(span, "known-statement", "break/continue outside a loop");
+        };
+        let flow = self.take_flow();
+        let own = &mut self.f().loops[at];
+        let slot = if out {
+            &mut own.breaks
+        } else {
+            &mut own.continues
+        };
+        let before = std::mem::take(slot);
+        let joined = self.join(before, flow);
+        let own = &mut self.f().loops[at];
+        if out {
+            own.breaks = joined;
+        } else {
+            own.continues = joined;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn while_stmt(&mut self, w: &'s WhileStatement<'s>) -> StmtKind {
+        let made = self.run_loop(w.span, |s| {
+            let (test, yes, no) = s.test(&w.test);
+            s.f().flow = yes;
+            let body = s.block(&w.body);
+            s.join_continues();
+            let made = Loop {
+                test: Some(test),
+                step: vec![],
+                body,
+            };
+            (made, no)
+        });
+        StmtKind::Loop(Box::new(made))
+    }
+
+    pub(crate) fn for_stmt(&mut self, f: &'s ForStatement<'s>) -> C<StmtKind> {
+        let mut out = vec![];
+        match &f.init {
+            None => {}
+            Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v, &mut out)?,
+            Some(other) => {
+                let e = other.to_expression();
+                self.no_await_here(e)?;
+                out.extend(self.expr_stmt(e)?);
+            }
+        }
+        if let Some(u) = &f.update {
+            self.no_await_here(u)?;
+        }
+        let made = self.run_loop(f.span, |s| {
+            let (test, no) = match &f.test {
+                Some(t) => {
+                    let (test, yes, no) = s.test(t);
+                    s.f().flow = yes;
+                    (Some(test), no)
+                }
+                None => (None, Flow::dead()),
+            };
+            let body = s.block(&f.body);
+            s.join_continues();
+            let step = f.update.as_ref().and_then(|u| {
+                let r = s.expr_stmt(u);
+                s.told(r)
+            });
+            let step = step.unwrap_or_default();
+            (Loop { test, step, body }, no)
+        });
+        out.push(Stmt {
+            kind: StmtKind::Loop(Box::new(made)),
+            span: f.span,
+        });
+        Ok(StmtKind::Block(out))
+    }
+
+    fn for_of_var(f: &'s ForOfStatement<'s>) -> C<(&'s BindingIdentifier<'s>, bool)> {
+        if f.r#await {
+            return fail(
+                f.span,
+                "no-for-await",
+                "`for await` is not supported: loop with `for (const x of xs)` and write `const v = await f(x);` inside",
+            );
+        }
+        let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+            return fail(
+                f.left.span(),
+                "for-of-declares",
+                "for-of declares its variable: `for (const x of xs)`",
+            );
+        };
+        let mutable = Self::declared_kind(v)?;
+        let [d] = v.declarations.as_slice() else {
+            return fail(v.span, "for-of-declares", "for-of declares one variable");
+        };
+        let BindingPattern::BindingIdentifier(b) = &d.id else {
+            return fail(
+                d.span,
+                "destructure-names",
+                "destructuring is not supported",
+            );
+        };
+        Ok((b, mutable))
+    }
+
+    fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Ty)> {
+        let list = self.expr(e, None)?;
+        match &list.ty {
+            Ty::Array(el, _) => {
+                let el = (**el).clone();
+                Ok((list, el))
+            }
+            Ty::Str => fail(
+                e.span(),
+                "for-of-arrays",
+                "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
+            ),
+            t => fail(
+                e.span(),
+                "for-of-arrays",
+                format!(
+                    "for-of loops over arrays, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
+                    self.name(t)
+                ),
+            ),
+        }
+    }
+
+    pub(crate) fn for_of(&mut self, f: &'s ForOfStatement<'s>) -> C<StmtKind> {
+        let (b, mutable) = Self::for_of_var(f)?;
+        let items = self.for_of_items(&f.right);
+        let Some((list, el)) = self.told(items) else {
+            let ForStatementLeft::VariableDeclaration(v) = &f.left else {
+                unreachable!("checked above")
+            };
+            self.no_names(&v.declarations[0].id);
+            let item = |s: &mut Self| (s.block(&f.body), Flow::dead());
+            self.run_loop(f.span, item);
+            return Ok(StmtKind::Block(vec![]));
+        };
+        let held = self.new_local(list.ty.clone());
+        let at = self.new_local(Ty::I64);
+        let new = NewVar {
+            mutable,
+            lit: None,
+            ro_init: None,
+            frozen: self.alias_frozen(&f.right, &el)?,
+        };
+        let (item, body) = self.run_loop(f.span, |s| {
+            let done = s.fr().flow.clone();
+            let item = s.new_local(el.clone());
+            s.declare(b, item, &new);
+            let body = s.block(&f.body);
+            s.join_continues();
+            ((item, body), done)
+        });
+        Ok(StmtKind::Each(Box::new(ForOf {
+            list,
+            item,
+            held,
+            at,
+            body,
+        })))
+    }
+}

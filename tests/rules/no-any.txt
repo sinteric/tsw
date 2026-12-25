@@ -1,0 +1,1 @@
+1:25: `any` is not allowed [no-any]

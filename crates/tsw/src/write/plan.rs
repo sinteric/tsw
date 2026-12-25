@@ -1,0 +1,251 @@
+use std::rc::Rc;
+
+use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
+
+use crate::check::kept_in_env;
+use crate::ir::{Capture, Export, Func, FuncId, Shape, Src};
+use crate::layout::N_HELPERS;
+use crate::types::{Ro, StructDef, Ty};
+
+use super::Out;
+use super::asyncs::frame_head;
+use super::shape::{MAX_FLAT_PARAMS, Sig, is_compound};
+
+#[derive(Clone)]
+pub(crate) struct Import {
+    pub(crate) name: String,
+    pub(crate) params: Vec<ValType>,
+    pub(crate) results: Vec<ValType>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HostAt {
+    pub(crate) idx: u32,
+    pub(crate) result: Option<u32>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FnAt {
+    pub(crate) idx: u32,
+    pub(crate) resume: u32,
+    pub(crate) frame: usize,
+    pub(crate) slot: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Job {
+    Body(FuncId),
+    AsyncBody(FuncId),
+    AsyncStart(FuncId),
+    AsyncResult(FuncId),
+    CallFn(usize),
+    StartFn(usize),
+}
+
+impl<'c> Out<'c> {
+    pub(crate) fn add_import(&mut self, i: Import) -> u32 {
+        self.imports.push(i);
+        self.imports.len() as u32 - 1
+    }
+
+    pub(crate) fn import_fn(&mut self, name: &str, params: Vec<Ty>, ret: &Ty, asy: bool) -> HostAt {
+        let now = if asy { &Ty::Void } else { ret };
+        let (pv, rv) = self.host_sig(&params, now);
+        self.wit_imports
+            .push((name.to_owned(), params, now.clone()));
+        let idx = self.add_import(Import {
+            name: name.to_owned(),
+            params: pv,
+            results: if asy { vec![ValType::I32] } else { rv },
+        });
+        let result = asy.then(|| {
+            let name = format!("[result]{name}");
+            let (params, results) = self.host_sig(&[], ret);
+            self.wit_imports.push((name.clone(), vec![], ret.clone()));
+            self.add_import(Import {
+                name,
+                params,
+                results,
+            })
+        });
+        HostAt { idx, result }
+    }
+
+    pub(crate) fn plan(&mut self, exports: &[Export]) -> Vec<(String, u32)> {
+        for h in self.hosts {
+            let at = self.import_fn(&h.name, h.params.clone(), &h.ret, h.asy);
+            self.host_at.push(at);
+        }
+        for ex in exports {
+            let f = &self.funcs[ex.func];
+            let params: Vec<Ty> = f.params.iter().map(|p| f.locals[*p].ty.clone()).collect();
+            if f.asy {
+                let result = format!("{}$result", ex.name);
+                self.boundary.insert(ex.name.clone(), (params, Ty::Void));
+                self.boundary.insert(result, (vec![], f.ret.clone()));
+            } else {
+                self.boundary
+                    .insert(ex.name.clone(), (params, f.ret.clone()));
+            }
+        }
+        let crossing = self.crossing_fns();
+        if !self.t.resources.is_empty() || !crossing.is_empty() {
+            self.need_keep();
+        }
+        self.host_fns_for(&crossing);
+        self.fb = self.imports.len() as u32;
+        self.place_fns();
+        let jobs = self.jobs(exports);
+        for (next, job) in (self.fb + N_HELPERS..).zip(jobs) {
+            match job {
+                Job::Body(f) | Job::AsyncStart(f) => self.fn_at[f].idx = next,
+                Job::AsyncBody(f) => self.fn_at[f].resume = next,
+                Job::AsyncResult(_) => {}
+                Job::CallFn(k) | Job::StartFn(k) => {
+                    self.call_fns.insert(k, next);
+                }
+            }
+        }
+        let mut out = vec![];
+        for ex in exports {
+            let at = self.fn_at[ex.func];
+            out.push((ex.name.clone(), at.idx));
+            if self.funcs[ex.func].asy {
+                out.push((format!("{}$resume", ex.name), at.resume));
+                out.push((format!("{}$result", ex.name), at.idx + 1));
+            }
+        }
+        out
+    }
+
+    fn place_fns(&mut self) {
+        for f in self.funcs {
+            let mut at = FnAt::default();
+            if f.asy && !matches!(f.shape, Shape::Named { .. }) {
+                at.frame = self.new_frame(&f.name, &f.ret);
+            }
+            if let Shape::Value { .. } | Shape::Named { .. } = f.shape {
+                at.slot = Some(self.n_lifts);
+                self.n_lifts += 1 + u32::from(f.asy);
+                let caps: &[Capture] = match &f.shape {
+                    Shape::Value { caps, .. } => caps,
+                    _ => &[],
+                };
+                let ptrs = self.env_fields(f, caps);
+                self.env_ptrs.push(ptrs);
+                if f.asy {
+                    self.env_ptrs.push(vec![]);
+                }
+            }
+            self.fn_at.push(at);
+        }
+    }
+
+    fn new_frame(&mut self, name: &str, ret: &Ty) -> usize {
+        self.t.structs.push(Rc::new(StructDef {
+            name: format!("{name}$frame"),
+            fields: frame_head(ret),
+            cls: None,
+            ro: vec![],
+        }));
+        self.t.structs.len() - 1
+    }
+
+    fn env_fields(&mut self, f: &Func, caps: &[Capture]) -> Vec<(u32, Ty)> {
+        let mut out = vec![];
+        let mut at = 8;
+        for c in caps {
+            let l = &f.locals[c.inner];
+            if let Src::Cell(_) = c.src {
+                out.push((at, self.cell_ty(&l.ty)));
+                at += 8;
+                continue;
+            }
+            if kept_in_env(&l.ty) {
+                out.push((at, l.ty.clone()));
+            }
+            at += 8 * l.ty.slots();
+        }
+        out
+    }
+
+    pub(crate) fn jobs(&self, exports: &[Export]) -> Vec<Job> {
+        let mut out = vec![];
+        for (k, f) in self.funcs.iter().enumerate() {
+            match &f.shape {
+                Shape::Named { .. } => {}
+                Shape::Value { .. } if !f.asy => {}
+                _ if f.asy => {
+                    out.extend([Job::AsyncBody(k), Job::AsyncStart(k)]);
+                    if exports.iter().any(|e| e.func == k) {
+                        out.push(Job::AsyncResult(k));
+                    }
+                }
+                _ => out.push(Job::Body(k)),
+            }
+        }
+        let mut crossing: Vec<usize> = self.call_hosts.keys().copied().collect();
+        crossing.sort_unstable();
+        for k in crossing {
+            out.push(if self.t.fns[k].asy {
+                Job::StartFn(k)
+            } else {
+                Job::CallFn(k)
+            });
+        }
+        out
+    }
+
+    pub(crate) fn needs_wrapper(&self, params: &[Ty], ret: &Ty) -> bool {
+        let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
+        flat > MAX_FLAT_PARAMS
+            || params
+                .iter()
+                .chain([ret])
+                .any(|t| *t == Ty::Str || is_compound(t))
+            || params
+                .iter()
+                .any(|t| matches!(t, Ty::Lits(_) | Ty::Bool | Ty::Places))
+    }
+
+    pub(crate) fn export_wrapper(
+        &mut self,
+        inner: u32,
+        params: &[Ty],
+        ret: &Ty,
+        (inner_params, inner_results): Sig,
+    ) -> (Sig, WFunction) {
+        let taken: usize = params.iter().map(|t| t.vals().len()).sum();
+        let extra: Vec<ValType> = inner_params.into_iter().skip(taken).collect();
+        let post = |cx: &mut Self| cx.e(I::Call(inner));
+        let ((p, r), body) = self.entry(&[], params, ret, &extra, (&|_| {}, &post));
+        if *ret == Ty::Void {
+            return ((p, inner_results), body);
+        }
+        ((p, r), body)
+    }
+
+    pub(crate) fn cell_ty(&mut self, t: &Ty) -> Ty {
+        let fields = vec![("value".into(), t.clone())];
+        let name = format!("$cell<{}>", self.t.name(t));
+        Ty::Struct(self.own_struct(name, fields), Ro::Mut)
+    }
+
+    pub(crate) fn value_frame(&mut self, ret: &Ty) -> usize {
+        let name = format!("$frame<{}>", self.t.name(ret));
+        self.own_struct(name, frame_head(ret))
+    }
+
+    pub(crate) fn own_struct(&mut self, name: String, fields: Vec<(String, Ty)>) -> usize {
+        let known = self.t.structs.iter().position(|s| s.name == name);
+        known.unwrap_or_else(|| {
+            self.t.structs.push(Rc::new(StructDef {
+                name,
+                fields,
+                cls: None,
+                ro: vec![],
+            }));
+            self.t.structs.len() - 1
+        })
+    }
+}

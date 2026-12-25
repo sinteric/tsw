@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use harness::{
     BlockKind, Checker, block_files, block_world, root, rule_blocks, rules_doc, with_world,
@@ -159,9 +160,7 @@ fn every_code_has_a_rule() {
         .collect();
     let mut missing = Vec::new();
     let mut found = 0;
-    let dir = root().join("crates/tsw/src");
-    for e in std::fs::read_dir(&dir).expect("crates/tsw/src exists") {
-        let p = e.expect("readable entry").path();
+    for p in sources(&root().join("crates/tsw/src")) {
         let src = std::fs::read_to_string(&p).expect("source is readable");
         for code in codes(&src) {
             found += 1;
@@ -179,21 +178,31 @@ fn every_code_has_a_rule() {
 }
 
 fn codes(src: &str) -> Vec<String> {
+    src.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|w| {
+            !w.starts_with("tsw-")
+                && w.contains('-')
+                && w.split('-').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                })
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn sources(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let words: Vec<&str> = src.split('"').collect();
-    for (i, w) in words.iter().enumerate().skip(1).step_by(2) {
-        let before = words[i - 1].trim_end();
-        let tagged = before.ends_with("rule: Some(")
-            || before.ends_with("get_or_insert(")
-            || (before.ends_with(',') && before.contains("err_rule"))
-            || before.ends_with("=> \"")
-            || before.ends_with("rule = Some(");
-        let plain = !w.is_empty()
-            && w.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            && w.contains('-');
-        if tagged && plain {
-            out.push((*w).to_owned());
+    for e in std::fs::read_dir(dir).expect("the source directory exists") {
+        let p = e.expect("readable entry").path();
+        if p.is_dir() {
+            out.extend(sources(&p));
+        } else {
+            out.push(p);
         }
     }
     out

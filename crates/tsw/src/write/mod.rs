@@ -1,0 +1,351 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use oxc_span::Span;
+use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
+
+use crate::R;
+use crate::check::Checked;
+use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stmt};
+use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
+use crate::sites::{STACK_SLOTS, TrapSite};
+use crate::sitetable::SiteTable;
+use crate::types::{Ro, Ty, slots_size};
+use crate::typetab::Types;
+use crate::wit::Interface;
+
+mod abi;
+mod arrays;
+mod asyncs;
+mod budget;
+mod chain;
+mod core;
+mod each;
+mod expr;
+mod fncalls;
+mod ints;
+mod lits;
+mod module;
+mod nums;
+mod object;
+mod plan;
+mod shape;
+mod sort;
+mod stmt;
+mod strings;
+mod values;
+
+use asyncs::AsyncOut;
+use budget::Made;
+use plan::{FnAt, HostAt, Import, Job};
+use shape::Sig;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Label {
+    Other,
+    Break,
+    Continue,
+    Ret,
+}
+
+pub(crate) struct Out<'c> {
+    pub(crate) t: Types,
+    pub(crate) hosts: &'c [Host],
+    pub(crate) funcs: &'c [Func],
+    pub(crate) spaces: &'c HashSet<String>,
+    pub(crate) types: Vec<Sig>,
+    pub(crate) strings: HashMap<String, i32>,
+    pub(crate) data: Vec<u8>,
+    pub(crate) call_stack: bool,
+    pub(crate) uses_dec: bool,
+    pub(crate) uses_numparse: bool,
+    pub(crate) uses_ftos: bool,
+    pub(crate) uses_case: bool,
+    pub(crate) uses_inbox: bool,
+    pub(crate) sites: SiteTable,
+    pub(crate) cur_span: Span,
+    pub(crate) imports: Vec<Import>,
+    pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
+    pub(crate) boundary: BTreeMap<String, (Vec<Ty>, Ty)>,
+    pub(crate) host_at: Vec<HostAt>,
+    pub(crate) call_hosts: HashMap<usize, HostAt>,
+    pub(crate) call_fns: HashMap<usize, u32>,
+    pub(crate) keep_idx: Option<u32>,
+    pub(crate) fb: u32,
+    pub(crate) fn_at: Vec<FnAt>,
+    pub(crate) n_lifts: u32,
+    pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
+    pub(crate) tids: Vec<Ty>,
+    pub(crate) code: Vec<I<'static>>,
+    pub(crate) locals: Vec<ValType>,
+    pub(crate) n_params: u32,
+    pub(crate) ck: Option<[u32; 3]>,
+    pub(crate) labels: Vec<Label>,
+    pub(crate) ret: Ty,
+    pub(crate) func: Option<&'c Func>,
+    pub(crate) vars: Vec<u32>,
+    pub(crate) shown: Vec<LocalId>,
+    pub(crate) in_lams: u32,
+    pub(crate) asy: Option<AsyncOut>,
+    pub(crate) guarded: bool,
+    pub(crate) body_span: Option<Span>,
+    pub(crate) made: Option<Made>,
+}
+
+pub(crate) struct Written {
+    pub(crate) wasm: Vec<u8>,
+    pub(crate) interface: Interface,
+    pub(crate) sites: Vec<TrapSite>,
+}
+
+#[derive(Default)]
+struct Built {
+    types: Vec<Sig>,
+    bodies: Vec<WFunction>,
+    made: Vec<Option<Made>>,
+}
+
+impl Built {
+    fn push(&mut self, (sig, body): (Sig, WFunction), made: Option<Made>) {
+        self.types.push(sig);
+        self.bodies.push(body);
+        self.made.push(made);
+    }
+}
+
+pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written> {
+    let mut out = Out {
+        t: checked.types.clone(),
+        hosts: &checked.hosts,
+        funcs: &checked.funcs,
+        spaces: &checked.spaces,
+        types: vec![],
+        strings: HashMap::new(),
+        data: vec![0; STACK_AT as usize],
+        call_stack,
+        uses_dec: false,
+        uses_numparse: false,
+        uses_ftos: false,
+        uses_case: false,
+        uses_inbox: false,
+        sites: SiteTable::default(),
+        cur_span: Span::default(),
+        imports: vec![],
+        wit_imports: vec![],
+        boundary: BTreeMap::new(),
+        host_at: vec![],
+        call_hosts: HashMap::new(),
+        call_fns: HashMap::new(),
+        keep_idx: None,
+        fb: 0,
+        fn_at: vec![],
+        n_lifts: 0,
+        env_ptrs: vec![],
+        tids: vec![],
+        code: vec![],
+        locals: vec![],
+        n_params: 0,
+        ck: None,
+        labels: vec![],
+        ret: Ty::Void,
+        func: None,
+        vars: vec![],
+        shown: vec![],
+        in_lams: 0,
+        asy: None,
+        guarded: false,
+        body_span: None,
+        made: None,
+    };
+    if call_stack {
+        let slots = STACK_SLOTS as usize * 4;
+        out.data.resize(STACK_AT as usize + slots, 0);
+    }
+    let wasm = out.program(checked)?;
+    Ok(Written {
+        wasm,
+        interface: out.interface(),
+        sites: out.sites.resolve(src),
+    })
+}
+
+impl<'c> Out<'c> {
+    fn program(&mut self, checked: &'c Checked) -> R<Vec<u8>> {
+        let mut exports = self.plan(&checked.exports);
+        let jobs = self.jobs(&checked.exports);
+        let base = self.fb + N_HELPERS;
+        let mut built = Built::default();
+        for job in &jobs {
+            self.made = None;
+            let done = self.job(*job);
+            let made = self.made.take();
+            built.push(done, made);
+        }
+        let lifts_from = built.made.len();
+        for f in 0..self.funcs.len() {
+            if self.fn_at[f].slot.is_none() {
+                continue;
+            }
+            self.made = None;
+            let done = self.lift(f);
+            let made = self.made.take();
+            built.push(done, made);
+            if self.funcs[f].asy {
+                built.push(self.lift_resume(f), None);
+            }
+        }
+        let Built {
+            mut types,
+            mut bodies,
+            made,
+        } = built;
+        self.spend_on_entry(base, lifts_from, made, &mut bodies);
+        let mut next = base + types.len() as u32;
+        for (n, t, b) in self.call_exports() {
+            types.push(t);
+            bodies.push(b);
+            exports.push((n, next));
+            next += 1;
+        }
+        for ex in &mut exports {
+            let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
+                continue;
+            };
+            if !self.needs_wrapper(&params, &ret) {
+                continue;
+            }
+            let inner = types[(ex.1 - base) as usize].clone();
+            let (t, b) = self.export_wrapper(ex.1, &params, &ret, inner);
+            types.push(t);
+            bodies.push(b);
+            ex.1 = next;
+            next += 1;
+        }
+        self.finish(types, bodies, exports, base + lifts_from as u32)
+    }
+
+    fn job(&mut self, job: Job) -> (Sig, WFunction) {
+        match job {
+            Job::Body(f) => self.body(f),
+            Job::AsyncBody(f) => self.async_body(f),
+            Job::AsyncStart(f) => self.async_start(f),
+            Job::AsyncResult(f) => self.async_result(f),
+            Job::CallFn(k) => self.call_fn(k),
+            Job::StartFn(k) => self.start_fn(k),
+        }
+    }
+
+    pub(crate) fn begin_fn(&mut self, ret: &Ty) {
+        self.code.clear();
+        self.locals.clear();
+        self.ck = None;
+        self.labels.clear();
+        self.ret = ret.clone();
+        self.func = None;
+        self.vars.clear();
+        self.shown.clear();
+        self.in_lams = 0;
+        self.asy = None;
+        self.guarded = false;
+        self.body_span = None;
+    }
+
+    pub(crate) fn open_fn(&mut self, f: FuncId, first: u32, free: u32) {
+        let func = &self.funcs[f];
+        self.begin_fn(&func.ret);
+        self.func = Some(func);
+        self.body_span = Some(func.span);
+        self.vars = vec![u32::MAX; func.locals.len()];
+        let mut at = first;
+        if func.asy {
+            self.n_params = free;
+        } else {
+            for p in &func.params {
+                self.vars[*p] = at;
+                at += func.locals[*p].ty.vals().len() as u32;
+            }
+            self.n_params = at;
+        }
+    }
+
+    pub(crate) fn var(&mut self, id: LocalId) -> u32 {
+        if self.vars[id] == u32::MAX {
+            let func = self.func.expect("a function is being written");
+            let l = &func.locals[id];
+            self.vars[id] = if l.cell {
+                self.tmp(ValType::I32)
+            } else {
+                self.new_local(&l.ty)
+            };
+        }
+        self.vars[id]
+    }
+
+    pub(crate) fn end_fn(&mut self) -> WFunction {
+        self.e(I::End);
+        let mut func = WFunction::new(self.locals.iter().map(|v| (1u32, *v)));
+        for i in &self.code {
+            func.instruction(i);
+        }
+        self.made = Some(Made::of(&self.code, &self.locals, self.body_span.take()));
+        self.asy = None;
+        func
+    }
+
+    pub(crate) fn whole_body(&mut self, body: &'c [Stmt]) {
+        self.stmts(body);
+        if self.ret != Ty::Void {
+            self.e(I::Unreachable);
+        }
+    }
+
+    fn body(&mut self, f: FuncId) -> (Sig, WFunction) {
+        let func = &self.funcs[f];
+        self.open_fn(f, 0, 0);
+        let made = match func.shape {
+            Shape::Ctor { this } => {
+                self.new_object(this);
+                self.stmts(&func.body);
+                let me = self.var(this);
+                self.e(I::LocalGet(me));
+                vec![ValType::I32]
+            }
+            _ => {
+                self.whole_body(&func.body);
+                func.ret.vals()
+            }
+        };
+        ((self.params_of(f), made), self.end_fn())
+    }
+
+    fn new_object(&mut self, this: LocalId) {
+        let func = self.func.expect("a constructor is being written");
+        let ty = &func.locals[this].ty;
+        let Ty::Struct(st, _) = ty else {
+            unreachable!("a class is an object")
+        };
+        let size = slots_size(&self.t.structs[*st].fields).max(8) as i32;
+        let tid = self.tid_of(&Ty::Struct(*st, Ro::Mut));
+        self.e(I::I32Const(size));
+        self.e(I::I32Const(tid));
+        self.e(I::Call(self.fb + F_ALLOC));
+        let me = self.var(this);
+        self.e(I::LocalTee(me));
+        self.e(I::I32Const(0));
+        self.e(I::I32Const(size));
+        self.e(I::MemoryFill(0));
+    }
+
+    pub(crate) fn params_of(&self, f: FuncId) -> Vec<ValType> {
+        let func = &self.funcs[f];
+        let params = func.params.iter();
+        params.flat_map(|p| func.locals[*p].ty.vals()).collect()
+    }
+
+    pub(crate) fn local_ty(&self, id: LocalId) -> &'c Ty {
+        &self.func.expect("a function is being written").locals[id].ty
+    }
+
+    pub(crate) fn is_cell(&self, id: LocalId) -> bool {
+        self.func.expect("a function is being written").locals[id].cell
+    }
+}

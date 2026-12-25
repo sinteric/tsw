@@ -340,22 +340,25 @@ fn places_is_checked_when_compiling() {
         ),
         (
             "const p = places(d); if (p === null) { return 0; } return p + 1;",
-            None,
+            Some("type-mismatch"),
         ),
         (
             "const p = places(d); if (p === null) { return 0; } return p < 3 ? 1 : 0;",
-            None,
+            Some("type-mismatch"),
         ),
         (
             "const p = places(d); const q = places(d); if (p === null || q === null) { return 0; } return p === q ? 1 : 0;",
-            None,
+            Some("comparable-values"),
         ),
         (
             "const p: Places = 3; return decimal(\"1\").toFixed(p).length;",
-            None,
+            Some("type-mismatch"),
         ),
-        ("return places(d, 1) === null ? 0 : 1;", None),
-        ("return places() === null ? 0 : 1;", None),
+        (
+            "return places(d, 1) === null ? 0 : 1;",
+            Some("argument-count"),
+        ),
+        ("return places() === null ? 0 : 1;", Some("argument-count")),
     ] {
         let src = format!("export function shown(d: i64): i64 {{ {body} }}\n");
         let Err(e) = tsw::compile(&src) else {

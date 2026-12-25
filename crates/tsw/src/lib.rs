@@ -7,49 +7,19 @@ mod wit;
 mod world;
 
 #[cfg(feature = "compile")]
-mod abi;
-#[cfg(feature = "compile")]
-mod arrays;
-#[cfg(feature = "compile")]
-mod async_values;
-#[cfg(feature = "compile")]
-mod asyncs;
-#[cfg(feature = "compile")]
-mod budget;
-#[cfg(feature = "compile")]
 mod casedata;
 #[cfg(feature = "compile")]
 mod casemap;
 #[cfg(feature = "compile")]
-mod chains;
-#[cfg(feature = "compile")]
-mod closures;
+mod check;
 #[cfg(feature = "compile")]
 mod compiler;
 #[cfg(feature = "compile")]
-mod consts;
-#[cfg(feature = "compile")]
-mod cx;
-#[cfg(feature = "compile")]
-mod decimal;
-#[cfg(feature = "compile")]
 mod decops;
-#[cfg(feature = "compile")]
-mod defaults;
-#[cfg(feature = "compile")]
-mod destructure;
-#[cfg(feature = "compile")]
-mod expr;
 #[cfg(feature = "compile")]
 mod files;
 #[cfg(feature = "compile")]
-mod fncalls;
-#[cfg(feature = "compile")]
-mod fnvals;
-#[cfg(feature = "compile")]
-mod generics;
-#[cfg(feature = "compile")]
-mod handlers;
+mod ir;
 #[cfg(feature = "compile")]
 mod layout;
 #[cfg(feature = "compile")]
@@ -57,31 +27,11 @@ mod leaves;
 #[cfg(feature = "compile")]
 mod limits;
 #[cfg(feature = "compile")]
-mod lits;
-#[cfg(feature = "compile")]
-mod module;
-#[cfg(feature = "compile")]
-mod numbers;
-#[cfg(feature = "compile")]
-mod numops;
-#[cfg(feature = "compile")]
 mod numparse;
-#[cfg(feature = "compile")]
-mod optional;
-#[cfg(feature = "compile")]
-mod program;
-#[cfg(feature = "compile")]
-mod readonly;
 #[cfg(feature = "compile")]
 mod runtime;
 #[cfg(feature = "compile")]
 mod sitetable;
-#[cfg(feature = "compile")]
-mod sort;
-#[cfg(feature = "compile")]
-mod stmt;
-#[cfg(feature = "compile")]
-mod strings;
 #[cfg(feature = "compile")]
 mod strops;
 #[cfg(feature = "compile")]
@@ -89,11 +39,13 @@ mod syntax;
 #[cfg(feature = "compile")]
 mod text;
 #[cfg(feature = "compile")]
-mod typepass;
-#[cfg(feature = "compile")]
 mod types;
 #[cfg(feature = "compile")]
+mod typetab;
+#[cfg(feature = "compile")]
 mod worldcheck;
+#[cfg(feature = "compile")]
+mod write;
 
 pub use iface::{INTERFACE_FORMAT, read_interface, write_interface};
 pub use sites::{
@@ -114,5 +66,6 @@ pub use compiler::{
 };
 #[cfg(feature = "compile")]
 pub(crate) use compiler::{
-    R, deep_stack, err, err_rule, err_rule_fix, in_prelude, line_col, locate, syntax_message,
+    R, deep_stack, err, err_rule, err_rule_fix, in_prelude, line_col, locate, semantic_message,
+    syntax_message,
 };

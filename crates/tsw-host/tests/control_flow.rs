@@ -254,7 +254,7 @@ export async function run(): Promise<i64> {{
 }}
 "
     );
-    assert!(refused(&generic).contains("methods are not generic"));
+    assert!(refused(&generic).contains("`bump` takes no type arguments"));
 }
 
 #[test]

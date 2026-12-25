@@ -1,0 +1,1 @@
+5:5: a constructor does not return: it makes `this` [no-constructor-return]

@@ -1,0 +1,1 @@
+6:10: `add` takes 2 argument(s) [argument-count]

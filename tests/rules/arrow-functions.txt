@@ -1,0 +1,1 @@
+3:21: write the callback as an arrow function: `x => ...` [arrow-functions]
