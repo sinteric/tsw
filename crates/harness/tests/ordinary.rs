@@ -1,0 +1,50 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use harness::{Source, root, tsc};
+
+const COMPILE: &[&str] = &[];
+
+fn programs() -> BTreeMap<String, String> {
+    std::fs::read_dir(root().join("tests/ordinary"))
+        .expect("tests/ordinary exists")
+        .map(|e| e.expect("readable entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ts"))
+        .map(|p| {
+            let name = p.file_stem().expect("a file name").to_string_lossy();
+            let text = std::fs::read_to_string(&p).expect("readable source");
+            (name.into_owned(), text)
+        })
+        .collect()
+}
+
+#[test]
+fn every_request_has_a_program() {
+    let doc = std::fs::read_to_string(root().join("tests/ordinary/requests.md"))
+        .expect("the requests are readable");
+    let asked: BTreeSet<&str> = doc.lines().filter_map(|l| l.strip_prefix("## ")).collect();
+    let programs = programs();
+    let written: BTreeSet<&str> = programs.keys().map(String::as_str).collect();
+    assert_eq!(asked, written);
+}
+
+#[test]
+fn ordinary_programs_that_compile() {
+    let programs = programs();
+    let mut passed = vec![];
+    for (name, src) in &programs {
+        match tsw::compile(src) {
+            Ok(_) => passed.push(name.as_str()),
+            Err(e) => eprintln!("{name}: {e}"),
+        }
+    }
+    eprintln!("{} of {} compile", passed.len(), programs.len());
+    assert_eq!(
+        passed, COMPILE,
+        "the ordinary programs that compile changed: update COMPILE when more do"
+    );
+    let sources: Vec<Source> = passed
+        .iter()
+        .map(|n| Source::single(*n, programs[*n].as_str()))
+        .collect();
+    assert_eq!(tsc(&sources).expect("tsc runs"), []);
+}
