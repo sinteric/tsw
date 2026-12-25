@@ -1000,15 +1000,17 @@ impl Program {
         let ty = f.ty(&self.store);
         let mut out: Vec<Val> = ty.results().map(|t| zero(&t)).collect();
         if let Err(e) = f.call(&mut self.store, args, &mut out) {
-            return Err(self.thrown().map_or_else(|| classify(&e), Fail::Thrown));
+            return Err(self
+                .take_thrown()
+                .map_or_else(|| classify(&e), Fail::Thrown));
         }
-        if let Some(t) = self.thrown() {
+        if let Some(t) = self.take_thrown() {
             return Err(Fail::Thrown(t));
         }
         Ok(out)
     }
 
-    fn thrown(&mut self) -> Option<String> {
+    fn take_thrown(&mut self) -> Option<String> {
         let at = self
             .inst
             .get_global(&mut self.store, tsw::THROWN_GLOBAL)?
@@ -1017,6 +1019,8 @@ impl Program {
             .filter(|at| *at != 0)?;
         let memory = self.memory().ok()?;
         let e = tsw::thrown(memory.data(&self.store), at.cast_unsigned())?;
+        let clear = self.inst.get_func(&mut self.store, tsw::THROW)?;
+        clear.call(&mut self.store, &[Val::I32(0)], &mut []).ok()?;
         Some(format!("{}: {}", e.name, e.message))
     }
 

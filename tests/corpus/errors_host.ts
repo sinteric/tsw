@@ -147,3 +147,8 @@ export async function waitsPlain(k: i64): Promise<i64> {
   const a = await askLater(k);
   return a;
 }
+
+export function refusedLast(k: i64): i64 {
+  later(() => askNum(k));
+  return k;
+}
