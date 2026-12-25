@@ -248,12 +248,12 @@ impl<'s> Check<'s> {
         if !matches!(on.ty, Ty::Res(_)) && self.t.class_of(&on.ty).is_none() {
             return no_async_method(&self.name(&on.ty), method, m.span);
         }
-        let (target, sig) = self.method_sig(m, &on.ty)?;
+        let (target, sig, fills) = self.method_sig(m, &on.ty)?;
         if !sig.asy {
             return not_async(a, c, method);
         }
         let gives = self.result_of(target)?;
-        let (shown, fills) = (format!("`{method}`"), self.fills_of(target));
+        let shown = format!("`{method}`");
         let ps = &sig.params;
         let rest = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();

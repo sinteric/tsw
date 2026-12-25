@@ -10,6 +10,59 @@ fn lower_first(name: &str) -> String {
         .map_or_else(String::new, |c| c.to_lowercase().chain(cs).collect())
 }
 
+struct Marks {
+    name: Option<String>,
+    optional: bool,
+}
+
+fn marks(attrs: &[Attribute]) -> syn::Result<Marks> {
+    let mut out = Marks {
+        name: None,
+        optional: false,
+    };
+    for a in attrs.iter().filter(|a| a.path().is_ident("tsw")) {
+        a.parse_nested_meta(|m| {
+            if m.path.is_ident("name") {
+                out.name = Some(m.value()?.parse::<LitStr>()?.value());
+            } else if m.path.is_ident("optional") {
+                out.optional = true;
+            } else {
+                return Err(m.error("expected `name = \"...\"` or `optional`"));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(out)
+}
+
+struct FieldOf {
+    ident: syn::Ident,
+    name: String,
+    ty: syn::Type,
+    optional: bool,
+}
+
+impl FieldOf {
+    fn new(f: &syn::Field, ident: &syn::Ident) -> syn::Result<FieldOf> {
+        let marks = marks(&f.attrs)?;
+        Ok(FieldOf {
+            ident: ident.clone(),
+            name: marks.name.unwrap_or_else(|| camel(&ident.to_string())),
+            ty: f.ty.clone(),
+            optional: marks.optional,
+        })
+    }
+
+    fn wit(&self) -> Tokens {
+        let (name, ty) = (&self.name, &self.ty);
+        if self.optional {
+            quote! { ::tsw_host::optional_field::<#ty>(#name) }
+        } else {
+            quote! { ::tsw_host::Field::new(#name, <#ty as ::tsw_host::Value>::wit()) }
+        }
+    }
+}
+
 fn renamed(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     let mut out = None;
     for a in attrs.iter().filter(|a| a.path().is_ident("tsw")) {
@@ -58,17 +111,17 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let Fields::Named(fields) = &s.fields else {
         return Err(syn::Error::new_spanned(input, "Record needs named fields"));
     };
-    let mut idents = Vec::new();
-    let mut names = Vec::new();
-    let mut tys = Vec::new();
+    let mut own = Vec::new();
     for f in &fields.named {
         let Some(id) = &f.ident else {
             return Err(syn::Error::new_spanned(f, "Record needs named fields"));
         };
-        names.push(renamed(&f.attrs)?.unwrap_or_else(|| camel(&id.to_string())));
-        idents.push(id.clone());
-        tys.push(f.ty.clone());
+        own.push(FieldOf::new(f, id)?);
     }
+    let idents: Vec<_> = own.iter().map(|f| &f.ident).collect();
+    let names: Vec<_> = own.iter().map(|f| &f.name).collect();
+    let tys: Vec<_> = own.iter().map(|f| &f.ty).collect();
+    let wits = own.iter().map(FieldOf::wit);
     let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     let ty = &input.ident;
     let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
@@ -85,7 +138,7 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         impl #imp ::tsw_host::Value for #ty #tyg #wh {
             fn wit() -> ::tsw_host::Wit {
                 ::tsw_host::Wit::Record(::std::vec![
-                    #((::std::string::String::from(#names), <#tys as ::tsw_host::Value>::wit())),*
+                    #(#wits),*
                 ])
             }
 
@@ -160,7 +213,7 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         impl ::tsw_host::Value for #ty {
             fn wit() -> ::tsw_host::Wit {
                 ::tsw_host::Wit::Enum(
-                    ::std::string::String::from(#tyname),
+                    ::std::option::Option::Some(::std::string::String::from(#tyname)),
                     ::std::vec![#(::std::string::String::from(#names)),*],
                 )
             }
@@ -243,7 +296,7 @@ struct Case {
     kind: String,
     flag: bool,
     named: bool,
-    fields: Vec<(syn::Ident, String, syn::Type)>,
+    fields: Vec<FieldOf>,
 }
 
 fn tagged_case(v: &syn::Variant, tag: &str) -> syn::Result<Case> {
@@ -256,8 +309,8 @@ fn tagged_case(v: &syn::Variant, tag: &str) -> syn::Result<Case> {
                 let Some(id) = &f.ident else {
                     return Err(syn::Error::new_spanned(f, "a Tagged case names its fields"));
                 };
-                let name = renamed(&f.attrs)?.unwrap_or_else(|| camel(&id.to_string()));
-                if name == tag {
+                let own = FieldOf::new(f, id)?;
+                if own.name == tag {
                     return Err(syn::Error::new_spanned(
                         f,
                         format!(
@@ -265,7 +318,7 @@ fn tagged_case(v: &syn::Variant, tag: &str) -> syn::Result<Case> {
                         ),
                     ));
                 }
-                fields.push((id.clone(), name, f.ty.clone()));
+                fields.push(own);
             }
             true
         }
@@ -291,9 +344,9 @@ fn tagged_lift(ty: &syn::Ident, c: &Case) -> Tokens {
     if !c.named {
         return quote! { #kind => ::std::result::Result::Ok(#ty::#ident), };
     }
-    let idents: Vec<_> = c.fields.iter().map(|(i, _, _)| i).collect();
-    let names: Vec<_> = c.fields.iter().map(|(_, n, _)| n).collect();
-    let tys: Vec<_> = c.fields.iter().map(|(_, _, t)| t).collect();
+    let idents: Vec<_> = c.fields.iter().map(|f| &f.ident).collect();
+    let names: Vec<_> = c.fields.iter().map(|f| &f.name).collect();
+    let tys: Vec<_> = c.fields.iter().map(|f| &f.ty).collect();
     let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     quote! {
         #kind => {
@@ -321,9 +374,9 @@ fn tagged_lift(ty: &syn::Ident, c: &Case) -> Tokens {
 fn tagged_lower(ty: &syn::Ident, c: &Case) -> Tokens {
     let ident = &c.ident;
     let kind = &c.kind;
-    let idents: Vec<_> = c.fields.iter().map(|(i, _, _)| i).collect();
-    let names: Vec<_> = c.fields.iter().map(|(_, n, _)| n).collect();
-    let tys: Vec<_> = c.fields.iter().map(|(_, _, t)| t).collect();
+    let idents: Vec<_> = c.fields.iter().map(|f| &f.ident).collect();
+    let names: Vec<_> = c.fields.iter().map(|f| &f.name).collect();
+    let tys: Vec<_> = c.fields.iter().map(|f| &f.ty).collect();
     let pat = if c.named {
         quote! { #ty::#ident { #(#idents),* } }
     } else {
@@ -363,18 +416,17 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let tyname = name.unwrap_or_else(|| ty.to_string());
     let wits = cases.iter().map(|c| {
         let kind = &c.kind;
-        let names = c.fields.iter().map(|(_, n, _)| n);
-        let tys = c.fields.iter().map(|(_, _, t)| t);
+        let fields = c.fields.iter().map(FieldOf::wit);
         quote! {
             (
                 ::std::string::String::from(#kind),
-                ::std::vec![#((::std::string::String::from(#names), <#tys as ::tsw_host::Value>::wit())),*],
+                ::std::vec![#(#fields),*],
             )
         }
     });
     let all_tys: Vec<_> = cases
         .iter()
-        .flat_map(|c| c.fields.iter().map(|(_, _, t)| t))
+        .flat_map(|c| c.fields.iter().map(|f| &f.ty))
         .collect();
     let lifts = cases.iter().map(|c| tagged_lift(ty, c));
     let lowers = cases.iter().map(|c| tagged_lower(ty, c));
@@ -407,7 +459,7 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         impl #imp ::tsw_host::Value for #ty #tyg #wh {
             fn wit() -> ::tsw_host::Wit {
                 ::tsw_host::Wit::Tagged(
-                    #name,
+                    ::std::option::Option::Some(#name),
                     ::tsw_host::Tag {
                         field: ::std::string::String::from(#tag),
                         bools: #bools,

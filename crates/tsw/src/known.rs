@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use crate::wit::text_ts;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Value {
     Str(Rc<str>),
@@ -22,7 +24,7 @@ impl Value {
 
     pub(crate) fn shown(&self) -> String {
         match self {
-            Value::Str(s) => format!("\"{s}\""),
+            Value::Str(s) => text_ts(s),
             Value::Num(bits) => f64::from_bits(*bits).to_string(),
             Value::Bool(b) => b.to_string(),
         }

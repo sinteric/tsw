@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use tsw_host::{
-    Answer, Async, Cx, Decimal, Engine, Enum, Error, GuestFn, Host, Kept, Program, Res, Resource,
-    Run, Task, Val, Wit, WorldParam,
+    Answer, Async, Cx, Decimal, Engine, Enum, Error, Field, GuestFn, Host, Kept, Program, Res,
+    Resource, Run, Task, Val, Wit,
 };
 
 const SRC: &str = r#"
@@ -216,10 +216,7 @@ fn host(e: Engine) -> Host<St> {
     );
     h.func_dyn_async(
         "guess",
-        vec![WorldParam {
-            name: "k".into(),
-            ty: Wit::S64,
-        }],
+        vec![Field::new("k", Wit::S64)],
         Some(Wit::Option(Box::new(Wit::S64))),
         |cx: &mut Cx<'_, St>, args: Vec<Val>| -> Result<Answer<Option<Val>>, Error> {
             let [Val::S64(k)] = args[..] else {

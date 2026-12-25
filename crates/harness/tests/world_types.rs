@@ -1,4 +1,4 @@
-use tsw::{Wit, World, WorldType};
+use tsw::{Field, Wit, World, WorldType};
 
 const RUN: &str = "export function run(): void {}\n";
 
@@ -124,7 +124,7 @@ fn a_generic_import_serves_the_script() {
     let w = World {
         types: vec![WorldType::plain(
             "row",
-            Wit::Record(vec![("a".to_owned(), Wit::S64)]),
+            Wit::Record(vec![Field::new("a", Wit::S64)]),
         )],
         ..w
     };

@@ -94,7 +94,7 @@ fn a_section_that_names_another_type_than_the_host_gives_is_refused() {
         vec![Wit::String],
         "len takes a string"
     );
-    len.func.params[0].1 = Wit::List(Box::new(Wit::S64));
+    len.func.params[0].ty = Wit::List(Box::new(Wit::S64));
     let wasm = tsw::write_interface(&out.wasm, &iface);
     for e in Engine::ALL {
         let m = link_error(host(*e).instantiate_wasm(&wasm, ()));

@@ -1,7 +1,7 @@
 use tsw::Wit;
 use tsw_host::{
-    Answer, Async, Cx, Engine, Error, GuestFn, Host, HostFn, Kept, Program, Record, Res, Resource,
-    Run, Scope, Stop, Task, Thrown, Val, WorldParam,
+    Answer, Async, Cx, Engine, Error, Field, GuestFn, Host, HostFn, Kept, Program, Record, Res,
+    Resource, Run, Scope, Stop, Task, Thrown, Val,
 };
 
 const SRC: &str = r#"
@@ -227,10 +227,7 @@ fn host(e: Engine) -> Host<App> {
     h.func("broken", |_: &mut C<'_>| -> Result<i64, Error> {
         Err(Error::host("the disk is full"))
     });
-    let param = WorldParam {
-        name: "n".into(),
-        ty: Wit::S64,
-    };
+    let param = Field::new("n", Wit::S64);
     h.func_dyn("data", vec![param], Some(Wit::S64), |_, args| {
         let [Val::S64(n)] = args[..] else {
             return Err(Error::host("one number"));

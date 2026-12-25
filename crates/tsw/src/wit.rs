@@ -17,14 +17,51 @@ pub enum Wit {
     Bool,
     String,
     List(Box<Wit>),
-    Record(Vec<(String, Wit)>),
+    Record(Vec<Field>),
     Option(Box<Wit>),
     Handle(String),
     Func(Box<FuncType>),
-    Enum(String, Vec<String>),
-    Tagged(String, Tag, Vec<(String, Vec<(String, Wit)>)>),
+    Enum(Option<String>, Vec<String>),
+    Tagged(Option<String>, Tag, Vec<(String, Vec<Field>)>),
     Decimal,
     Places,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub ty: Wit,
+    optional: bool,
+}
+
+impl Field {
+    pub fn new(name: impl Into<String>, ty: Wit) -> Field {
+        Field {
+            name: name.into(),
+            ty,
+            optional: false,
+        }
+    }
+
+    pub fn optional(name: impl Into<String>, inner: Wit) -> Field {
+        Field {
+            name: name.into(),
+            ty: Wit::Option(Box::new(inner)),
+            optional: true,
+        }
+    }
+
+    pub fn is_optional(&self) -> bool {
+        self.optional
+    }
+
+    pub(crate) fn map(&self, f: impl FnOnce(&Wit) -> Wit) -> Field {
+        Field {
+            name: self.name.clone(),
+            ty: f(&self.ty),
+            optional: self.optional,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +94,7 @@ impl Default for Tag {
 
 #[derive(Clone, Debug, Eq)]
 pub struct FuncType {
-    pub params: Vec<(String, Wit)>,
+    pub params: Vec<Field>,
     pub result: Option<Wit>,
     pub is_async: bool,
 }
@@ -67,7 +104,7 @@ impl PartialEq for FuncType {
         self.is_async == o.is_async
             && self.result == o.result
             && self.params.len() == o.params.len()
-            && self.params.iter().zip(&o.params).all(|(a, b)| a.1 == b.1)
+            && self.params.iter().zip(&o.params).all(|(a, b)| a.ty == b.ty)
     }
 }
 
@@ -77,7 +114,7 @@ impl FuncType {
             params: params
                 .into_iter()
                 .enumerate()
-                .map(|(i, w)| (param_name(i), w))
+                .map(|(i, w)| Field::new(param_name(i), w))
                 .collect(),
             result,
             is_async,
@@ -85,7 +122,7 @@ impl FuncType {
     }
 
     pub fn param_types(&self) -> Vec<Wit> {
-        self.params.iter().map(|(_, w)| w.clone()).collect()
+        self.params.iter().map(|p| p.ty.clone()).collect()
     }
 }
 
@@ -100,6 +137,20 @@ pub fn call_host_name(f: &FuncType) -> String {
 fn plain(f: &FuncType) -> String {
     let f = FuncType::new(f.param_types(), f.result.clone(), f.is_async);
     crate::world::func_type_ts(&f, &[])
+}
+
+pub(crate) fn text_ts(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '"' | '\\' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 pub const HOST_FN: u32 = 2;

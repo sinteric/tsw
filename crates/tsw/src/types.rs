@@ -352,6 +352,7 @@ pub(crate) struct LitSet {
 pub(crate) struct UnionDef {
     pub(crate) name: String,
     pub(crate) tag: String,
+    pub(crate) in_place: bool,
     pub(crate) variants: Vec<usize>,
 }
 

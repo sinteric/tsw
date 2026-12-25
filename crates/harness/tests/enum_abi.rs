@@ -126,12 +126,15 @@ fn a_named_union_is_an_enum_in_the_interface() {
     let item = w.iface.export("bigger").expect("bigger");
     assert_eq!(
         item.func.param_types(),
-        vec![Wit::Enum("Size".into(), cases.clone())]
+        vec![Wit::Enum(Some("Size".into()), cases.clone())]
     );
-    assert_eq!(item.func.result, Some(Wit::Enum("Size".into(), cases)));
-    assert_eq!(canon::size_align(&item.func.params[0].1), (1, 1));
+    assert_eq!(
+        item.func.result,
+        Some(Wit::Enum(Some("Size".into()), cases))
+    );
+    assert_eq!(canon::size_align(&item.func.params[0].ty), (1, 1));
     let wide = w.iface.export("wide").expect("wide");
-    assert_eq!(canon::size_align(&wide.func.params[0].1), (2, 2));
+    assert_eq!(canon::size_align(&wide.func.params[0].ty), (2, 2));
 }
 
 #[test]

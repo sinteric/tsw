@@ -181,6 +181,7 @@ impl<'s> Check<'s> {
         self.t.unions.push(Rc::new(UnionDef {
             name: name.to_owned(),
             tag: String::new(),
+            in_place: false,
             variants: vec![],
         }));
         self.t.unions.len() - 1
@@ -353,6 +354,7 @@ impl<'s> Check<'s> {
                 Some(_) => {}
                 None => {
                     let union = self.new_union(&name);
+                    Rc::make_mut(&mut self.t.unions[union]).in_place = true;
                     self.inline_unions.add(name, self.union_parts.len());
                     self.union_parts.push((union, types));
                     self.unsettled.insert(union, Unsettled { parts, span });

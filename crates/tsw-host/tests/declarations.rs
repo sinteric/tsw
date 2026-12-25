@@ -107,10 +107,9 @@ fn a_constructor_takes_an_optional_parameter_and_no_rest() {
 }
 
 #[test]
-fn a_host_function_takes_every_argument() {
+fn a_host_function_has_plain_parameters() {
     for (src, want) in [
-        ("declare function h(x?: i64): i64;\n", "drop `?`"),
-        ("declare function h(x: i64 = 3): i64;\n", "drop the default"),
+        ("declare function h(x: i64 = 3): i64;\n", "write `?`"),
         (
             "declare function h(...xs: i64[]): i64;\n",
             "`...rest` parameters",
@@ -128,8 +127,12 @@ fn a_host_function_takes_every_argument() {
             "(a: T, b: U) => R",
         ),
         (
-            "declare namespace app {\n  function h(x?: i64): i64;\n}\n",
-            "drop `?`",
+            "declare function h(x?: i64 | null): i64;\n",
+            "write `x?: T`",
+        ),
+        (
+            "declare namespace app {\n  function h(x: i64 = 1): i64;\n}\n",
+            "write `?`",
         ),
     ] {
         let e = refused(&format!(

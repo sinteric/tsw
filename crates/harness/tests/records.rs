@@ -1,6 +1,6 @@
 use harness::canon::{self, Val};
 use harness::{Checker, Export, Mode, Outcome, Runner, Scalar, Value};
-use tsw::Wit;
+use tsw::{Field, Wit};
 use tsw_host::abi::Memory;
 
 const DECLS: &str = "type Point = { x: i64; y: i64 };
@@ -155,9 +155,9 @@ impl Memory for Mem {
 
 #[test]
 fn a_tagged_union_crosses_in_memory_and_flat() {
-    let case = |k: &str, w: Wit| (k.to_owned(), vec![(k.to_owned(), w)]);
+    let case = |k: &str, w: Wit| (k.to_owned(), vec![Field::new(k, w)]);
     let w = Wit::Tagged(
-        "Pick".to_owned(),
+        Some("Pick".to_owned()),
         tsw::Tag::default(),
         vec![
             case("t", Wit::String),

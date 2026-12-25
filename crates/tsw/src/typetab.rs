@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use crate::known::Value;
 use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Spot, StructDef, Ty, UnionDef};
+use crate::wit::text_ts;
 
 pub(crate) const ERROR_MESSAGE: usize = 0;
 pub(crate) const ERROR_NAME: usize = 1;
@@ -34,7 +35,7 @@ fn ro_name(name: &str, r: Ro) -> String {
 
 fn quoted(names: impl Iterator<Item = impl AsRef<str>>, sep: &str) -> String {
     names
-        .map(|m| format!("\"{}\"", m.as_ref()))
+        .map(|m| text_ts(m.as_ref()))
         .collect::<Vec<_>>()
         .join(sep)
 }
@@ -261,10 +262,6 @@ impl Types {
 
     pub(crate) fn lits_list(&self, i: usize) -> String {
         quoted(self.lits[i].members.iter(), ", ")
-    }
-
-    pub(crate) fn lits_shape(&self, i: usize) -> String {
-        quoted(self.lits[i].members.iter(), " | ")
     }
 
     pub(crate) fn lit_index(&self, set: usize, text: &str) -> Option<usize> {

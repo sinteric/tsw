@@ -1,10 +1,10 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::wit::{FuncType, Interface, Item, Tag, WIT_DEPTH, Wit};
+use crate::wit::{Field, FuncType, Interface, Item, Tag, WIT_DEPTH, Wit};
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 4;
+pub const INTERFACE_FORMAT: u32 = 5;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -80,11 +80,19 @@ fn texts(all: &[String], out: &mut Vec<u8>) {
     }
 }
 
-fn fields(fs: &[(String, Wit)], out: &mut Vec<u8>) {
+fn fields(fs: &[Field], out: &mut Vec<u8>) {
     count(fs.len(), out);
-    for (n, x) in fs {
+    for f in fs {
+        f.name.as_str().encode(out);
+        out.push(u8::from(f.is_optional()));
+        wit(&f.ty, out);
+    }
+}
+
+fn type_name(n: Option<&String>, out: &mut Vec<u8>) {
+    out.push(u8::from(n.is_some()));
+    if let Some(n) = n {
         n.as_str().encode(out);
-        wit(x, out);
     }
 }
 
@@ -140,14 +148,14 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
         }
         Wit::Enum(n, ms) => {
             out.push(12);
-            n.as_str().encode(out);
+            type_name(n.as_ref(), out);
             texts(ms, out);
         }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
         Wit::Tagged(n, tag, cs) => {
             out.push(14);
-            n.as_str().encode(out);
+            type_name(n.as_ref(), out);
             tag.field.as_str().encode(out);
             out.push(u8::from(tag.bools));
             count(cs.len(), out);
@@ -208,11 +216,15 @@ fn read_texts(r: &mut BinaryReader<'_>) -> Option<Vec<String>> {
     Some(out)
 }
 
-fn read_fields(r: &mut BinaryReader<'_>, depth: usize) -> Option<Vec<(String, Wit)>> {
+fn read_fields(r: &mut BinaryReader<'_>, depth: usize) -> Option<Vec<Field>> {
     let mut out = Vec::new();
     for _ in 0..r.read_var_u32().ok()? {
         let n = text(r)?;
-        out.push((n, read_wit(r, depth)?));
+        out.push(match (flag(r)?, read_wit(r, depth)?) {
+            (true, Wit::Option(inner)) => Field::optional(n, *inner),
+            (true, _) => return None,
+            (false, w) => Field::new(n, w),
+        });
     }
     Some(out)
 }
@@ -223,6 +235,10 @@ fn flag(r: &mut BinaryReader<'_>) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
+}
+
+fn read_type_name(r: &mut BinaryReader<'_>) -> Option<Option<String>> {
+    Some(if flag(r)? { Some(text(r)?) } else { None })
 }
 
 fn read_func(r: &mut BinaryReader<'_>, depth: usize) -> Option<FuncType> {
@@ -263,11 +279,11 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         10 => Wit::Handle(text(r)?),
         11 => Wit::Func(Box::new(read_func(r, depth + 1)?)),
         12 => {
-            let n = text(r)?;
+            let n = read_type_name(r)?;
             Wit::Enum(n, read_texts(r)?)
         }
         14 => {
-            let n = text(r)?;
+            let n = read_type_name(r)?;
             let field = text(r)?;
             let bools = flag(r)?;
             let mut cs = Vec::new();

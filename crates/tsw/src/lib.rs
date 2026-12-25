@@ -69,9 +69,10 @@ pub use sites::{
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{
-    FuncType, HOST_FN, Interface, Item, Tag, Wit, call_export_name, call_host_name, param_name,
+    Field, FuncType, HOST_FN, Interface, Item, Tag, Wit, call_export_name, call_host_name,
+    param_name,
 };
-pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
+pub use world::{World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 
 #[cfg(feature = "compile")]
 pub use compiler::{

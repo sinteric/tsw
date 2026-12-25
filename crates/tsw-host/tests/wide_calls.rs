@@ -1,8 +1,8 @@
 use tsw_host::abi::{Params, ParamsOut};
-use tsw_host::{Args, Cx, Engine, Error, Host, Record, Value, Wit};
+use tsw_host::{Args, Cx, Engine, Error, Field, Host, Record, Value, Wit};
 
-fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
-    let name = |(i, w)| (tsw::param_name(i), w);
+fn named(ws: Vec<Wit>) -> Vec<Field> {
+    let name = |(i, w)| Field::new(tsw::param_name(i), w);
     ws.into_iter().enumerate().map(name).collect()
 }
 

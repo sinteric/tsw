@@ -1,4 +1,4 @@
-use tsw::{Wit, World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
+use tsw::{Field, Wit, World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 
 use crate::error::Error;
 use crate::host::{Answer, Cx, Host, IntoAsyncFunc, IntoFunc, Registered, Resource};
@@ -30,7 +30,7 @@ impl<T: 'static> Space<'_, T> {
     pub fn func_dyn(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
@@ -42,7 +42,7 @@ impl<T: 'static> Space<'_, T> {
     pub fn func_dyn_async(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
         + Send
@@ -77,7 +77,7 @@ impl<T: 'static> Methods<'_, T> {
     pub fn method_dyn(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Option<Val>, Error> + Send + Sync + 'static,
     ) -> &mut Self {
@@ -89,7 +89,7 @@ impl<T: 'static> Methods<'_, T> {
     pub fn method_dyn_async(
         &mut self,
         name: &str,
-        params: Vec<WorldParam>,
+        params: Vec<Field>,
         result: Option<Wit>,
         f: impl Fn(&mut Cx<'_, T>, Vec<Val>) -> Result<Answer<Option<Val>>, Error>
         + Send
@@ -181,7 +181,19 @@ impl<T: 'static> Host<T> {
             return;
         }
         for (p, n) in f.sig[skip..].iter_mut().zip(names) {
-            (*n).clone_into(&mut p.name);
+            let named = match (n.strip_suffix('?'), &p.ty) {
+                (None, ty) => Field::new(*n, ty.clone()),
+                (Some(n), Wit::Option(t)) => Field::optional(n, (**t).clone()),
+                (Some(n), ty) => {
+                    let last = self.last.clone().unwrap_or_default();
+                    self.misnamed.push(format!(
+                        "`{last}` names a parameter `{n}?` that may be left out, and its type {} is not an `Option`",
+                        World::default().ts_type(ty)
+                    ));
+                    return;
+                }
+            };
+            *p = named;
         }
     }
 
@@ -196,7 +208,7 @@ impl<T: 'static> Host<T> {
         for (n, t) in &self.types {
             let fits = match t {
                 Wit::Record(_) => true,
-                Wit::Enum(e, _) | Wit::Tagged(e, ..) => {
+                Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => {
                     e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
                 _ => false,
@@ -303,7 +315,7 @@ pub(crate) fn add_type(
     t: &Wit,
 ) -> Result<(), Error> {
     let (name, type_params) = match t {
-        Wit::Enum(e, _) | Wit::Tagged(e, ..) => match type_args(e) {
+        Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => match type_args(e) {
             Some((base, args)) if base == name || e == name => {
                 if !args.iter().all(|a| is_type_param(a)) {
                     uses.push(TypeUse {
@@ -377,15 +389,15 @@ fn handles_in(w: &Wit, out: &mut Vec<String>) {
             }
         }
         Wit::List(t) | Wit::Option(t) => handles_in(t, out),
-        Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, out)),
+        Wit::Record(fs) => fs.iter().for_each(|f| handles_in(&f.ty, out)),
         Wit::Tagged(_, _, cs) => cs
             .iter()
             .flat_map(|(_, fs)| fs)
-            .for_each(|(_, t)| handles_in(t, out)),
+            .for_each(|f| handles_in(&f.ty, out)),
         Wit::Func(f) => f
             .params
             .iter()
-            .map(|(_, t)| t)
+            .map(|p| &p.ty)
             .chain(&f.result)
             .for_each(|t| handles_in(t, out)),
         _ => {}

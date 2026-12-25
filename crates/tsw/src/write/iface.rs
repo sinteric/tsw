@@ -1,4 +1,5 @@
 use crate::check::Checked;
+use crate::ir::ParamName;
 use crate::types::Ty;
 use crate::wit::{FuncType, Interface, Item, param_name};
 
@@ -6,11 +7,11 @@ use super::Out;
 use super::reach::Reach;
 
 impl Out<'_> {
-    fn signature(&self, names: &[String], params: &[Ty], ret: &Ty, is_async: bool) -> FuncType {
+    fn signature(&self, names: &[ParamName], params: &[Ty], ret: &Ty, is_async: bool) -> FuncType {
         let named = names.iter().zip(params);
         FuncType {
             params: named
-                .filter_map(|(n, t)| Some((n.clone(), self.t.wit(t)?)))
+                .filter_map(|(n, t)| self.t.wit_field(&n.name, t, n.optional))
                 .collect(),
             result: self.t.wit(ret),
             is_async,
@@ -41,7 +42,8 @@ impl Out<'_> {
             let f = &self.t.fns[k];
             let mut params = vec![Ty::Fn(k)];
             params.extend(f.params.iter().cloned());
-            let names: Vec<String> = (0..params.len()).map(param_name).collect();
+            let names = (0..params.len()).map(|i| ParamName::plain(param_name(i)));
+            let names: Vec<ParamName> = names.collect();
             Item {
                 name: self.call_export(k),
                 func: self.signature(&names, &params, &f.ret, f.asy),

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{FuncType, Wit, World, WorldParam, param_name};
+use tsw::{Field, FuncType, Wit, World, param_name};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::engine::{Block, HostCall};
@@ -135,6 +135,21 @@ pub trait Value: Sized {
     fn named(_out: &mut Vec<(String, Wit)>) {}
 }
 
+#[diagnostic::on_unimplemented(
+    message = "a field marked `#[tsw(optional)]` is an `Option<T>`, and `{Self}` is not"
+)]
+pub trait MayBeMissing {
+    type Inner: Value;
+}
+
+impl<T: Value> MayBeMissing for Option<T> {
+    type Inner = T;
+}
+
+pub fn optional_field<O: MayBeMissing>(name: &str) -> Field {
+    Field::optional(name, <O::Inner as Value>::wit())
+}
+
 pub fn name_type(out: &mut Vec<(String, Wit)>, name: &str, w: Wit) {
     if !out.iter().any(|(n, x)| n == name && *x == w) {
         out.push((name.to_owned(), w));
@@ -219,8 +234,14 @@ pub(crate) fn type_args(name: &str) -> Option<(&str, Vec<String>)> {
     let mut args = vec![];
     let mut depth = 0usize;
     let mut cur = String::new();
+    let (mut quoted, mut escaped) = (false, false);
+    let mut last = ' ';
     for c in inner.chars() {
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
         match c {
+            _ if quoted => {}
+            '>' if last == '=' => {}
             '<' | '(' => depth += 1,
             '>' | ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
@@ -229,6 +250,7 @@ pub(crate) fn type_args(name: &str) -> Option<(&str, Vec<String>)> {
             }
             _ => {}
         }
+        last = c;
         cur.push(c);
     }
     args.push(cur.trim().to_owned());
@@ -319,14 +341,11 @@ pub trait Args: Sized {
     fn lift(p: &mut Params<'_, '_>) -> Result<Self, Error>;
     fn lower(&self, p: &mut ParamsOut<'_>) -> Result<(), Error>;
 
-    fn params() -> Vec<WorldParam> {
+    fn params() -> Vec<Field> {
         Self::wits()
             .into_iter()
             .enumerate()
-            .map(|(i, ty)| WorldParam {
-                name: param_name(i),
-                ty,
-            })
+            .map(|(i, ty)| Field::new(param_name(i), ty))
             .collect()
     }
 
@@ -341,11 +360,8 @@ pub trait Args: Sized {
     }
 }
 
-pub(crate) fn param<T: Value>(name: &str) -> WorldParam {
-    WorldParam {
-        name: name.to_owned(),
-        ty: T::wit(),
-    }
+pub(crate) fn param<T: Value>(name: &str) -> Field {
+    Field::new(name, T::wit())
 }
 
 impl Args for () {
@@ -429,6 +445,17 @@ impl Ret for Option<Val> {
     }
 }
 
+fn known_fields(fs: &[Field], vs: &[(String, Val)]) -> bool {
+    if fs.len() == vs.len() && fs.iter().zip(vs).all(|(f, (n, _))| f.name == *n) {
+        return true;
+    }
+    let known = |n: &str| fs.iter().any(|f| f.name == n);
+    let twice = |i: usize, n: &str| vs[..i].iter().any(|(m, _)| m == n);
+    vs.iter()
+        .enumerate()
+        .all(|(i, (n, _))| known(n) && !twice(i, n))
+}
+
 pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
     match (w, v) {
         (Wit::S8, Val::S8(_))
@@ -451,12 +478,13 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
         (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
         (Wit::Option(t), Val::Option(o)) => o.as_deref().is_none_or(|x| conforms(x, t)),
         (Wit::Record(fs), Val::Record(vs)) => {
-            fs.len() == vs.len()
-                && fs.iter().all(|(n, t)| {
-                    vs.iter()
-                        .find(|(m, _)| m == n)
-                        .is_some_and(|(_, x)| conforms(x, t))
-                })
+            known_fields(fs, vs)
+                && fs
+                    .iter()
+                    .all(|f| match vs.iter().find(|(m, _)| *m == f.name) {
+                        Some((_, x)) => conforms(x, &f.ty),
+                        None => f.is_optional(),
+                    })
         }
         (Wit::Tagged(_, _, cs), Val::Tagged(k, vs)) => cs
             .iter()
@@ -472,7 +500,7 @@ macro_rules! args {
                 vec![$($t::wit()),*]
             }
 
-            fn params() -> Vec<WorldParam> {
+            fn params() -> Vec<Field> {
                 vec![$(param::<$t>(stringify!($v))),*]
             }
 
@@ -588,11 +616,21 @@ impl<T: Value> Value for Option<T> {
     }
 }
 
-fn field<'a>(vs: &'a [(String, Val)], name: &str) -> Result<&'a Val, Error> {
-    vs.iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, v)| v)
-        .ok_or_else(|| Error::ty(format!("no field `{name}`")))
+fn lower_fields(
+    fs: &[Field],
+    vs: &[(String, Val)],
+    w: &Wit,
+    wr: &mut Writer<'_>,
+) -> Result<(), Error> {
+    wr.record(w, |name, fw, wr| {
+        if let Some((_, v)) = vs.iter().find(|(n, _)| n == name) {
+            return v.lower(fw, wr);
+        }
+        if fs.iter().any(|f| f.name == name && f.is_optional()) {
+            return Val::Option(None).lower(fw, wr);
+        }
+        Err(Error::ty(format!("no field `{name}`")))
+    })
 }
 
 impl Val {
@@ -652,18 +690,16 @@ impl Val {
             (Wit::Enum(..), Val::Enum(x)) => wr.case(w, x),
             (Wit::String, Val::String(s)) => wr.string(w, s),
             (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),
-            (Wit::Record(fs), Val::Record(vs)) if fs.len() == vs.len() => {
-                wr.record(w, |name, w, wr| field(vs, name)?.lower(w, wr))
+            (Wit::Record(fs), Val::Record(vs)) if known_fields(fs, vs) => {
+                lower_fields(fs, vs, w, wr)
             }
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
             (Wit::Func(_), Val::Func(f)) => wr.func(w, f),
             (Wit::Tagged(_, _, cs), Val::Tagged(k, vs))
-                if cs.iter().any(|(c, fs)| c == k && fs.len() == vs.len()) =>
+                if let Some((_, fs)) = cs.iter().find(|(c, fs)| c == k && known_fields(fs, vs)) =>
             {
-                wr.tagged(w, k, |w, wr| {
-                    wr.record(w, |name, w, wr| field(vs, name)?.lower(w, wr))
-                })
+                wr.tagged(w, k, |w, wr| lower_fields(fs, vs, w, wr))
             }
             _ => Err(Error::ty(format!("{self:?} does not fit {w:?}"))),
         }
@@ -684,12 +720,12 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
     match (a, b) {
         (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => same(x, y),
         (Wit::Record(xs), Wit::Record(ys)) => {
-            let ys: HashMap<&str, &Wit> = ys.iter().map(|(n, y)| (n.as_str(), y)).collect();
-            names(xs.iter().map(|(n, _)| n)).is_some()
+            let ys: HashMap<&str, &Wit> = ys.iter().map(|y| (y.name.as_str(), &y.ty)).collect();
+            names(xs.iter().map(|x| &x.name)).is_some()
                 && xs.len() == ys.len()
                 && xs
                     .iter()
-                    .all(|(n, x)| ys.get(n.as_str()).is_some_and(|y| same(x, y)))
+                    .all(|x| ys.get(x.name.as_str()).is_some_and(|y| same(&x.ty, y)))
         }
         (Wit::Enum(_, xs), Wit::Enum(_, ys)) => {
             let (xs, ys) = (names(xs.iter()), names(ys.iter()));
@@ -710,7 +746,7 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
                 && x.params
                     .iter()
                     .zip(&y.params)
-                    .all(|((_, p), (_, q))| same(p, q))
+                    .all(|(p, q)| same(&p.ty, &q.ty))
                 && match (&x.result, &y.result) {
                     (None, None) => true,
                     (Some(p), Some(q)) => same(p, q),
@@ -738,12 +774,12 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
         (Wit::Handle(n), Wit::Handle(m)) => subst(n, args) == *m,
         (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => fit(x, y, args, bound),
         (Wit::Record(xs), Wit::Record(ys)) => {
-            names(xs.iter().map(|(n, _)| n)).is_some()
+            names(xs.iter().map(|x| &x.name)).is_some()
                 && xs.len() == ys.len()
-                && xs.iter().all(|(n, x)| {
+                && xs.iter().all(|x| {
                     ys.iter()
-                        .find(|(m, _)| m == n)
-                        .is_some_and(|(_, y)| fit(x, y, args, bound))
+                        .find(|y| y.name == x.name)
+                        .is_some_and(|y| fit(&x.ty, &y.ty, args, bound))
                 })
         }
         (Wit::Tagged(_, s, xs), Wit::Tagged(_, t, ys)) if s == t => {
@@ -766,7 +802,7 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
                 && x.params
                     .iter()
                     .zip(&y.params)
-                    .all(|((_, p), (_, q))| fit(p, q, args, bound))
+                    .all(|(p, q)| fit(&p.ty, &q.ty, args, bound))
                 && match (&x.result, &y.result) {
                     (None, None) => true,
                     (Some(p), Some(q)) => fit(p, q, args, bound),
@@ -808,15 +844,15 @@ pub(crate) fn arity(ws: &[&Wit]) -> usize {
                 }
             }
             Wit::List(t) | Wit::Option(t) => walk(t, n),
-            Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, n)),
+            Wit::Record(fs) => fs.iter().for_each(|f| walk(&f.ty, n)),
             Wit::Tagged(_, _, cs) => cs
                 .iter()
                 .flat_map(|(_, fs)| fs)
-                .for_each(|(_, t)| walk(t, n)),
+                .for_each(|f| walk(&f.ty, n)),
             Wit::Func(f) => f
                 .params
                 .iter()
-                .map(|(_, t)| t)
+                .map(|p| &p.ty)
                 .chain(&f.result)
                 .for_each(|t| walk(t, n)),
             _ => {}

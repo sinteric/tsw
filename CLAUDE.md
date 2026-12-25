@@ -60,12 +60,13 @@ is missing, cut short, nested past the WIT depth limit, longer than its
 contents or in another format, and `tsw::write_interface(&wasm, &iface)`
 returns the module with the section replaced.
 An `Interface` has one `tsw::Item` for each import and export: its `name`, its
-`func` (a `tsw::FuncType`: each parameter's name and type, the result a
-Promise gives or a call returns, and `is_async`), and for an export `hosts`,
+`func` (a `tsw::FuncType`: each parameter as a `tsw::Field`, its name, its type
+and whether it may be left out, `limit?: i64`; the result a Promise gives or a
+call returns; and `is_async`), and for an export `hosts`,
 the names of the imports that a call of it can reach. `Interface::types` holds
 the program's named records, tagged unions and string unions that cross, as
 `WorldType`s, a generic one once with its type parameters, each after the
-types it uses, and `Interface::ts_type(&wit)` writes a type with those names.
+types it uses (a union written in place has no name and is not among them), and `Interface::ts_type(&wit)` writes a type with those names.
 A parameter written as a pattern takes the first of `a`, `b`, .. that no other
 one has. `hosts` counts what is called directly, through functions, methods,
 constructors and callbacks, by a function value the export makes, even one it
@@ -205,11 +206,11 @@ call, so the budget covers the work between two awaits.
     `[method]R.bumpBy` (snake_case to camelCase, the same mapping as record
     fields, `tsw::camel`; `func` keeps the exact name), `.params(&[..])`
     names the parameters of the function just registered (`a`, `b`, .. by
-    default), and `export::<A, R>(name)` and `export_async` declare what the
+    default; `"limit?"` for an `Option` that the script may leave out), and `export::<A, R>(name)` and `export_async` declare what the
     host calls. A function whose types are known only at run time, from
     data, is registered with `func_dyn(name, params, result, f)` and
     `func_dyn_async` (and `Space::func_dyn`, `Methods::method_dyn`): its
-    parameters are `tsw::WorldParam`s, each with its name and its type (a
+    parameters are `tsw::Field`s, each with its name and its type (a
     function's signature is its `Wit::Func`), its result an `Option<Wit>`, and `f`
     takes a `Vec<Val>` and gives an `Option<Val>` (async: an
     `Answer<Option<Val>>`); such a registration goes in the same table as a
@@ -219,6 +220,9 @@ call, so the budget covers the work between two awaits.
     `Cx::call` and `Cx::run` with a `GuestFn::from(func_ref)` or a `Kept` of
     them; a value count or a `Val` that does not fit the function's types is
     `Error::Type`, before anything is written to the program.
+    A record's field that may be left out is an `Option` marked
+    `#[tsw(optional)]`, or `Field::optional(name, inner)` in data, and a
+    `Val::Record` may leave it out too.
     `name_type(name, wit)` names a record (or an enum), so the world declares
     `type Name = { ... }` and every signature with that record writes its name, since a
     script uses an object type only by its name. A generic record or tagged
@@ -783,7 +787,7 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/fn_values.ts` and `tests/corpus/fn_values_async.ts` run
   function values against Node.
 - `crates/tsw-host/tests/literal_types.rs`: on wasmi and on wasmtime, string
-  unions (one name per set of members, a union written in place taking the
+  unions (two names for the same members, a union written in place taking the
   named union's type, union values meeting strings in `+`, orderings,
   conditionals and `??`, an array of union values joined after `map`), the
   element type of `T[] | null` and `reduce` starts, integers written in hex,
@@ -793,6 +797,11 @@ that `crates/harness/package-lock.json` pins.
   the program at their use as a failed assertion, and the errors for a value
   known to be some literals. `tests/corpus/narrowing.ts` runs conditions,
   `||`, `&&`, `x!`, nullable equality and narrowing against Node.
+- `crates/tsw-host/tests/left_out.rs`: on wasmi and on wasmtime, fields and
+  arguments that a program leaves out, of host functions, resource methods,
+  generic and async ones, with typed closures and from data; unions written in place in
+  fields, lists, functions and a generic type both ways; and both in a world's
+  declarations and an export's interface.
 - `crates/tsw-host/tests/declarations.rs`: on wasmi and on wasmtime,
   destructuring a narrowed union and an awaited record, the readonly error on
   a destructured field, constructor defaults, the parameters a constructor,

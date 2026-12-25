@@ -473,7 +473,7 @@ impl<'s> Check<'s> {
         if matches!(unparen(&l.left), Expression::NullLiteral(_)) {
             return fail(l.span, "never-null", NULL_LEFT);
         }
-        let hint = exp.map(|t| t.clone().or_null());
+        let hint = exp.map(|t| t.clone().or(Some(Nil::Either)));
         let left = self.expr(&l.left, hint.as_ref())?;
         let null = left.ty == Ty::NullLit;
         let never = !null && !matches!(left.ty, Ty::Null(..));

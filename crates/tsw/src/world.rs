@@ -1,4 +1,4 @@
-use crate::wit::{FuncType, Tag, WIT_DEPTH, Wit};
+use crate::wit::{Field, FuncType, Tag, WIT_DEPTH, Wit, text_ts};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct World {
@@ -30,15 +30,9 @@ pub struct WorldExport {
 pub struct WorldFunc {
     pub name: String,
     pub type_params: Vec<String>,
-    pub params: Vec<WorldParam>,
+    pub params: Vec<Field>,
     pub result: Option<Wit>,
     pub is_async: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorldParam {
-    pub name: String,
-    pub ty: Wit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,11 +45,7 @@ pub struct WorldResource {
 impl WorldFunc {
     pub fn func_type(&self) -> FuncType {
         FuncType {
-            params: self
-                .params
-                .iter()
-                .map(|p| (p.name.clone(), p.ty.clone()))
-                .collect(),
+            params: self.params.clone(),
             result: self.result.clone(),
             is_async: self.is_async,
         }
@@ -123,11 +113,7 @@ impl World {
         let mut out = String::new();
         for t in &self.types {
             let body = match &t.ty {
-                Wit::Enum(_, cases) => cases
-                    .iter()
-                    .map(|c| format!("\"{c}\""))
-                    .collect::<Vec<_>>()
-                    .join(" | "),
+                Wit::Enum(_, cases) => enum_ts(cases),
                 Wit::Record(fs) => record_ts(fs, &self.types),
                 Wit::Tagged(_, tag, cs) => tagged_ts(tag, cs, &self.types),
                 _ => continue,
@@ -200,21 +186,13 @@ fn type_params(ps: &[String]) -> String {
 fn params_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     f.params
         .iter()
-        .map(|p| format!("{}: {}", p.name, param_ts(p, named)))
+        .map(|p| field_ts(p, named))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-pub(crate) fn param_ts(p: &WorldParam, named: &[WorldType]) -> String {
-    wit_ts(&p.ty, named)
-}
-
 pub(crate) fn func_type_ts(f: &FuncType, named: &[WorldType]) -> String {
-    let ps: Vec<String> = f
-        .params
-        .iter()
-        .map(|(n, w)| format!("{n}: {}", wit_ts(w, named)))
-        .collect();
+    let ps: Vec<String> = f.params.iter().map(|p| field_ts(p, named)).collect();
     let r = f
         .result
         .as_ref()
@@ -501,10 +479,7 @@ impl WitText {
         while !self.eat(")") {
             let pname = self.next()?;
             self.expect(":")?;
-            params.push(WorldParam {
-                name: pname,
-                ty: self.ty()?,
-            });
+            params.push(Field::new(pname, self.ty()?));
             self.eat(",");
         }
         let result = if self.eat("->") {
@@ -569,7 +544,7 @@ impl WitText {
         while !self.eat("}") {
             let f = self.next()?;
             self.expect(":")?;
-            fields.push((f, self.ty()?));
+            fields.push(Field::new(f, self.ty()?));
             self.eat(",");
         }
         let w = Wit::Record(fields);
@@ -586,7 +561,7 @@ impl WitText {
             cases.push(self.next()?);
             self.eat(",");
         }
-        let w = Wit::Enum(n.clone(), cases);
+        let w = Wit::Enum(Some(n.clone()), cases);
         self.named.push(WorldType::plain(&n, w.clone()));
         self.types.push((n, w));
         Ok(())
@@ -600,13 +575,13 @@ impl WitText {
             let c = self.next()?;
             let mut fields = vec![];
             if self.eat("(") {
-                fields.push((c.clone(), self.ty()?));
+                fields.push(Field::new(c.clone(), self.ty()?));
                 self.expect(")")?;
             }
             cases.push((c, fields));
             self.eat(",");
         }
-        let w = Wit::Tagged(n.clone(), Tag::default(), cases);
+        let w = Wit::Tagged(Some(n.clone()), Tag::default(), cases);
         self.named.push(WorldType::plain(&n, w.clone()));
         self.types.push((n, w));
         Ok(())
@@ -686,20 +661,29 @@ impl WitText {
     }
 }
 
-fn record_ts(fs: &[(String, Wit)], named: &[WorldType]) -> String {
-    let fs: Vec<String> = fs
-        .iter()
-        .map(|(n, t)| format!("{n}: {}", wit_ts(t, named)))
-        .collect();
+fn field_ts(f: &Field, named: &[WorldType]) -> String {
+    match &f.ty {
+        Wit::Option(t) if f.is_optional() => format!("{}?: {}", f.name, wit_ts(t, named)),
+        t => format!("{}: {}", f.name, wit_ts(t, named)),
+    }
+}
+
+fn enum_ts(cases: &[String]) -> String {
+    let cases: Vec<String> = cases.iter().map(|c| text_ts(c)).collect();
+    cases.join(" | ")
+}
+
+fn record_ts(fs: &[Field], named: &[WorldType]) -> String {
+    let fs: Vec<String> = fs.iter().map(|f| field_ts(f, named)).collect();
     format!("{{ {} }}", fs.join("; "))
 }
 
-fn tagged_ts(tag: &Tag, cs: &[(String, Vec<(String, Wit)>)], named: &[WorldType]) -> String {
+fn tagged_ts(tag: &Tag, cs: &[(String, Vec<Field>)], named: &[WorldType]) -> String {
     cs.iter()
         .map(|(k, fs)| {
-            let quote = if tag.bools { "" } else { "\"" };
-            let mut parts = vec![format!("{}: {quote}{k}{quote}", tag.field)];
-            parts.extend(fs.iter().map(|(n, t)| format!("{n}: {}", wit_ts(t, named))));
+            let kind = if tag.bools { k.clone() } else { text_ts(k) };
+            let mut parts = vec![format!("{}: {kind}", tag.field)];
+            parts.extend(fs.iter().map(|f| field_ts(f, named)));
             format!("{{ {} }}", parts.join("; "))
         })
         .collect::<Vec<_>>()
@@ -745,7 +729,9 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
                 })
             })
             .unwrap_or_else(|| record_ts(fs, named)),
-        Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, ..) => n.clone(),
+        Wit::Handle(n) | Wit::Enum(Some(n), _) | Wit::Tagged(Some(n), ..) => n.clone(),
+        Wit::Enum(None, cases) => enum_ts(cases),
+        Wit::Tagged(None, tag, cs) => tagged_ts(tag, cs, named),
         Wit::Func(f) => func_type_ts(f, named),
     }
 }

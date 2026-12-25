@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use oxc_ast::ast::{BindingPattern, FormalParameters};
 use oxc_span::Span;
 
+use crate::ir::ParamName;
 use crate::types::{Ro, Ty};
 use crate::typetab::Types;
 use crate::wit::{Wit, param_name};
@@ -17,7 +18,7 @@ struct Naming<'c, 's> {
     out: Vec<WorldType>,
 }
 
-pub(crate) fn param_names(ps: &FormalParameters<'_>) -> Vec<String> {
+pub(crate) fn param_names(ps: &FormalParameters<'_>) -> Vec<ParamName> {
     let written = ps.items.iter().map(|p| match &p.pattern {
         BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
         _ => None,
@@ -26,9 +27,12 @@ pub(crate) fn param_names(ps: &FormalParameters<'_>) -> Vec<String> {
     let mut free = (0..)
         .map(param_name)
         .filter(|n| !written.contains(&Some(n.as_str())));
-    let names = written.iter().map(|n| match n {
-        Some(n) => (*n).to_owned(),
-        None => free.next().unwrap_or_default(),
+    let names = written.iter().zip(&ps.items).map(|(n, p)| ParamName {
+        name: match n {
+            Some(n) => (*n).to_owned(),
+            None => free.next().unwrap_or_default(),
+        },
+        optional: p.optional,
     });
     names.collect()
 }

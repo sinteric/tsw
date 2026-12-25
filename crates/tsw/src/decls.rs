@@ -1,5 +1,5 @@
-use crate::wit::{FuncType, Tag, WIT_DEPTH, Wit};
-use crate::world::{OPEN_EXPORTS, World, WorldFunc, WorldParam, WorldResource, WorldType};
+use crate::wit::{Field, FuncType, Tag, WIT_DEPTH, Wit};
+use crate::world::{OPEN_EXPORTS, World, WorldFunc, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -9,7 +9,56 @@ enum Tok {
     Arrow,
 }
 
-type Case = (String, Vec<(String, Wit)>);
+type Case = (String, Vec<Field>);
+
+enum Arm {
+    Case(Tag, Case),
+    Ty(Wit),
+}
+
+impl Arm {
+    fn alone(self) -> Wit {
+        match self {
+            Arm::Case(tag, (kind, fields)) => {
+                let kind = Field::new(tag.field, Wit::Enum(None, vec![kind]));
+                Wit::Record([kind].into_iter().chain(fields).collect())
+            }
+            Arm::Ty(w) => w,
+        }
+    }
+}
+
+fn literals(arms: &[Arm]) -> Option<Vec<String>> {
+    let members = arms.iter().map(|a| match a {
+        Arm::Ty(Wit::Enum(None, ms)) => Some(ms.as_slice()),
+        _ => None,
+    });
+    Some(members.collect::<Option<Vec<_>>>()?.concat())
+}
+
+fn cases(arms: Vec<Arm>, shown: &str, line: usize) -> Result<(Tag, Vec<Case>), String> {
+    let mut tag = None;
+    let mut cases: Vec<Case> = vec![];
+    for arm in arms {
+        let Arm::Case(own, (k, fs)) = arm else {
+            continue;
+        };
+        let tag = tag.get_or_insert_with(|| own.clone());
+        if own != *tag {
+            return Err(format!(
+                "line {line}: the cases of {shown} start with one field that tells them apart, `{}`",
+                tag.field
+            ));
+        }
+        if cases.iter().any(|(c, _)| *c == k) {
+            return Err(format!(
+                "line {line}: {shown} has two cases with the kind \"{k}\""
+            ));
+        }
+        cases.push((k, fs));
+    }
+    Ok((tag.unwrap_or_default(), cases))
+}
 
 struct Lexed {
     toks: Vec<(Tok, usize, usize)>,
@@ -45,6 +94,8 @@ fn lex(text: &str) -> Result<Lexed, String> {
                 match it.next() {
                     Some((_, '"')) => break,
                     Some((_, '\\')) => match it.next() {
+                        Some((_, 'n')) => s.push('\n'),
+                        Some((_, 'r')) => s.push('\r'),
                         Some((_, d)) => s.push(d),
                         None => return Err(format!("line {line}: a string is not closed")),
                     },
@@ -62,7 +113,7 @@ fn lex(text: &str) -> Result<Lexed, String> {
             toks.push((Tok::Arrow, line, i));
             continue;
         }
-        if "{}()<>[]|:;,=*".contains(c) {
+        if "{}()<>[]|:;,=*?".contains(c) {
             toks.push((Tok::Punct(c), line, i));
             continue;
         }
@@ -285,60 +336,33 @@ impl Reader<'_> {
     }
 
     fn alias_body(&mut self, n: &str, type_params: &[String], line: usize) -> Result<Wit, String> {
-        Ok(if matches!(self.peek(), Some(Tok::Text(_))) {
-            let mut cases = vec![];
-            loop {
-                match self.peek() {
-                    Some(Tok::Text(s)) => {
-                        cases.push(s.clone());
-                        self.at += 1;
-                    }
-                    _ => return self.fail("a case in quotes"),
-                }
-                if !self.is_punct('|') {
-                    break;
-                }
-                self.at += 1;
-            }
-            if !type_params.is_empty() {
-                return Err(format!(
-                    "line {line}: `{n}` is a set of names and takes no type parameters"
-                ));
-            }
-            Wit::Enum(n.to_owned(), cases)
-        } else if self.starts_case() {
-            let (tag, first) = self.case()?;
-            let mut cases = vec![first];
-            while self.is_punct('|') {
-                self.at += 1;
-                if !self.starts_case() {
-                    return self.fail(&format!("a case `{{ {}: ...; ... }}`", tag.field));
-                }
-                let (own, (k, fs)) = self.case()?;
-                if own != tag {
-                    return Err(format!(
-                        "line {line}: the cases of `{n}` start with one field that tells them apart, `{}`",
-                        tag.field
-                    ));
-                }
-                if cases.iter().any(|(c, _)| *c == k) {
-                    return Err(format!(
-                        "line {line}: `{n}` has two cases with the kind \"{k}\""
-                    ));
-                }
-                cases.push((k, fs));
-            }
+        if !matches!(self.peek(), Some(Tok::Text(_) | Tok::Punct('{'))) {
+            return self.fail("a record `{ ... }` or cases in quotes");
+        }
+        let mut arms = self.arms()?;
+        if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
+            let (tag, cases) = cases(arms, &format!("`{n}`"), line)?;
             let name = if type_params.is_empty() {
                 n.to_owned()
             } else {
                 format!("{n}<{}>", type_params.join(", "))
             };
-            Wit::Tagged(name, tag, cases)
-        } else if self.is_punct('{') {
-            self.record()?
-        } else {
-            return self.fail("a record `{ ... }` or cases in quotes");
-        })
+            return Ok(Wit::Tagged(Some(name), tag, cases));
+        }
+        if let Some(members) = literals(&arms) {
+            if !type_params.is_empty() {
+                return Err(format!(
+                    "line {line}: `{n}` is a set of names and takes no type parameters"
+                ));
+            }
+            return Ok(Wit::Enum(Some(n.to_owned()), members));
+        }
+        match arms.pop() {
+            Some(Arm::Ty(w @ Wit::Record(_))) if arms.is_empty() => Ok(w),
+            _ => Err(format!(
+                "line {line}: `{n}` names a record, a set of texts in quotes or a union of cases that one field tells apart"
+            )),
+        }
     }
 
     fn starts_case(&self) -> bool {
@@ -373,13 +397,25 @@ impl Reader<'_> {
         self.fields().map(Wit::Record)
     }
 
-    fn fields(&mut self) -> Result<Vec<(String, Wit)>, String> {
+    fn typed(&mut self, name: String) -> Result<Field, String> {
+        let optional = self.is_punct('?');
+        self.at += usize::from(optional);
+        self.punct(':')?;
+        let line = self.line();
+        match self.ty()? {
+            Wit::Option(_) if optional => Err(format!(
+                "line {line}: `{name}?:` may be left out, and its type takes `null` too: write `{name}?: T`, or `{name}: T | null`"
+            )),
+            t if optional => Ok(Field::optional(name, t)),
+            t => Ok(Field::new(name, t)),
+        }
+    }
+
+    fn fields(&mut self) -> Result<Vec<Field>, String> {
         let mut fs = vec![];
         while !self.is_punct('}') {
             let f = self.name()?;
-            self.punct(':')?;
-            let t = self.ty()?;
-            fs.push((f, t));
+            fs.push(self.typed(f)?);
             if self.is_punct(';') {
                 self.at += 1;
             } else if !self.is_punct('}') {
@@ -467,17 +503,12 @@ impl Reader<'_> {
         })
     }
 
-    fn params(&mut self) -> Result<Vec<WorldParam>, String> {
+    fn params(&mut self) -> Result<Vec<Field>, String> {
         self.punct('(')?;
         let mut ps = vec![];
         while !self.is_punct(')') {
             let name = self.name()?;
-            self.punct(':')?;
-            let p = WorldParam {
-                name,
-                ty: self.ty()?,
-            };
-            ps.push(p);
+            ps.push(self.typed(name)?);
             if self.is_punct(',') {
                 self.at += 1;
             } else if !self.is_punct(')') {
@@ -498,7 +529,7 @@ impl Reader<'_> {
         let (result, is_async) = self.result()?;
         self.depth -= 1;
         Ok(Wit::Func(Box::new(FuncType {
-            params: params.into_iter().map(|p| (p.name, p.ty)).collect(),
+            params,
             result,
             is_async,
         })))
@@ -542,43 +573,56 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn arms(&mut self) -> Result<Vec<Arm>, String> {
+        let mut arms = vec![self.postfix()?];
+        while self.is_punct('|') && self.peek_at(1) != Some(&Tok::Word("null".to_owned())) {
+            self.at += 1;
+            arms.push(self.postfix()?);
+        }
+        Ok(arms)
+    }
+
     fn ty(&mut self) -> Result<Wit, String> {
         if self.starts_fn() {
             return self.func_type();
         }
         self.nest()?;
-        let mut arms = vec![self.postfix()?];
-        let mut nulls = 0;
+        let line = self.line();
+        let mut arms = self.arms()?;
+        let mut w = if arms.len() == 1 {
+            arms.remove(0).alone()
+        } else if let Some(members) = literals(&arms) {
+            Wit::Enum(None, members)
+        } else if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
+            let (tag, cases) = cases(arms, "a union", line)?;
+            Wit::Tagged(None, tag, cases)
+        } else {
+            return self.fail("a tagged union with `kind` instead of a union of types");
+        };
         while self.is_punct('|') {
             self.at += 1;
-            if self.is_word("null") {
-                self.at += 1;
-                nulls += 1;
-                continue;
-            }
-            if nulls > 0 {
+            if !self.is_word("null") {
                 return self.fail("`null` last");
             }
-            arms.push(self.postfix()?);
-        }
-        if arms.len() > 1 {
-            return self.fail("a tagged union with `kind` instead of a union of types");
-        }
-        let mut w = arms.remove(0);
-        for _ in 0..nulls {
+            self.at += 1;
             w = Wit::Option(Box::new(w));
         }
         self.depth -= 1;
         Ok(w)
     }
 
-    fn postfix(&mut self) -> Result<Wit, String> {
-        let mut w = self.primary()?;
+    fn postfix(&mut self) -> Result<Arm, String> {
+        let mut arm = if self.starts_case() {
+            let (tag, case) = self.case()?;
+            Arm::Case(tag, case)
+        } else {
+            Arm::Ty(self.primary()?)
+        };
         while self.is_punct('[') && self.peek_at(1) == Some(&Tok::Punct(']')) {
             self.at += 2;
-            w = Wit::List(Box::new(w));
+            arm = Arm::Ty(Wit::List(Box::new(arm.alone())));
         }
-        Ok(w)
+        Ok(arm)
     }
 
     fn close_angle(&mut self) -> Result<usize, String> {
@@ -604,6 +648,11 @@ impl Reader<'_> {
         }
         if self.is_punct('{') {
             return self.record();
+        }
+        if let Some(Tok::Text(s)) = self.peek() {
+            let w = Wit::Enum(None, vec![s.clone()]);
+            self.at += 1;
+            return Ok(w);
         }
         let start = self.toks.get(self.at).map_or(0, |t| t.2);
         let n = self.name()?;

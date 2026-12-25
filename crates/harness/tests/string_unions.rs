@@ -278,11 +278,6 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "type Id = \"none\" | i64;\nexport function f(x: Id): i64 {\n  return 0;\n}\n",
         "1:11: a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart [literals-only-union]",
     ),
-    (
-        "inline union to the host",
-        "export function f(s: \"a\" | \"b\"): i64 {\n  return s === \"a\" ? 1 : 0;\n}\n",
-        "1:19: a string union crosses to the host as an enum, and an enum needs a name: `type Name = \"a\" | \"b\"` [name-unions-across]",
-    ),
 ];
 
 #[test]
