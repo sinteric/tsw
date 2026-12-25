@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use harness::{Checker, generate, split};
+use harness::{Checker, generate, generate_objects, split};
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {
@@ -10,8 +10,12 @@ thread_local! {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let src = generate(data);
-    let parts = data.first().map_or(0, |b| usize::from(b % 4));
+    let first = data.first().map_or(0, |b| usize::from(*b));
+    let (src, parts) = if first >= 192 {
+        (generate_objects(data), 0)
+    } else {
+        (generate(data), first % 4)
+    };
     CHECKER.with_borrow_mut(|c| {
         let got = if parts == 0 {
             c.check(&src)

@@ -84,7 +84,7 @@ fn bind(
                     .zip(ys)
                     .all(|((m, a), (n, b))| m == n && bind(a, b, params, binds, names))
         }
-        (Wit::Tagged(m, xs), Wit::Tagged(n, ys)) => {
+        (Wit::Tagged(m, s, xs), Wit::Tagged(n, t, ys)) if s == t => {
             if mentions(m, params) {
                 names.push((m.clone(), n.clone()));
             } else if m != n {
@@ -132,8 +132,9 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
             result: f.result.as_ref().map(each),
             is_async: f.is_async,
         })),
-        Wit::Tagged(n, cs) => Wit::Tagged(
+        Wit::Tagged(n, tag, cs) => Wit::Tagged(
             fill_name(n, params, shown),
+            tag.clone(),
             cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
         ),
         w => w.clone(),
@@ -179,7 +180,7 @@ fn uses(t: &Wit, p: &str) -> bool {
         Wit::Handle(h) | Wit::Enum(h, _) => mentions(h, &one),
         Wit::List(w) | Wit::Option(w) => uses(w, p),
         Wit::Record(fs) => fs.iter().any(|(_, w)| uses(w, p)),
-        Wit::Tagged(_, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
+        Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|(_, w)| uses(w, p)),
         Wit::Func(f) => {
             f.params.iter().any(|(_, w)| uses(w, p))
                 || f.result.as_ref().is_some_and(|w| uses(w, p))

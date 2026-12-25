@@ -39,6 +39,8 @@ mod loops;
 mod members;
 mod nested;
 mod numbers;
+mod objects;
+mod objlit;
 mod readonly;
 mod resolve;
 mod sigs;
@@ -47,6 +49,7 @@ mod strings;
 mod switch;
 mod undo;
 mod values;
+mod why;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use values::kept_in_env;
@@ -207,6 +210,14 @@ pub(crate) struct Check<'s> {
     pub(crate) spaces: HashSet<&'s str>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     pub(crate) alias_depth: usize,
+    pub(crate) bodies: HashMap<usize, objects::Body<'s>>,
+    pub(crate) extending: Vec<usize>,
+    pub(crate) unsettled: BTreeMap<usize, objects::Unsettled>,
+    pub(crate) variants: HashSet<usize>,
+    pub(crate) filled: bool,
+    pub(crate) inline_structs: objects::Names,
+    pub(crate) inline_unions: objects::Names,
+    pub(crate) union_parts: Vec<(usize, Vec<Ty>)>,
     pub(crate) fns: HashMap<&'s str, FuncId>,
     pub(crate) sigs: Vec<Rc<FnSig>>,
     pub(crate) defaults: HashMap<FuncId, Rc<[Option<&'s Expression<'s>>]>>,
@@ -225,6 +236,7 @@ pub(crate) struct Check<'s> {
     pub(crate) open: HashMap<FuncId, usize>,
     pub(crate) needs: Vec<FuncId>,
     pub(crate) unknown: HashSet<FuncId>,
+    pub(crate) trials: usize,
     pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
     pub(crate) done: Vec<Option<ir::Func>>,
@@ -271,6 +283,14 @@ pub(crate) fn check<'s>(
         spaces: HashSet::new(),
         aliases: HashMap::new(),
         alias_depth: 0,
+        bodies: HashMap::new(),
+        extending: vec![],
+        unsettled: BTreeMap::new(),
+        variants: HashSet::new(),
+        filled: false,
+        inline_structs: objects::Names::default(),
+        inline_unions: objects::Names::default(),
+        union_parts: vec![],
         fns: HashMap::new(),
         sigs: vec![],
         defaults: HashMap::new(),
@@ -289,6 +309,7 @@ pub(crate) fn check<'s>(
         open: HashMap::new(),
         needs: vec![],
         unknown: HashSet::new(),
+        trials: 0,
         local_defaults: HashMap::new(),
         gives: HashMap::new(),
         done: vec![],

@@ -224,7 +224,7 @@ impl<'s> Check<'s> {
             return no_type_args(c.span, &format!("`{method}`"));
         }
         let on = self.object_of(m)?;
-        if matches!(on.ty, Ty::Struct(..) | Ty::Variant(..))
+        if matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
             && !self.has_method(&on.ty, method)
             && self.field(&on.ty, method, m.span).is_ok()
         {

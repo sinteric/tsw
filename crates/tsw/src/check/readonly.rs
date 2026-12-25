@@ -260,38 +260,29 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn field_writable(&self, obj: Span, ot: &Ty, name: &str, span: Span) -> C<()> {
-        let (def, fields, ro) = match ot {
-            Ty::Struct(i, _) if self.t.structs[*i].cls.is_none() => (
-                &self.t.structs[*i].name,
-                &self.t.structs[*i].fields,
-                &self.t.structs[*i].ro,
-            ),
-            Ty::Variant(u, v, _) => (
-                &self.t.unions[*u].name,
-                &self.t.unions[*u].variants[*v].fields,
-                &self.t.unions[*u].variants[*v].ro,
-            ),
-            _ => return Ok(()),
+        let kept = |st: &usize| {
+            let own = self.t.structs[*st].cls.is_none();
+            let p = self.t.field_named(*st, name);
+            own && p.is_some_and(|p| self.t.field_kept(*st, p))
         };
-        match fields.iter().position(|(n, _)| n == name) {
-            Some(p) if ro.get(p).copied().unwrap_or(false) => fail(
+        match self.t.members(ot).into_iter().find(kept) {
+            Some(st) => fail(
                 span,
                 "readonly-field-set-once",
                 format!(
-                    "`{name}` is a readonly field of {def}: it is set when the object is made; make a new object, `{{ ...{}, {name}: ... }}`",
+                    "`{name}` is a readonly field of {}: it is set when the object is made; make a new object, `{{ ...{}, {name}: ... }}`",
+                    self.t.structs[st].name,
                     self.text(obj)
                 ),
             ),
-            _ => Ok(()),
+            None => Ok(()),
         }
     }
 }
 
 fn has_ro(t: &Ty) -> bool {
     match t {
-        Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
-            *r != Ro::Mut
-        }
+        Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r != Ro::Mut,
         Ty::Array(el, ro, _) => *ro || has_ro(el),
         Ty::Null(t) => has_ro(t),
         _ => false,
@@ -300,9 +291,7 @@ fn has_ro(t: &Ty) -> bool {
 
 fn has_parts(t: &Ty) -> bool {
     match t {
-        Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
-            *r == Ro::Parts
-        }
+        Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Parts,
         Ty::Array(el, ..) => has_parts(el),
         Ty::Null(t) => has_parts(t),
         _ => false,

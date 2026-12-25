@@ -1,4 +1,4 @@
-use crate::wit::{FuncType, WIT_DEPTH, Wit};
+use crate::wit::{FuncType, Tag, WIT_DEPTH, Wit};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct World {
@@ -129,7 +129,7 @@ impl World {
                     .collect::<Vec<_>>()
                     .join(" | "),
                 Wit::Record(fs) => record_ts(fs, &self.types),
-                Wit::Tagged(_, cs) => tagged_ts(cs, &self.types),
+                Wit::Tagged(_, tag, cs) => tagged_ts(tag, cs, &self.types),
                 _ => continue,
             };
             out.push_str("type ");
@@ -606,7 +606,7 @@ impl WitText {
             cases.push((c, fields));
             self.eat(",");
         }
-        let w = Wit::Tagged(n.clone(), cases);
+        let w = Wit::Tagged(n.clone(), Tag::default(), cases);
         self.named.push(WorldType::plain(&n, w.clone()));
         self.types.push((n, w));
         Ok(())
@@ -694,10 +694,11 @@ fn record_ts(fs: &[(String, Wit)], named: &[WorldType]) -> String {
     format!("{{ {} }}", fs.join("; "))
 }
 
-fn tagged_ts(cs: &[(String, Vec<(String, Wit)>)], named: &[WorldType]) -> String {
+fn tagged_ts(tag: &Tag, cs: &[(String, Vec<(String, Wit)>)], named: &[WorldType]) -> String {
     cs.iter()
         .map(|(k, fs)| {
-            let mut parts = vec![format!("kind: \"{k}\"")];
+            let quote = if tag.bools { "" } else { "\"" };
+            let mut parts = vec![format!("{}: {quote}{k}{quote}", tag.field)];
             parts.extend(fs.iter().map(|(n, t)| format!("{n}: {}", wit_ts(t, named))));
             format!("{{ {} }}", parts.join("; "))
         })
@@ -744,7 +745,7 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
                 })
             })
             .unwrap_or_else(|| record_ts(fs, named)),
-        Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, _) => n.clone(),
+        Wit::Handle(n) | Wit::Enum(n, _) | Wit::Tagged(n, ..) => n.clone(),
         Wit::Func(f) => func_type_ts(f, named),
     }
 }

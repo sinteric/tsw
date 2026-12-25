@@ -55,6 +55,7 @@ fn doc() -> Wit {
 fn hold() -> Wit {
     Wit::Tagged(
         "Hold".into(),
+        tsw::Tag::default(),
         vec![
             ("flag".into(), vec![("flag".into(), Wit::Bool)]),
             ("busy".into(), vec![("why".into(), Wit::String)]),

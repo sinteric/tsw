@@ -1,7 +1,8 @@
 use wasm_encoder::ValType;
 
+use crate::known::Value;
 use crate::types::Ty;
-use crate::wit::{FuncType, Interface, Item, Wit};
+use crate::wit::{FuncType, Interface, Item, Tag, Wit};
 
 use super::Out;
 
@@ -16,7 +17,7 @@ pub(crate) fn align_to(n: u32, a: u32) -> u32 {
 pub(crate) fn is_compound(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Variant(..) | Ty::Dec
+        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Cases(..) | Ty::Dec
     )
 }
 
@@ -31,7 +32,7 @@ pub(crate) fn tag_width(n: usize) -> u32 {
 impl Out<'_> {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
-            Ty::Void | Ty::NullLit | Ty::Never => return None,
+            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) => return None,
             Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
@@ -46,22 +47,7 @@ impl Out<'_> {
             ),
             Ty::Res(i) => Wit::Handle(self.t.resources[*i].name.clone()),
             Ty::Lits(i) => Wit::Enum(self.t.lits_name(*i), self.t.lits[*i].members.clone()),
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => Wit::Tagged(
-                self.t.unions[*u].name.clone(),
-                self.t.unions[*u]
-                    .variants
-                    .iter()
-                    .map(|v| {
-                        Some((
-                            v.kind.clone(),
-                            v.fields
-                                .iter()
-                                .map(|(n, f)| Some((n.clone(), self.wit(f)?)))
-                                .collect::<Option<_>>()?,
-                        ))
-                    })
-                    .collect::<Option<_>>()?,
-            ),
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.wit_union(*u)?,
             Ty::Dec => Wit::Decimal,
             Ty::Places => Wit::Places,
             Ty::Fn(k) => {
@@ -76,6 +62,30 @@ impl Out<'_> {
                 )))
             }
         })
+    }
+
+    fn wit_union(&self, u: usize) -> Option<Wit> {
+        let def = &self.t.unions[u];
+        let mut bools = false;
+        let mut cases = vec![];
+        for (v, st) in def.variants.iter().enumerate() {
+            let kind = match self.t.kind_of(u, v)? {
+                Value::Str(s) => s.to_string(),
+                Value::Bool(b) => {
+                    bools = true;
+                    b.to_string()
+                }
+                Value::Num(_) => return None,
+            };
+            let own = self.t.fields(*st).iter().filter(|(n, _)| *n != def.tag);
+            let fields = own.map(|(n, f)| Some((n.clone(), self.wit(f)?)));
+            cases.push((kind, fields.collect::<Option<_>>()?));
+        }
+        let tag = Tag {
+            field: def.tag.clone(),
+            bools,
+        };
+        Some(Wit::Tagged(def.name.clone(), tag, cases))
     }
 
     fn item(&self, name: &str, params: &[Ty], ret: &Ty) -> Item {
@@ -122,7 +132,7 @@ impl Out<'_> {
                 v.extend(self.cflat(x));
                 v
             }
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
                 let mut v = vec![ValType::I32];
                 v.extend(self.tagged_join(*u));
                 v
@@ -131,14 +141,38 @@ impl Out<'_> {
         }
     }
 
-    pub(crate) fn case_flat(&self, fields: &[(String, Ty)]) -> Vec<ValType> {
-        fields.iter().flat_map(|(_, f)| self.cflat(f)).collect()
+    pub(crate) fn case_flat(&self, fields: &[Ty]) -> Vec<ValType> {
+        fields.iter().flat_map(|f| self.cflat(f)).collect()
+    }
+
+    fn case_fields(&self, u: usize, st: usize) -> Vec<(usize, Ty)> {
+        let tag = &self.t.unions[u].tag;
+        let all = self.t.fields(st).iter().enumerate();
+        all.filter(|(_, (n, _))| n != tag)
+            .map(|(k, (_, t))| (k, t.clone()))
+            .collect()
+    }
+
+    pub(crate) fn all_cases(&self, u: usize) -> Vec<Vec<Ty>> {
+        let all = self.t.unions[u].variants.iter();
+        all.map(|st| {
+            self.case_fields(u, *st)
+                .into_iter()
+                .map(|(_, t)| t)
+                .collect()
+        })
+        .collect()
+    }
+
+    pub(crate) fn case_parts(&self, u: usize, st: usize) -> Vec<(usize, u32)> {
+        let (at, types): (Vec<usize>, Vec<Ty>) = self.case_fields(u, st).into_iter().unzip();
+        at.into_iter().zip(self.case_layout(&types).2).collect()
     }
 
     pub(crate) fn tagged_join(&self, u: usize) -> Vec<ValType> {
         let mut out: Vec<ValType> = vec![];
-        for v in &self.t.unions[u].variants {
-            for (j, t) in self.case_flat(&v.fields).into_iter().enumerate() {
+        for case in self.all_cases(u) {
+            for (j, t) in self.case_flat(&case).into_iter().enumerate() {
                 match out.get(j) {
                     None => out.push(t),
                     Some(w) => out[j] = join_flat(*w, t),
@@ -148,9 +182,12 @@ impl Out<'_> {
         out
     }
 
-    pub(crate) fn case_layout(&self, fields: &[(String, Ty)]) -> (u32, u32, Vec<u32>) {
+    pub(crate) fn case_layout<'t>(
+        &self,
+        fields: impl IntoIterator<Item = &'t Ty>,
+    ) -> (u32, u32, Vec<u32>) {
         let (mut s, mut a, mut offs) = (0, 1, vec![]);
-        for (_, f) in fields {
+        for f in fields {
             let (fs, fa) = self.size_align(f);
             s = align_to(s, fa);
             offs.push(s);
@@ -161,11 +198,11 @@ impl Out<'_> {
     }
 
     pub(crate) fn tagged_layout(&self, u: usize) -> (u32, u32, u32, u32) {
-        let vs = &self.t.unions[u].variants;
-        let tag = tag_width(vs.len());
+        let all = self.all_cases(u);
+        let tag = tag_width(all.len());
         let (mut ps, mut pa) = (0, 1);
-        for v in vs {
-            let (s, a, _) = self.case_layout(&v.fields);
+        for case in &all {
+            let (s, a, _) = self.case_layout(case);
             ps = ps.max(s);
             pa = pa.max(a);
         }
@@ -186,10 +223,10 @@ impl Out<'_> {
             }
             Ty::Str | Ty::Array(..) => (8, 4),
             Ty::Struct(i, _) => {
-                let (s, a, _) = self.case_layout(&self.t.structs[*i].fields);
+                let (s, a, _) = self.case_layout(self.t.fields(*i).iter().map(|(_, t)| t));
                 (s, a)
             }
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
                 let (_, _, s, a) = self.tagged_layout(*u);
                 (s, a)
             }
@@ -202,7 +239,7 @@ impl Out<'_> {
     }
 
     pub(crate) fn field_offsets(&self, i: usize) -> Vec<u32> {
-        self.case_layout(&self.t.structs[i].fields).2
+        self.case_layout(self.t.fields(i).iter().map(|(_, t)| t)).2
     }
 
     pub(crate) fn payload_off(&self, x: &Ty) -> u32 {

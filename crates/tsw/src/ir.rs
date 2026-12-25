@@ -130,7 +130,6 @@ pub(crate) struct ForOf {
 }
 
 pub(crate) enum On {
-    Kind(Expr),
     Lit(Expr),
     Tests,
 }
@@ -181,6 +180,12 @@ pub(crate) enum Piece {
     Spread(Expr),
 }
 
+pub(crate) enum Part {
+    Field(usize, Expr),
+    All(Expr),
+    Some(Expr, Vec<(usize, usize)>),
+}
+
 pub(crate) enum Kind {
     Int(i128),
     Float(f64),
@@ -204,7 +209,6 @@ pub(crate) enum Kind {
     NotNull(Box<Expr>),
     Truthy(Box<Expr>),
     Short(Box<Short>),
-    HasTag(Box<Expr>, usize, bool),
     All(Vec<Expr>),
     Any(Vec<Expr>),
     Pick(Box<[Expr; 3]>),
@@ -214,11 +218,7 @@ pub(crate) enum Kind {
     CallValue(Box<Expr>, Vec<Expr>),
     Inline(usize, Vec<Expr>),
     ToNum(Box<Expr>),
-    Object {
-        tag: Option<usize>,
-        from: Option<Box<Expr>>,
-        fields: Vec<(usize, Expr)>,
-    },
+    Object(Vec<Part>),
     Array(Vec<Piece>),
     Template(Vec<Bit>),
     Lib(Lib, Vec<Expr>),

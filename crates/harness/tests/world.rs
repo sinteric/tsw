@@ -506,6 +506,7 @@ fn a_variant_in_the_world_is_a_tagged_union() {
         label.params[0].ty,
         Wit::Tagged(
             "textSource".to_owned(),
+            tsw::Tag::default(),
             vec![
                 ("value".to_owned(), vec![("value".to_owned(), Wit::String)]),
                 (

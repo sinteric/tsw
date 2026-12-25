@@ -20,9 +20,37 @@ pub enum Wit {
     Handle(String),
     Func(Box<FuncType>),
     Enum(String, Vec<String>),
-    Tagged(String, Vec<(String, Vec<(String, Wit)>)>),
+    Tagged(String, Tag, Vec<(String, Vec<(String, Wit)>)>),
     Decimal,
     Places,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    pub field: String,
+    pub bools: bool,
+}
+
+impl Tag {
+    pub fn named(field: &str) -> Tag {
+        Tag {
+            field: field.to_owned(),
+            bools: false,
+        }
+    }
+
+    pub fn flag(field: &str) -> Tag {
+        Tag {
+            field: field.to_owned(),
+            bools: true,
+        }
+    }
+}
+
+impl Default for Tag {
+    fn default() -> Tag {
+        Tag::named("kind")
+    }
 }
 
 #[derive(Clone, Debug, Eq)]

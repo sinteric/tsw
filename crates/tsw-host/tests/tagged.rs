@@ -355,6 +355,7 @@ fn a_host_union_must_match_the_script_by_kind() {
         <Length as Value>::wit(),
         tsw::Wit::Tagged(
             "Length".into(),
+            tsw::Tag::default(),
             vec![
                 ("auto".into(), vec![]),
                 ("points".into(), vec![("value".into(), tsw::Wit::F64)]),

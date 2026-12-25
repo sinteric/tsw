@@ -19,6 +19,8 @@ mod decops;
 #[cfg(feature = "compile")]
 mod files;
 #[cfg(feature = "compile")]
+mod fits;
+#[cfg(feature = "compile")]
 mod ir;
 #[cfg(feature = "compile")]
 mod known;
@@ -45,6 +47,8 @@ mod types;
 #[cfg(feature = "compile")]
 mod typetab;
 #[cfg(feature = "compile")]
+mod visit;
+#[cfg(feature = "compile")]
 mod worldcheck;
 #[cfg(feature = "compile")]
 mod write;
@@ -57,7 +61,7 @@ pub use sites::{
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{
-    FuncType, HOST_FN, Interface, Item, Wit, call_export_name, call_host_name, param_name,
+    FuncType, HOST_FN, Interface, Item, Tag, Wit, call_export_name, call_host_name, param_name,
 };
 pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldType, camel};
 

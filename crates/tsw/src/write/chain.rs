@@ -50,12 +50,6 @@ impl<'c> Out<'c> {
                 self.truthy(&a.ty);
             }
             Kind::Short(s) => self.short(s, &x.ty),
-            Kind::HasTag(a, v, equal) => {
-                self.expr(a);
-                self.e(I::I32Load(ma(0, 2)));
-                self.e(I::I32Const(*v as i32));
-                self.e(if *equal { I::I32Eq } else { I::I32Ne });
-            }
             Kind::All(parts) => self.all_or_any(parts, true),
             Kind::Any(parts) => self.all_or_any(parts, false),
             Kind::Pick(arms) => self.pick(arms, &x.ty),
@@ -179,15 +173,16 @@ impl<'c> Out<'c> {
                 self.e(I::I32Ne);
             }
             Ty::Lits(set) => match self.t.lit_index(*set, "") {
-                Some(k) => {
-                    self.e(I::I32Const(k as i32));
+                Some(_) => {
+                    let none = self.lit_id("");
+                    self.e(I::I32Const(none));
                     self.e(I::I32Ne);
                 }
                 None => self.always(t),
             },
             Ty::NullLit => self.e(I::I32Const(0)),
             Ty::Never => self.e(I::Unreachable),
-            Ty::Bool => {}
+            Ty::Bool | Ty::Is(_) => {}
             t => self.always(t),
         }
     }

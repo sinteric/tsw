@@ -2,6 +2,7 @@ use oxc_ast::ast::{ComputedMemberExpression, Expression, NewExpression, StaticMe
 use oxc_span::Span;
 
 use crate::ir::{Expr, Kind, Lib};
+use crate::known::{Known, Value};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Ro, Ty};
 
@@ -10,35 +11,67 @@ use super::generic::Early;
 use super::{C, Check, fail};
 
 impl<'s> Check<'s> {
-    pub(crate) fn field(&self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
-        let fields = match ot {
-            Ty::Struct(i, _) => &self.t.structs[*i].fields,
-            Ty::Variant(u, v, _) => &self.t.unions[*u].variants[*v].fields,
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
-                return fail(
-                    span,
-                    "check-kind-first",
-                    format!(
-                        "{} may be any kind: switch on `.kind` before reading `.{name}`",
-                        self.t.unions[*u].name
-                    ),
-                );
-            }
+    pub(crate) fn field(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
+        let ids = match ot {
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             Ty::Null(_) => return self.maybe_null(ot, span),
             _ => return self.no_field(ot, name, span),
         };
-        let Some(p) = fields.iter().position(|(n, _)| n == name) else {
+        let at: Vec<Option<usize>> = ids.iter().map(|i| self.t.field_named(*i, name)).collect();
+        if at.iter().all(Option::is_none) {
             return self.no_field(ot, name, span);
+        }
+        let mut ty = None;
+        for (i, p) in ids.iter().zip(&at) {
+            let own = p.map(|p| self.t.fields(*i)[p].1.clone());
+            ty = match (own, ty) {
+                (None, _) => return self.not_in_all(ot, name, span),
+                (own, None) => own,
+                (Some(own), Some(ty)) => Some(match self.either_part(&ty, &own) {
+                    Some(t) => t,
+                    None => return self.not_in_all(ot, name, span),
+                }),
+            };
+        }
+        let (Some(p), Some(ty)) = (at[0], ty) else {
+            unreachable!("an object type has a member")
         };
-        let ty = &fields[p].1;
-        Ok((
-            p,
-            if ot.parts_readonly() {
-                ty.deep()
-            } else {
-                ty.clone()
-            },
-        ))
+        let ty = if ot.parts_readonly() { ty.deep() } else { ty };
+        Ok((p, ty))
+    }
+
+    fn either_part(&mut self, a: &Ty, b: &Ty) -> Option<Ty> {
+        match (a, b) {
+            (a, b) if a == b => Some(a.clone()),
+            (Ty::Null(a), Ty::Null(b)) => self.either_part(a, b).map(Ty::or_null),
+            (Ty::Null(a), b) | (b, Ty::Null(a)) if b.is_ptr() => {
+                self.either_part(a, b).map(Ty::or_null)
+            }
+            (Ty::Lits(a), Ty::Lits(b)) => Some(self.both_lits(*a, *b)),
+            (Ty::Is(_) | Ty::Bool, Ty::Is(_) | Ty::Bool) => Some(Ty::Bool),
+            (a, b) if self.t.stored_alike(b, a) => Some(a.clone()),
+            (a, b) if self.t.stored_alike(a, b) => Some(b.clone()),
+            (a, b) => self.t.joined(a, b),
+        }
+    }
+
+    pub(crate) fn not_in_all<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
+        let (Ty::Union(u, _) | Ty::Cases(u, _, _)) = ot else {
+            unreachable!("one object type has the field or not")
+        };
+        let tag = &self.t.unions[*u].tag;
+        let all = self.t.members(ot);
+        let whole = self.name(ot);
+        let why = if all.iter().any(|i| self.t.field_named(*i, name).is_none()) {
+            format!("only some members of {whole} have `{name}`")
+        } else {
+            format!("`{name}` has another type in each member of {whole}")
+        };
+        fail(
+            span,
+            "check-kind-first",
+            format!("{why}: test `.{tag}` first"),
+        )
     }
 
     fn no_field<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
@@ -119,7 +152,7 @@ impl<'s> Check<'s> {
         self.member_of(on, m)
     }
 
-    pub(crate) fn member(&self, on: Expr, name: &str, span: Span) -> C<Expr> {
+    pub(crate) fn member(&mut self, on: Expr, name: &str, span: Span) -> C<Expr> {
         if name == "length" && matches!(on.ty, Ty::Str | Ty::Lits(_) | Ty::Array(..)) {
             let on = match on.ty {
                 Ty::Lits(_) => self.convert(on, &Ty::Str),
@@ -129,7 +162,20 @@ impl<'s> Check<'s> {
             return Ok(Expr::new(kind, Ty::I64, span));
         }
         let (i, ty) = self.readable(&on.ty, name, span)?;
-        Ok(Expr::new(Kind::Field(Box::new(on), i), ty, span))
+        Ok(self.plain_flag(Expr::new(Kind::Field(Box::new(on), i), ty, span)))
+    }
+
+    pub(crate) fn plain_flag(&self, x: Expr) -> Expr {
+        let (ty, b) = match &x.ty {
+            Ty::Is(b) => (Ty::Bool, *b),
+            Ty::Null(t) => match **t {
+                Ty::Is(b) => (Ty::Bool.or_null(), b),
+                _ => return x,
+            },
+            _ => return x,
+        };
+        let known = Known::of(vec![Value::Bool(b)], false);
+        self.convert(x, &ty).with(Some(known))
     }
 
     pub(crate) fn member_of(&mut self, on: Expr, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
@@ -150,7 +196,7 @@ impl<'s> Check<'s> {
         }))
     }
 
-    pub(crate) fn readable(&self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
+    pub(crate) fn readable(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
         if self.has_method(ot, name) {
             return fail(
                 span,
@@ -161,18 +207,6 @@ impl<'s> Check<'s> {
             );
         }
         self.private_ok(ot, name, span)?;
-        if name == "kind"
-            && let Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) = ot
-        {
-            return fail(
-                span,
-                "kind-is-not-a-value",
-                format!(
-                    "compare `.kind` with a string literal (`x.kind === \"...\"`) or switch on it; {} kinds are not values",
-                    self.t.unions[*u].name
-                ),
-            );
-        }
         self.field(ot, name, span)
     }
 

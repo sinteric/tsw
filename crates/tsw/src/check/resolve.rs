@@ -1,22 +1,21 @@
 use oxc_ast::ast::{
     PropertyKey, TSFunctionType, TSLiteral, TSLiteralType, TSSignature, TSType, TSTypeName,
-    TSTypeOperatorOperator, TSTypeReference, TSUnionType,
+    TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::types::{FnSig, MAX_TYPE_DEPTH, Num, Ro, Ty};
+use crate::types::{FnSig, MAX_TYPE_DEPTH, Num, Ty};
 
+use super::objects::parts_of;
 use super::{C, Check, fail};
 
 pub(crate) const LONE: &str = "this string has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character";
 
 const FN_FORM: &str = "a function type is `(a: T, b: U) => R`";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Alias<'s> {
-    Struct(usize),
-    Union(usize),
-    Res(usize),
+    Made(Ty),
     Plain(&'s TSType<'s>),
 }
 
@@ -36,12 +35,6 @@ pub(crate) fn is_lit_union(t: &TSType<'_>) -> bool {
     }
 }
 
-pub(crate) fn is_object_union(u: &TSUnionType<'_>) -> bool {
-    u.types
-        .iter()
-        .all(|m| matches!(m, TSType::TSTypeLiteral(_)))
-}
-
 pub(crate) fn too_deep_msg() -> String {
     format!(
         "arrays nest more than {MAX_TYPE_DEPTH} levels deep here: keep the inner levels in a class with a field"
@@ -57,44 +50,11 @@ fn no_undefined<T>(span: Span) -> C<T> {
 }
 
 impl<'s> Check<'s> {
-    fn resolve_lits(&mut self, u: &TSUnionType<'_>) -> C<Option<Ty>> {
-        let mut has_null = false;
-        let mut other = false;
-        let mut members: Vec<String> = vec![];
-        for m in &u.types {
-            match (m, str_lit(m)) {
-                (TSType::TSNullKeyword(_), _) => has_null = true,
-                (_, Some(l)) => {
-                    let TSLiteral::StringLiteral(s) = &l.literal else {
-                        unreachable!("str_lit holds string literals");
-                    };
-                    let Some(v) = s.value.as_str() else {
-                        return fail(s.span, "whole-characters", LONE);
-                    };
-                    if !members.iter().any(|x| x == v) {
-                        members.push(v.to_owned());
-                    }
-                }
-                _ => other = true,
-            }
-        }
-        if members.is_empty() {
-            return Ok(None);
-        }
-        if other {
-            return fail(
-                u.span,
-                "literals-only-union",
-                "a union of string literals takes only string literals; other unions are `T | null` or tagged by `kind`",
-            );
-        }
-        let t = Ty::Lits(self.t.lit_set(members));
-        Ok(Some(if has_null { t.or_null() } else { t }))
-    }
-
     fn single_lit(&mut self, l: &TSLiteralType<'_>) -> C<Ty> {
-        let TSLiteral::StringLiteral(s) = &l.literal else {
-            return fail(l.span, "known-type-form", "this type form is not supported");
+        let s = match &l.literal {
+            TSLiteral::StringLiteral(s) => s,
+            TSLiteral::BooleanLiteral(b) => return Ok(Ty::Is(b.value)),
+            _ => return fail(l.span, "known-type-form", "this type form is not supported"),
         };
         let Some(v) = s.value.as_str() else {
             return fail(s.span, "whole-characters", LONE);
@@ -102,48 +62,86 @@ impl<'s> Check<'s> {
         Ok(Ty::Lits(self.t.lit_set(vec![v.to_owned()])))
     }
 
-    fn resolve_union(&mut self, u: &'s TSUnionType<'s>) -> C<Ty> {
-        if let Some(t) = self.resolve_lits(u)? {
-            return Ok(t);
+    fn resolve_union(&mut self, u: &'s TSUnionType<'s>, whole: &'s TSType<'s>) -> C<Ty> {
+        let (all, null) = parts_of(whole);
+        if let Some(k) = all
+            .iter()
+            .find(|m| matches!(m, TSType::TSUndefinedKeyword(_)))
+        {
+            return no_undefined(k.span());
         }
-        let mut has_null = false;
-        let mut rest = vec![];
-        for m in &u.types {
-            match m {
-                TSType::TSNullKeyword(_) => has_null = true,
-                TSType::TSUndefinedKeyword(k) => return no_undefined(k.span),
-                _ => rest.push(m),
+        let ty = match &all[..] {
+            [] => return fail(u.span, "null-with-a-type", "`null` alone is not a type"),
+            [one] => return self.nullable(one, u.span),
+            _ if self.all_objects(&all) => self.inline_union(&all, u.span)?,
+            _ => self.one_of(&all, u.span)?,
+        };
+        Ok(if null { ty.or_null() } else { ty })
+    }
+
+    fn nullable(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
+        let inner = self.resolve(t)?;
+        match inner {
+            Ty::Null(_) if self.is_param(t) => Ok(inner),
+            Ty::Null(_) => fail(span, "null-with-a-type", "`T | null | null`"),
+            Ty::Void => fail(
+                span,
+                "null-with-a-type",
+                "`void` holds no value, so `void | null` is not a type",
+            ),
+            t => Ok(Ty::Null(Box::new(t))),
+        }
+    }
+
+    fn one_of(&mut self, all: &[&'s TSType<'s>], span: Span) -> C<Ty> {
+        let mut text = false;
+        let mut null = false;
+        let mut flags = true;
+        let mut members: Vec<String> = vec![];
+        let mut other = false;
+        for m in all {
+            text |= str_lit(m).is_some();
+            let t = match m {
+                TSType::TSLiteralType(_) | TSType::TSTypeReference(_) => self.resolve(m)?,
+                _ => Ty::Void,
+            };
+            let t = match t {
+                Ty::Null(t) => {
+                    null = true;
+                    *t
+                }
+                t => t,
+            };
+            flags &= matches!(t, Ty::Is(_) | Ty::Bool);
+            let Ty::Lits(i) = t else {
+                other = true;
+                continue;
+            };
+            for v in &self.t.lits[i].members {
+                if !members.contains(v) {
+                    members.push(v.clone());
+                }
             }
         }
-        if has_null && rest.len() == 1 {
-            let inner = self.resolve(rest[0])?;
-            if matches!(inner, Ty::Null(_)) && self.is_param(rest[0]) {
-                return Ok(inner);
-            }
-            if matches!(inner, Ty::Null(_)) {
-                return fail(u.span, "null-with-a-type", "`T | null | null`");
-            }
-            if matches!(inner, Ty::Void) {
+        let ty = match other {
+            false => Ty::Lits(self.t.lit_set(members)),
+            true if flags => Ty::Bool,
+            true if text => {
                 return fail(
-                    u.span,
-                    "null-with-a-type",
-                    "`void` holds no value, so `void | null` is not a type",
+                    span,
+                    "literals-only-union",
+                    "a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart",
                 );
             }
-            Ok(Ty::Null(Box::new(inner)))
-        } else if rest.iter().all(|m| matches!(m, TSType::TSTypeLiteral(_))) {
-            fail(
-                u.span,
-                "named-object-types",
-                "a union of object types must be named with `type X = ...`",
-            )
-        } else {
-            fail(
-                u.span,
-                "no-unions-across",
-                "a union of types is tagged by `kind`: `{ kind: \"a\"; a: A } | { kind: \"b\"; b: B }`; other unions are only `T | null`",
-            )
-        }
+            true => {
+                return fail(
+                    span,
+                    "no-unions-across",
+                    "a union of types is made of object types with a field that tells them apart: `{ kind: \"a\"; a: A } | { kind: \"b\"; b: B }`; other unions are only `T | null`",
+                );
+            }
+        };
+        Ok(if null { ty.or_null() } else { ty })
     }
 
     fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> C<Ty> {
@@ -154,56 +152,61 @@ impl<'s> Check<'s> {
                 "qualified type names are not supported",
             );
         };
-        let n = id.name.as_str();
-        if r.type_arguments.is_some() && n == "Promise" {
+        self.named_type(id.name.as_str(), r.type_arguments.as_deref(), r.span)
+    }
+
+    pub(crate) fn named_type(
+        &mut self,
+        n: &'s str,
+        args: Option<&'s TSTypeParameterInstantiation<'s>>,
+        span: Span,
+    ) -> C<Ty> {
+        if args.is_some() && n == "Promise" {
             return fail(
-                r.span,
+                span,
                 "no-promise-parameter",
                 "`Promise<T>` is only allowed as the return type of an async function: await the call where you need the value",
             );
         }
-        if let Some(ta) = &r.type_arguments
+        if let Some(ta) = args
             && matches!(n, "Readonly" | "ReadonlyArray")
         {
-            return self.readonly_ref(n, &ta.params, r.span);
+            return self.readonly_ref(n, &ta.params, span);
         }
-        if let Some(t) = self.generic_ref(n, r.type_arguments.as_deref(), r.span)? {
+        if let Some(t) = self.generic_ref(n, args, span)? {
             return Ok(t);
         }
-        let Some(a) = self.aliases.get(n).copied() else {
-            return match n {
-                "decimal" => Ok(Ty::Dec),
-                "Places" => Ok(Ty::Places),
-                _ => match Num::of(n) {
-                    Some(k) => Ok(Ty::Num(k)),
-                    None => fail(r.span, "known-name", format!("unknown type `{n}`")),
-                },
-            };
-        };
-        match a {
-            Alias::Struct(i) => Ok(Ty::Struct(i, Ro::Mut)),
-            Alias::Union(i) => Ok(Ty::Union(i, Ro::Mut)),
-            Alias::Res(i) => Ok(Ty::Res(i)),
-            Alias::Plain(t) => {
-                if self.alias_depth >= MAX_TYPE_DEPTH {
-                    return fail(
-                        r.span,
-                        "type-depth",
-                        format!(
-                            "type `{n}` names itself, or names other types more than {MAX_TYPE_DEPTH} levels deep: write out the type it stands for"
-                        ),
-                    );
-                }
-                self.alias_depth += 1;
-                let got = self.resolve(t);
-                self.alias_depth -= 1;
-                let got = got?;
-                if is_lit_union(t) {
-                    self.t.name_lits(&got, n);
-                }
-                Ok(got)
+        let t = match self.aliases.get(n) {
+            Some(Alias::Made(t)) => return Ok(t.clone()),
+            Some(Alias::Plain(t)) => *t,
+            None => {
+                return match n {
+                    "decimal" => Ok(Ty::Dec),
+                    "Places" => Ok(Ty::Places),
+                    _ => match Num::of(n) {
+                        Some(k) => Ok(Ty::Num(k)),
+                        None => fail(span, "known-name", format!("unknown type `{n}`")),
+                    },
+                };
             }
+        };
+        if self.alias_depth >= MAX_TYPE_DEPTH {
+            return fail(
+                span,
+                "type-depth",
+                format!(
+                    "type `{n}` names itself, or names other types more than {MAX_TYPE_DEPTH} levels deep: write out the type it stands for"
+                ),
+            );
         }
+        self.alias_depth += 1;
+        let got = self.resolve(t);
+        self.alias_depth -= 1;
+        let got = got?;
+        if is_lit_union(t) {
+            self.t.name_lits(&got, n);
+        }
+        Ok(got)
     }
 
     pub(crate) fn resolve(&mut self, t: &'s TSType<'s>) -> C<Ty> {
@@ -241,7 +244,8 @@ impl<'s> Check<'s> {
                     }
                 }
             }
-            TSType::TSUnionType(u) => self.resolve_union(u)?,
+            TSType::TSUnionType(u) => self.resolve_union(u, t)?,
+            TSType::TSTypeLiteral(l) => self.literal_type(&l.members)?,
             TSType::TSLiteralType(l) => self.single_lit(l)?,
             TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
@@ -343,14 +347,9 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn fields(
-        &mut self,
-        members: &'s [TSSignature<'s>],
-        kind_out: Option<&mut Option<String>>,
-    ) -> C<Fields> {
+    pub(crate) fn fields(&mut self, members: &'s [TSSignature<'s>]) -> C<Fields> {
         let mut out = vec![];
         let mut ro = vec![];
-        let mut kind = None;
         for m in members {
             let TSSignature::TSPropertySignature(p) = m else {
                 return fail(
@@ -373,13 +372,6 @@ impl<'s> Check<'s> {
                 return fail(p.span, "write-types", "field needs a type");
             };
             let name = key.name.as_str();
-            if name == "kind"
-                && let TSType::TSLiteralType(lt) = &ta.type_annotation
-                && let TSLiteral::StringLiteral(s) = &lt.literal
-            {
-                kind = Some(s.value.as_str().unwrap_or("").to_owned());
-                continue;
-            }
             let t = self.resolve(&ta.type_annotation)?;
             if t == Ty::Void {
                 return fail(
@@ -397,17 +389,6 @@ impl<'s> Check<'s> {
             }
             out.push((name.to_owned(), t));
             ro.push(p.readonly);
-        }
-        match kind_out {
-            Some(k) => *k = kind,
-            None if kind.is_some() => {
-                return fail(
-                    members[0].span(),
-                    "kind-in-unions",
-                    "`kind` literal fields only belong in a union variant",
-                );
-            }
-            None => {}
         }
         Ok((out, ro))
     }
@@ -438,11 +419,6 @@ pub(crate) fn array_of(el: Ty, span: Span) -> C<Ty> {
 
 fn bad_form(t: &TSType<'_>) -> C<Ty> {
     match t {
-        TSType::TSTypeLiteral(l) => fail(
-            l.span,
-            "named-object-types",
-            "object types must be named with `type X = { ... }`",
-        ),
         TSType::TSConditionalType(c) => fail(
             c.span,
             "no-conditional-types",

@@ -276,7 +276,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
     (
         "mixed union",
         "type Id = \"none\" | i64;\nexport function f(x: Id): i64 {\n  return 0;\n}\n",
-        "1:11: a union of string literals takes only string literals; other unions are `T | null` or tagged by `kind` [literals-only-union]",
+        "1:11: a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart [literals-only-union]",
     ),
     (
         "inline union to the host",

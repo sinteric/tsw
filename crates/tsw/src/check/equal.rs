@@ -1,6 +1,4 @@
-use oxc_ast::ast::{
-    BinaryExpression, BinaryOperator as B, Expression, StaticMemberExpression, StringLiteral,
-};
+use oxc_ast::ast::{BinaryExpression, BinaryOperator as B, Expression};
 use oxc_span::Span;
 
 use crate::ir::{Expr, Kind};
@@ -11,7 +9,7 @@ use crate::types::Ty;
 use super::chain::is_equal;
 use super::cond::Test;
 use super::expr::peel;
-use super::flow::{Fact, Flow};
+use super::flow::{Fact, Flow, Owner, owner};
 use super::{C, Check, fail};
 
 pub(crate) struct Pair<'s> {
@@ -19,6 +17,7 @@ pub(crate) struct Pair<'s> {
     pub(crate) right: &'s Expression<'s>,
     pub(crate) op: B,
     pub(crate) by_case: bool,
+    pub(crate) owner: Option<Owner>,
     pub(crate) span: Span,
 }
 
@@ -29,22 +28,9 @@ impl<'s> Pair<'s> {
             right: &b.right,
             op: b.operator,
             by_case: false,
+            owner: None,
             span: b.span,
         }
-    }
-}
-
-fn kind_pair<'s>(
-    b: &'s BinaryExpression<'s>,
-) -> Option<(&'s StaticMemberExpression<'s>, &'s StringLiteral<'s>)> {
-    match (unparen(&b.left), unparen(&b.right)) {
-        (Expression::StaticMemberExpression(m), Expression::StringLiteral(s))
-        | (Expression::StringLiteral(s), Expression::StaticMemberExpression(m))
-            if m.property.name.as_str() == "kind" && !m.optional =>
-        {
-            Some((m, s))
-        }
-        _ => None,
     }
 }
 
@@ -74,9 +60,6 @@ pub(crate) fn null_side<'s>(b: &'s BinaryExpression<'s>) -> Option<&'s Expressio
 impl<'s> Check<'s> {
     pub(crate) fn eq_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
         super::chain::reject_op(b)?;
-        if let Some((m, s)) = kind_pair(b) {
-            return self.kind_test(b, m, s);
-        }
         if let Some(side) = null_side(b) {
             return self.null_test(b, side);
         }
@@ -203,17 +186,22 @@ impl<'s> Check<'s> {
             self.can_be_same(b.span, &Fact::of(&l), &Fact::of(&r))?;
         }
         let (fl, fr) = (Fact::there(&l), Fact::there(&r));
+        let left = b.owner.clone().or_else(|| owner(&l));
+        let right = owner(&r);
         let (mut same, mut other) = (self.fr().flow.clone(), self.fr().flow.clone());
-        for (e, mine, theirs) in [(b.left, &fl, &fr), (b.right, &fr, &fl)] {
+        for (e, mine, theirs, on) in [
+            (b.left, &fl, &fr, left.as_ref()),
+            (b.right, &fr, &fl, right.as_ref()),
+        ] {
             if b.by_case && std::ptr::eq(e, b.right) {
                 continue;
             }
             let Some(p) = self.path_of(e)? else {
                 continue;
             };
-            same.learn(&p, self.when_same(mine, theirs));
+            self.learn_part(&mut same, &p, on, self.when_same(mine, theirs));
             if let Some(f) = self.when_other(mine, theirs) {
-                other.learn(&p, f);
+                self.learn_part(&mut other, &p, on, f);
             }
         }
         let equal = is_equal(b.op);
@@ -272,47 +260,6 @@ impl<'s> Check<'s> {
         }
         let known: Known = self.values(mine)?.only(|v| v != only);
         Some(Fact::new(mine.ty.clone(), Some(known)))
-    }
-
-    fn kind_test(
-        &mut self,
-        b: &'s BinaryExpression<'s>,
-        m: &'s StaticMemberExpression<'s>,
-        s: &'s StringLiteral<'s>,
-    ) -> C<Test> {
-        let on = self.object_of(m)?;
-        let (Ty::Union(u, r) | Ty::Variant(u, _, r) | Ty::Cases(u, _, r)) = on.ty else {
-            let l = self.member_of(on, m)?;
-            let r = self.text_lit(s, Some(&l.ty))?;
-            return self.same_test(&Pair::of(b), l, r);
-        };
-        let v = self.kind_index(u, s.value.as_str().unwrap_or(""), s.span)?;
-        let cases = self.t.cases_of(&on.ty);
-        if !cases.contains(&v) {
-            return fail(
-                b.span,
-                "known-kind",
-                format!(
-                    "{} is never kind \"{}\", so this test is always the same",
-                    self.name(&on.ty),
-                    self.t.unions[u].variants[v].kind
-                ),
-            );
-        }
-        let rest: Vec<usize> = cases.into_iter().filter(|c| *c != v).collect();
-        let (mut is, mut not) = (self.fr().flow.clone(), self.fr().flow.clone());
-        if let Some(p) = self.path_of(&m.object)? {
-            let mut sides = [Ty::Variant(u, v, r), self.t.of_cases(u, &rest, r)];
-            if matches!(on.kind, Kind::NotNull(_)) {
-                sides = sides.map(Ty::or_null);
-            }
-            let [a, b] = sides;
-            is.learn(&p, Fact::bare(a));
-            not.learn(&p, Fact::bare(b));
-        }
-        let equal = is_equal(b.operator);
-        let x = Expr::new(Kind::HasTag(Box::new(on), v, equal), Ty::Bool, b.span);
-        Ok(sided(x, equal, is, not))
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::wit::{FuncType, WIT_DEPTH, Wit};
+use crate::wit::{FuncType, Tag, WIT_DEPTH, Wit};
 use crate::world::{OPEN_EXPORTS, World, WorldFunc, WorldParam, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +8,8 @@ enum Tok {
     Punct(char),
     Arrow,
 }
+
+type Case = (String, Vec<(String, Wit)>);
 
 struct Lexed {
     toks: Vec<(Tok, usize, usize)>,
@@ -305,15 +307,24 @@ impl Reader<'_> {
             }
             Wit::Enum(n.to_owned(), cases)
         } else if self.starts_case() {
-            let mut cases = vec![self.case()?];
+            let (tag, first) = self.case()?;
+            let mut cases = vec![first];
             while self.is_punct('|') {
                 self.at += 1;
                 if !self.starts_case() {
-                    return self.fail("a case `{ kind: \"...\"; ... }`");
+                    return self.fail(&format!("a case `{{ {}: ...; ... }}`", tag.field));
                 }
-                let (k, fs) = self.case()?;
+                let (own, (k, fs)) = self.case()?;
+                if own != tag {
+                    return Err(format!(
+                        "line {line}: the cases of `{n}` start with one field that tells them apart, `{}`",
+                        tag.field
+                    ));
+                }
                 if cases.iter().any(|(c, _)| *c == k) {
-                    return Err(format!("line {line}: `{n}` has the kind \"{k}\" twice"));
+                    return Err(format!(
+                        "line {line}: `{n}` has two cases with the kind \"{k}\""
+                    ));
                 }
                 cases.push((k, fs));
             }
@@ -322,7 +333,7 @@ impl Reader<'_> {
             } else {
                 format!("{n}<{}>", type_params.join(", "))
             };
-            Wit::Tagged(name, cases)
+            Wit::Tagged(name, tag, cases)
         } else if self.is_punct('{') {
             self.record()?
         } else {
@@ -332,21 +343,29 @@ impl Reader<'_> {
 
     fn starts_case(&self) -> bool {
         self.is_punct('{')
-            && matches!(self.peek_at(1), Some(Tok::Word(w)) if w == "kind")
+            && matches!(self.peek_at(1), Some(Tok::Word(_)))
             && self.peek_at(2) == Some(&Tok::Punct(':'))
-            && matches!(self.peek_at(3), Some(Tok::Text(_)))
+            && match self.peek_at(3) {
+                Some(Tok::Text(_)) => true,
+                Some(Tok::Word(w)) => w == "true" || w == "false",
+                _ => false,
+            }
     }
 
-    fn case(&mut self) -> Result<(String, Vec<(String, Wit)>), String> {
-        self.at += 3;
-        let Some(Tok::Text(k)) = self.peek().cloned() else {
-            return self.fail("a kind in quotes");
+    fn case(&mut self) -> Result<(Tag, Case), String> {
+        self.at += 1;
+        let field = self.name()?;
+        self.at += 1;
+        let (kind, bools) = match self.peek().cloned() {
+            Some(Tok::Text(k)) => (k, false),
+            Some(Tok::Word(k)) => (k, true),
+            _ => return self.fail("a kind"),
         };
         self.at += 1;
         if self.is_punct(';') {
             self.at += 1;
         }
-        Ok((k, self.fields()?))
+        Ok((Tag { field, bools }, (kind, self.fields()?)))
     }
 
     fn record(&mut self) -> Result<Wit, String> {

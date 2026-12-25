@@ -26,6 +26,9 @@ pub(crate) struct Mark {
     funcs: usize,
     structs: usize,
     unions: usize,
+    inline_structs: usize,
+    inline_unions: usize,
+    lits: usize,
     classes: usize,
     resources: usize,
     hosts: usize,
@@ -43,6 +46,9 @@ impl Check<'_> {
             funcs: self.done.len(),
             structs: self.t.structs.len(),
             unions: self.t.unions.len(),
+            inline_structs: self.inline_structs.len(),
+            inline_unions: self.inline_unions.len(),
+            lits: self.t.lits.len(),
             classes: self.t.classes.len(),
             resources: self.t.resources.len(),
             hosts: self.hosts.len(),
@@ -89,6 +95,10 @@ impl Check<'_> {
         self.sigs.truncate(m.funcs);
         self.t.structs.truncate(m.structs);
         self.t.unions.truncate(m.unions);
+        self.inline_structs.truncate(m.inline_structs);
+        self.inline_unions.truncate(m.inline_unions);
+        self.union_parts.truncate(m.inline_unions);
+        self.t.lits.truncate(m.lits);
         self.t.classes.truncate(m.classes);
         self.t.resources.truncate(m.resources);
         self.hosts.truncate(m.hosts);

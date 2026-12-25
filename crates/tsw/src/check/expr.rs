@@ -1,8 +1,7 @@
 use oxc_ast::ast::{
     ArrayExpression, ArrayExpressionElement, ComputedMemberExpression, ConditionalExpression,
-    Expression, IdentifierReference, LogicalExpression, LogicalOperator, ObjectExpression,
-    ObjectPropertyKind, PropertyKey, TSNonNullExpression, TemplateLiteral, UnaryExpression,
-    UnaryOperator,
+    Expression, IdentifierReference, LogicalExpression, LogicalOperator, TSNonNullExpression,
+    TemplateLiteral, UnaryExpression, UnaryOperator,
 };
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
@@ -10,7 +9,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Bit, Expr, Kind, Piece};
 use crate::known::{Known, Value};
 use crate::syntax::{flexible, unparen};
-use crate::types::{Ro, Ty};
+use crate::types::Ty;
 
 use super::cond::Test;
 use super::flow::{Fact, Path};
@@ -18,12 +17,6 @@ use super::held::Held;
 use super::infer::Code;
 use super::resolve::too_deep_msg;
 use super::{C, Check, Fail, Frame, Name, Var, fail, fail_fix};
-
-struct Shape {
-    fields: Vec<(String, Ty)>,
-    ty: Ty,
-    tag: Option<usize>,
-}
 
 pub(crate) fn root_ident<'s>(e: &'s Expression<'s>) -> Option<&'s IdentifierReference<'s>> {
     let mut cur = unparen(e);
@@ -60,6 +53,7 @@ const NULL_LEFT: &str = "`null ??` always gives its right side: write that alone
 impl<'s> Check<'s> {
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let x = self.expr_in(e, exp)?;
+        let x = self.plain_flag(x);
         if x.ty.too_deep() {
             return fail(e.span(), "type-depth", too_deep_msg());
         }
@@ -312,8 +306,6 @@ impl<'s> Check<'s> {
         if let Expression::ConditionalExpression(c) = unparen(e) {
             return self.either(c, Some(t).filter(|t| **t != Ty::NullLit));
         }
-        let inner = inner(Some(t)).unwrap_or(t);
-        let tagged = matches!(inner, Ty::Union(..) | Ty::Variant(..) | Ty::Cases(..));
         let hint = match (t.plain_lits(), unparen(e)) {
             (Some(set), Expression::StringLiteral(s)) => {
                 let known = s
@@ -323,7 +315,7 @@ impl<'s> Check<'s> {
                 known.then_some(t)
             }
             (Some(_), _) => None,
-            (None, Expression::ObjectExpression(_)) if tagged => None,
+            (None, Expression::ObjectExpression(_)) if self.t.holds_literals(t) => None,
             (None, Expression::LogicalExpression(_)) => None,
             _ if *t == Ty::NullLit => None,
             _ => Some(t),
@@ -494,174 +486,6 @@ impl<'s> Check<'s> {
         self.fr().this_ready(span)
     }
 
-    fn object_shape(
-        &self,
-        o: &'s ObjectExpression<'s>,
-        want: Option<&Ty>,
-        from: Option<&Ty>,
-    ) -> C<Shape> {
-        let st = match (want, from) {
-            (Some(Ty::Struct(i, _)), _) | (None, Some(Ty::Struct(i, _))) => Some(*i),
-            _ => None,
-        };
-        if let Some(i) = st {
-            let def = &self.t.structs[i];
-            if def.cls.is_some() {
-                let n = &def.name;
-                return fail(
-                    o.span,
-                    "new-for-classes",
-                    format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
-                );
-            }
-            return Ok(Shape {
-                fields: def.fields.clone(),
-                ty: Ty::Struct(i, Ro::Mut),
-                tag: None,
-            });
-        }
-        match (want, from) {
-            (Some(Ty::Union(..) | Ty::Variant(..) | Ty::Cases(..)) | None, Some(_)) => fail(
-                o.span,
-                "object-spread",
-                "a spread copies an object of a named object type; a union value is written out with its `kind`",
-            ),
-            (Some(Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _)), None) => {
-                self.variant_shape(o, *u)
-            }
-            _ => fail(
-                o.span,
-                "named-object-types",
-                "object literal needs a known type: annotate the variable or parameter",
-            ),
-        }
-    }
-
-    fn variant_shape(&self, o: &'s ObjectExpression<'s>, u: usize) -> C<Shape> {
-        let def = &self.t.unions[u];
-        let kind = o.properties.iter().find_map(|p| match p {
-            ObjectPropertyKind::ObjectProperty(p) => match (&p.key, &p.value) {
-                (PropertyKey::StaticIdentifier(k), Expression::StringLiteral(s))
-                    if k.name.as_str() == "kind" =>
-                {
-                    Some(s.value.as_str().unwrap_or(""))
-                }
-                _ => None,
-            },
-            _ => None,
-        });
-        let Some(kind) = kind else {
-            return fail(
-                o.span,
-                "kind-in-unions",
-                format!("{} literal needs `kind: \"...\"`", def.name),
-            );
-        };
-        let v = self.kind_index(u, kind, o.span)?;
-        Ok(Shape {
-            fields: def.variants[v].fields.clone(),
-            ty: Ty::Variant(u, v, Ro::Mut),
-            tag: Some(v),
-        })
-    }
-
-    pub(crate) fn kind_index(&self, u: usize, kind: &str, span: Span) -> C<usize> {
-        let def = &self.t.unions[u];
-        match def.variants.iter().position(|x| x.kind == kind) {
-            Some(v) => Ok(v),
-            None => fail(
-                span,
-                "known-kind",
-                format!("\"{kind}\" is not a kind of {}", def.name),
-            ),
-        }
-    }
-
-    fn object_from(&mut self, o: &'s ObjectExpression<'s>) -> C<Option<Expr>> {
-        for p in o.properties.iter().skip(1) {
-            if let ObjectPropertyKind::SpreadProperty(s) = p {
-                return fail(
-                    s.span,
-                    "object-spread",
-                    "a spread comes once, first in the literal: `{ ...o, x: 1 }`",
-                );
-            }
-        }
-        match o.properties.first() {
-            Some(ObjectPropertyKind::SpreadProperty(s)) => self.expr(&s.argument, None).map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    fn object(&mut self, o: &'s ObjectExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
-        let from = self.object_from(o)?;
-        let Shape { fields, ty, tag } =
-            self.object_shape(o, inner(exp), from.as_ref().map(|f| &f.ty))?;
-        if let Some(f) = from.as_ref().filter(|f| f.ty.plain() != ty) {
-            return fail(
-                f.span,
-                "object-spread",
-                format!(
-                    "expected {}, got {}: a spread copies an object of the same type",
-                    self.name(&ty),
-                    self.name(&f.ty)
-                ),
-            );
-        }
-        let mut out: Vec<(usize, Expr)> = vec![];
-        for prop in &o.properties {
-            let prop = match prop {
-                ObjectPropertyKind::ObjectProperty(p) if !p.key.is_computed() => p,
-                ObjectPropertyKind::SpreadProperty(_) => continue,
-                p => return fail(p.span(), "known-syntax", "only `name: value` properties"),
-            };
-            let PropertyKey::StaticIdentifier(k) = &prop.key else {
-                return fail(
-                    prop.span,
-                    "known-syntax",
-                    "property names must be identifiers",
-                );
-            };
-            let n = k.name.as_str();
-            if n == "kind" && tag.is_some() {
-                continue;
-            }
-            let Some(fi) = fields.iter().position(|(f, _)| f == n) else {
-                return fail(
-                    prop.span,
-                    "known-field",
-                    format!("{} has no field `{n}`", self.name(&ty)),
-                );
-            };
-            if out.iter().any(|(i, _)| *i == fi) {
-                return fail(prop.span, "one-definition", format!("`{n}` given twice"));
-            }
-            out.push((fi, self.expr_as(&prop.value, &fields[fi].1)?));
-        }
-        let given = |i: usize| out.iter().any(|(j, _)| *j == i);
-        if from.is_none()
-            && let Some(fi) = (0..fields.len()).find(|i| !given(*i))
-        {
-            return fail(
-                o.span,
-                "every-field",
-                format!("missing field `{}`", fields[fi].0),
-            );
-        }
-        let shared = from.as_ref().is_some_and(|f| f.ty.parts_readonly())
-            && (0..fields.len()).any(|i| !given(i) && fields[i].1.deep() != fields[i].1);
-        let ty = match ty {
-            Ty::Struct(i, _) if shared => Ty::Struct(i, Ro::Parts),
-            t => t,
-        };
-        let kind = Kind::Object {
-            tag,
-            from: from.map(Box::new),
-            fields: out,
-        };
-        Ok(Expr::new(kind, ty, o.span))
-    }
-
     fn array(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let mut early = None;
         let el = match inner(exp) {
@@ -694,6 +518,10 @@ impl<'s> Check<'s> {
             }
             let x = match done {
                 Some(x) if self.t.assignable(&x.ty, &el.ty) => self.convert(x, &el.ty),
+                _ if !named && self.is_new_kind(e, &el.ty) => {
+                    let x = self.expr(e, None)?;
+                    self.fit(x, &el.ty, e.span())?
+                }
                 _ => self.elem_as(e, &el)?,
             };
             held.add(self, self.exact(&el.ty, &x));
@@ -701,6 +529,10 @@ impl<'s> Check<'s> {
         }
         let ty = if named { el } else { held.all(self, el) }.list();
         Ok(Expr::new(Kind::Array(pieces), ty, a.span))
+    }
+
+    fn is_new_kind(&self, e: &Expression<'_>, el: &Ty) -> bool {
+        matches!(unparen(e), Expression::ObjectExpression(_)) && self.t.holds_literals(el)
     }
 
     fn element_type(&mut self, a: &'s ArrayExpression<'s>) -> C<(Ty, Expr)> {

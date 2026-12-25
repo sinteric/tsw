@@ -165,6 +165,7 @@ fn the_wit_of_an_instance_fills_in_its_arguments() {
         <Maybe<i64> as Value>::wit(),
         Wit::Tagged(
             "Maybe<i64>".into(),
+            tsw::Tag::default(),
             vec![
                 ("none".into(), vec![]),
                 ("some".into(), vec![("value".into(), Wit::S64)]),
@@ -201,7 +202,11 @@ fn param(name: &str, ty: Wit) -> WorldParam {
 #[test]
 fn an_instance_with_no_generic_type_is_refused() {
     let mut h = Host::<()>::new(Engine::Wasmi);
-    let boxed = Wit::Tagged("Box<i64>".into(), vec![("full".into(), vec![])]);
+    let boxed = Wit::Tagged(
+        "Box<i64>".into(),
+        tsw::Tag::default(),
+        vec![("full".into(), vec![])],
+    );
     h.func_dyn("open", vec![param("b", boxed)], None, |_, _| Ok(None));
     let m = refused(&h);
     assert!(
@@ -215,6 +220,7 @@ fn an_instance_with_the_wrong_count_of_arguments_is_refused() {
     let mut h = host(Engine::Wasmi);
     let two = Wit::Tagged(
         "Maybe<i64, f64>".into(),
+        tsw::Tag::default(),
         vec![
             ("none".into(), vec![]),
             ("some".into(), vec![("value".into(), Wit::S64)]),

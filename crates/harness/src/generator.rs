@@ -1,6 +1,9 @@
 use std::fmt::Write as _;
 
 mod forms;
+mod objects;
+
+pub use objects::generate_objects;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {

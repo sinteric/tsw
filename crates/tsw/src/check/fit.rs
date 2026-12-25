@@ -2,7 +2,7 @@ use oxc_ast::ast::Expression;
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind};
-use crate::known::Known;
+use crate::known::{Known, Value};
 use crate::types::{Num, Ty};
 
 use super::flow::Fact;
@@ -54,6 +54,9 @@ impl<'s> Check<'s> {
             let lits = self.as_lits(got, Some(want));
             return Ok(self.convert(lits, want));
         }
+        if self.fits_flag(&got, want) {
+            return Ok(self.convert(got, want));
+        }
         let t = &got.ty;
         self.list_mismatch(t, want, span)?;
         if self.t.assignable(&t.plain(), &want.plain()) {
@@ -77,13 +80,26 @@ impl<'s> Check<'s> {
                 "no-mixed-numbers",
                 format!(" (convert with `{}(...)`)", k.conv()),
             ),
-            _ => ("type-mismatch", String::new()),
+            _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
         fail(
             span,
             rule,
             format!("expected {}, got {}{hint}", self.name(want), self.name(t)),
         )
+    }
+
+    fn fits_flag(&self, got: &Expr, want: &Ty) -> bool {
+        let (t, null) = match (&got.ty, want) {
+            (Ty::Null(g), Ty::Null(w)) => (w, **g == Ty::Bool),
+            (g, Ty::Null(w)) => (w, *g == Ty::Bool),
+            (g, w) => (&Box::new(w.clone()), *g == Ty::Bool),
+        };
+        let Ty::Is(b) = **t else {
+            return false;
+        };
+        let own = self.values(&self.own(got));
+        null && own.is_some_and(|k| k.vals.iter().all(|v| *v == Value::Bool(b)))
     }
 
     fn list_mismatch(&self, got: &Ty, want: &Ty, span: Span) -> C<()> {

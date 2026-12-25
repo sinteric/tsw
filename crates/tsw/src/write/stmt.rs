@@ -391,16 +391,14 @@ impl<'c> Out<'c> {
 
     fn switch(&mut self, sw: &'c Switch, n: i64) {
         let tag = self.tmp(ValType::I32);
+        let mut ids = vec![];
         match &sw.on {
             On::Tests => {}
             On::Lit(x) => {
                 self.expr(x);
                 self.e(I::LocalSet(tag));
-            }
-            On::Kind(x) => {
-                self.expr(x);
-                self.e(I::I32Load(ma(0, 2)));
-                self.e(I::LocalSet(tag));
+                let set = x.ty.plain_lits().expect("a switch on literals");
+                ids = self.set_ids(set);
             }
         }
         self.e(I::Block(BlockType::Empty));
@@ -408,7 +406,10 @@ impl<'c> Out<'c> {
         let arms = sw.arms.iter().map(|a| (Some(&a.test), &a.body));
         for (test, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
             let test = |s: &mut Self| match test {
-                Some(ArmTest::Cases(tests)) => s.is_one_of(tag, tests),
+                Some(ArmTest::Cases(tests)) => {
+                    let own: Vec<i32> = tests.iter().map(|k| ids[*k]).collect();
+                    s.is_one_of(tag, &own);
+                }
                 Some(ArmTest::When(x)) => s.expr(x),
                 None => s.e(I::I32Const(1)),
             };
@@ -428,10 +429,10 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    pub(crate) fn is_one_of(&mut self, tag: u32, tests: &[usize]) {
-        for (n, v) in tests.iter().enumerate() {
+    pub(crate) fn is_one_of(&mut self, tag: u32, ids: &[i32]) {
+        for (n, id) in ids.iter().enumerate() {
             self.e(I::LocalGet(tag));
-            self.e(I::I32Const(*v as i32));
+            self.e(I::I32Const(*id));
             self.e(I::I32Eq);
             if n > 0 {
                 self.e(I::I32Or);

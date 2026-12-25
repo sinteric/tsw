@@ -83,8 +83,8 @@ impl<'s> Check<'s> {
         let taken = self.const_names.contains_key(name)
             || self.host_fns.contains_key(name)
             || builtin(name)
-            || matches!(self.aliases.get(name), Some(Alias::Res(_)))
-            || matches!(self.aliases.get(name), Some(Alias::Struct(i)) if self.t.structs[*i].cls.is_some());
+            || matches!(self.aliases.get(name), Some(Alias::Made(Ty::Res(_))))
+            || matches!(self.aliases.get(name), Some(Alias::Made(t)) if self.t.class_of(t).is_some());
         if taken {
             return taken_name(span, name);
         }

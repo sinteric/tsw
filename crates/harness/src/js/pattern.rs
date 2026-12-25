@@ -48,14 +48,15 @@ impl Printer<'_> {
     }
 
     fn object_pattern(&mut self, o: &ObjectPattern) -> R {
-        if o.rest.is_some() {
-            return Err("`...rest` of an object is not printed".into());
-        }
         self.w("{ ");
         for p in &o.properties {
             self.key(&p.key)?;
             self.pattern(&p.value)?;
             self.w(", ");
+        }
+        if let Some(r) = &o.rest {
+            self.w("...");
+            self.pattern(&r.argument)?;
         }
         self.w("}");
         Ok(())
@@ -131,9 +132,6 @@ impl Printer<'_> {
     }
 
     fn object_target(&mut self, o: &ObjectAssignmentTarget) -> R {
-        if o.rest.is_some() {
-            return Err("`...rest` of an object is not printed".into());
-        }
         self.w("{ ");
         for p in &o.properties {
             match p {
@@ -152,6 +150,10 @@ impl Printer<'_> {
                 }
             }
             self.w(", ");
+        }
+        if let Some(r) = &o.rest {
+            self.w("...");
+            self.target(&r.target)?;
         }
         self.w("}");
         Ok(())

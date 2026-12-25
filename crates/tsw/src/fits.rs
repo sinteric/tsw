@@ -1,0 +1,229 @@
+use crate::types::{Ro, Ty};
+use crate::typetab::Types;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Obj {
+    st: usize,
+    ro: Ro,
+}
+
+#[derive(Default)]
+struct Trust(Vec<(Obj, Obj)>);
+
+impl Trust {
+    fn given(&mut self, pair: (Obj, Obj), f: impl FnOnce(&mut Trust) -> bool) -> bool {
+        if self.0.contains(&pair) {
+            return true;
+        }
+        let at = self.0.len();
+        self.0.push(pair);
+        let ok = f(self);
+        if !ok {
+            self.0.truncate(at);
+        }
+        ok
+    }
+}
+
+fn is_object(t: &Ty) -> bool {
+    matches!(t, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
+}
+
+impl Types {
+    pub(crate) fn assignable(&self, from: &Ty, to: &Ty) -> bool {
+        self.fits(from, to, true, &mut Trust::default())
+    }
+
+    pub(crate) fn stored_alike(&self, from: &Ty, to: &Ty) -> bool {
+        self.fits(from, to, false, &mut Trust::default())
+    }
+
+    pub(crate) fn same(&self, a: &Ty, b: &Ty) -> bool {
+        self.same_in(a, b, &mut Trust::default())
+    }
+
+    fn same_in(&self, a: &Ty, b: &Ty, by: &mut Trust) -> bool {
+        a == b || self.fits(a, b, false, by) && self.fits(b, a, false, by)
+    }
+
+    fn fits(&self, from: &Ty, to: &Ty, value: bool, by: &mut Trust) -> bool {
+        if from == to || *from == Ty::Never {
+            return true;
+        }
+        match (from, to) {
+            (from, to) if is_object(from) && is_object(to) => self.objects_fit(from, to, by),
+            (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
+                let holds = match (k, w) {
+                    (_, None) => true,
+                    (Some(k), Some(w)) => k.within(w),
+                    (None, Some(_)) => false,
+                };
+                holds
+                    && if *t {
+                        self.fits(a, b, false, by)
+                    } else {
+                        !*f && self.same_in(a, b, by)
+                    }
+            }
+            (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
+            (Ty::Lits(_), Ty::Str) => value,
+            (Ty::Is(_), Ty::Bool) => true,
+            (Ty::NullLit, Ty::Null(_)) => value,
+            (Ty::Null(a), Ty::Null(b)) => self.fits(a, b, value, by),
+            (f, Ty::Null(t)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn members(&self, t: &Ty) -> Vec<usize> {
+        match t {
+            Ty::Struct(i, _) => vec![*i],
+            Ty::Union(u, _) => self.unions[*u].variants.clone(),
+            Ty::Cases(u, vs, _) => {
+                let all = &self.unions[*u].variants;
+                vs.iter().map(|v| all[*v]).collect()
+            }
+            Ty::Null(t) => self.members(t),
+            _ => vec![],
+        }
+    }
+
+    fn objects_fit(&self, from: &Ty, to: &Ty, by: &mut Trust) -> bool {
+        let (f, t) = (ro_of(from), ro_of(to));
+        let to = self.members(to);
+        self.members(from).into_iter().all(|a| {
+            let from = Obj { st: a, ro: f };
+            let own = to.contains(&a);
+            own && self.ro_fits(f, t, self.fields(a))
+                || to
+                    .iter()
+                    .any(|b| self.object_fits(from, Obj { st: *b, ro: t }, by))
+        })
+    }
+
+    fn object_fits(&self, a: Obj, b: Obj, by: &mut Trust) -> bool {
+        if a.st == b.st {
+            return self.ro_fits(a.ro, b.ro, self.fields(a.st));
+        }
+        if self.structs[b.st].cls.is_some() {
+            return false;
+        }
+        by.given((a, b), |by| {
+            (0..self.fields(b.st).len()).all(|j| self.field_fits(a, b, j, by))
+        })
+    }
+
+    fn field_fits(&self, a: Obj, b: Obj, j: usize, by: &mut Trust) -> bool {
+        let (name, to) = &self.fields(b.st)[j];
+        let Some(i) = self.public_field(a.st, name) else {
+            return false;
+        };
+        let from = part(&self.fields(a.st)[i].1, a.ro);
+        let to = part(to, b.ro);
+        let only_read = b.ro == Ro::Deep || self.structs[b.st].ro.get(j) == Some(&true);
+        if only_read {
+            return self.fits(&from, &to, false, by);
+        }
+        a.ro != Ro::Deep && !self.field_kept(a.st, i) && self.same_in(&from, &to, by)
+    }
+
+    pub(crate) fn public_field(&self, st: usize, name: &str) -> Option<usize> {
+        let i = self.field_named(st, name)?;
+        let hidden = |c: usize| self.classes[c].private.get(i) == Some(&true);
+        (!self.structs[st].cls.is_some_and(hidden)).then_some(i)
+    }
+
+    pub(crate) fn field_kept(&self, st: usize, i: usize) -> bool {
+        let def = &self.structs[st];
+        match def.cls {
+            Some(c) => self.classes[c].readonly.get(i) == Some(&true),
+            None => def.ro.get(i) == Some(&true),
+        }
+    }
+
+    pub(crate) fn holds_literals(&self, t: &Ty) -> bool {
+        self.literals_in(t, &mut vec![])
+    }
+
+    fn literals_in(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
+        match t {
+            Ty::Lits(_) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
+            Ty::Array(el, _, known) => known.is_some() || self.literals_in(el, seen),
+            Ty::Null(t) => self.literals_in(t, seen),
+            Ty::Struct(i, _) if !seen.contains(i) => {
+                seen.push(*i);
+                self.fields(*i)
+                    .iter()
+                    .any(|(_, t)| self.literals_in(t, seen))
+            }
+            _ => false,
+        }
+    }
+
+    fn ro_fits(&self, from: Ro, to: Ro, fields: &[(String, Ty)]) -> bool {
+        from <= to || (from == Ro::Parts && to == Ro::Mut && self.flat(fields))
+    }
+
+    pub(crate) fn case_for(&self, u: usize, st: usize) -> Option<usize> {
+        let all = &self.unions[u].variants;
+        all.iter().position(|v| *v == st).or_else(|| {
+            let from = Ty::Struct(st, Ro::Deep);
+            let fits = |v: &usize| self.assignable(&from, &Ty::Struct(*v, Ro::Deep));
+            all.iter().position(fits)
+        })
+    }
+
+    pub(crate) fn cases_in(&self, u: usize, t: &Ty) -> Option<Vec<usize>> {
+        let mut all = vec![];
+        for st in self.members(t) {
+            all.push(self.case_for(u, st)?);
+        }
+        all.sort_unstable();
+        all.dedup();
+        (!all.is_empty()).then_some(all)
+    }
+
+    pub(crate) fn all_cases(&self, u: usize) -> Vec<usize> {
+        (0..self.unions[u].variants.len()).collect()
+    }
+
+    pub(crate) fn of_cases(&self, u: usize, vs: &[usize], r: Ro) -> Ty {
+        let all = &self.unions[u].variants;
+        match vs {
+            [] => Ty::Never,
+            [v] => Ty::Struct(all[*v], r),
+            vs if vs.len() == all.len() => Ty::Union(u, r),
+            vs => Ty::Cases(u, vs.into(), r),
+        }
+    }
+
+    pub(crate) fn joined(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+        if !is_object(a) || !is_object(b) || ro_of(a) != ro_of(b) {
+            return None;
+        }
+        let ids: Vec<usize> = [self.members(a), self.members(b)].concat();
+        let own = [a, b].into_iter().filter_map(|t| match t {
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => Some(*u),
+            _ => None,
+        });
+        let all = ids.first().map_or_else(Vec::new, |i| self.unions_with(*i));
+        let u = own.chain(all).find(|u| {
+            let all = &self.unions[*u].variants;
+            ids.iter().all(|i| all.contains(i))
+        })?;
+        let all = &self.unions[u].variants;
+        let vs: Vec<usize> = (0..all.len()).filter(|v| ids.contains(&all[*v])).collect();
+        Some(self.of_cases(u, &vs, ro_of(a)))
+    }
+}
+
+fn ro_of(t: &Ty) -> Ro {
+    match t {
+        Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r,
+        _ => Ro::Mut,
+    }
+}
+
+fn part(t: &Ty, ro: Ro) -> Ty {
+    if ro == Ro::Mut { t.clone() } else { t.deep() }
+}

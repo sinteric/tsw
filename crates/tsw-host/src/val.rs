@@ -458,7 +458,7 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
                         .is_some_and(|(_, x)| conforms(x, t))
                 })
         }
-        (Wit::Tagged(_, cs), Val::Tagged(k, vs)) => cs
+        (Wit::Tagged(_, _, cs), Val::Tagged(k, vs)) => cs
             .iter()
             .any(|(c, fs)| c == k && conforms(&Val::Record(vs.clone()), &Wit::Record(fs.clone()))),
         _ => false,
@@ -658,7 +658,7 @@ impl Val {
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
             (Wit::Func(_), Val::Func(f)) => wr.func(w, f),
-            (Wit::Tagged(_, cs), Val::Tagged(k, vs))
+            (Wit::Tagged(_, _, cs), Val::Tagged(k, vs))
                 if cs.iter().any(|(c, fs)| c == k && fs.len() == vs.len()) =>
             {
                 wr.tagged(w, k, |w, wr| {
@@ -695,7 +695,7 @@ pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
             let (xs, ys) = (names(xs.iter()), names(ys.iter()));
             xs.is_some() && xs == ys
         }
-        (Wit::Tagged(_, xs), Wit::Tagged(_, ys)) => {
+        (Wit::Tagged(_, s, xs), Wit::Tagged(_, t, ys)) if s == t => {
             names(xs.iter().map(|(k, _)| k)).is_some()
                 && xs.len() == ys.len()
                 && xs.iter().all(|(k, fs)| {
@@ -746,7 +746,7 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
                         .is_some_and(|(_, y)| fit(x, y, args, bound))
                 })
         }
-        (Wit::Tagged(_, xs), Wit::Tagged(_, ys)) => {
+        (Wit::Tagged(_, s, xs), Wit::Tagged(_, t, ys)) if s == t => {
             names(xs.iter().map(|(k, _)| k)).is_some()
                 && xs.len() == ys.len()
                 && xs.iter().all(|(k, fs)| {
@@ -809,7 +809,7 @@ pub(crate) fn arity(ws: &[&Wit]) -> usize {
             }
             Wit::List(t) | Wit::Option(t) => walk(t, n),
             Wit::Record(fs) => fs.iter().for_each(|(_, t)| walk(t, n)),
-            Wit::Tagged(_, cs) => cs
+            Wit::Tagged(_, _, cs) => cs
                 .iter()
                 .flat_map(|(_, fs)| fs)
                 .for_each(|(_, t)| walk(t, n)),

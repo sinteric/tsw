@@ -9,7 +9,7 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::chain::is_eq;
-use super::flow::{Fact, Flow};
+use super::flow::{Fact, Flow, owner};
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) struct Test {
@@ -124,11 +124,12 @@ impl<'s> Check<'s> {
         let (is, not) = (self.when(&whole, true), self.when(&whole, false));
         let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
         if let Some(p) = self.path_of(e)? {
+            let on = owner(&x);
             if is != whole {
-                yes.learn(&p, is);
+                self.learn_part(&mut yes, &p, on.as_ref(), is);
             }
             if not != whole {
-                no.learn(&p, not);
+                self.learn_part(&mut no, &p, on.as_ref(), not);
             }
         }
         let x = match x.ty {
