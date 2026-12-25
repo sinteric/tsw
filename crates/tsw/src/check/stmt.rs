@@ -12,6 +12,7 @@ use crate::types::Ty;
 use super::cond::Test;
 use super::flow::{Fact, Path};
 use super::infer::Code;
+use super::widen::Origin;
 use super::{C, Check, Name, Returns, Var, fail};
 
 pub(crate) struct NewVar {
@@ -21,6 +22,7 @@ pub(crate) struct NewVar {
     pub(crate) fixed: Option<Value>,
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
+    pub(crate) loose: bool,
 }
 
 impl NewVar {
@@ -32,6 +34,7 @@ impl NewVar {
             fixed: None,
             ro_init: None,
             frozen: false,
+            loose: false,
         }
     }
 }
@@ -49,6 +52,7 @@ impl<'s> Check<'s> {
             gives: None,
             lam: self.fr().closure.is_some(),
             each: false,
+            from: vec![],
         };
         self.body_of(ss, returns, span)
     }
@@ -200,6 +204,7 @@ impl<'s> Check<'s> {
                 fixed: new.fixed.clone(),
                 ro_init: new.ro_init,
                 frozen: new.frozen,
+                loose: new.loose,
             },
         );
     }
@@ -324,7 +329,11 @@ impl<'s> Check<'s> {
             },
             ro_init: (written.is_none() && ty.readonly()).then(|| init.span()),
             frozen: self.alias_frozen(init, &ty)?,
+            loose: written.is_none() && self.loose(init, &x),
         };
+        if written.is_none() {
+            self.note_origin(b, Some(Origin::of(init)));
+        }
         let parts = match written {
             Some(_) => vec![],
             None => self.given_parts(&x),

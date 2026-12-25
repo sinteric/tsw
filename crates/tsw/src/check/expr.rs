@@ -8,7 +8,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Bit, Expr, Kind, Piece};
 use crate::known::{Known, Value};
-use crate::syntax::{flexible, unparen};
+use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::Ty;
 
 use super::cond::Test;
@@ -16,6 +16,7 @@ use super::flow::{Fact, Path};
 use super::held::Held;
 use super::infer::Code;
 use super::resolve::too_deep_msg;
+use super::widen::{Origin, number_of};
 use super::{C, Check, Fail, Frame, Name, Var, fail, fail_fix};
 
 pub(crate) fn root_ident<'s>(e: &'s Expression<'s>) -> Option<&'s IdentifierReference<'s>> {
@@ -58,7 +59,7 @@ impl<'s> Check<'s> {
             return fail(e.span(), "type-depth", too_deep_msg());
         }
         self.note_num(e.span(), &x.ty);
-        Ok(x)
+        Ok(self.as_widened(e.span(), x))
     }
 
     fn expr_in(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
@@ -196,13 +197,17 @@ impl<'s> Check<'s> {
         if f.ty == x.ty {
             return x.with(known);
         }
-        let span = x.span;
-        Expr::new(Kind::Narrow(Box::new(x), check), f.ty.clone(), span).with(known)
+        let (span, loose) = (x.span, x.loose);
+        let x = Expr::new(Kind::Narrow(Box::new(x), check), f.ty.clone(), span).with(known);
+        Expr { loose, ..x }
     }
 
     pub(crate) fn var_value(&self, v: &Var, span: Span) -> Expr {
         let l = &self.fr().locals[v.id];
-        let x = Expr::new(Kind::Local(v.id), l.ty.clone(), span).with(v.known.clone());
+        let x = Expr {
+            loose: v.loose,
+            ..Expr::new(Kind::Local(v.id), l.ty.clone(), span).with(v.known.clone())
+        };
         let p = Path {
             root: v.id,
             names: vec![],
@@ -269,8 +274,11 @@ impl<'s> Check<'s> {
                         );
                     }
                 }
-                let ty = x.ty.clone();
-                Ok(Expr::new(Kind::Neg(Box::new(x)), ty, u.span))
+                let (ty, loose) = (x.ty.clone(), self.loose(&u.argument, &x));
+                Ok(Expr {
+                    loose,
+                    ..Expr::new(Kind::Neg(Box::new(x)), ty, u.span)
+                })
             }
             UnaryOperator::LogicalNot => {
                 let Test { x, yes, no } = self.not_test(u)?;
@@ -286,6 +294,9 @@ impl<'s> Check<'s> {
                         "known-operator",
                         format!("`~` is for integer types, not {}", self.name(&x.ty)),
                     );
+                }
+                if self.loose(&u.argument, &x) {
+                    return self.loose_bits("~", &u.argument, self.named_origin(&u.argument));
                 }
                 let ty = x.ty.clone();
                 Ok(Expr::new(Kind::Flip(Box::new(x)), ty, u.span))
@@ -328,6 +339,37 @@ impl<'s> Check<'s> {
         Ok(x)
     }
 
+    pub(crate) fn arm_with(
+        &mut self,
+        e: &'s Expression<'s>,
+        t: &Ty,
+        before: &[Origin<'s>],
+    ) -> C<Expr> {
+        let done = self.arm(e, t);
+        let fits = |s: &Self, x: &Expr| {
+            let ty = x.ty.clone().value();
+            s.both_types(t, &ty).is_some()
+        };
+        if done.as_ref().is_ok_and(|x| fits(self, x)) {
+            return done;
+        }
+        let own = match &done {
+            Ok(x) => Some(x.ty.clone()),
+            Err(_) => self.tried(|s| s.expr(e, None).map(|x| x.ty)),
+        };
+        let Some(own) = own else {
+            return done;
+        };
+        let mut widened = self.widen(&Origin::of(e), &own, t);
+        for from in before {
+            widened |= self.widen(from, t, &own);
+        }
+        if widened {
+            return Ok(self.assumed(t, e.span()));
+        }
+        done
+    }
+
     pub(crate) fn both_types(&self, x: &Ty, y: &Ty) -> Option<Ty> {
         let text = Ty::Str;
         let maybe = Ty::Str.or_null();
@@ -360,13 +402,30 @@ impl<'s> Check<'s> {
         };
         let Test { x: test, yes, no } = self.cond(&c.test)?;
         self.f().flow = yes;
-        let a = self.expr_as(&c.consequent, want)?;
+        let a = self.near(&c.consequent, want)?;
         let after = std::mem::replace(&mut self.f().flow, no);
-        let b = self.expr_as(&c.alternate, want)?;
+        let b = self.near(&c.alternate, want)?;
         self.join_flow(after);
         let known = self.known_either(&a, &b);
+        let ty = if a.ty == *want && b.ty == *want {
+            want.clone()
+        } else {
+            self.meet(&a, &b)?
+        };
+        let (a, b) = (self.convert(a, &ty), self.convert(b, &ty));
         let kind = Kind::Pick(Box::new([test, a, b]));
-        Ok(Expr::new(kind, want.clone(), c.span).with(known))
+        Ok(Expr::new(kind, ty, c.span).with(known))
+    }
+
+    fn near(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
+        if number_of(want).is_none() {
+            return self.expr_as(e, want);
+        }
+        let x = self.expr(e, Some(want))?;
+        if x.ty.clone().value() == Ty::F64 || x.ty == Ty::F64.or_null() {
+            return Ok(x);
+        }
+        self.fit(x, want, e.span())
     }
 
     fn either(&mut self, c: &'s ConditionalExpression<'s>, hint: Option<&Ty>) -> C<Expr> {
@@ -382,11 +441,13 @@ impl<'s> Check<'s> {
         let after = std::mem::replace(&mut self.f().flow, f2);
         let near = match (hint, &x.ty) {
             (Some(t), Ty::NullLit) => t.clone(),
+            _ if self.loose(first, &x) && hint.is_none() => Ty::NullLit,
             (_, t) => t.clone().value(),
         };
-        let y = self.arm(second, &near)?;
+        let y = self.arm_with(second, &near, &[Origin::of(first)])?;
         self.join_flow(after);
         let known = self.known_either(&x, &y);
+        let loose = self.loose(first, &x) && self.loose(second, &y);
         let ty = match self.meet(&x, &y)? {
             Ty::NullLit => {
                 return fail(
@@ -399,7 +460,8 @@ impl<'s> Check<'s> {
         };
         let (x, y) = (self.convert(x, &ty), self.convert(y, &ty));
         let (a, b) = if swap { (y, x) } else { (x, y) };
-        Ok(Expr::new(Kind::Pick(Box::new([test, a, b])), ty, c.span).with(known))
+        let x = Expr::new(Kind::Pick(Box::new([test, a, b])), ty, c.span).with(known);
+        Ok(Expr { loose, ..x })
     }
 
     fn known_either(&self, a: &Expr, b: &Expr) -> Option<Known> {
@@ -428,8 +490,8 @@ impl<'s> Check<'s> {
             return fail(l.span, "never-null", msg);
         };
         let right = match exp {
-            Some(w) => self.expr_as(&l.right, w)?,
-            None => self.arm(&l.right, &t)?,
+            Some(w) => self.near(&l.right, w)?,
+            None => self.arm_with(&l.right, &t, &[Origin::of(&l.left)])?,
         };
         let shown = Expr::new(Kind::Null, *t, left.span);
         let ty = match self.meet(&shown, &right)? {
@@ -460,8 +522,9 @@ impl<'s> Check<'s> {
         let x = self.expr(&n.expression, exp)?;
         match x.ty.clone() {
             Ty::Null(t) => {
-                let known = x.known.clone();
-                Ok(Expr::new(Kind::NotNull(Box::new(x)), *t, n.span).with(known))
+                let (known, loose) = (x.known.clone(), x.loose);
+                let x = Expr::new(Kind::NotNull(Box::new(x)), *t, n.span).with(known);
+                Ok(Expr { loose, ..x })
             }
             Ty::NullLit => fail(
                 n.span,
@@ -523,6 +586,7 @@ impl<'s> Check<'s> {
                     let x = self.expr(e, None)?;
                     self.fit(x, &el.ty, e.span())?
                 }
+                _ if !named => self.element_or_wider(a, e, &el)?,
                 _ => self.elem_as(e, &el)?,
             };
             held.add(self, self.exact(&el.ty, &x));
@@ -530,6 +594,45 @@ impl<'s> Check<'s> {
         }
         let ty = if named { el } else { held.all(self, el) }.list();
         Ok(Expr::new(Kind::Array(pieces), ty, a.span))
+    }
+
+    fn element_or_wider(
+        &mut self,
+        a: &'s ArrayExpression<'s>,
+        e: &'s Expression<'s>,
+        el: &Fact,
+    ) -> C<Expr> {
+        let done = self.elem_as(e, el);
+        if done.is_ok() {
+            return done;
+        }
+        let own = self.tried(|s| s.expr(e, None).map(|x| x.ty));
+        if own.is_some_and(|own| self.widen_before(a, e, &el.ty, &own)) {
+            return Ok(self.assumed(&el.ty, e.span()));
+        }
+        done
+    }
+
+    fn widen_before(
+        &mut self,
+        a: &'s ArrayExpression<'s>,
+        e: &'s Expression<'s>,
+        have: &Ty,
+        need: &Ty,
+    ) -> bool {
+        let mut widened = false;
+        for item in &a.elements {
+            let from = match item {
+                ArrayExpressionElement::SpreadElement(s) => Origin::of(&s.argument).element(),
+                ArrayExpressionElement::Elision(_) => continue,
+                x => Origin::of(x.to_expression()),
+            };
+            if from.at.span() == e.span() {
+                break;
+            }
+            widened |= self.widen(&from, have, need);
+        }
+        widened
     }
 
     fn is_new_kind(&self, e: &Expression<'_>, el: &Ty) -> bool {
@@ -553,7 +656,15 @@ impl<'s> Check<'s> {
                     t => fail(s.span, "object-spread", spreads_arrays(&self.name(t))),
                 };
             }
-            x => self.expr(x.to_expression(), None)?,
+            x => {
+                let x = x.to_expression();
+                let mut all = a
+                    .elements
+                    .iter()
+                    .filter_map(ArrayExpressionElement::as_expression);
+                let number = flexible(self.src, x) && all.any(|e| float_lit(self.src, e));
+                self.expr(x, number.then_some(&Ty::F64))?
+            }
         };
         match &x.ty {
             Ty::NullLit => fail(
@@ -581,6 +692,10 @@ impl<'s> Check<'s> {
             );
         };
         if !self.t.assignable(se, el) {
+            let se = (**se).clone();
+            if self.widen_before(a, e, el, &se) {
+                return Ok(self.assumed(&Ty::arr(el.clone()), e.span()));
+            }
             self.shallow_copy(a, e, &at.ty, el, a.elements.len() == 1)?;
         }
         Ok(self.elements_as(at, el))

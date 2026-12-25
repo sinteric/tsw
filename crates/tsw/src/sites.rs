@@ -39,7 +39,7 @@ impl TrapKind {
             TrapKind::Overflow => "integer overflow",
             TrapKind::Divide => "division by zero",
             TrapKind::Shift => "shift count outside the bits of its type",
-            TrapKind::Convert => "number is NaN or outside the range of the type it converts to",
+            TrapKind::Convert => "number is NaN or does not fit the type it converts to",
             TrapKind::Assert => "assertion failed",
             TrapKind::Call => "stopped inside this call",
             TrapKind::Stop => "stopped here",

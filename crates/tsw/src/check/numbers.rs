@@ -7,6 +7,7 @@ use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Num, Ty};
 
 use super::calls::{Args, takes};
+use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
 fn int_literal(e: &Expression) -> Option<f64> {
@@ -31,16 +32,10 @@ impl<'s> Check<'s> {
         name: &str,
         args: Args<'_, 's>,
     ) -> C<Expr> {
-        let base_ok = name == "parseInt" && args.len() == 2 && int_literal(args[1]) == Some(10.0);
-        if args.len() != 1 && !base_ok {
-            let msg = if name == "parseInt" && args.len() == 2 {
-                "`parseInt` reads base-10 text only: write `parseInt(s)` or `parseInt(s, 10)`"
-            } else {
-                "`parseInt`, `parseFloat` and `Number` take one string"
-            };
-            return fail(c.span, "parse-reads-text", msg);
-        }
-        let x = self.expr(args[0], None)?;
+        let [a] = args else {
+            return takes(c.span, &format!("`{name}`"), 1);
+        };
+        let x = self.expr(a, None)?;
         if x.ty != Ty::Str && !matches!(x.ty, Ty::Lits(_)) {
             let hint = match x.ty {
                 Ty::Num(_) => {
@@ -49,7 +44,7 @@ impl<'s> Check<'s> {
                 _ => "turn the value into text first",
             };
             return fail(
-                args[0].span(),
+                a.span(),
                 "parse-reads-text",
                 format!(
                     "`{name}` reads a number from a string, not from {}: {hint}",
@@ -58,12 +53,52 @@ impl<'s> Check<'s> {
             );
         }
         let x = self.convert(x, &Ty::Str);
-        let (lib, ty) = if name == "parseInt" {
+        let (lib, ty) = if name == "parseI64" {
             (Lib::ParseInt, Ty::I64)
         } else {
             (Lib::ParseNum, Ty::F64)
         };
         Ok(Expr::new(Kind::Lib(lib, vec![x]), ty.or_null(), c.span))
+    }
+
+    pub(crate) fn loose_parse<T>(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        name: &str,
+        args: Args<'_, 's>,
+    ) -> C<T> {
+        let to = if name == "parseInt" {
+            "parseI64"
+        } else {
+            "parseF64"
+        };
+        if let [a] = args
+            && let Some(x) = self.tried(|s| s.expr(a, None))
+            && x.ty.num().is_some()
+        {
+            let conv = if name == "parseInt" { "toI64" } else { "toF64" };
+            let text = self.text(a.span());
+            return fail_fix(
+                c.span,
+                "strict-parse",
+                format!(
+                    "`{name}` does not exist here, and {} needs no reading: `{conv}({text})` converts it",
+                    self.name(&x.ty)
+                ),
+                Some((c.span, format!("{conv}({text})"))),
+            );
+        }
+        let ten = args.get(1).and_then(|r| int_literal(r));
+        let plain = args.len() == 1 || name == "parseInt" && args.len() == 2 && ten == Some(10.0);
+        let fix = plain.then(|| (c.span, format!("{to}({})", self.text(args[0].span()))));
+        fail_fix(
+            c.span,
+            "strict-parse",
+            format!(
+                "`{name}` does not exist here, because JavaScript's reads a number out of text that is not one: `{to}(s)` reads a whole string, and gives `null` when it is not a number"
+            ),
+            fix,
+        )
     }
 
     pub(crate) fn fixed_call(
@@ -76,6 +111,15 @@ impl<'s> Check<'s> {
         let lib = match on.ty {
             Ty::Dec => Lib::Dec(DecOp::Fixed),
             Ty::F64 => Lib::Fixed,
+            Ty::Num(n) if !n.is_float() => {
+                let digits = self.fixed_digits(args, span)?;
+                let on = self.convert(on, &Ty::F64);
+                return Ok(Expr::new(
+                    Kind::Lib(Lib::Fixed, vec![on, digits]),
+                    Ty::Str,
+                    span,
+                ));
+            }
             _ => {
                 let at = obj.span();
                 return fail_fix(
@@ -229,15 +273,15 @@ impl<'s> Check<'s> {
         args: Args<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
-        let (op, n) = match method {
-            "sqrt" => (MathOp::Sqrt, 1),
-            "floor" => (MathOp::Floor, 1),
-            "ceil" => (MathOp::Ceil, 1),
-            "abs" => (MathOp::Abs, 1),
-            "trunc" => (MathOp::Trunc, 1),
-            "round" => (MathOp::Round, 1),
-            "min" => (MathOp::Min, 2),
-            "max" => (MathOp::Max, 2),
+        let op = match method {
+            "sqrt" => MathOp::Sqrt,
+            "floor" => MathOp::Floor,
+            "ceil" => MathOp::Ceil,
+            "abs" => MathOp::Abs,
+            "trunc" => MathOp::Trunc,
+            "round" => MathOp::Round,
+            "min" => MathOp::Min,
+            "max" => MathOp::Max,
             _ => {
                 return fail(
                     span,
@@ -246,27 +290,73 @@ impl<'s> Check<'s> {
                 );
             }
         };
-        if args.len() != n {
-            return takes(c.span, &format!("Math.{method}"), n);
-        }
-        let float = |t: &Ty| t.num().is_some_and(Num::is_float);
-        let decided = self.deciding(args)?;
-        let ty = match (&decided, exp) {
-            (Some((_, x)), _) => x.ty.clone(),
-            (None, Some(t)) if float(t) => t.clone(),
-            _ => Ty::F64,
-        };
-        if !float(&ty) {
+        let many = matches!(op, MathOp::Min | MathOp::Max);
+        if args.is_empty() || !many && args.len() > 1 {
+            let count = if many { "at least 1" } else { "1" };
             return fail(
                 c.span,
-                "no-mixed-numbers",
-                format!(
-                    "Math.{method} takes f64 or f32, not {}: convert with `toF64(...)`",
-                    self.name(&ty)
-                ),
+                "argument-count",
+                format!("Math.{method} takes {count} argument(s)"),
             );
         }
-        let out = self.with_decided(args, &ty, decided)?;
-        Ok(Expr::new(Kind::Lib(Lib::Math(op), out), ty, c.span))
+        let (out, ty) = self.math_args(method, args, exp, c.span)?;
+        let whole = many || op == MathOp::Abs;
+        let ty = if whole || ty == Ty::Num(Num::F32) {
+            ty
+        } else {
+            Ty::F64
+        };
+        let loose = args.iter().zip(&out).all(|(a, x)| self.loose(a, x));
+        let out = out.into_iter().map(|x| self.convert(x, &ty)).collect();
+        let x = Expr::new(Kind::Lib(Lib::Math(op), out), ty, c.span);
+        Ok(Expr { loose, ..x })
+    }
+
+    fn math_args(
+        &mut self,
+        method: &str,
+        args: Args<'_, 's>,
+        exp: Option<&Ty>,
+        span: Span,
+    ) -> C<(Vec<Expr>, Ty)> {
+        let decided = self.deciding(args)?;
+        let hint = match (&decided, exp) {
+            (Some((_, x)), _) => Some(x.ty.clone()),
+            (None, t) => t.filter(|t| t.num().is_some()).cloned(),
+        };
+        let (at, mut done) = match decided {
+            Some((i, x)) => (i, Some(x)),
+            None => (args.len(), None),
+        };
+        let mut out: Vec<Expr> = vec![];
+        let mut all: Option<Num> = None;
+        for (i, a) in args.iter().enumerate() {
+            let x = match done.take_if(|_| i == at) {
+                Some(x) => x,
+                None => self.expr(a, hint.as_ref())?,
+            };
+            let Ty::Num(n) = x.ty else {
+                self.maybe_number(&x, method)?;
+                unreachable!("a value that is not a number is refused")
+            };
+            let both = all.map_or(Some(n), |all| mixed(all, n));
+            let Some(both) = both else {
+                return self.mixed_numbers(span, all.unwrap_or(n), n);
+            };
+            all = Some(both);
+            out.push(x);
+        }
+        Ok((out, Ty::Num(all.unwrap_or(Num::F64))))
+    }
+
+    fn maybe_number(&self, x: &Expr, method: &str) -> C<()> {
+        if let Ty::Null(_) = x.ty {
+            return self.maybe_null(&x.ty, x.span);
+        }
+        fail(
+            x.span,
+            "type-mismatch",
+            format!("Math.{method} takes numbers, not {}", self.name(&x.ty)),
+        )
     }
 }

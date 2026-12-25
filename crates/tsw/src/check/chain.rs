@@ -9,6 +9,7 @@ use crate::types::{Num, Ty};
 
 use super::cond::Test;
 use super::equal::null_side;
+use super::widen::{Origin, mixed};
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) fn is_eq(op: B) -> bool {
@@ -29,10 +30,24 @@ fn is_cmp(op: B) -> bool {
     )
 }
 
+fn whole(t: &Ty) -> bool {
+    match t {
+        Ty::Null(t) => whole(t),
+        t => t.int().is_some(),
+    }
+}
+
+pub(crate) fn on_bits(op: B) -> bool {
+    matches!(
+        op,
+        B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::ShiftLeft | B::ShiftRight
+    )
+}
+
 fn left_hint(op: B, exp: Option<&Ty>) -> Option<Ty> {
     match op {
         _ if is_cmp(op) => None,
-        B::Division if exp.is_none() => Some(Ty::F64),
+        B::Division if exp.is_none_or(whole) => Some(Ty::F64),
         _ => exp.cloned(),
     }
 }
@@ -116,8 +131,9 @@ impl<'s> Check<'s> {
         if n.operator == B::Addition && r.ty == Ty::Str {
             self.mixed_add(&Ty::I64, &r.ty, n.span)?;
         }
-        let l = self.expr_as(&n.left, &r.ty)?;
-        self.apply(n, l, r)
+        let hint = (!self.loose(&n.right, &r)).then_some(&r.ty);
+        let l = self.expr(&n.left, hint)?;
+        self.pair(n, l, r)
     }
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, l: Expr) -> C<Expr> {
@@ -125,7 +141,7 @@ impl<'s> Check<'s> {
             Ty::Lits(_) => self.convert(l, &Ty::Str),
             _ => l,
         };
-        let hint = (l.ty != Ty::Dec).then(|| l.ty.clone());
+        let hint = (l.ty != Ty::Dec && !self.loose(&n.left, &l)).then(|| l.ty.clone());
         let r = self.expr(&n.right, hint.as_ref())?;
         self.pair(n, l, r)
     }
@@ -137,13 +153,63 @@ impl<'s> Check<'s> {
         if l.ty == Ty::Dec || r.ty == Ty::Dec {
             return self.dec_op(n);
         }
-        if let (Ty::Num(a), Ty::Num(b)) = (&l.ty, &r.ty)
-            && a != b
-        {
-            return self.mixed_numbers(n.span, *a, *b);
+        if on_bits(n.operator) {
+            self.bits_ok(n, &l, &r)?;
         }
-        let r = self.fit(r, &l.ty, n.right.span())?;
+        let (Ty::Num(a), Ty::Num(b)) = (&l.ty, &r.ty) else {
+            let r = self.fit(r, &l.ty, n.right.span())?;
+            return self.apply(n, l, r);
+        };
+        let ty = match mixed(*a, *b) {
+            Some(k) if n.operator == B::Division && !k.is_float() => Ty::F64,
+            Some(k) => Ty::Num(k),
+            None => return self.mixed_numbers(n.span, *a, *b),
+        };
+        let (l, r) = (self.convert(l, &ty), self.convert(r, &ty));
         self.apply(n, l, r)
+    }
+
+    fn bits_ok(&self, n: &'s BinaryExpression<'s>, l: &Expr, r: &Expr) -> C<()> {
+        if l.ty != Ty::I64 || r.ty != Ty::I64 {
+            return Ok(());
+        }
+        if !self.loose(&n.left, l) || !self.loose(&n.right, r) {
+            return Ok(());
+        }
+        let named = if flexible(self.src, &n.left) {
+            &n.right
+        } else {
+            &n.left
+        };
+        self.loose_bits(n.operator.as_str(), named, self.named_origin(named))
+    }
+
+    pub(crate) fn loose_bits<T>(
+        &self,
+        op: &str,
+        e: &'s Expression<'s>,
+        from: Option<Origin<'s>>,
+    ) -> C<T> {
+        let at = unparen(e).span();
+        if let Some((end, name)) = from.and_then(|from| self.declared_at(&from)) {
+            return fail_fix(
+                at,
+                "bits-need-a-type",
+                format!(
+                    "`{op}` works on the bits of an integer type, and no type is written for `{name}`: write one where it is declared, `{name}: i64`, or one with fewer bits, like `u32`"
+                ),
+                Some((Span::new(end, end), ": i64".to_owned())),
+            );
+        }
+        let text = self.text(at);
+        fail_fix(
+            at,
+            "bits-need-a-type",
+            format!(
+                "`{op}` works on the bits of an integer type, and no type is written for `{text}`: convert it, `toI64({text})`"
+            ),
+            Some((at, format!("toI64({text})"))),
+        )
     }
 
     pub(crate) fn mixed_numbers<T>(&self, span: Span, a: Num, b: Num) -> C<T> {
@@ -173,6 +239,7 @@ impl<'s> Check<'s> {
         }
         self.arith_ok(n.operator, &l.ty, n.span)?;
         let ty = l.ty.clone();
+        let loose = !on_bits(n.operator) && self.loose(&n.left, &l) && self.loose(&n.right, &r);
         if ty == Ty::Str {
             let mut parts = match l.kind {
                 Kind::Join(parts) => parts,
@@ -193,7 +260,10 @@ impl<'s> Check<'s> {
             }
             kind => Kind::Chain(Box::new(Expr { kind, ..l }), vec![step]),
         };
-        Ok(Expr::new(kind, ty, n.span))
+        Ok(Expr {
+            loose,
+            ..Expr::new(kind, ty, n.span)
+        })
     }
 
     pub(crate) fn arith_ok(&self, op: B, t: &Ty, span: Span) -> C<()> {
@@ -220,16 +290,6 @@ impl<'s> Check<'s> {
     fn num_ok(&self, op: B, n: Num, span: Span) -> C<()> {
         let float = n.is_float();
         match op {
-            B::Division if !float => fail(
-                span,
-                "int-division",
-                format!("`/` is for f64 and f32; for {} use idiv(a, b)", n.name()),
-            ),
-            B::Remainder if float => fail(
-                span,
-                "f64-remainder",
-                format!("`%` is for integer types, not {}", n.name()),
-            ),
             B::Addition | B::Subtraction | B::Multiplication | B::Division | B::Remainder => Ok(()),
             B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::ShiftLeft | B::ShiftRight
                 if !float =>

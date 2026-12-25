@@ -64,29 +64,29 @@ function pick(xs: readonly string[], k: i64): string {
 }
 
 export function readInt(k: i64): i64 {
-  const v = parseInt(pick(INTS, k));
+  const v = parseI64(pick(INTS, k));
   return v === null ? -1 : v;
 }
 
 export function readIntBase(k: i64): i64 {
-  return (parseInt(pick(INTS, k), 10) ?? 77) % 1000;
+  return (parseI64(pick(INTS, k)) ?? 77) % 1000;
 }
 
 export function readFloat(k: i64): f64 {
-  return parseFloat(pick(FLOATS, k)) ?? -1;
+  return parseF64(pick(FLOATS, k)) ?? -1;
 }
 
 export function readNumber(k: i64): string {
-  const v = Number(pick(FLOATS, k));
+  const v = parseF64(pick(FLOATS, k));
   return v === null ? "none" : `${v}`;
 }
 
 export function roundTrip(x: f64): f64 {
-  return Number(`${x}`) ?? -1;
+  return parseF64(`${x}`) ?? -1;
 }
 
 export function intText(n: i64): i64 {
-  return parseInt(`${n}`) ?? 0;
+  return parseI64(`${n}`) ?? 0;
 }
 
 export function fixed(x: f64): string {
@@ -136,14 +136,14 @@ export function fixedEdges(k: i64): string {
 }
 
 export function price(k: i64): string {
-  const v = parseFloat(`${k % 100000}.${(k % 100 + 100) % 100}`) ?? 0;
+  const v = parseF64(`${k % 100000}.${(k % 100 + 100) % 100}`) ?? 0;
   return (v * 1.1).toFixed(2);
 }
 
 export function allInts(): string {
   let out = "";
   for (const t of INTS) {
-    const v = parseInt(t);
+    const v = parseI64(t);
     out = `${out}${t}=${v === null ? "none" : `${v}`};`;
   }
   return out;
@@ -152,8 +152,8 @@ export function allInts(): string {
 export function allFloats(): string {
   let out = "";
   for (const t of FLOATS) {
-    const v = Number(t);
-    const w = parseFloat(t);
+    const v = parseF64(t);
+    const w = parseF64(t);
     out = `${out}${t}=${v === null ? "none" : `${v}`},${w ?? -1};`;
   }
   return out;

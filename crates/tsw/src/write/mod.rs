@@ -12,6 +12,7 @@ use crate::sites::{STACK_SLOTS, TrapSite};
 use crate::sitetable::SiteTable;
 use crate::types::{Ro, Ty};
 use crate::typetab::Types;
+use crate::widenings::Widenings;
 use crate::wit::Interface;
 
 mod abi;
@@ -109,6 +110,7 @@ pub(crate) struct Written {
     pub(crate) wasm: Vec<u8>,
     pub(crate) interface: Interface,
     pub(crate) sites: Vec<TrapSite>,
+    pub(crate) widenings: Widenings,
 }
 
 #[derive(Default)]
@@ -127,6 +129,7 @@ impl Built {
 }
 
 pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written> {
+    let (places, widenings) = Places::of(checked);
     let mut out = Out {
         t: checked.types.clone(),
         hosts: &checked.hosts,
@@ -143,7 +146,7 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         uses_inbox: false,
         lit_ids: lit_ids(&checked.types),
         lit_texts: None,
-        places: Places::of(&checked.types, checked.funcs.iter().flatten()),
+        places,
         constants: HashSet::new(),
         fixed: HashMap::new(),
         fixed_room: Cell::new(fixed::FIXED_ROOM),
@@ -187,6 +190,7 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         wasm,
         interface: out.interface(),
         sites: out.sites.resolve(src),
+        widenings,
     })
 }
 

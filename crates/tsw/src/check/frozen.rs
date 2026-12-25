@@ -14,6 +14,7 @@ use crate::types::{Elems, Ro, Spot, Ty};
 
 use super::flow::Fact;
 use super::objlit::lasting;
+use super::widen::{Origin, number_of};
 use super::{C, Check, fail};
 
 const RULE: &str = "as-const-literals";
@@ -153,6 +154,11 @@ impl<'s> Check<'s> {
             if s.ty == Ty::NullLit {
                 s.ty = all.ty.clone();
             }
+            if let Some(number) = number_of(&s.ty)
+                && all.ty.clone().or_null() == Ty::F64.or_null()
+            {
+                s.ty = number;
+            }
         }
         let ty = Ty::fixed_list(&all.ty, all.known, spots);
         Ok(Expr::new(Kind::Array(out), ty, a.span))
@@ -176,7 +182,19 @@ impl<'s> Check<'s> {
                 "`null` needs a type: `const xs: (T | null)[] = [null]`",
             );
         }
-        if spots.iter().any(|s| !self.t.assignable(&s.ty, &all.ty)) {
+        let mut widened = false;
+        let mut fits = true;
+        let one = |el: &'s ArrayExpressionElement<'s>| el.as_expression().map(Origin::of);
+        let spread = a.elements.iter().any(ArrayExpressionElement::is_spread);
+        for (i, s) in spots.iter().enumerate() {
+            if self.t.assignable(&s.ty, &all.ty) {
+                continue;
+            }
+            fits = false;
+            let from = a.elements.get(i).filter(|_| !spread).and_then(one);
+            widened |= from.is_some_and(|from| self.widen(&from, &s.ty, &all.ty));
+        }
+        if !fits && !widened {
             return self.other_types(a, spots);
         }
         Ok(all)

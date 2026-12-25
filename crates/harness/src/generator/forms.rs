@@ -338,7 +338,10 @@ impl Gen<'_> {
         let _ = writeln!(self.out, "] = {a};");
         self.indent();
         let v = self.name("v");
-        let _ = writeln!(self.out, "const {v}: i64 = {x} ?? {y};");
+        let _ = writeln!(
+            self.out,
+            "const {v}: i64 = pick<i64 | null>(true, {x}, null) ?? {y};"
+        );
         for name in [y, v] {
             self.vars.push(Var {
                 name,

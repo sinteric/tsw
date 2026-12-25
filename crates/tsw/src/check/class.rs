@@ -9,8 +9,8 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Func, Host, Kind, Place, Shape, Stmt, StmtKind};
 use crate::types::{FnSig, Method, Ro, Ty};
 
+use super::arrows::Given;
 use super::decl::{Job, Work};
-use super::flow::Fact;
 use super::infer::Code;
 use super::{C, Check, Frame, fail};
 
@@ -367,7 +367,7 @@ impl<'s> Check<'s> {
         let this = self.new_local(sig.ret.clone());
         self.f().this = Some(this);
         let m = constructor(c);
-        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let given: Vec<Given<'s>> = sig.params.iter().cloned().map(Given::bare).collect();
         let (params, first) = match m {
             Some(m) => self.bind_given(&m.value.params, &given),
             None => (vec![], vec![]),

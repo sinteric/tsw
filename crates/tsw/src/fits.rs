@@ -1,5 +1,5 @@
 use crate::known::Known;
-use crate::types::{Elems, Ro, Ty};
+use crate::types::{Elems, Num, Ro, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,7 @@ impl Types {
             }
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => value,
+            (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
             (Ty::Is(_), Ty::Bool) => true,
             (Ty::NullLit, Ty::Null(_)) => value,
             (Ty::Null(a), Ty::Null(b)) => self.fits(a, b, value, by),

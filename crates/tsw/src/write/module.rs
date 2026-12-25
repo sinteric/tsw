@@ -19,7 +19,7 @@ use crate::layout::{
 use crate::runtime::{self, helpers};
 use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL};
 use crate::types::Ty;
-use crate::{R, casemap, decops, err_rule, numparse, strops, text};
+use crate::{R, casemap, decops, err_rule, numparse, remainder, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
 
@@ -184,6 +184,7 @@ impl Out<'_> {
         for f in &numparse::bodies(fb, self.uses_numparse) {
             code.function(f);
         }
+        code.function(&remainder::body());
         for b in bodies {
             code.function(b);
         }
@@ -506,6 +507,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     .into_iter()
     .chain(decops::types())
     .chain(numparse::types())
+    .chain([remainder::signature()])
     .collect()
 }
 

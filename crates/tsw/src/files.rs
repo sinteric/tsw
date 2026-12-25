@@ -255,7 +255,7 @@ fn scan(path: &str, src: String) -> Result<File, CompileError> {
 
 fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, &src, SourceType::ts()).parse();
+    let ret = Parser::new(&alloc, &src, SourceType::ts().with_module(true)).parse();
     if let Some(d) = ret.diagnostics.first() {
         let span = d.labels.first().map_or(Span::new(0, 0), |l| {
             Span::new(l.offset(), l.offset() + l.len())

@@ -1,0 +1,2 @@
+2:10: `parseInt` does not exist here, because JavaScript's reads a number out of text that is not one: `parseI64(s)` reads a whole string, and gives `null` when it is not a number [strict-parse]
+fix 2:10: `parseInt(text, 10)` -> `parseI64(text)`

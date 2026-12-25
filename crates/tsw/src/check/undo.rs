@@ -21,6 +21,7 @@ struct FrameMark {
 pub(crate) struct Mark {
     diags: usize,
     numbers: usize,
+    widened: usize,
     made: usize,
     jobs: usize,
     funcs: usize,
@@ -41,6 +42,7 @@ impl Check<'_> {
         Mark {
             diags: self.diags.len(),
             numbers: self.numbers.len(),
+            widened: self.widened.len(),
             made: self.made.len(),
             jobs: self.jobs.len(),
             funcs: self.done.len(),
@@ -70,6 +72,7 @@ impl Check<'_> {
     pub(crate) fn undo(&mut self, m: &Mark) {
         self.diags.truncate(m.diags);
         self.numbers.truncate(m.numbers);
+        self.widened.truncate(m.widened);
         for made in self.made.drain(m.made..) {
             match made {
                 Made::Type(key, t) => {

@@ -1,1 +1,2 @@
-2:10: `/` is for f64 and f32; for i64 use idiv(a, b) [int-division]
+2:10: `/` gives a number, and this place takes an i64: `idiv(n, 2)` divides whole numbers and drops the rest [int-division]
+fix 2:10: `n / 2` -> `idiv(n, 2)`

@@ -12,6 +12,7 @@ use crate::known::{Known, Value};
 use crate::leaves::Sharing;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
+use crate::widenings::Widenings;
 
 mod arrays;
 mod arrows;
@@ -51,6 +52,7 @@ mod switch;
 mod undo;
 mod values;
 mod why;
+mod widen;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use values::kept_in_env;
@@ -59,6 +61,7 @@ use consts::ConstDef;
 use flow::{Fact, Flow};
 use generic::{GenCx, GenDecl, GenFn};
 use resolve::Alias;
+use widen::Origin;
 
 pub(crate) enum Fail {
     Told,
@@ -96,6 +99,7 @@ pub(crate) struct Var {
     pub(crate) fixed: Option<Value>,
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
+    pub(crate) loose: bool,
 }
 
 impl Var {
@@ -109,6 +113,7 @@ impl Var {
             fixed: None,
             ro_init: None,
             frozen: false,
+            loose: false,
         }
     }
 }
@@ -134,12 +139,13 @@ pub(crate) struct LocalFn<'s> {
     pub(crate) flow: Flow,
 }
 
-pub(crate) struct Returns {
+pub(crate) struct Returns<'s> {
     pub(crate) want: Option<Ty>,
     pub(crate) found: Option<Ty>,
     pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,
     pub(crate) each: bool,
+    pub(crate) from: Vec<Origin<'s>>,
 }
 
 #[derive(Default)]
@@ -170,7 +176,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) asy: bool,
     pub(crate) inline: usize,
     pub(crate) flow: Flow,
-    pub(crate) returns: Vec<Returns>,
+    pub(crate) returns: Vec<Returns<'s>>,
     pub(crate) loops: Vec<LoopFlow>,
     pub(crate) closure: Option<Closure>,
     pub(crate) sets: Vec<LocalId>,
@@ -247,6 +253,11 @@ pub(crate) struct Check<'s> {
     pub(crate) later_consts: Vec<&'s str>,
     pub(crate) in_const: bool,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
+    pub(crate) origins: Vec<Option<Origin<'s>>>,
+    pub(crate) wide: HashSet<Span>,
+    pub(crate) widened: Vec<Span>,
+    pub(crate) again: bool,
+    pub(crate) widenings: Widenings,
     pub(crate) slot: Option<(Span, bool)>,
     pub(crate) heads: HashMap<(usize, u32), Flow>,
     pub(crate) frames: Vec<Frame<'s>>,
@@ -259,6 +270,7 @@ pub(crate) struct Checked {
     pub(crate) exports: Vec<ir::Export>,
     pub(crate) spaces: HashSet<String>,
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
+    pub(crate) widenings: Widenings,
 }
 
 pub(crate) struct Input<'s> {
@@ -273,73 +285,93 @@ pub(crate) fn check<'s>(
     p: &'s Program<'s>,
     input: &Input<'s>,
 ) -> Result<Checked, Vec<CompileError>> {
-    let mut cx = Check {
-        src: input.src,
-        alloc: input.alloc,
-        scoping: input.scoping,
-        sharing: input.sharing,
-        entry_from: input.entry_from,
-        t: Types::default(),
-        diags: vec![],
-        spaces: HashSet::new(),
-        aliases: HashMap::new(),
-        alias_depth: 0,
-        bodies: HashMap::new(),
-        extending: vec![],
-        unsettled: BTreeMap::new(),
-        variants: HashSet::new(),
-        filled: false,
-        inline_structs: objects::Names::default(),
-        inline_unions: objects::Names::default(),
-        union_parts: vec![],
-        fns: HashMap::new(),
-        sigs: vec![],
-        defaults: HashMap::new(),
-        host_fns: HashMap::new(),
-        hosts: vec![],
-        gcx: GenCx::default(),
-        gtypes: HashMap::new(),
-        gfns: HashMap::new(),
-        ty_insts: HashMap::new(),
-        inst_args: HashMap::new(),
-        fn_insts: HashMap::new(),
-        pending: vec![],
-        ready: false,
-        made: vec![],
-        jobs: vec![],
-        open: HashMap::new(),
-        needs: vec![],
-        unknown: HashSet::new(),
-        trials: 0,
-        local_defaults: HashMap::new(),
-        gives: HashMap::new(),
-        done: vec![],
-        named: HashMap::new(),
-        consts: vec![],
-        const_names: HashMap::new(),
-        later_consts: vec![],
-        in_const: false,
-        numbers: vec![],
-        slot: None,
-        heads: HashMap::new(),
-        frames: vec![],
-    };
-    let exports = cx.program(p);
-    if !cx.diags.is_empty() {
-        cx.diags.sort_by_key(|e| e.col);
-        return Err(cx.diags);
+    let mut wide = HashSet::new();
+    loop {
+        let mut cx = Check::new(input, wide);
+        let exports = cx.program(p);
+        if !cx.again {
+            return cx.checked(exports);
+        }
+        wide = cx.wide;
     }
-    Ok(Checked {
-        types: cx.t,
-        hosts: cx.hosts,
-        funcs: cx.done,
-        exports,
-        spaces: cx.spaces.iter().map(|s| (*s).to_owned()).collect(),
-        numbers: cx.numbers.into_iter().collect(),
-    })
 }
 
 impl<'s> Check<'s> {
+    fn new(input: &Input<'s>, wide: HashSet<Span>) -> Check<'s> {
+        Check {
+            src: input.src,
+            alloc: input.alloc,
+            scoping: input.scoping,
+            sharing: input.sharing,
+            entry_from: input.entry_from,
+            t: Types::default(),
+            diags: vec![],
+            spaces: HashSet::new(),
+            aliases: HashMap::new(),
+            alias_depth: 0,
+            bodies: HashMap::new(),
+            extending: vec![],
+            unsettled: BTreeMap::new(),
+            variants: HashSet::new(),
+            filled: false,
+            inline_structs: objects::Names::default(),
+            inline_unions: objects::Names::default(),
+            union_parts: vec![],
+            fns: HashMap::new(),
+            sigs: vec![],
+            defaults: HashMap::new(),
+            host_fns: HashMap::new(),
+            hosts: vec![],
+            gcx: GenCx::default(),
+            gtypes: HashMap::new(),
+            gfns: HashMap::new(),
+            ty_insts: HashMap::new(),
+            inst_args: HashMap::new(),
+            fn_insts: HashMap::new(),
+            pending: vec![],
+            ready: false,
+            made: vec![],
+            jobs: vec![],
+            open: HashMap::new(),
+            needs: vec![],
+            unknown: HashSet::new(),
+            trials: 0,
+            local_defaults: HashMap::new(),
+            gives: HashMap::new(),
+            done: vec![],
+            named: HashMap::new(),
+            consts: vec![],
+            const_names: HashMap::new(),
+            later_consts: vec![],
+            in_const: false,
+            numbers: vec![],
+            origins: vec![None; input.scoping.symbols_len()],
+            wide,
+            widened: vec![],
+            again: false,
+            widenings: Widenings::new(),
+            slot: None,
+            heads: HashMap::new(),
+            frames: vec![],
+        }
+    }
+
+    fn checked(mut self, exports: Vec<ir::Export>) -> Result<Checked, Vec<CompileError>> {
+        if !self.diags.is_empty() {
+            self.diags.sort_by_key(|e| e.col);
+            return Err(self.diags);
+        }
+        Ok(Checked {
+            types: self.t,
+            hosts: self.hosts,
+            funcs: self.done,
+            exports,
+            spaces: self.spaces.iter().map(|s| (*s).to_owned()).collect(),
+            numbers: self.numbers.into_iter().collect(),
+            widenings: self.widenings,
+        })
+    }
+
     pub(crate) fn text(&self, span: Span) -> &'s str {
         &self.src[span.start as usize..span.end as usize]
     }

@@ -13,6 +13,7 @@ use crate::ir::{Export, Expr, Func, FuncId, Host, HostId, Kind, LocalId, Shape, 
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ro, Ty};
 
+use super::arrows::Given;
 use super::destructure::From;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
@@ -127,6 +128,7 @@ impl<'s> Check<'s> {
             return vec![];
         }
         self.module_consts(&d.consts);
+        self.keep_widened(false);
         self.flush_classes();
         let mut exports = vec![];
         for f in &d.funcs {
@@ -575,20 +577,25 @@ impl<'s> Check<'s> {
     pub(crate) fn bind_param(
         &mut self,
         prm: &'s FormalParameter<'s>,
-        t: &Fact,
+        given: &Given<'s>,
         first: &mut Vec<Stmt>,
     ) -> LocalId {
+        let t = &given.fact;
         let id = self.new_local(t.ty.clone());
         let new = NewVar {
             known: t.known.clone(),
+            loose: t.ty == Ty::I64
+                && prm.type_annotation.is_none()
+                && given.from.as_ref().is_some_and(|o| self.loose_origin(o)),
             ..NewVar::constant()
         };
         if let BindingPattern::BindingIdentifier(b) = &prm.pattern {
             self.declare(b, id, &new);
+            self.note_origin(b, given.from.clone());
             return id;
         }
         let x = Expr::new(Kind::Local(id), t.ty.clone(), prm.pattern.span()).with(t.known.clone());
-        let from = From::value(x);
+        let from = From::value(x, given.from.clone());
         let r = self.bind(&prm.pattern, from, false, first);
         self.told(r);
         self.no_names(&prm.pattern);
@@ -613,7 +620,7 @@ impl<'s> Check<'s> {
             fr.class = Some(ci);
             params.push(id);
         }
-        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let given: Vec<Given<'s>> = sig.params.iter().cloned().map(Given::bare).collect();
         let (named, mut first) = self.bind_given(code.params(), &given);
         params.extend(named);
         self.f().asy = sig.asy;

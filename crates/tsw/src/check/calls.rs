@@ -240,7 +240,8 @@ impl<'s> Check<'s> {
             }
             "drop" => self.drop_call(c, args)?,
             "decimal" | "parseDecimal" | "toDecimal" => self.dec_builtin(c, name, args)?,
-            "parseInt" | "parseFloat" | "Number" => self.parse_call(c, name, args)?,
+            "parseI64" | "parseF64" => self.parse_call(c, name, args)?,
+            "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
             _ => return Ok(None),
         }))

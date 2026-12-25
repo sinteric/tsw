@@ -4,7 +4,7 @@ use wasm_encoder::{Instruction as I, ValType};
 
 use crate::layout::{F_STREQ, ma};
 use crate::sites::TrapKind;
-use crate::types::Ty;
+use crate::types::{Num, Ty};
 use crate::typetab::Types;
 
 use super::Out;
@@ -176,6 +176,7 @@ impl Out<'_> {
             (Ty::Str, Ty::Lits(b)) => self.find_lit(*b),
             (Ty::Bool, Ty::Is(b)) => self.is_flag(*b),
             (Ty::Never, _) => self.trap(TrapKind::Assert),
+            (Ty::Num(a), Ty::Num(Num::F64)) if from.int().is_some() => self.exact_number(*a),
             (Ty::Null(x), Ty::Null(y)) => self.coerce_inside(x, y),
             (Ty::NullLit, Ty::Null(_)) => {
                 for v in to.vals() {
@@ -193,14 +194,18 @@ impl Out<'_> {
     }
 
     fn coerce_inside(&mut self, from: &Ty, to: &Ty) {
-        if from == to || !matches!((from, to), (Ty::Lits(_), _) | (_, Ty::Lits(_) | Ty::Is(_))) {
+        let same = !matches!(
+            (from, to),
+            (Ty::Lits(_) | Ty::Num(_), _) | (_, Ty::Lits(_) | Ty::Is(_))
+        );
+        if from == to || same {
             return;
         }
         let there = self.tmp(ValType::I32);
         let val = if from.is_ptr() {
             there
         } else {
-            self.tmp(ValType::I32)
+            self.new_local(from)
         };
         self.e(I::LocalSet(there));
         if val != there {
@@ -215,7 +220,9 @@ impl Out<'_> {
             self.e(I::I32Const(1));
         }
         self.e(I::Else);
-        self.e(I::I32Const(0));
+        for v in to.vals() {
+            self.zero(v);
+        }
         if !to.is_ptr() {
             self.e(I::I32Const(0));
         }

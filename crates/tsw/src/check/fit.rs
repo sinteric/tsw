@@ -1,17 +1,63 @@
-use oxc_ast::ast::Expression;
+use oxc_ast::ast::{BinaryOperator, Expression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind};
 use crate::known::{Known, Value};
+use crate::syntax::{float_lit, unparen};
 use crate::types::{Num, Ty};
 
 use super::flow::Fact;
-use super::{C, Check, fail};
+use super::widen::{Origin, number_of};
+use super::{C, Check, fail, fail_fix};
 
 impl<'s> Check<'s> {
     pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
         let got = self.expr(e, Some(want))?;
-        self.fit_at(got, want, e.span(), true)
+        let ty = got.ty.clone();
+        let done = self.fit_at(got, want, e.span(), true);
+        if done.is_ok() {
+            return done;
+        }
+        if self.widen(&Origin::of(e), &ty, want) {
+            return Ok(self.assumed(want, e.span()));
+        }
+        match (ty, want.int()) {
+            (Ty::F64, Some(k)) => self.not_whole(e, k),
+            _ => done,
+        }
+    }
+
+    fn not_whole<T>(&self, e: &'s Expression<'s>, k: Num) -> C<T> {
+        let at = e.span();
+        let e = unparen(e);
+        let text = self.text(at);
+        let name = k.name();
+        let a = if name.starts_with('u') { "a" } else { "an" };
+        if float_lit(self.src, e) {
+            return fail(at, "number-in-range", format!("{text} is not {a} {name}"));
+        }
+        if let Expression::BinaryExpression(b) = e
+            && b.operator == BinaryOperator::Division
+        {
+            let (l, r) = (self.text(b.left.span()), self.text(b.right.span()));
+            return fail_fix(
+                at,
+                "int-division",
+                format!(
+                    "`/` gives a number, and this place takes {a} {name}: `idiv({l}, {r})` divides whole numbers and drops the rest"
+                ),
+                Some((at, format!("idiv({l}, {r})"))),
+            );
+        }
+        let to = k.conv();
+        fail_fix(
+            at,
+            "no-mixed-numbers",
+            format!(
+                "expected {name}, got f64: a number does not become {a} {name} by itself, so convert it, `{to}({text})`, which drops the part after the point"
+            ),
+            Some((at, format!("{to}({text})"))),
+        )
     }
 
     pub(crate) fn elem_as(&mut self, e: &'s Expression<'s>, want: &Fact) -> C<Expr> {
@@ -134,6 +180,12 @@ impl<'s> Check<'s> {
         if matches!(got.kind, Kind::Null) {
             return Expr::new(Kind::Null, want.clone(), span);
         }
-        Expr::new(Kind::Fit(Box::new(got)), want.clone(), span)
+        let loose = got.loose;
+        let known = match number_of(&got.ty) {
+            Some(_) => got.known.clone(),
+            None => None,
+        };
+        let x = Expr::new(Kind::Fit(Box::new(got)), want.clone(), span);
+        Expr { loose, ..x }.with(known)
     }
 }

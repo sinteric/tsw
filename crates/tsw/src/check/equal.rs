@@ -10,6 +10,7 @@ use super::chain::is_equal;
 use super::cond::Test;
 use super::expr::peel;
 use super::flow::{Fact, Flow, Owner, owner};
+use super::widen::mixed;
 use super::{C, Check, fail};
 
 pub(crate) struct Pair<'s> {
@@ -128,7 +129,10 @@ impl<'s> Check<'s> {
             }
             (Ty::Lits(_), Ty::Str) => self.lits_or_text(x, r),
             (Ty::Str, Ty::Lits(_)) => self.lits_or_text(y, l),
-            (Ty::Num(x), Ty::Num(y)) if x != y => return self.mixed_numbers(b.span, *x, *y),
+            (Ty::Num(x), Ty::Num(y)) => match mixed(*x, *y) {
+                Some(k) => Ty::Num(k),
+                None => return self.mixed_numbers(b.span, *x, *y),
+            },
             (x, y) if x == y => x.clone(),
             _ => {
                 return fail(

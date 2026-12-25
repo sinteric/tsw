@@ -35,6 +35,8 @@ mod limits;
 #[cfg(feature = "compile")]
 mod numparse;
 #[cfg(feature = "compile")]
+mod remainder;
+#[cfg(feature = "compile")]
 mod runtime;
 #[cfg(feature = "compile")]
 mod sitetable;
@@ -50,6 +52,8 @@ mod types;
 mod typetab;
 #[cfg(feature = "compile")]
 mod visit;
+#[cfg(feature = "compile")]
+mod widenings;
 #[cfg(feature = "compile")]
 mod worldcheck;
 #[cfg(feature = "compile")]
@@ -69,8 +73,8 @@ pub use world::{World, WorldExport, WorldFunc, WorldParam, WorldResource, WorldT
 
 #[cfg(feature = "compile")]
 pub use compiler::{
-    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, compile, compile_files,
-    compile_files_for, compile_files_with, compile_for, compile_with,
+    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, WidenAt, compile,
+    compile_files, compile_files_for, compile_files_with, compile_for, compile_with,
 };
 #[cfg(feature = "compile")]
 pub(crate) use compiler::{

@@ -11,6 +11,7 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::flow::Fact;
+use super::widen::Origin;
 use super::{C, Check, Fail, Returns, fail};
 
 #[derive(Clone, Copy)]
@@ -174,7 +175,10 @@ impl<'s> Check<'s> {
             let done = self.run_job(at);
             let mut needs = std::mem::take(&mut self.needs);
             needs.retain(|f| self.open.contains_key(f));
-            if needs.is_empty() {
+            let widened =
+                needs.is_empty() && self.keep_widened(!self.jobs[at].gcx.subst.is_empty());
+            self.widened.clear();
+            if needs.is_empty() && !widened {
                 self.jobs[at].ran = true;
                 stack.pop();
                 self.finish(func, done);
@@ -194,6 +198,20 @@ impl<'s> Check<'s> {
                 }
             }
         }
+    }
+
+    pub(crate) fn keep_widened(&mut self, generic: bool) -> bool {
+        let mut here = false;
+        for s in std::mem::take(&mut self.widened) {
+            let constant = self.consts.iter().flatten();
+            let constant = constant
+                .map(|c| c.init.span())
+                .any(|c| c.contains_inclusive(s));
+            self.again |= constant || generic;
+            here |= !constant;
+            self.wide.insert(s);
+        }
+        here
     }
 
     fn drop_values(&mut self, from: usize) {
@@ -292,7 +310,7 @@ impl<'s> Check<'s> {
     pub(crate) fn body_of(
         &mut self,
         ss: &'s [Statement<'s>],
-        returns: Returns,
+        returns: Returns<'s>,
         span: Span,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
         let told = self.diags.len();
@@ -395,10 +413,12 @@ impl<'s> Check<'s> {
             }
             (Some(t), e) if !matches!(e, Expression::AwaitExpression(_)) => {
                 self.note_slot(a, false);
-                self.arm(a, t)?
+                let before = self.returning().from.clone();
+                self.arm_with(a, t, &before)?
             }
             _ => self.initial(a, None, out)?,
         };
+        self.returning().from.push(Origin::of(a));
         if x.ty == Ty::Void {
             return fail(a.span(), "void-is-not-a-value", "void value");
         }
@@ -419,8 +439,7 @@ impl<'s> Check<'s> {
     }
 
     fn found(&mut self, ty: Ty, fact: Option<Fact>) {
-        let all = self.f().returns.last_mut();
-        let all = all.expect("a body is being checked").gives.take();
+        let all = self.returning().gives.take();
         let gives = match (all, fact) {
             (Some(a), Some(b)) => {
                 let met = self.wider_ty(&a.ty, &b.ty).unwrap_or_else(|| ty.clone());
@@ -431,13 +450,14 @@ impl<'s> Check<'s> {
             }
             (a, b) => a.or(b),
         };
-        let entry = self
-            .f()
-            .returns
-            .last_mut()
-            .expect("a body is being checked");
+        let entry = self.returning();
         entry.found = Some(ty);
         entry.gives = gives;
+    }
+
+    fn returning(&mut self) -> &mut Returns<'s> {
+        let all = self.f().returns.last_mut();
+        all.expect("a body is being checked")
     }
 }
 

@@ -38,7 +38,8 @@ function __div(a, b, t) {
   if (__same(a, b, "/")) throw new __Mixed("/ on an integer type");
   return __fl(a / b, t);
 }
-function __rem(a, b) {
+function __rem(a, b, t) {
+  if (typeof a === "number" && typeof b === "number") return __fl(a % b, t);
   __int(a, b, "%");
   if (b === 0n) __trap("division by zero");
   return a % b;
@@ -50,6 +51,23 @@ function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
 function __not(a, t) { __int(a, 0n, "~"); return (t ?? "i64")[0] === "u" ? __hi(t) ^ a : ~a; }
+function __wide(x, ...fields) {
+  if (fields.length > 0) {
+    const o = { ...x };
+    for (const f of fields) o[f] = __wide(o[f]);
+    return o;
+  }
+  if (Array.isArray(x)) return x.map((e) => __wide(e));
+  if (x === null) return x;
+  if (typeof x !== "bigint") throw new __Mixed("a " + typeof x + " as a whole number");
+  if (x > 2n ** 53n || x < -(2n ** 53n)) __trap("a whole number past 2^53 as a number");
+  return Number(x);
+}
+const __math = {
+  min: (...xs) => xs.reduce((a, b) => (__same(a, b, "min") ? (b < a ? b : a) : Math.min(a, b))),
+  max: (...xs) => xs.reduce((a, b) => (__same(a, b, "max") ? (b > a ? b : a) : Math.max(a, b))),
+  abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
+};
 function __there(x) { if (x === null) __trap("a value marked ! is null"); return x; }
 function __neg(a, t) {
   if (typeof a === "bigint") return __chk(-a, t);
@@ -309,13 +327,13 @@ function decimal(t) {
   return d;
 }
 function __pint(t) {
-  if (typeof t !== "string") throw new __Mixed("parseInt of " + typeof t);
+  if (typeof t !== "string") throw new __Mixed("parseI64 of " + typeof t);
   if (!/^[+-]?[0-9]+$/.test(t)) return null;
   const v = BigInt(t);
   return v < __MIN || v > __MAX ? null : v;
 }
 function __pnum(t) {
-  if (typeof t !== "string") throw new __Mixed("Number of " + typeof t);
+  if (typeof t !== "string") throw new __Mixed("parseF64 of " + typeof t);
   const g = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/.exec(t);
   if (g === null) return null;
   const fp = g[3] ?? "";

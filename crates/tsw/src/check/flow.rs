@@ -5,6 +5,7 @@ use crate::known::{Known, Value};
 use crate::types::Ty;
 
 use super::Check;
+use super::widen::number_of;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fact {
@@ -177,6 +178,13 @@ impl Flow {
     }
 }
 
+fn numeric(t: &Ty) -> bool {
+    match t {
+        Ty::Null(t) => numeric(t),
+        t => *t == Ty::F64,
+    }
+}
+
 fn same(a: &[String], b: &[&str]) -> bool {
     a.len() == b.len() && starts(a, b)
 }
@@ -337,7 +345,13 @@ impl Check<'_> {
     pub(crate) fn own(&self, x: &Expr) -> Fact {
         match &x.kind {
             Kind::Null => Fact::bare(Ty::NullLit),
-            Kind::Fit(from) => self.own(from),
+            Kind::Fit(from) => {
+                let own = self.own(from);
+                match number_of(&own.ty) {
+                    Some(ty) if numeric(&x.ty) => Fact { ty, ..own },
+                    _ => own,
+                }
+            }
             Kind::Pick(arms) => self
                 .wider(&self.own(&arms[1]), &self.own(&arms[2]))
                 .unwrap_or_else(|| Fact::of(x)),

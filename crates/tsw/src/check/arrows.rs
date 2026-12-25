@@ -13,7 +13,30 @@ use super::calls::Args;
 use super::flow::{Fact, Flow};
 use super::infer::{Body, Code};
 use super::stmt::NewVar;
+use super::widen::Origin;
 use super::{C, Check, Fail, LocalFn, Name, Returns, Var, fail};
+
+#[derive(Clone)]
+pub(crate) struct Given<'s> {
+    pub(crate) fact: Fact,
+    pub(crate) from: Option<Origin<'s>>,
+}
+
+impl<'s> Given<'s> {
+    pub(crate) fn new(fact: Fact, from: Origin<'s>) -> Given<'s> {
+        Given {
+            fact,
+            from: Some(from),
+        }
+    }
+
+    pub(crate) fn bare(ty: Ty) -> Given<'s> {
+        Given {
+            fact: Fact::bare(ty),
+            from: None,
+        }
+    }
+}
 
 impl<'s> Check<'s> {
     pub(crate) fn arrow_form(&self, code: Code<'s>) -> C<()> {
@@ -51,7 +74,7 @@ impl<'s> Check<'s> {
     pub(crate) fn bind_given(
         &mut self,
         ps: &'s FormalParameters<'s>,
-        given: &[Fact],
+        given: &[Given<'s>],
     ) -> (Vec<LocalId>, Vec<Stmt>) {
         let named = ps.items.iter().map(Some);
         let mut out = vec![];
@@ -59,7 +82,7 @@ impl<'s> Check<'s> {
         for (t, p) in given.iter().zip(named.chain(std::iter::repeat(None))) {
             out.push(match p {
                 Some(p) => self.bind_param(p, t, &mut first),
-                None => self.new_local(t.ty.clone()),
+                None => self.new_local(t.fact.ty.clone()),
             });
         }
         (out, first)
@@ -68,7 +91,7 @@ impl<'s> Check<'s> {
     fn inline(
         &mut self,
         code: Code<'s>,
-        given: &[Fact],
+        given: &[Given<'s>],
         want: Option<Ty>,
         each: bool,
     ) -> C<(Rc<Lam>, Fact)> {
@@ -162,6 +185,7 @@ impl<'s> Check<'s> {
             gives: None,
             lam: true,
             each,
+            from: vec![],
         };
         self.body_of(body, returns, code.span())
     }
@@ -226,7 +250,7 @@ impl<'s> Check<'s> {
             flow,
         });
         let dropped = want == Some(Ty::Void) && code.ret().is_none();
-        let given: Vec<Fact> = params.into_iter().map(Fact::bare).collect();
+        let given: Vec<Given<'s>> = params.into_iter().map(Given::bare).collect();
         let (lam, gives) = self.inline(code, &given, want, dropped)?;
         let fr = self.f();
         let sets = fr.sets[from..].to_vec();
@@ -296,7 +320,7 @@ impl<'s> Check<'s> {
     pub(crate) fn back(
         &mut self,
         e: &'s Expression<'s>,
-        given: &[Fact],
+        given: &[Given<'s>],
         want: Option<&Ty>,
         each: bool,
         span: Span,
@@ -360,7 +384,7 @@ impl<'s> Check<'s> {
         &self,
         x: Expr,
         e: &'s Expression<'s>,
-        given: &[Fact],
+        given: &[Given<'s>],
         span: Span,
     ) -> C<(Back, Fact)> {
         if !super::calls::is_fn(&x.ty) {
@@ -386,7 +410,13 @@ impl<'s> Check<'s> {
         Ok((Back::Value(x), Fact::bare(ft.ret.clone())))
     }
 
-    fn named_back(&mut self, n: &'s str, at: Span, given: &[Fact], span: Span) -> C<(Back, Fact)> {
+    fn named_back(
+        &mut self,
+        n: &'s str,
+        at: Span,
+        given: &[Given<'s>],
+        span: Span,
+    ) -> C<(Back, Fact)> {
         if self.gfns.contains_key(n) {
             return fail(
                 at,
@@ -416,7 +446,7 @@ impl<'s> Check<'s> {
     fn passes(
         &self,
         params: &[Ty],
-        given: &[Fact],
+        given: &[Given<'s>],
         (shown, but): (&str, &str),
         span: Span,
     ) -> C<()> {
@@ -431,7 +461,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        for (t, p) in given.iter().map(|f| &f.ty).zip(params) {
+        for (t, p) in given.iter().map(|g| &g.fact.ty).zip(params) {
             if !self.same_value(t, p) {
                 return fail(
                     span,
@@ -448,7 +478,11 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn given_params(&mut self, f: &'s ArrowFunctionExpression<'s>, given: &[Fact]) -> C<Vec<Fact>> {
+    fn given_params(
+        &mut self,
+        f: &'s ArrowFunctionExpression<'s>,
+        given: &[Given<'s>],
+    ) -> C<Vec<Given<'s>>> {
         if f.params.items.len() > given.len() {
             return fail(
                 f.params.span,
@@ -462,8 +496,10 @@ impl<'s> Check<'s> {
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
-            let t = &mut t.ty;
-            if !self.same_value(t, &pt) {
+            let from = t.from.clone();
+            let t = &mut t.fact.ty;
+            let widened = |s: &mut Self| from.is_some_and(|from| s.widen(&from, t, &pt));
+            if !self.same_value(t, &pt) && !widened(self) {
                 return fail(
                     p.span,
                     "type-mismatch",

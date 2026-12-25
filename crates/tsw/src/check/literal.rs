@@ -60,7 +60,11 @@ impl<'s> Check<'s> {
         }
         let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
         let float = float_text(raw);
-        let k = place(exp).unwrap_or(if float { Num::F64 } else { Num::I64 });
+        let k = match place(exp) {
+            Some(k) if k.is_float() || !float => k,
+            _ if float => Num::F64,
+            _ => Num::I64,
+        };
         let shown = if neg {
             format!("-{raw}")
         } else {
@@ -80,20 +84,17 @@ impl<'s> Check<'s> {
         }
         let name = k.name();
         let a = if name.starts_with('u') { "a" } else { "an" };
-        if float {
-            return fail(
-                span,
-                "number-in-range",
-                format!("{shown} is not {a} {name}"),
-            );
-        }
         let v = int_text(raw)
             .map(i128::from)
             .map(|m| if neg { -m } else { m });
         let edge = match v {
             Some(v) if (k.min()..=k.max()).contains(&v) => {
                 let known = Some(Known::one(Value::num(v as f64)));
-                return Ok(Expr::new(Kind::Int(v), Ty::Num(k), span).with(known));
+                let x = Expr::new(Kind::Int(v), Ty::Num(k), span).with(known);
+                return Ok(Expr {
+                    loose: place(exp).is_none(),
+                    ..x
+                });
             }
             Some(v) if v < k.min() => format!("smallest value is {}", k.min()),
             _ => format!("largest value is {}", k.max()),
