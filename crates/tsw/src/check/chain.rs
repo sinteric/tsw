@@ -7,10 +7,19 @@ use crate::ir::{Expr, Kind, Step};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
+use super::cond::Test;
+use super::equal::null_side;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) fn is_eq(op: B) -> bool {
-    matches!(op, B::StrictEquality | B::StrictInequality)
+    matches!(
+        op,
+        B::StrictEquality | B::StrictInequality | B::Equality | B::Inequality
+    )
+}
+
+pub(crate) fn is_equal(op: B) -> bool {
+    matches!(op, B::StrictEquality | B::Equality)
 }
 
 fn is_cmp(op: B) -> bool {
@@ -22,7 +31,7 @@ fn is_cmp(op: B) -> bool {
 
 fn left_hint(op: B, exp: Option<&Ty>) -> Option<Ty> {
     match op {
-        _ if is_cmp(op) || is_eq(op) => None,
+        _ if is_cmp(op) => None,
         B::Division if exp.is_none() => Some(Ty::F64),
         _ => exp.cloned(),
     }
@@ -30,10 +39,10 @@ fn left_hint(op: B, exp: Option<&Ty>) -> Option<Ty> {
 
 pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
     match b.operator {
-        B::Equality | B::Inequality => fail(
+        B::Equality | B::Inequality if null_side(b).is_none() => fail(
             b.span,
             "strict-equality",
-            "`==`/`!=` are not allowed: use `===`/`!==`",
+            "`==` and `!=` compare only with `null`: use `===` or `!==`",
         ),
         B::In | B::Instanceof => fail(
             b.span,
@@ -52,20 +61,15 @@ pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
 impl<'s> Check<'s> {
     pub(crate) fn binary(&mut self, b: &'s BinaryExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
         reject_op(b)?;
-        if is_eq(b.operator)
-            && let Some((x, yes, no)) = self.eq_test(b)?
-        {
+        if is_eq(b.operator) {
+            let Test { x, yes, no } = self.eq_test(b)?;
             self.f().flow = self.join(yes, no);
             return Ok(x);
         }
         self.plain_binary(b, exp)
     }
 
-    pub(crate) fn plain_binary(
-        &mut self,
-        b: &'s BinaryExpression<'s>,
-        exp: Option<&Ty>,
-    ) -> C<Expr> {
+    fn plain_binary(&mut self, b: &'s BinaryExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let mut spine: Vec<(&'s BinaryExpression<'s>, Option<Ty>)> = vec![(b, exp.cloned())];
         let mut top = b;
         while let Expression::BinaryExpression(l) = &top.left {
@@ -118,7 +122,7 @@ impl<'s> Check<'s> {
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, l: Expr) -> C<Expr> {
         let l = match l.ty {
-            Ty::Lits(_) if !is_eq(n.operator) => self.convert(l, &Ty::Str),
+            Ty::Lits(_) => self.convert(l, &Ty::Str),
             _ => l,
         };
         let hint = (l.ty != Ty::Dec).then(|| l.ty.clone());
@@ -126,62 +130,37 @@ impl<'s> Check<'s> {
         self.pair(n, l, r)
     }
 
-    pub(crate) fn pair(&mut self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
+    fn pair(&self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
         if n.operator == B::Addition {
             self.mixed_add(&l.ty, &r.ty, n.span)?;
         }
         if l.ty == Ty::Dec || r.ty == Ty::Dec {
             return self.dec_op(n);
         }
-        if is_eq(n.operator) && (matches!(l.ty, Ty::Lits(_)) || matches!(r.ty, Ty::Lits(_))) {
-            return self.lits_eq(n, l, r);
-        }
         if let (Ty::Num(a), Ty::Num(b)) = (&l.ty, &r.ty)
             && a != b
         {
-            return fail(
-                n.span,
-                "no-mixed-numbers",
-                format!(
-                    "cannot mix {} and {}: convert one side with `{}(...)` or `{}(...)`; a number written without a type, like `const k = 2`, is i64",
-                    a.name(),
-                    b.name(),
-                    a.conv(),
-                    b.conv()
-                ),
-            );
+            return self.mixed_numbers(n, *a, *b);
         }
         let r = self.fit(r, &l.ty, n.right.span())?;
         self.apply(n, l, r)
     }
 
-    fn lits_eq(&mut self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
-        let ty = match (&l.ty, &r.ty) {
-            (Ty::Lits(a), Ty::Lits(b)) => self.both_lits(*a, *b, n.span)?,
-            (Ty::Lits(_), Ty::Str) | (Ty::Str, Ty::Lits(_)) => Ty::Str,
-            (l, r) => {
-                return fail(
-                    n.span,
-                    "comparable-values",
-                    format!("cannot compare {} with {}", self.name(l), self.name(r)),
-                );
-            }
-        };
-        let (l, r) = (self.convert(l, &ty), self.convert(r, &ty));
-        Ok(compare(n, l, r))
+    pub(crate) fn mixed_numbers<T>(&self, n: &'s BinaryExpression<'s>, a: Num, b: Num) -> C<T> {
+        fail(
+            n.span,
+            "no-mixed-numbers",
+            format!(
+                "cannot mix {} and {}: convert one side with `{}(...)` or `{}(...)`; a number written without a type, like `const k = 2`, is i64",
+                a.name(),
+                b.name(),
+                a.conv(),
+                b.conv()
+            ),
+        )
     }
 
     fn apply(&self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
-        if is_eq(n.operator) {
-            return match &l.ty {
-                Ty::Str | Ty::Num(_) | Ty::Bool => Ok(compare(n, l, r)),
-                t => fail(
-                    n.span,
-                    "comparable-values",
-                    format!("cannot compare {} with ===", self.name(t)),
-                ),
-            };
-        }
         if is_cmp(n.operator) {
             return match &l.ty {
                 Ty::Str | Ty::Num(_) => Ok(compare(n, l, r)),

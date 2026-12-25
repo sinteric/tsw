@@ -7,7 +7,8 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, ForOf, Loop, Stmt, StmtKind};
 use crate::types::Ty;
 
-use super::flow::Flow;
+use super::cond::Test;
+use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
 use super::{C, Check, LoopFlow, fail};
 
@@ -67,7 +68,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn while_stmt(&mut self, w: &'s WhileStatement<'s>) -> StmtKind {
         let made = self.run_loop(w.span, |s| {
-            let (test, yes, no) = s.test(&w.test);
+            let Test { x: test, yes, no } = s.test(&w.test);
             s.f().flow = yes;
             let body = s.block(&w.body);
             s.join_continues();
@@ -98,7 +99,7 @@ impl<'s> Check<'s> {
         let made = self.run_loop(f.span, |s| {
             let (test, no) = match &f.test {
                 Some(t) => {
-                    let (test, yes, no) = s.test(t);
+                    let Test { x: test, yes, no } = s.test(t);
                     s.f().flow = yes;
                     (Some(test), no)
                 }
@@ -149,11 +150,11 @@ impl<'s> Check<'s> {
         Ok((b, mutable))
     }
 
-    fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Ty)> {
+    fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
         match &list.ty {
-            Ty::Array(el, _) => {
-                let el = (**el).clone();
+            Ty::Array(..) => {
+                let el = Fact::element(&list.ty);
                 Ok((list, el))
             }
             Ty::Str => fail(
@@ -188,13 +189,15 @@ impl<'s> Check<'s> {
         let at = self.new_local(Ty::I64);
         let new = NewVar {
             mutable,
-            lit: None,
+            read: false,
+            known: el.known.filter(|k| !(mutable && k.fresh)),
+            fixed: None,
             ro_init: None,
-            frozen: self.alias_frozen(&f.right, &el)?,
+            frozen: self.alias_frozen(&f.right, &el.ty)?,
         };
         let (item, body) = self.run_loop(f.span, |s| {
             let done = s.fr().flow.clone();
-            let item = s.new_local(el.clone());
+            let item = s.new_local(el.ty.clone());
             s.declare(b, item, &new);
             let body = s.block(&f.body);
             s.join_continues();

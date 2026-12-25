@@ -37,6 +37,7 @@ impl Types {
             Ty::Places => "Places".into(),
             Ty::Void => "void".into(),
             Ty::NullLit => "null".into(),
+            Ty::Never => "never".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
             Ty::Variant(u, v, r) => {
@@ -54,8 +55,12 @@ impl Types {
                     quoted(kinds, " or ")
                 )
             }
-            Ty::Array(t, ro) => {
-                let el = self.name(t);
+            Ty::Array(t, ro, known) => {
+                let el = match (known, &**t) {
+                    (None, _) => self.name(t),
+                    (Some(k), Ty::Null(_)) => format!("{} | null", k.shown(" | ")),
+                    (Some(k), _) => k.shown(" | "),
+                };
                 let el = if el.contains(' ') {
                     format!("({el})")
                 } else {
@@ -101,7 +106,7 @@ impl Types {
     }
 
     pub(crate) fn assignable(&self, from: &Ty, to: &Ty) -> bool {
-        if from == to {
+        if from == to || *from == Ty::Never {
             return true;
         }
         match (from, to) {
@@ -118,12 +123,18 @@ impl Types {
                         to.contains(v) && self.ro_fits(*f, *t, &self.unions[*a].variants[*v].fields)
                     })
             }
-            (Ty::Array(a, f), Ty::Array(b, t)) => {
-                if *t {
-                    a.plain() == b.plain() && self.assignable(a, b)
-                } else {
-                    !*f && a == b
-                }
+            (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
+                let holds = match (k, w) {
+                    (_, None) => true,
+                    (Some(k), Some(w)) => k.within(w),
+                    (None, Some(_)) => false,
+                };
+                holds
+                    && if *t {
+                        a.plain() == b.plain() && self.assignable(a, b)
+                    } else {
+                        !*f && a == b
+                    }
             }
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => true,
@@ -146,6 +157,7 @@ impl Types {
 
     pub(crate) fn of_cases(&self, u: usize, vs: &[usize], r: Ro) -> Ty {
         match vs {
+            [] => Ty::Never,
             [v] => Ty::Variant(u, *v, r),
             vs if vs.len() == self.unions[u].variants.len() => Ty::Union(u, r),
             vs => Ty::Cases(u, vs.into(), r),

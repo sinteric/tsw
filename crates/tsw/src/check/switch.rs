@@ -2,10 +2,11 @@ use oxc_ast::ast::{Expression, SwitchCase, SwitchStatement};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Arm, Expr, Kind, Stmt, StmtKind, Switch};
+use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
-use super::flow::{Flow, Path};
+use super::flow::{Fact, Flow, Path};
 use super::{C, Check, LoopFlow, fail};
 
 enum On<'s> {
@@ -15,13 +16,19 @@ enum On<'s> {
         cases: Vec<usize>,
         path: Option<Path<'s>>,
     },
-    Lits(usize),
+    Lits {
+        set: usize,
+        members: Vec<usize>,
+        path: Option<Path<'s>>,
+    },
 }
 
 impl<'s> Check<'s> {
     fn switched(&mut self, sw: &'s SwitchStatement<'s>) -> C<(Expr, On<'s>)> {
         let value = match unparen(&sw.discriminant) {
-            Expression::StaticMemberExpression(m) if m.property.name.as_str() == "kind" => {
+            Expression::StaticMemberExpression(m)
+                if m.property.name.as_str() == "kind" && !m.optional =>
+            {
                 let on = self.object_of(m)?;
                 if let Ty::Union(union, ro) | Ty::Variant(union, _, ro) | Ty::Cases(union, _, ro) =
                     on.ty
@@ -41,7 +48,12 @@ impl<'s> Check<'s> {
             e => self.expr(e, None)?,
         };
         match value.ty {
-            Ty::Lits(set) => Ok((value, On::Lits(set))),
+            Ty::Lits(set) => {
+                let known = self.values(&Fact::of(&value));
+                let members = self.lit_members(set, known.as_ref());
+                let path = self.path_of(&sw.discriminant)?;
+                Ok((value, On::Lits { set, members, path }))
+            }
             _ => fail(
                 sw.discriminant.span(),
                 "switch-on-kinds",
@@ -53,9 +65,15 @@ impl<'s> Check<'s> {
         }
     }
 
+    fn lit_members(&self, set: usize, known: Option<&Known>) -> Vec<usize> {
+        let ms = self.t.lits[set].members.iter().enumerate();
+        let there = |m: &str| known.is_none_or(|k| k.vals.contains(&Value::Str(m.into())));
+        ms.filter(|(_, m)| there(m)).map(|(k, _)| k).collect()
+    }
+
     fn held(&mut self, on: Expr, out: &mut Vec<Stmt>) -> Expr {
         if let Kind::Local(id) = on.kind
-            && !self.fr().lets.contains(&id)
+            && !self.fr().lets.iter().any(|(l, _)| *l == id)
         {
             return on;
         }
@@ -101,14 +119,22 @@ impl<'s> Check<'s> {
 
     fn arm_flow(&mut self, start: &Flow, on: &On<'s>, group: &[usize]) {
         let mut flow = start.clone();
-        if let On::Kinds {
-            union,
-            ro,
-            path: Some(p),
-            ..
-        } = on
-        {
-            flow.learn(p, self.t.of_cases(*union, group, *ro));
+        match on {
+            On::Kinds {
+                union,
+                ro,
+                path: Some(p),
+                ..
+            } => flow.learn(p, Fact::bare(self.t.of_cases(*union, group, *ro))),
+            On::Lits {
+                set, path: Some(p), ..
+            } => {
+                let ms = &self.t.lits[*set].members;
+                let vals = group.iter().map(|k| Value::Str(ms[*k].as_str().into()));
+                let known = Known::of(vals.collect(), false);
+                flow.learn(p, Fact::new(Ty::Lits(*set), Some(known)));
+            }
+            _ => {}
         }
         self.f().flow = flow;
     }
@@ -119,9 +145,9 @@ impl<'s> Check<'s> {
                 let vs = &self.t.unions[*union].variants;
                 cases.iter().map(|v| (*v, vs[*v].kind.as_str())).collect()
             }
-            On::Lits(set) => {
+            On::Lits { set, members, .. } => {
                 let ms = &self.t.lits[*set].members;
-                ms.iter().map(String::as_str).enumerate().collect()
+                members.iter().map(|k| (*k, ms[*k].as_str())).collect()
             }
         }
     }
@@ -138,13 +164,26 @@ impl<'s> Check<'s> {
         let own = self.f().loops.pop().expect("the switch pushed above");
         let end = self.fr().flow.clone();
         self.f().flow = self.join(end, own.breaks);
-        let (arms, rest) = match made {
+        let (arms, mut rest) = match made {
             Ok(made) => made,
             Err(e) => {
                 self.f().flow = start;
                 return Err(e);
             }
         };
+        if let On::Lits { set, members, .. } = &on
+            && rest.is_none()
+            && members.len() < self.t.lits[*set].members.len()
+        {
+            let again = match value.kind {
+                Kind::Local(id) => Expr::new(Kind::Local(id), value.ty.clone(), value.span),
+                _ => unreachable!("a switched value is held in a local"),
+            };
+            let never = Kind::Narrow(Box::new(again), true);
+            let kind = StmtKind::Expr(Expr::new(never, Ty::Never, value.span));
+            let span = sw.span;
+            rest = Some(vec![Stmt { kind, span }]);
+        }
         out.push(Stmt {
             kind: StmtKind::Switch(Box::new(Switch {
                 on: value,
@@ -198,7 +237,7 @@ impl<'s> Check<'s> {
             };
             let v = match on {
                 On::Kinds { union, cases, .. } => self.case_kind((*union, cases), t, &seen)?,
-                On::Lits(set) => self.lit_case(*set, t, &seen)?,
+                On::Lits { set, members, .. } => self.lit_case((*set, members), t, &seen)?,
             };
             seen.push(v);
             group.push(v);

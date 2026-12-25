@@ -108,7 +108,9 @@ call, so the budget covers the work between two awaits.
     conversion and copy written out); `write/` turns that program into wasm
     with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
     follows what each place is known to hold along the paths through a body,
-    and every refusal is a `fail` or `fail_fix` with its rule's id. Without it the
+    by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
+    reads conditions, `||`, `&&` and what each side of a test says, and every
+    refusal is a `fail` or `fail_fix` with its rule's id. Without it the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
     `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
     section readers and writers.
@@ -437,6 +439,11 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
+  Three programs outside the tests differ on purpose: `tsc` calls a `const`
+  "implicitly any" when a loop's narrowing depends on it, it takes `a` for
+  `null` after `!(a ?? b)`, which is not so for an `a` of `0`, and it gives
+  `xs[i]` a type without `null`, so it refuses to compare
+  `xs[0] ?? "other"` with `"other"` when the elements cannot be that.
 - `crates/harness/tests/ordinary.rs`: 40 small App programs in
   `tests/ordinary/`, each written by an AI model from its request in
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
@@ -681,6 +688,11 @@ that `crates/harness/package-lock.json` pins.
   conditionals and `??`, an array of union values joined after `map`), the
   element type of `T[] | null` and `reduce` starts, integers written in hex,
   octal and binary, the smallest `i64` as a literal, and the `decimal` fix.
+- `crates/tsw-host/tests/narrowing.rs`: on wasmi and on wasmtime, `x!` on a
+  `null`, and a field or an element that a call changed behind a test, stop
+  the program at their use as a failed assertion, and the errors for a value
+  known to be some literals. `tests/corpus/narrowing.ts` runs conditions,
+  `||`, `&&`, `x!`, nullable equality and narrowing against Node.
 - `crates/tsw-host/tests/declarations.rs`: on wasmi and on wasmtime,
   destructuring a narrowed union and an awaited record, the readonly error on
   a destructured field, constructor defaults, the parameters a constructor,

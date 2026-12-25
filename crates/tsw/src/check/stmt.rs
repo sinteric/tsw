@@ -5,24 +5,21 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, LocalId, Stmt, StmtKind};
+use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::Ty;
 
-use super::flow::{Flow, Path};
+use super::cond::Test;
+use super::flow::Path;
 use super::{C, Check, Name, Returns, Var, fail};
 
-pub(crate) struct NewVar<'s> {
+pub(crate) struct NewVar {
     pub(crate) mutable: bool,
-    pub(crate) lit: Option<&'s str>,
+    pub(crate) read: bool,
+    pub(crate) known: Option<Known>,
+    pub(crate) fixed: Option<Value>,
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
-}
-
-fn own_ty(x: &Expr) -> &Ty {
-    match &x.kind {
-        Kind::Fit(inner) => &inner.ty,
-        _ => &x.ty,
-    }
 }
 
 impl<'s> Check<'s> {
@@ -30,6 +27,7 @@ impl<'s> Check<'s> {
         let lam = self.fr().closure.is_some();
         self.f().returns.push(Returns {
             want: Some(ret.clone()),
+            gives: None,
             lam,
             each: false,
         });
@@ -59,12 +57,16 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn test(&mut self, e: &'s Expression<'s>) -> (Expr, Flow, Flow) {
+    pub(crate) fn test(&mut self, e: &'s Expression<'s>) -> Test {
         let r = self.cond(e);
         self.told(r).unwrap_or_else(|| {
             let flow = self.fr().flow.clone();
             let x = Expr::new(Kind::Bool(true), Ty::Bool, e.span());
-            (x, flow.clone(), flow)
+            Test {
+                x,
+                yes: flow.clone(),
+                no: flow,
+            }
         })
     }
 
@@ -80,7 +82,7 @@ impl<'s> Check<'s> {
             Statement::ReturnStatement(r) => return self.return_stmt(r, out),
             Statement::SwitchStatement(sw) => return self.switch(sw, out),
             Statement::BlockStatement(b) => StmtKind::Block(self.stmts(&b.body)),
-            Statement::IfStatement(i) => self.if_stmt(i),
+            Statement::IfStatement(i) => self.if_stmt(i)?,
             Statement::WhileStatement(w) => self.while_stmt(w),
             Statement::ForStatement(f) => self.for_stmt(f)?,
             Statement::ForOfStatement(f) => self.for_of(f)?,
@@ -107,8 +109,15 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn if_stmt(&mut self, i: &'s IfStatement<'s>) -> StmtKind {
-        let (test, yes, no) = self.test(&i.test);
+    fn if_stmt(&mut self, i: &'s IfStatement<'s>) -> C<StmtKind> {
+        if let Statement::EmptyStatement(e) = &i.consequent {
+            return fail(
+                e.span,
+                "valid-syntax",
+                "this `;` ends the `if`, so it does nothing: drop the `;`",
+            );
+        }
+        let Test { x: test, yes, no } = self.test(&i.test);
         self.f().flow = yes;
         let then = self.block(&i.consequent);
         let after = std::mem::replace(&mut self.f().flow, no);
@@ -117,7 +126,7 @@ impl<'s> Check<'s> {
             .as_ref()
             .map_or_else(Vec::new, |s| self.block(s));
         self.join_flow(after);
-        StmtKind::If(test, then, or)
+        Ok(StmtKind::If(test, then, or))
     }
 
     fn return_stmt(&mut self, r: &'s ReturnStatement<'s>, out: &mut Vec<Stmt>) -> C<()> {
@@ -165,7 +174,9 @@ impl<'s> Check<'s> {
                 return self.fit(got, t, a.span()).map(Some);
             }
             self.note_slot(a, false);
-            return self.expr_as(a, t).map(Some);
+            let x = self.expr_as(a, t)?;
+            self.gives(t, &x);
+            return Ok(Some(x));
         }
         let x = self.expr(a, None)?;
         let ty = match x.ty.clone() {
@@ -179,8 +190,24 @@ impl<'s> Check<'s> {
             Ty::Void => return fail(a.span(), "void-is-not-a-value", "void value"),
             t => t.value(),
         };
+        let first = self.exact(&ty, &x);
+        self.f()
+            .returns
+            .last_mut()
+            .expect("a body is being checked")
+            .gives = Some(first);
         self.returns(ty.clone());
         Ok(Some(self.convert(x, &ty)))
+    }
+
+    fn gives(&mut self, ty: &Ty, x: &Expr) {
+        let entry = self.f().returns.last_mut();
+        let Some(all) = entry.expect("a body is being checked").gives.take() else {
+            return;
+        };
+        let all = self.both(all, &self.exact(ty, x));
+        let entry = self.f().returns.last_mut();
+        entry.expect("a body is being checked").gives = Some(all);
     }
 
     fn returns(&mut self, t: Ty) {
@@ -188,35 +215,21 @@ impl<'s> Check<'s> {
         entry.expect("a body is being checked").want = Some(t);
     }
 
-    pub(crate) fn declare(&mut self, b: &'s BindingIdentifier<'s>, id: LocalId, new: &NewVar<'s>) {
+    pub(crate) fn declare(&mut self, b: &'s BindingIdentifier<'s>, id: LocalId, new: &NewVar) {
         self.f().locals[id].cell = self.sharing.cells.contains(&b.span.start);
         self.bind_var(
             b,
             Var {
                 id,
                 mutable: new.mutable,
-                lit: new.lit,
+                last: self.sharing.last.get(&b.span.start).copied().unwrap_or(0),
+                read: new.read.then_some(b.span.end),
+                known: new.known.clone(),
+                fixed: new.fixed.clone(),
                 ro_init: new.ro_init,
                 frozen: new.frozen,
             },
         );
-    }
-
-    pub(crate) fn learn_value(&mut self, p: &Path<'s>, declared: &Ty, own: &Ty) {
-        let inner = match declared {
-            Ty::Null(t) => &**t,
-            t => t,
-        };
-        let known = match (inner, own) {
-            (_, Ty::Null(_) | Ty::NullLit) => return,
-            (Ty::Union(u, r), Ty::Variant(w, ..) | Ty::Cases(w, ..)) if u == w => {
-                self.t.of_cases(*u, &self.t.cases_of(own), *r)
-            }
-            (t, _) => t.clone(),
-        };
-        if known != *declared {
-            self.f().flow.learn(p, known);
-        }
     }
 
     pub(crate) fn no_names(&mut self, p: &'s BindingPattern<'s>) {
@@ -303,7 +316,6 @@ impl<'s> Check<'s> {
             }
         }
         let x = self.initial(init, written.as_ref(), out)?;
-        let own = own_ty(&x).clone();
         let ty = match x.ty.clone() {
             Ty::NullLit => {
                 return fail(
@@ -313,16 +325,19 @@ impl<'s> Check<'s> {
                 );
             }
             Ty::Void => return fail(d.span, "void-is-not-a-value", "void value"),
-            t if mutable && written.is_none() => t.value(),
             t => t,
         };
-        let lit = match unparen(init) {
-            Expression::StringLiteral(s) if !mutable && written.is_none() => s.value.as_str(),
-            _ => None,
-        };
+        let assigned = self.assigned(&ty, &x);
+        let known = x.known.clone().filter(|k| !(mutable && k.fresh));
         let new = NewVar {
             mutable,
-            lit,
+            read: written.is_none() && matches!(x.kind, Kind::Index(..)),
+            known: known.filter(|_| written.is_none()),
+            fixed: if mutable || written.is_some() {
+                None
+            } else {
+                self.constant(init)
+            },
             ro_init: (written.is_none() && ty.readonly()).then(|| init.span()),
             frozen: self.alias_frozen(init, &ty)?,
         };
@@ -331,7 +346,9 @@ impl<'s> Check<'s> {
             root: id,
             names: vec![],
         };
-        self.learn_value(&path, &ty, &own);
+        if let Some(f) = assigned {
+            self.f().flow.learn(&path, f);
+        }
         Ok(())
     }
 
@@ -360,7 +377,7 @@ impl<'s> Check<'s> {
         x: Expr,
         ty: &Ty,
         b: &'s BindingIdentifier<'s>,
-        new: &NewVar<'s>,
+        new: &NewVar,
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LocalId {

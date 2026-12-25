@@ -46,7 +46,7 @@ impl Out<'_> {
                     self.fns_in(p, out, seen);
                 }
             }
-            Ty::Array(x, _) | Ty::Null(x) => self.fns_in(x, out, seen),
+            Ty::Array(x, ..) | Ty::Null(x) => self.fns_in(x, out, seen),
             Ty::Struct(i, _) => {
                 let key = Ty::Struct(*i, Ro::Mut);
                 if seen.contains(&key) {

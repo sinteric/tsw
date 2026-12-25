@@ -12,9 +12,10 @@ use crate::ir::{Export, Func, FuncId, Host, HostId, Shape};
 use crate::syntax::builtin;
 use crate::types::{FnSig, Ro, StructDef, Ty, UnionDef, Variant};
 
+use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::resolve::{Alias, is_lit_union, is_object_union};
-use super::{C, Check, Frame, Name, Var, fail};
+use super::{C, Check, Frame, Name, Var, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -47,6 +48,16 @@ pub(crate) enum Work<'s> {
         class: usize,
         c: &'s Class<'s>,
     },
+}
+
+fn no_body(f: &Function, exported: bool) -> C<()> {
+    let at = Span::new(f.span.start, f.span.start);
+    fail_fix(
+        f.span,
+        "valid-syntax",
+        "a function needs a body: write `declare function` for one that the host gives",
+        (!exported).then(|| (at, "declare ".to_owned())),
+    )
 }
 
 fn not_a_declaration<T>(st: &Statement<'_>) -> C<T> {
@@ -124,8 +135,9 @@ impl<'s> Check<'s> {
             },
         };
         match decl {
-            Declaration::FunctionDeclaration(f) if f.declare || f.body.is_none() => {
-                d.host_decls.push((f, None));
+            Declaration::FunctionDeclaration(f) if f.declare => d.host_decls.push((f, None)),
+            Declaration::FunctionDeclaration(f) if f.body.is_none() => {
+                return no_body(f, exported);
             }
             Declaration::TSNamespaceDeclaration(n) => self.namespace(n, d)?,
             Declaration::FunctionDeclaration(f) => d.funcs.push((f, exported)),
@@ -584,9 +596,9 @@ impl<'s> Check<'s> {
     pub(crate) fn bind_param(
         &mut self,
         prm: &'s FormalParameter<'s>,
-        t: &Ty,
+        t: &Fact,
     ) -> crate::ir::LocalId {
-        let id = self.new_local(t.clone());
+        let id = self.new_local(t.ty.clone());
         let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
             let r = fail(
                 prm.span,
@@ -600,7 +612,10 @@ impl<'s> Check<'s> {
             let v = Var {
                 id,
                 mutable: false,
-                lit: None,
+                last: 0,
+                read: None,
+                known: t.known.clone(),
+                fixed: None,
                 ro_init: None,
                 frozen: false,
             };
@@ -627,7 +642,7 @@ impl<'s> Check<'s> {
             params.push(id);
         }
         for (prm, t) in f.params.items.iter().zip(&sig.params) {
-            params.push(self.bind_param(prm, t));
+            params.push(self.bind_param(prm, &Fact::bare(t.clone())));
         }
         self.f().asy = sig.asy;
         let mut body = vec![];

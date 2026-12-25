@@ -90,16 +90,30 @@ below the code's `###` heading, and their errors carry the code above.
   [String unions](#string-unions).
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
-- `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)` or
-  read with `x ?? fallback`. `p !== null ? p.n : null` is narrowed too, and
+- `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)`,
+  `if (x)` or `x === y` with a `y` that is not `null`, or read with
+  `x ?? fallback`. `p !== null ? p.n : null` is narrowed too, and
   gives `T | null` when one side is `null`. `?.` is not part of tsw, see
   [`no-optional-chaining`](#no-optional-chaining).
+- `x!` says that a `T | null` is not `null`. The program checks it, and stops
+  there when it is `null`.
+- A condition is a boolean, a number, a string or a value that may be `null`,
+  with JavaScript's meaning: `0`, `""`, `false`, `NaN` and `null` are false.
+  `a || b` and `a && b` give one of their sides, `!a` a boolean.
+- What a test says holds where TypeScript says it does: in the branch, after
+  an `if` that leaves, round a loop, and inside an arrow function for a `let`
+  that is not set again after it. It holds for variables, fields
+  (`p.note`) and elements at a fixed place (`xs[0]`, or `xs[i]` with a `const`
+  or a parameter `i`). A field or an element is read again at each use, and
+  the program stops there when a call has changed it to something else.
+- A value known to be one of some literals keeps them, as in TypeScript:
+  after `if (s === "a")` a test `s === "b"` is an error, and so is
+  `ys.push("c")` for `const ys = xs.map((x) => (x > 0 ? "a" : "b"))`. Write a type to
+  allow more: `const ys: string[] = ...`.
 - `T | null` is a type like any other: a field of an object type or a class,
   `type Item = { count: i64 | null; done: boolean | null }`, and an element
   of an array, `(i64 | null)[]`, for every `T`. `a[i]` of an
   `(i64 | null)[]` is `i64 | null`, `null` past the end as for any array.
-  A field is narrowed by reading it into a local first:
-  `const c = it.count; if (c !== null) { ... }`.
 - Every variable starts with a value: `let n: i64 = 0`.
 - A program's memory can grow to the 4 GiB a WebAssembly memory holds. The
   host sets each app's limit when it starts the app, and a program that needs
@@ -981,7 +995,8 @@ export function both(a: boolean, b: boolean): boolean {
 
 ### `strict-equality`
 
-`==` converts its sides before it compares them. `===` does not.
+`==` converts its sides before it compares them. `===` does not. `== null`
+and `!= null` compare with `null` alone, so they are allowed.
 
 ```ts reject strict-equality
 export function same(a: i64, b: i64): boolean {
@@ -1022,12 +1037,12 @@ export function same(n: i64): boolean {
 
 ### `boolean-conditions`
 
-A condition is a boolean, so `0`, `""` and `null` say nothing by
-themselves.
+A condition tests something that can change. A literal is always the same, and
+is most often a comparison that lost its left side.
 
 ```ts reject boolean-conditions
-export function some(n: i64): i64 {
-  if (n) {
+export function small(n: i64): i64 {
+  if (n === 1 || 2) {
     return 1;
   }
   return 0;
@@ -1035,11 +1050,43 @@ export function some(n: i64): i64 {
 ```
 
 ```ts fix boolean-conditions
-export function some(n: i64): i64 {
-  if (n !== 0) {
+export function small(n: i64): i64 {
+  if (n === 1 || n === 2) {
     return 1;
   }
   return 0;
+}
+```
+
+```ts example
+type Item = { name: string; count: i64; note: string | null };
+
+export function label(name: string, count: i64): string {
+  const it: Item = { name, count, note: count > 2 ? name : null };
+  if (!it.name) {
+    return "none";
+  }
+  const note = it.note || "no note";
+  return it.count && it.note ? `${it.name}: ${it.note}` : note;
+}
+```
+
+### `one-type-both-sides`
+
+`a || b` and `a && b` give one of their sides, so both have one type. `n && ok`
+gives the number `0` when `n` is `0`.
+
+```ts reject one-type-both-sides
+export function open(n: i64, ok: boolean): boolean {
+  const both = n && ok;
+  return both ? true : false;
+}
+```
+
+```ts fix one-type-both-sides
+export function open(n: i64, ok: boolean): boolean {
+  const both = n !== 0 && ok;
+  return both ? true : false;
 }
 ```
 
@@ -1148,20 +1195,20 @@ export function run(n: i64): i64 {
 
 ### `no-type-assertions`
 
-`as` and `!` tell the compiler a type it cannot check. A test tells it one
-that holds.
+`as` tells the compiler a type it cannot check. A test tells it one that
+holds, and `x!`, which says that `x` is not `null`, is checked when it runs.
 
 ```ts reject no-type-assertions
 export function first(n: i64): i64 {
   const xs: i64[] = [n];
-  return xs[0]!;
+  return xs[0] as i64;
 }
 ```
 
 ```ts fix no-type-assertions
 export function first(n: i64): i64 {
   const xs: i64[] = [n];
-  return xs[0] ?? 0;
+  return xs[0]!;
 }
 ```
 
@@ -1912,7 +1959,8 @@ export function left(n: i64): string {
 ### `known-literal`
 
 A literal that is not a member is a typo, and a `string` is not a member
-until it is compared with one.
+until it is compared with one. The same goes for a value that a test or the
+code that made it has narrowed to some literals.
 
 ```ts reject known-literal
 type Size = "small" | "large";
@@ -4788,7 +4836,9 @@ export function f(): i64 {
 
 ### `write-type-arguments`
 
-A type parameter that no argument tells is written at the call.
+A type parameter that no argument tells is written at the call. So is one
+whose argument was narrowed just before, `cell<Size>(s)` after
+`if (s === "small")`, since the call would be made for `"small"` alone.
 
 ```ts reject write-type-arguments
 function empty<T>(): T[] {

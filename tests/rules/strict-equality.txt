@@ -1,1 +1,1 @@
-2:10: `==`/`!=` are not allowed: use `===`/`!==` [strict-equality]
+2:10: `==` and `!=` compare only with `null`: use `===` or `!==` [strict-equality]

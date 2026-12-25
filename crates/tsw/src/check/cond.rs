@@ -1,31 +1,48 @@
 use oxc_ast::ast::{
-    BinaryExpression, BinaryOperator as B, Expression, LogicalExpression, LogicalOperator,
-    StaticMemberExpression, StringLiteral, UnaryExpression, UnaryOperator,
+    Expression, LogicalExpression, LogicalOperator, UnaryExpression, UnaryOperator,
 };
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind};
+use crate::ir::{Expr, Held, Kind, Short};
+use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::chain::is_eq;
-use super::expr::peel;
-use super::flow::Flow;
-use super::{C, Check, fail};
+use super::flow::{Fact, Flow};
+use super::{C, Check, fail, fail_fix};
 
-type Test = (Expr, Flow, Flow);
+pub(crate) struct Test {
+    pub(crate) x: Expr,
+    pub(crate) yes: Flow,
+    pub(crate) no: Flow,
+}
 
-fn kind_pair<'s>(
-    b: &'s BinaryExpression<'s>,
-) -> Option<(&'s StaticMemberExpression<'s>, &'s StringLiteral<'s>)> {
-    match (unparen(&b.left), unparen(&b.right)) {
-        (Expression::StaticMemberExpression(m), Expression::StringLiteral(s))
-        | (Expression::StringLiteral(s), Expression::StaticMemberExpression(m))
-            if m.property.name.as_str() == "kind" && !m.optional =>
-        {
-            Some((m, s))
+impl Test {
+    fn value(self) -> Test {
+        match self.x.kind {
+            Kind::Truthy(x) => Test { x: *x, ..self },
+            _ => self,
         }
-        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Test,
+    Value,
+}
+
+fn literal(e: &Expression<'_>) -> bool {
+    match unparen(e) {
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_) => true,
+        Expression::TemplateLiteral(t) => t.expressions.is_empty(),
+        Expression::ConditionalExpression(c) => literal(&c.consequent) && literal(&c.alternate),
+        _ => false,
     }
 }
 
@@ -42,54 +59,141 @@ impl<'s> Check<'s> {
     fn cond_in(&mut self, e: &'s Expression<'s>) -> C<Test> {
         match unparen(e) {
             Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
-                return self.both(l);
+                return self.logic(l, None, Use::Test);
             }
             Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
                 return self.not_test(u);
             }
-            Expression::BinaryExpression(b) if is_eq(b.operator) => {
-                if let Some(t) = self.eq_test(b)? {
-                    return Ok(t);
-                }
-                let x = self.plain_binary(b, None)?;
-                return Ok(self.either(x));
-            }
+            Expression::BinaryExpression(b) if is_eq(b.operator) => return self.eq_test(b),
             Expression::BooleanLiteral(b) => {
                 let x = Expr::new(Kind::Bool(b.value), Ty::Bool, b.span);
+                let x = x.with(Some(Known::one(Value::Bool(b.value))));
                 let flow = self.fr().flow.clone();
-                return Ok(if b.value {
-                    (x, flow, Flow::dead())
+                let (yes, no) = if b.value {
+                    (flow, Flow::dead())
                 } else {
-                    (x, Flow::dead(), flow)
-                });
+                    (Flow::dead(), flow)
+                };
+                return Ok(Test { x, yes, no });
+            }
+            other if literal(other) => {
+                return fail(
+                    e.span(),
+                    "boolean-conditions",
+                    "this condition is a literal, so it is always the same: test a value that can change",
+                );
             }
             _ => {}
         }
-        let x = self.expr(e, Some(&Ty::Bool))?;
-        if x.ty != Ty::Bool {
-            return fail(
-                e.span(),
-                "boolean-conditions",
-                format!(
-                    "condition must be boolean, got {} (no truthiness)",
-                    self.name(&x.ty)
-                ),
-            );
-        }
-        Ok(self.either(x))
+        let x = self.expr(e, None)?;
+        self.can_test(&x.ty, e.span())?;
+        self.truth(e, x)
     }
 
-    fn either(&self, x: Expr) -> Test {
-        let flow = self.fr().flow.clone();
-        (x, flow.clone(), flow)
+    fn can_test(&self, t: &Ty, span: Span) -> C<()> {
+        let inner = match t {
+            Ty::Null(t) => &**t,
+            t => t,
+        };
+        let name = self.name(t);
+        match inner {
+            Ty::Bool | Ty::Str | Ty::Num(_) | Ty::Lits(_) | Ty::NullLit | Ty::Never => Ok(()),
+            Ty::Dec => fail(
+                span,
+                "boolean-conditions",
+                format!(
+                    "{name} is not a condition, because a decimal is true even when it is 0: compare it, `x.eq(decimal(\"0\"))`, or test it with `!== null`"
+                ),
+            ),
+            Ty::Void => fail(
+                span,
+                "boolean-conditions",
+                "condition must be a value, and this is void",
+            ),
+            _ if matches!(t, Ty::Null(_)) => Ok(()),
+            _ => fail(
+                span,
+                "never-null",
+                format!("{name} is never null, so this test is always true"),
+            ),
+        }
+    }
+
+    fn truth(&mut self, e: &'s Expression<'s>, x: Expr) -> C<Test> {
+        let whole = Fact::there(&x);
+        let (is, not) = (self.when(&whole, true), self.when(&whole, false));
+        let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
+        if let Some(p) = self.path_of(e)? {
+            if is != whole {
+                yes.learn(&p, is);
+            }
+            if not != whole {
+                no.learn(&p, not);
+            }
+        }
+        let x = match x.ty {
+            Ty::Bool => x,
+            _ => {
+                let span = x.span;
+                Expr::new(Kind::Truthy(Box::new(x)), Ty::Bool, span)
+            }
+        };
+        Ok(Test { x, yes, no })
+    }
+
+    pub(crate) fn when(&self, f: &Fact, truthy: bool) -> Fact {
+        let maybe = matches!(f.ty, Ty::Null(_) | Ty::NullLit);
+        let rest = Fact::bare(if maybe { Ty::NullLit } else { Ty::Never });
+        let plain = f.clone().not_null();
+        let known = self
+            .values(&plain)
+            .map(|k| k.only(|v| v.truthy() == truthy));
+        let known = known.filter(|k| !self.every_value(&plain.ty, k));
+        match plain.ty {
+            Ty::Never if truthy => plain,
+            Ty::Never => rest,
+            ty if truthy => Fact::new(ty, known),
+            Ty::Bool | Ty::Str | Ty::Num(_) | Ty::Lits(_) => Fact::new(f.ty.clone(), known),
+            _ => rest,
+        }
     }
 
     pub(crate) fn not_test(&mut self, u: &'s UnaryExpression<'s>) -> C<Test> {
-        let (x, yes, no) = self.cond(&u.argument)?;
-        Ok((Expr::new(Kind::Not(Box::new(x)), Ty::Bool, u.span), no, yes))
+        let Test { x, yes, no } = self.cond(&u.argument)?;
+        let of = match &x.kind {
+            Kind::Truthy(x) => Fact::of(x),
+            _ => Fact::of(&x),
+        };
+        let mut vals = vec![];
+        for (was, now) in [(true, false), (false, true)] {
+            if self.when(&of, was).ty != Ty::Never {
+                vals.push(Value::Bool(now));
+            }
+        }
+        let known = (vals.len() == 1).then(|| Known::of(vals, true));
+        let x = Expr::new(Kind::Not(Box::new(x)), Ty::Bool, u.span).with(known);
+        Ok(Test {
+            x,
+            yes: no,
+            no: yes,
+        })
     }
 
-    pub(crate) fn both(&mut self, l: &'s LogicalExpression<'s>) -> C<Test> {
+    pub(crate) fn value_test(&mut self, e: &'s Expression<'s>) -> C<Test> {
+        self.operand_test(e, None, Use::Value)
+    }
+
+    pub(crate) fn logical_value(
+        &mut self,
+        l: &'s LogicalExpression<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let Test { x, yes, no } = self.logic(l, exp, Use::Value)?;
+        self.f().flow = self.join(yes, no);
+        Ok(x)
+    }
+
+    fn logic(&mut self, l: &'s LogicalExpression<'s>, exp: Option<&Ty>, how: Use) -> C<Test> {
         let and = l.operator == LogicalOperator::And;
         let mut rights = vec![&l.right];
         let mut first = &l.left;
@@ -99,93 +203,208 @@ impl<'s> Check<'s> {
             rights.push(&c.right);
             first = &c.left;
         }
-        let (x, yes, no) = self.cond(first)?;
-        let mut parts = vec![x];
-        let (mut go, mut out) = if and { (yes, no) } else { (no, yes) };
-        for r in rights.into_iter().rev() {
+        let t = self.operand_test(first, exp, how)?;
+        let (mut go, mut out) = if and { (t.yes, t.no) } else { (t.no, t.yes) };
+        let mut parts = vec![t.x];
+        while let Some(r) = rights.pop() {
             self.f().flow = go;
-            let (x, yes, no) = self.cond(r)?;
-            parts.push(x);
-            let (next, left) = if and { (yes, no) } else { (no, yes) };
+            let hint = match (exp, &parts[0].ty) {
+                (Some(t), _) => Some(t.clone()),
+                (None, _) if and => None,
+                (None, Ty::Null(t)) => Some((**t).clone()),
+                (None, t) => Some(t.clone()),
+            };
+            let hint = hint.as_ref();
+            let t = if rights.is_empty() && how == Use::Value {
+                self.last_operand(r, hint, exp.is_some())?
+            } else {
+                self.operand_test(r, exp, how)?
+            };
+            parts.push(t.x);
+            let (next, left) = if and { (t.yes, t.no) } else { (t.no, t.yes) };
             go = next;
             out = self.join(out, left);
         }
-        Ok(if and {
-            (Expr::new(Kind::All(parts), Ty::Bool, l.span), go, out)
+        let sure = |p: &Expr| p.known.as_ref().is_none_or(|k| k.sure);
+        let ends = self.ends(and, &parts);
+        if parts[..ends].iter().all(sure) {
+            parts.truncate(ends);
+        }
+        let x = if parts.len() == 1 {
+            parts.remove(0)
+        } else if parts.iter().all(|p| p.ty == Ty::Bool) {
+            let known = self.logic_values(and, &parts);
+            let kind = if and {
+                Kind::All(parts)
+            } else {
+                Kind::Any(parts)
+            };
+            Expr::new(kind, Ty::Bool, l.span).with(known)
         } else {
-            (Expr::new(Kind::Any(parts), Ty::Bool, l.span), out, go)
-        })
+            self.short(l, and, parts)?
+        };
+        let (yes, no) = if and { (go, out) } else { (out, go) };
+        Ok(Test { x, yes, no })
     }
 
-    pub(crate) fn eq_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Option<Test>> {
-        if let Some((m, s)) = kind_pair(b) {
-            return self.kind_test(b, m, s).map(Some);
+    fn operand_test(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>, how: Use) -> C<Test> {
+        match unparen(e) {
+            _ if how == Use::Test => self.cond(e),
+            Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
+                self.logic(l, exp, how)
+            }
+            _ => self.cond(e).map(Test::value),
         }
-        let null = |e| matches!(unparen(e), Expression::NullLiteral(_));
-        let side = match (null(&b.left), null(&b.right)) {
-            (false, false) => return Ok(None),
-            (true, _) => &b.right,
-            _ => &b.left,
-        };
-        let x = peel(self.expr(side, None)?);
-        let Ty::Null(t) = x.ty.clone() else {
-            return fail(
-                b.span,
-                "never-null",
-                format!(
-                    "{} is never null; this test is always the same",
-                    self.name(&x.ty)
-                ),
-            );
-        };
-        let null = self.fr().flow.clone();
-        let mut some = null.clone();
-        if let Some(p) = self.path_of(side)? {
-            some.learn(&p, *t);
-        }
-        let equal = b.operator == B::StrictEquality;
-        let x = Expr::new(Kind::IsNull(Box::new(x), equal), Ty::Bool, b.span);
-        Ok(Some(if equal {
-            (x, null, some)
-        } else {
-            (x, some, null)
-        }))
     }
 
-    fn kind_test(
-        &mut self,
-        b: &'s BinaryExpression<'s>,
-        m: &'s StaticMemberExpression<'s>,
-        s: &'s StringLiteral<'s>,
-    ) -> C<Test> {
-        let on = self.object_of(m)?;
-        let (Ty::Union(u, r) | Ty::Variant(u, _, r) | Ty::Cases(u, _, r)) = on.ty else {
-            let l = self.member_of(on, m)?;
-            let r = self.text_lit(s, Some(&l.ty))?;
-            let x = self.pair(b, l, r)?;
-            return Ok(self.either(x));
+    fn last_operand(&mut self, e: &'s Expression<'s>, hint: Option<&Ty>, exact: bool) -> C<Test> {
+        match unparen(e) {
+            Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
+                return self.logic(l, hint.filter(|_| exact), Use::Value);
+            }
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
+                return self.not_test(u);
+            }
+            Expression::BinaryExpression(b) if is_eq(b.operator) => return self.eq_test(b),
+            Expression::BooleanLiteral(_) => return self.cond(e),
+            _ => {}
+        }
+        let x = match hint {
+            Some(t) if !exact => self.arm(e, t)?,
+            _ => self.expr(e, hint)?,
         };
-        let v = self.kind_index(u, s.value.as_str().unwrap_or(""), s.span)?;
-        let cases = self.t.cases_of(&on.ty);
-        if !cases.contains(&v) {
+        if self.can_test(&x.ty, e.span()).is_err() || literal(e) {
+            let flow = self.fr().flow.clone();
+            return Ok(Test {
+                x,
+                yes: flow.clone(),
+                no: flow,
+            });
+        }
+        self.truth(e, x).map(Test::value)
+    }
+
+    fn part(&self, and: bool, x: &Expr, on: bool) -> Fact {
+        let f = self.when(&Fact::of(x), and == on);
+        let empty = match &f.ty {
+            _ if and == on || f.known.is_some() => None,
+            Ty::Null(t) => falsy(t),
+            t => falsy(t),
+        };
+        Fact {
+            known: f.known.or(empty),
+            ty: f.ty,
+        }
+    }
+
+    fn ends(&self, and: bool, parts: &[Expr]) -> usize {
+        let ends = |p: &Expr| self.part(and, p, true).ty == Ty::Never;
+        parts.iter().position(ends).map_or(parts.len(), |i| i + 1)
+    }
+
+    fn logic_values(&self, and: bool, parts: &[Expr]) -> Option<Known> {
+        let (last, first) = parts[..self.ends(and, parts)].split_last()?;
+        let mut all = self.values(&self.own(last))?;
+        for p in first {
+            let f = self.part(and, p, false);
+            all = self.values(&f)?.or(&all);
+        }
+        Some(all)
+    }
+
+    fn short(&mut self, l: &'s LogicalExpression<'s>, and: bool, mut parts: Vec<Expr>) -> C<Expr> {
+        let known = self.logic_values(and, &parts);
+        let last = parts.pop().expect("a logical expression has two sides");
+        let mut ty = match last.kind {
+            Kind::Null => Ty::NullLit,
+            _ => last.ty.clone().value(),
+        };
+        let mut kept = vec![];
+        for p in parts.iter().rev() {
+            let f = self.part(and, p, false);
+            ty = match self.both_types(&f.ty.clone().value(), &ty) {
+                Some(t) => t,
+                None => return self.no_one_type(l, and, &f.ty, &ty),
+            };
+            kept.push(f.ty);
+        }
+        if ty == Ty::NullLit {
             return fail(
-                b.span,
-                "known-kind",
-                format!(
-                    "{} is never kind \"{}\", so this test is always the same",
-                    self.name(&on.ty),
-                    self.t.unions[u].variants[v].kind
-                ),
+                l.span,
+                "null-with-a-type",
+                "this is always `null`: write a type or a value that can be there",
             );
         }
-        let rest: Vec<usize> = cases.into_iter().filter(|c| *c != v).collect();
-        let (mut is, mut not) = (self.fr().flow.clone(), self.fr().flow.clone());
-        if let Some(p) = self.path_of(&m.object)? {
-            is.learn(&p, Ty::Variant(u, v, r));
-            not.learn(&p, self.t.of_cases(u, &rest, r));
+        let mut held = vec![];
+        for value in parts {
+            let to = kept.pop().expect("one type for each part");
+            let (from, span) = (value.ty.clone(), value.span);
+            let at = self.new_local(from.clone());
+            let whole = Expr::new(Kind::Local(at), from.clone(), span);
+            let narrow = if to == from {
+                whole
+            } else {
+                Expr::new(Kind::Narrow(Box::new(whole), false), to, span)
+            };
+            held.push(Held {
+                value,
+                at,
+                kept: self.convert(narrow, &ty),
+            });
         }
-        let equal = b.operator == B::StrictEquality;
-        let x = Expr::new(Kind::HasTag(Box::new(on), v, equal), Ty::Bool, b.span);
-        Ok(if equal { (x, is, not) } else { (x, not, is) })
+        let last = self.convert(last, &ty);
+        let short = Short {
+            and,
+            parts: held,
+            last,
+        };
+        Ok(Expr::new(Kind::Short(Box::new(short)), ty, l.span).with(known))
     }
+
+    fn no_one_type(
+        &self,
+        l: &'s LogicalExpression<'s>,
+        and: bool,
+        left: &Ty,
+        right: &Ty,
+    ) -> C<Expr> {
+        let (a, b) = (self.text(l.left.span()), self.text(l.right.span()));
+        let (a_name, b_name) = (self.name(left), self.name(right));
+        if and {
+            let simple = matches!(
+                unparen(&l.left),
+                Expression::Identifier(_) | Expression::StaticMemberExpression(_)
+            );
+            let say = match (left, right) {
+                (_, Ty::Bool) if simple => format!("!!{a} && {b}"),
+                (_, Ty::Bool) => format!("!!({a}) && {b}"),
+                _ => format!("{a} ? {b} : null"),
+            };
+            let fix = Some((l.span, format!("({say})")));
+            return fail_fix(
+                l.span,
+                "one-type-both-sides",
+                format!(
+                    "`&&` gives its left side when that is false or empty, so this is {a_name} or {b_name}: write `{say}`"
+                ),
+                fix,
+            );
+        }
+        fail(
+            l.span,
+            "one-type-both-sides",
+            format!(
+                "`||` gives either side, so this is {a_name} or {b_name}: both sides need one type"
+            ),
+        )
+    }
+}
+
+fn falsy(t: &Ty) -> Option<Known> {
+    let v = match t {
+        Ty::Str => Value::Str("".into()),
+        Ty::Num(_) => Value::Num(0),
+        _ => return None,
+    };
+    Some(Known::of(vec![v], false))
 }

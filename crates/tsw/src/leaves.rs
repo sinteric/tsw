@@ -17,6 +17,7 @@ pub(crate) struct Sharing {
     pub(crate) shared_refs: HashSet<u32>,
     pub(crate) cells: HashSet<u32>,
     pub(crate) why: HashMap<u32, Span>,
+    pub(crate) last: HashMap<u32, u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +44,10 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     w.collect_fns();
     let leaves = w.param_leaves();
     let mut f = Found::default();
-    let mut out = Sharing::default();
+    let mut out = Sharing {
+        last: last_sets(sem),
+        ..Sharing::default()
+    };
     for n in sem.nodes().iter() {
         match n.kind() {
             AstKind::ArrowFunctionExpression(a) => {
@@ -76,6 +80,33 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     w.local_fn_refs(&mut f, &leaves, &mut out);
     w.spread(f, &mut out);
     out
+}
+
+fn last_sets(sem: &Semantic<'_>) -> HashMap<u32, u32> {
+    let scoping = sem.scoping();
+    let mut last = HashMap::new();
+    for s in scoping.symbol_ids() {
+        let start = scoping.symbol_span(s).start;
+        let sets = scoping.get_resolved_references(s).filter(|r| r.is_write());
+        if let Some(at) = sets.map(|r| set_until(sem, r.node_id(), start)).max() {
+            last.insert(start, at);
+        }
+    }
+    last
+}
+
+fn set_until(sem: &Semantic<'_>, set: NodeId, declared: u32) -> u32 {
+    let nodes = sem.nodes();
+    let mut until = nodes.get_node(set).kind().span().start;
+    let above = nodes.ancestor_kinds(set);
+    for k in above.take_while(|k| k.span().start > declared) {
+        match k {
+            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => return u32::MAX,
+            k if k.is_statement() => until = k.span().end,
+            _ => {}
+        }
+    }
+    until
 }
 
 #[derive(Default)]

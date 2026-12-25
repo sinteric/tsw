@@ -212,3 +212,20 @@ fn a_field_is_set_before_the_constructor_reads_it() {
         4,
     );
 }
+
+#[test]
+fn a_function_without_a_body_and_an_if_that_ends_at_once_are_refused() {
+    let host =
+        "function getNum(id: i64): i64;\nexport function run(): i64 {\n  return getNum(1);\n}\n";
+    let e = refused(host);
+    assert_eq!((e.rule, e.line), (Some("valid-syntax"), 1), "{e}");
+    let fixed = e.fix.expect("a fix").apply(host).expect("applies");
+    assert_eq!(fixed, format!("declare {host}"));
+    build(&fixed);
+    let e = refused("export function run(): i64;\n");
+    assert_eq!((e.rule, e.fix.is_none()), (Some("valid-syntax"), true));
+    let e = refused(
+        "export function run(n: i64): i64 {\n  if (n > 0); {\n    return 1;\n  }\n  return 0;\n}\n",
+    );
+    assert_eq!((e.rule, e.line), (Some("valid-syntax"), 2), "{e}");
+}

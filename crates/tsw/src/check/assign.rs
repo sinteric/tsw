@@ -9,8 +9,8 @@ use crate::ir::{Expr, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
-use super::flow::Path;
-use super::{C, Check, Fail, Name, fail};
+use super::flow::{Fact, Path};
+use super::{C, Check, Fail, Name, Var, fail, fail_fix};
 
 type Change<'s> = (Option<B>, Option<&'s Expression<'s>>);
 
@@ -60,11 +60,10 @@ impl<'s> Check<'s> {
             if op.is_some() {
                 return into_locals(w.span);
             }
-            let (root, declared) = self.changeable(id)?;
+            let v = self.changeable(id)?;
             let got = self.await_into(w, out)?;
-            let x = self.fit(got, &declared, w.span)?;
-            self.set_local(root, x, a.span, out);
-            return Ok(());
+            let x = self.fit(got, self.local_ty(v.id), w.span)?;
+            return self.set_local(&v, x, a.span, out);
         }
         if op.is_none()
             && matches!(
@@ -107,11 +106,11 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn changeable(&mut self, id: &'s IdentifierReference<'s>) -> C<(usize, Ty)> {
+    fn changeable(&mut self, id: &'s IdentifierReference<'s>) -> C<Var> {
         let n = id.name.as_str();
         match self.lookup(id)? {
             Some(Name::Bad) => Err(Fail::Told),
-            Some(Name::Var(v)) if v.mutable => Ok((v.id, self.local_ty(v.id).clone())),
+            Some(Name::Var(v)) if v.mutable => Ok(v),
             None if !self.const_names.contains_key(n) => {
                 fail(id.span, "known-name", format!("unknown `{n}`"))
             }
@@ -123,12 +122,36 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn set_local(&mut self, root: usize, x: Expr, span: Span, out: &mut Vec<Stmt>) {
-        let own = match &x.kind {
-            Kind::Fit(inner) => inner.ty.clone(),
-            _ => x.ty.clone(),
-        };
-        let declared = self.local_ty(root).clone();
+    fn set_local(&mut self, v: &Var, x: Expr, span: Span, out: &mut Vec<Stmt>) -> C<()> {
+        let root = v.id;
+        if let Some(k) = &v.known
+            && !self.values(&self.own(&x)).is_some_and(|x| x.within(k))
+        {
+            return fail(
+                x.span,
+                "known-literal",
+                format!(
+                    "this variable holds only {}, because it starts from a value known to be that: write its type where it is declared, `let x: {} = ...`",
+                    k.shown(" or "),
+                    self.name(self.local_ty(root))
+                ),
+            );
+        }
+        if let Some(at) = v.read
+            && matches!(x.ty, Ty::Null(_) | Ty::NullLit)
+            && !matches!(x.kind, Kind::Index(..))
+        {
+            let ty = self.name(self.local_ty(root));
+            return fail_fix(
+                x.span,
+                "null-with-a-type",
+                format!(
+                    "this variable starts from an element, so TypeScript takes it as never `null`: write its type where it is declared, `let x: {ty} = ...`"
+                ),
+                Some((Span::new(at, at), format!(": {ty}"))),
+            );
+        }
+        let own = self.assigned(self.local_ty(root), &x);
         out.push(Stmt {
             kind: StmtKind::Set(Place::Local(root), x),
             span,
@@ -140,7 +163,10 @@ impl<'s> Check<'s> {
             root,
             names: vec![],
         };
-        self.learn_value(&path, &declared, &own);
+        if let Some(f) = own {
+            self.f().flow.learn(&path, f);
+        }
+        Ok(())
     }
 
     fn change_local(
@@ -150,13 +176,11 @@ impl<'s> Check<'s> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let (root, declared) = self.changeable(id)?;
+        let v = self.changeable(id)?;
+        let declared = self.local_ty(v.id).clone();
         let x = match (op, rhs) {
             (None, Some(r)) => self.expr_as(r, &declared)?,
             (Some(op), rhs) => {
-                let Some(Name::Var(v)) = self.lookup(id)? else {
-                    unreachable!("a variable that changes was found above")
-                };
                 let now = self.var_value(&v, id.span);
                 let ty = now.ty.clone();
                 let right = self.operand(op, &ty, rhs, span)?;
@@ -169,8 +193,7 @@ impl<'s> Check<'s> {
             }
             (None, None) => unreachable!("an assignment has a value"),
         };
-        self.set_local(root, x, span, out);
-        Ok(())
+        self.set_local(&v, x, span, out)
     }
 
     fn operand(&mut self, op: B, t: &Ty, rhs: Option<&'s Expression<'s>>, span: Span) -> C<Expr> {
@@ -195,23 +218,24 @@ impl<'s> Check<'s> {
     fn change_place(
         &mut self,
         place: Place,
-        t: &Ty,
+        to: &Fact,
         (op, rhs): Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<Ty> {
+    ) -> C<Option<Fact>> {
+        let t = &to.ty;
         let (kind, own) = match op {
             None => {
-                let x = self.expr_as(rhs.expect("an assignment has a value"), t)?;
-                let own = match &x.kind {
-                    Kind::Fit(inner) => inner.ty.clone(),
-                    _ => x.ty.clone(),
-                };
+                let x = self.elem_as(rhs.expect("an assignment has a value"), to)?;
+                let own = self.assigned(t, &x);
                 (StmtKind::Set(place, x), own)
             }
             Some(op) => {
+                if let Some(k) = &to.known {
+                    return self.outside(k, t, span);
+                }
                 let x = self.operand(op, t, rhs, span)?;
-                (StmtKind::Bump(place, op, x), t.clone())
+                (StmtKind::Bump(place, op, x), None)
             }
         };
         out.push(Stmt { kind, span });
@@ -256,14 +280,16 @@ impl<'s> Check<'s> {
         self.field_writable(m.object.span(), &on.ty, name, m.span)?;
         self.class_field_writable(&on.ty, name, m, on_this.is_some())?;
         let (i, ft) = self.field(&on.ty, name, m.span)?;
-        let own = self.change_place(Place::Field(on, i), &ft, by, span, out)?;
+        let own = self.change_place(Place::Field(on, i), &Fact::bare(ft), by, span, out)?;
         if on_this.is_some() {
             self.f().flow.set_field(name);
         }
         if let Some(mut p) = self.path_of(&m.object)? {
             p.names.push(name);
             self.f().flow.forget(&p);
-            self.learn_value(&p, &ft, &own);
+            if let Some(f) = own {
+                self.f().flow.learn(&p, f);
+            }
         }
         Ok(())
     }
@@ -306,7 +332,12 @@ impl<'s> Check<'s> {
         self.writable(&c.object, &on.ty)?;
         let el = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;
-        self.change_place(Place::Index(on, at), &el, by, span, out)?;
+        let own = self.change_place(Place::Index(on, at), &el, by, span, out)?;
+        if let Some(p) = self.path_of_index(c)? {
+            self.f().flow.forget(&p);
+            let f = own.unwrap_or(el);
+            self.f().flow.learn(&p, f);
+        }
         Ok(())
     }
 }

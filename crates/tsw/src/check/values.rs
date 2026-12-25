@@ -11,7 +11,7 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::expr::root_ident;
-use super::flow::Path;
+use super::flow::{Fact, Path};
 use super::undo::Made;
 use super::{C, Check, Closure, Fail, Frame, Name, Var, fail, fail_fix};
 
@@ -24,7 +24,7 @@ pub(crate) fn kept_in_env(t: &Ty) -> bool {
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn find(&mut self, sym: SymbolId, at: usize, span: Span) -> C<Option<Name<'s>>> {
+    pub(crate) fn find(&mut self, sym: SymbolId, at: usize, span: Span) -> C<Option<Name>> {
         if let Some(n) = self.frames[at].names.get(&sym) {
             return Ok(Some(n.clone()));
         }
@@ -45,7 +45,10 @@ impl<'s> Check<'s> {
                 Var {
                     id: self.captured(at, x.ty.clone(), Src::Value(x)),
                     mutable: false,
-                    lit: None,
+                    last: 0,
+                    read: None,
+                    known: None,
+                    fixed: None,
                     ro_init: None,
                     frozen: false,
                 }
@@ -67,10 +70,11 @@ impl<'s> Check<'s> {
         inner
     }
 
-    fn capture_var(&mut self, v: &Var<'s>, at: usize, way: Way, span: Span) -> C<Var<'s>> {
+    fn capture_var(&mut self, v: &Var, at: usize, way: Way, span: Span) -> C<Var> {
         let parent = &self.frames[at - 1];
         let l = parent.locals[v.id].clone();
-        if v.mutable {
+        let start = self.frames[at].closure.as_ref().map_or(0, |c| c.start);
+        if v.mutable && v.last >= start {
             if way != Way::Shares || !l.cell {
                 let name = self.text(span);
                 return self.stays_out(
@@ -84,7 +88,7 @@ impl<'s> Check<'s> {
                 );
             }
             let id = self.captured(at, l.ty, Src::Cell(v.id));
-            self.frames[at].lets.push(id);
+            self.frames[at].lets.push((id, v.last));
             return Ok(Var { id, ..v.clone() });
         }
         let path = Path {
@@ -92,9 +96,11 @@ impl<'s> Check<'s> {
             names: vec![],
         };
         let whole = Expr::new(Kind::Local(v.id), l.ty.clone(), span);
-        let x = match parent.flow.get(&path) {
-            Some(t) if *t != l.ty => {
-                Expr::new(Kind::Narrow(Box::new(whole), false), t.clone(), span)
+        let fact = parent.flow.get(&path).cloned();
+        let known = fact.as_ref().and_then(|f| f.known.clone());
+        let x = match fact {
+            Some(f) if f.ty != l.ty && !matches!(f.ty, Ty::NullLit | Ty::Never) => {
+                Expr::new(Kind::Narrow(Box::new(whole), l.cell), f.ty, span)
             }
             _ => whole,
         };
@@ -102,8 +108,10 @@ impl<'s> Check<'s> {
         let ty = if leaves { x.ty.deep() } else { x.ty.clone() };
         Ok(Var {
             id: self.captured(at, ty, Src::Value(x)),
+            mutable: false,
             ro_init: None,
             frozen: leaves || v.frozen,
+            known: known.or_else(|| v.known.clone()),
             ..v.clone()
         })
     }
@@ -186,12 +194,12 @@ impl<'s> Check<'s> {
             }
             return Ok(self.t.fn_index(FnSig {
                 params: def.params,
-                ret: def.ret,
+                ret: def.ret.ty,
                 asy: false,
             }));
         };
         let ft = &self.t.fns[k];
-        if ft.asy || def.params != ft.params || (def.written_ret && def.ret != ft.ret) {
+        if ft.asy || def.params != ft.params || (def.written_ret && def.ret.ty != ft.ret) {
             return fail(
                 at,
                 "type-mismatch",
@@ -463,13 +471,15 @@ impl<'s> Check<'s> {
         fr.class = self.fr().class;
         fr.asy = ft.asy;
         fr.closure = Some(Closure {
+            start: f.span.start,
             way,
             caps: vec![],
             named,
             why: self.sharing.why.get(&at.start).copied(),
         });
         self.frames.push(fr);
-        let params = self.bind_given(f, &ft.params);
+        let given: Vec<Fact> = ft.params.iter().cloned().map(Fact::bare).collect();
+        let params = self.bind_given(f, &given);
         let body = self.lifted_body(f, &ft.ret);
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);

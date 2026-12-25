@@ -6,6 +6,7 @@ use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
 use super::calls::Args;
+use super::flow::Fact;
 use super::{C, Check, fail};
 
 fn each_op(method: &str) -> Option<EachOp> {
@@ -26,13 +27,6 @@ fn each_op(method: &str) -> Option<EachOp> {
 
 pub(crate) fn is_array_method(name: &str) -> bool {
     each_op(name).is_some()
-}
-
-fn element(t: &Ty) -> Ty {
-    match t {
-        Ty::Array(el, _) => (**el).clone(),
-        _ => unreachable!("an array method is called on an array"),
-    }
 }
 
 impl<'s> Check<'s> {
@@ -72,12 +66,12 @@ impl<'s> Check<'s> {
         let [a] = args else {
             return fail(span, "argument-count", "push takes one value");
         };
-        let x = self.expr_as(a, &element(&on.ty))?;
+        let x = self.elem_as(a, &Fact::element(&on.ty))?;
         Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::Void, span))
     }
 
     fn join_array(&mut self, on: Expr, args: Args<'_, 's>, span: Span) -> C<Expr> {
-        let el = element(&on.ty);
+        let el = Fact::element(&on.ty).ty;
         if el != Ty::Str {
             return fail(
                 span,
@@ -110,7 +104,8 @@ impl<'s> Check<'s> {
                 ),
             );
         };
-        let el = element(&on.ty);
+        let whole = Fact::element(&on.ty);
+        let el = whole.ty.clone();
         let includes = method == "includes";
         if !matches!(el, Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_)) {
             return fail(
@@ -124,7 +119,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let x = self.expr_as(a, &el)?;
+        let x = self.elem_as(a, &whole)?;
         let (lib, ty) = if includes {
             (Lib::Includes, Ty::Bool)
         } else {
@@ -141,7 +136,7 @@ impl<'s> Check<'s> {
                 "slice takes at most a start and an end: `xs.slice(1, 3)`",
             );
         }
-        let ty = Ty::arr(element(&on.ty));
+        let ty = Fact::element(&on.ty).list();
         let mut out = vec![on];
         for a in args {
             out.push(self.expr_as(a, &Ty::I64)?);
@@ -165,7 +160,7 @@ impl<'s> Check<'s> {
             );
         }
         if method == "toReversed" {
-            let ty = Ty::arr(element(&on.ty));
+            let ty = Fact::element(&on.ty).list();
             return Ok(Expr::new(Kind::Lib(Lib::ToReversed, vec![on]), ty, span));
         }
         self.change_ok(&m.object)?;
@@ -200,39 +195,43 @@ impl<'s> Check<'s> {
                 format!("{method} takes one function"),
             );
         };
-        let el = element(&list.ty);
+        let el = Fact::element(&list.ty);
         let want = match (op, exp) {
-            (EachOp::Map, Some(Ty::Array(t, _))) => Some((**t).clone()),
+            (EachOp::Map, Some(Ty::Array(t, _, None))) => Some((**t).clone()),
             (EachOp::Map | EachOp::ForEach, _) => None,
             _ => Some(Ty::Bool),
         };
-        let given = [el.clone(), Ty::I64];
+        let given = [el.clone(), Fact::bare(Ty::I64)];
         let (back, got) = self.back(f, &given, want.as_ref(), op == EachOp::ForEach, span)?;
+        let mut known = None;
         let ty = match op {
             EachOp::ForEach => Ty::Void,
-            EachOp::Map if matches!(got, Ty::Void | Ty::NullLit) => {
+            EachOp::Map if matches!(got.ty, Ty::Void | Ty::NullLit) => {
                 return fail(
                     f.span(),
                     "void-is-not-a-value",
                     format!(
                         "map needs a value for each element, got {}",
-                        self.name(&got)
+                        self.name(&got.ty)
                     ),
                 );
             }
-            EachOp::Map => Ty::arr(got),
-            _ if got != Ty::Bool => {
+            EachOp::Map => got.list(),
+            _ if got.ty != Ty::Bool => {
                 return fail(
                     f.span(),
                     "type-mismatch",
                     format!(
                         "{method} needs a function that gives boolean, got {}",
-                        self.name(&got)
+                        self.name(&got.ty)
                     ),
                 );
             }
-            EachOp::Filter => Ty::arr(el),
-            EachOp::Find => el.or_null(),
+            EachOp::Filter => el.list(),
+            EachOp::Find => {
+                known = el.known;
+                el.ty.or_null()
+            }
             EachOp::FindIndex => Ty::I64,
             _ => Ty::Bool,
         };
@@ -242,7 +241,7 @@ impl<'s> Check<'s> {
             back,
             start: None,
         };
-        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span))
+        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span).with(known))
     }
 
     fn sort(
@@ -263,7 +262,7 @@ impl<'s> Check<'s> {
                 ),
             );
         };
-        let el = element(&list.ty);
+        let el = Fact::element(&list.ty);
         if op == EachOp::Sort {
             self.change_ok(&m.object)?;
             if list.ty.readonly() {
@@ -279,19 +278,19 @@ impl<'s> Check<'s> {
             }
         }
         let (back, got) = self.back(f, &[el.clone(), el.clone()], None, false, span)?;
-        if got.num().is_none() {
+        if got.ty.num().is_none() {
             return fail(
                 f.span(),
                 "sort-returns-number",
                 format!(
                     "{method}'s function returns a number, negative when `a` goes first and positive when `b` does, got {}",
-                    self.name(&got)
+                    self.name(&got.ty)
                 ),
             );
         }
         let ty = match op {
             EachOp::Sort => list.ty.clone(),
-            _ => Ty::arr(el),
+            _ => el.list(),
         };
         let each = Each {
             op,
@@ -316,7 +315,7 @@ impl<'s> Check<'s> {
             }
             e => e,
         };
-        let el = element(&list.ty);
+        let el = Fact::element(&list.ty);
         let start = match exp {
             Some(t) => self.expr_as(start, t)?,
             None if !flexible(self.src, start) => {
@@ -332,8 +331,8 @@ impl<'s> Check<'s> {
                 if let Some((back, start)) = whole {
                     return Ok(reduced(list, back, start, span));
                 }
-                let ty = match &el {
-                    Ty::Num(n) if *n != Num::I64 => el.clone(),
+                let ty = match &el.ty {
+                    Ty::Num(n) if *n != Num::I64 => el.ty.clone(),
                     _ => Ty::F64,
                 };
                 self.expr_as(start, &ty)?
@@ -347,7 +346,7 @@ impl<'s> Check<'s> {
         &mut self,
         f: &'s Expression<'s>,
         start: Expr,
-        el: &Ty,
+        el: &Fact,
         span: Span,
     ) -> C<(Back, Expr)> {
         let ty = &start.ty;
@@ -358,13 +357,13 @@ impl<'s> Check<'s> {
                 "the start value needs a type",
             );
         }
-        let given = [ty.clone(), el.clone(), Ty::I64];
+        let given = [Fact::bare(ty.clone()), el.clone(), Fact::bare(Ty::I64)];
         let (back, got) = self.back(f, &given, Some(ty), false, span)?;
-        if !self.t.assignable(&got, ty) {
+        if !self.t.assignable(&got.ty, ty) {
             return fail(
                 span,
                 "type-mismatch",
-                format!("expected {}, got {}", self.name(ty), self.name(&got)),
+                format!("expected {}, got {}", self.name(ty), self.name(&got.ty)),
             );
         }
         Ok((back, start))

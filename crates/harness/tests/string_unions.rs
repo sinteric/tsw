@@ -115,7 +115,7 @@ export function f(n: i64): i64 {
   if (m === \"down\") {
     s = s + 100;
   }
-  const other: Move = \"left\";
+  const other: Move = n > 100 ? \"left\" : m;
   if (m === other) {
     s = s + 7;
   }

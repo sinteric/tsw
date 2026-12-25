@@ -347,7 +347,7 @@ impl<'c> Out<'c> {
                     self.e(I::I64Store(ma(off + o, 3)));
                 }
             }
-            Ty::Array(el, _) => self.lower_list(el, v, addr, off),
+            Ty::Array(el, ..) => self.lower_list(el, v, addr, off),
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
             Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
                 self.lower_tagged(*u, v, addr, off)
@@ -487,7 +487,7 @@ impl<'c> Out<'c> {
                 self.e(I::I32Load(ma(off, 2)));
                 self.check_places();
             }
-            Ty::Array(el, _) => {
+            Ty::Array(el, ..) => {
                 let a = self.lift_list(el, addr, off);
                 self.get(a);
             }
@@ -660,7 +660,7 @@ impl<'c> Out<'c> {
                 let po = self.payload_off(x);
                 self.flat_from_mem(x, addr, off + po);
             }
-            Ty::Void | Ty::NullLit => {}
+            Ty::Void | Ty::NullLit | Ty::Never => {}
             _ => {
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
@@ -700,7 +700,7 @@ impl<'c> Out<'c> {
                 self.flat_word(&Ty::I64, flat, addr, off);
                 self.flat_word(&Ty::I64, flat, addr, off + 8);
             }
-            Ty::Void | Ty::NullLit => {}
+            Ty::Void | Ty::NullLit | Ty::Never => {}
             t => self.flat_word(t, flat, addr, off),
         }
     }

@@ -437,7 +437,7 @@ impl Out<'_> {
             cases.push(match t {
                 Ty::Struct(i, _) => self.struct_case(*i, reloc),
                 Ty::Union(u, _) => self.union_case(*u, reloc),
-                Ty::Array(el, _) => self.array_case(el, reloc),
+                Ty::Array(el, ..) => self.array_case(el, reloc),
                 _ => unreachable!(),
             });
         }
