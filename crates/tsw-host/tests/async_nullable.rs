@@ -223,7 +223,7 @@ fn host(e: Engine) -> Host<St> {
         Some(Wit::Option(Box::new(Wit::S64))),
         |cx: &mut Cx<'_, St>, args: Vec<Val>| -> Result<Answer<Option<Val>>, Error> {
             let [Val::S64(k)] = args[..] else {
-                return Err(Error::Host("guess takes one i64".into()));
+                return Err(Error::host("guess takes one i64"));
             };
             Ok(if cx.data().now {
                 Answer::Now(Some(guessed(k)))

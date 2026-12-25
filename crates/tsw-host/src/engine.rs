@@ -70,7 +70,9 @@ impl Global {
 
 pub(crate) trait Guest<T>: Memory {
     fn state(&mut self) -> &mut State<T>;
+    fn has_global(&mut self, g: Global) -> bool;
     fn global(&mut self, g: Global) -> Result<i32, Error>;
+    fn set_global(&mut self, g: Global, v: i32) -> Result<(), Error>;
     fn global_i64(&mut self, g: Global) -> Result<i64, Error>;
     fn set_global_i64(&mut self, g: Global, v: i64) -> Result<(), Error>;
     fn call_raw(&mut self, f: usize, args: &[Raw], out: &mut [Raw]) -> Result<(), Error>;
@@ -174,7 +176,7 @@ pub(crate) fn trapped<T>(g: &mut dyn Guest<T>, overflow: bool, text: String) -> 
     stopped(g, stop, message)
 }
 
-pub(crate) fn stopped<T>(g: &mut dyn Guest<T>, stop: Stop, message: String) -> Error {
+fn place<T>(g: &mut dyn Guest<T>) -> (Option<TrapSite>, Vec<TrapSite>) {
     let shape = Arc::clone(&g.state().shape);
     let site = shape.site(g.global(Global::Site).unwrap_or(0).cast_unsigned());
     let stack = match (g.global(Global::Stack), g.global(Global::Depth)) {
@@ -187,6 +189,11 @@ pub(crate) fn stopped<T>(g: &mut dyn Guest<T>, stop: Stop, message: String) -> E
         ),
         _ => Vec::new(),
     };
+    (site, stack)
+}
+
+pub(crate) fn stopped<T>(g: &mut dyn Guest<T>, stop: Stop, message: String) -> Error {
+    let (site, stack) = place(g);
     Error::Trap(Box::new(Trap {
         stop,
         message,
@@ -398,13 +405,21 @@ pub(crate) fn guarded<T>(
     args: &[Raw],
     out: &mut [Raw],
 ) -> Result<(), Error> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(g, args, out))).unwrap_or_else(|p| {
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(g, args, out)));
+    let done = ran.unwrap_or_else(|p| {
         let m = p
             .downcast_ref::<&str>()
             .map(|s| (*s).to_owned())
             .or_else(|| p.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "no message".to_owned());
         Err(Error::host(format!("the host function panicked: {m}")))
+    });
+    done.map_err(|e| match e {
+        Error::Host(mut h) if h.site.is_none() => {
+            (h.site, h.stack) = place(g);
+            Error::Host(h)
+        }
+        e => e,
     })
 }
 

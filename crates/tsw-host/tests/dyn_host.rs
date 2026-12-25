@@ -340,7 +340,7 @@ fn an_async_function_from_data_answers_now_and_later() {
         let m = type_err(p.complete(task, Some(Val::S64(1))));
         assert!(m.contains("does not fit"), "{e:?}: {m}");
         match p.call_async::<Vec<Val>, Option<Val>>("fetch", vec![Val::S64(-1)]) {
-            Err(Error::Host(m)) => assert_eq!(m.to_string(), "no such id", "{e:?}"),
+            Err(Error::Host(m)) => assert_eq!(m.error.to_string(), "no such id", "{e:?}"),
             Err(err) => panic!("{e:?}: {err}"),
             Ok(_) => panic!("{e:?}: fetch ran"),
         }

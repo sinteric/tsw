@@ -321,8 +321,10 @@ call, so the budget covers the work between two awaits.
     functions, async tasks and resource handles belong to the program that
     made them; another program refuses them. A host function that panics
     ends the call with `Error::Host`, on both engines, and so does a host
-    function that returns an error, which keeps the error for the host to
-    downcast. A program that stops is `Error::Trap`, whose `Trap::stop` names
+    function that returns an error. Its `HostError` keeps the `error` for the
+    host to downcast, the `site` of the call in the program's source and, with
+    `call_stack`, the `stack` that led to it; when the function was called
+    inside another one's callback, they are those of the innermost. A program that stops is `Error::Trap`, whose `Trap::stop` names
     why, the same on both engines and with or without the sites section:
     `Stop::Budget`, `Stop::Memory` (past the host's memory limit),
     `Stop::Stack` (the engine's stack ran out), `Stop::Nested` (past
