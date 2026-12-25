@@ -1,16 +1,4 @@
-use harness::{Checker, generate, split};
-
-fn bytes(seed: u64, n: usize) -> Vec<u8> {
-    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    (0..n)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            x.to_le_bytes()[3]
-        })
-        .collect()
-}
+use harness::{Checker, generated};
 
 #[test]
 fn generated_programs_match_node() {
@@ -22,16 +10,16 @@ fn generated_programs_match_node() {
     let mut calls = 0;
     let mut traps = 0;
     for seed in 0..cases {
-        let src = generate(&bytes(seed, 4096));
-        let got = if seed % 3 == 0 {
-            let files = split(&src, 1 + (seed as usize / 3) % 3);
-            let refs: Vec<(&str, &str)> = files
-                .iter()
-                .map(|(p, s)| (p.as_str(), s.as_str()))
-                .collect();
-            c.check_files(&refs)
-        } else {
-            c.check(&src)
+        let files = generated(seed);
+        let got = match files.as_slice() {
+            [(_, src)] => c.check(src),
+            _ => {
+                let refs: Vec<(&str, &str)> = files
+                    .iter()
+                    .map(|(p, s)| (p.as_str(), s.as_str()))
+                    .collect();
+                c.check_files(&refs)
+            }
         };
         match got {
             Ok(r) => {

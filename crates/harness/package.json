@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The TypeScript compiler that checks the programs tsw accepts",
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

@@ -1,7 +1,9 @@
 # App language rules
 
-The app language is a strict subset of TypeScript, compiled straight to wasm.
-Anything not listed here is rejected. Each rule below has an id, a short
+The language is TypeScript with its own library, compiled straight to wasm.
+A program is checked as `tsc --strict` checks it, with
+`crates/tsw/lib/tsw.d.ts` in place of JavaScript's library, and the rules
+below refuse more. Anything not listed here is rejected. Each rule below has an id, a short
 reason, a program the compiler rejects and the fixed program it accepts. The
 rule tests in `crates/harness/tests/rules.rs` compile every example in this
 file: each `reject` block must fail with the message kept in
