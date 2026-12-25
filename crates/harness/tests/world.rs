@@ -554,7 +554,7 @@ fn a_variant_in_the_world_is_a_tagged_union() {
         "{d}"
     );
     assert!(
-        d.contains("declare function label(v: textSource): i64;"),
+        d.contains("declare function label(v: Readonly<textSource>): i64;"),
         "{d}"
     );
     let src = "export function arm(k: i64): void {\n  label({ kind: \"value\", value: \"x\" });\n  return;\n}\n";

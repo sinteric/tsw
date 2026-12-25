@@ -4,7 +4,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Ty};
+use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
 use super::objects::{bare, parts_of};
 use super::{C, Check, fail};
@@ -242,7 +242,7 @@ impl<'s> Check<'s> {
             }
             TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
                 match self.resolve(&o.type_annotation)? {
-                    Ty::Array(el, _, k) => Ty::Array(el, true, k),
+                    Ty::Array(el, _, k) => Ty::Array(el, Seal::Read, k),
                     _ => {
                         return fail(
                             o.span,
@@ -321,7 +321,7 @@ impl<'s> Check<'s> {
             ("ReadonlyArray", [t]) => {
                 let el = self.resolve(t)?;
                 match array_of(el, span)? {
-                    Ty::Array(el, _, k) => Ok(Ty::Array(el, true, k)),
+                    Ty::Array(el, _, k) => Ok(Ty::Array(el, Seal::Read, k)),
                     _ => unreachable!("array_of gives an array"),
                 }
             }
@@ -350,7 +350,11 @@ impl<'s> Check<'s> {
                     ),
                 )
             }
-            Ty::Struct(..) | Ty::Union(..) | Ty::Array(..) => Ok(inner.deep()),
+            Ty::Struct(..) | Ty::Union(..) => Ok(inner.deep()),
+            Ty::Array(el, _, k) => {
+                let list = Ty::Array(Box::new(el.deep()), Seal::Read, k.clone());
+                Ok(list.or(inner.nil()))
+            }
             _ => fail(
                 span,
                 "readonly-types",

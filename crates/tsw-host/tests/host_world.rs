@@ -124,7 +124,7 @@ declare function counter(start: i64): Counter;
 declare function each(f: (a: i64) => i64): i64;
 declare namespace app {
   function loadDoc(id: i64): Promise<Doc>;
-  function saveDoc(doc: Doc, mode: Mode): boolean;
+  function saveDoc(doc: Readonly<Doc>, mode: Mode): boolean;
 }
 export declare function run(a: i64): i64;
 export declare function fetch(a: i64): Promise<string>;

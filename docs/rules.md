@@ -2955,7 +2955,16 @@ export function run(n: i64): i64 {
   which has the type of the variable it uses. A `const` or `let` with no type
   takes the type of its value, so `const xs = STEPS` is `readonly i64[]`.
 - A value that can change goes to a readonly place as it is, with no copy:
-  the readonly name only reads it.
+  the readonly name only reads it. An object or array literal made for a
+  readonly place takes readonly values in it too: with
+  `function show(m: Readonly<Menu>)`, `show({ title: "File", items: ITEMS })`
+  needs no copy of the constant `ITEMS`.
+- A function value goes to a function type that reads more and changes less: a
+  `() => Row` to a `() => Readonly<Row>`, and a `(r: Readonly<Row>) => void`
+  to a `(r: Row) => void`.
+- As in TypeScript, a type written `readonly T[]` goes only to a type written
+  so, also inside a readonly object, whose fields keep the types they are
+  written with ([`readonly-written`](#readonly-written)).
 - Unlike TypeScript, a readonly value does not go to a place that is not
   readonly: `Readonly<Point>` does not go to `Point`, and `readonly i64[]`
   does not go to `i64[]`. An array whose elements can change does not go to
@@ -3157,7 +3166,8 @@ export function count(n: i64): i64 {
 #### `readonly-in-literal`
 
 An object or array literal is a new value that can change, so a field or an
-element whose type can change does not take a readonly value.
+element whose type can change does not take a readonly value, unless the
+literal is made for a readonly place.
 
 ```ts reject readonly-in-literal
 type Menu = { title: string; items: string[] };
@@ -3180,6 +3190,40 @@ export function size(n: i64): i64 {
   const m: Menu = { title: "File", items: [...ITEMS] };
   m.items.push(`recent ${n}`);
   return m.items.length;
+}
+```
+
+#### `readonly-written`
+
+A constant or a value that a kept function uses is readonly though its type
+does not say so, and it goes to every place that only reads it. A type that
+says `readonly T[]` itself goes only to a type that says it too, because
+TypeScript refuses it anywhere else. Write `readonly` in the field's type, or
+copy the array.
+
+```ts reject readonly-written
+type Menu = { title: string; items: string[] };
+
+function size(m: Readonly<Menu>): i64 {
+  return m.title.length + m.items.length;
+}
+
+export function run(items: string[]): i64 {
+  const seen: readonly string[] = items;
+  return size({ title: "File", items: seen });
+}
+```
+
+```ts fix readonly-written
+type Menu = { title: string; items: readonly string[] };
+
+function size(m: Readonly<Menu>): i64 {
+  return m.title.length + m.items.length;
+}
+
+export function run(items: string[]): i64 {
+  const seen: readonly string[] = items;
+  return size({ title: "File", items: seen });
 }
 ```
 
@@ -3303,7 +3347,10 @@ const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
 ```
 
 - Two function types are the same when their parameter types, their result
-  and `async` match. Parameter names do not count, as in TypeScript.
+  and `async` match. Parameter names do not count, as in TypeScript. Types
+  that differ only in what is readonly fit when the function reads no more
+  than it gets and gives no less than is asked: a `() => Row` goes where a
+  `() => Readonly<Row>` is wanted, and not the other way.
 - A value of type `F | null` is checked first, as any nullable value is:
   `if (f !== null) { f(x); }`. Indexing an array of functions gives
   `F | null` too.
@@ -3689,7 +3736,8 @@ calls only the functions its own host gives (see
   change what it uses:
   inside it, every value it uses is readonly all the way down, so an array
   it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
-  passes them on only to places declared that way.
+  passes them on only to places declared that way. A host's parameters are
+  (see [Values that cross to the host](#values-that-cross-to-the-host)).
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
@@ -4119,6 +4167,18 @@ Promise.
   names, whether it is `async` and, for an export, the host functions a call
   of it can reach, and lists the named types they use. The module carries the
   same in its `tsw.interface` section.
+- The host gets a copy of what the program gives it, so it only reads the
+  program's own value. A world says so in its declarations: each record and
+  list that goes to the host, as an argument of a host function or resource
+  method, a result of the program's function or a result of an export, is
+  written `Readonly<Row>` and `readonly T[]`, and it takes constants and
+  other readonly values with no copy. A host function that the program
+  declares itself takes them when its parameter is written that way. What
+  comes from the host is the program's own copy and is written without
+  `readonly`. `World::from_declarations` reads both, and refuses `readonly`
+  on what comes from the host. The host does not see the difference: both are
+  one WIT type, and a generic host function called with either is one import,
+  `cell<i64[]>`.
 - A function type is `Wit::Func`, its parameters, result and `async` as
   written, and in WIT text `func(n: s64) -> s64` or `async func() -> s64`.
   It crosses as one `i32` handle, flat and in memory, both ways and wherever

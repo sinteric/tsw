@@ -13,6 +13,23 @@ pub(crate) enum Ro {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Seal {
+    Open,
+    Held,
+    Read,
+}
+
+impl Seal {
+    pub(crate) fn readonly(self) -> bool {
+        self != Seal::Open
+    }
+
+    fn held(self) -> Seal {
+        if self == Seal::Open { Seal::Held } else { self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Nil {
     Null,
     Missing,
@@ -49,7 +66,7 @@ pub(crate) enum Ty {
     Struct(usize, Ro),
     Union(usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
-    Array(Box<Ty>, bool, Option<Rc<Elems>>),
+    Array(Box<Ty>, Seal, Option<Rc<Elems>>),
     Null(Box<Ty>, Nil),
     Res(usize),
     Fn(usize),
@@ -132,7 +149,7 @@ impl Ty {
     }
 
     pub(crate) fn arr(el: Ty) -> Ty {
-        Ty::Array(Box::new(el), false, None)
+        Ty::Array(Box::new(el), Seal::Open, None)
     }
 
     pub(crate) fn list(el: Ty, known: Option<Known>) -> Ty {
@@ -140,7 +157,7 @@ impl Ty {
             known: Some(k.kept()),
             spots: None,
         });
-        Ty::Array(Box::new(el), false, elems.map(Rc::new))
+        Ty::Array(Box::new(el), Seal::Open, elems.map(Rc::new))
     }
 
     pub(crate) fn fixed_list(el: &Ty, known: Option<Known>, spots: Vec<Spot>) -> Ty {
@@ -148,7 +165,7 @@ impl Ty {
             known: known.map(|k| k.kept()),
             spots: Some(spots.into()),
         };
-        Ty::Array(Box::new(el.deep()), true, Some(Rc::new(elems)))
+        Ty::Array(Box::new(el.deep()), Seal::Read, Some(Rc::new(elems)))
     }
 
     pub(crate) fn elem_known(&self) -> Option<&Known> {
@@ -184,7 +201,7 @@ impl Ty {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Deep),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
-            Ty::Array(el, _, k) => Ty::Array(Box::new(el.deep()), true, k.clone()),
+            Ty::Array(el, s, k) => Ty::Array(Box::new(el.deep()), s.held(), k.clone()),
             Ty::Null(t, n) => Ty::Null(Box::new(t.deep()), *n),
             t => t.clone(),
         }
@@ -204,7 +221,7 @@ impl Ty {
     pub(crate) fn readonly(&self) -> bool {
         match self {
             Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Deep,
-            Ty::Array(_, ro, _) => *ro,
+            Ty::Array(_, s, _) => s.readonly(),
             _ => false,
         }
     }
@@ -359,6 +376,7 @@ pub(crate) struct UnionDef {
 #[derive(Clone)]
 pub(crate) struct ResDef {
     pub(crate) name: String,
+    pub(crate) host_name: String,
     pub(crate) methods: Vec<(String, usize)>,
     pub(crate) drop: usize,
 }

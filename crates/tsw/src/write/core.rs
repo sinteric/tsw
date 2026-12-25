@@ -65,6 +65,7 @@ impl Out<'_> {
     pub(crate) fn e(&mut self, i: I<'static>) {
         match i {
             I::Call(_) | I::CallIndirect { .. } => {
+                self.calls_values |= matches!(i, I::CallIndirect { .. });
                 let id = self.mark(TrapKind::Call);
                 if self.call_stack {
                     self.code.extend([

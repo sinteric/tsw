@@ -33,10 +33,10 @@ type Reply = { ok: true; row: Row } | { ok: false; reason: string };
 type Block = { type: \"heading\"; level: i64; text: string } | { type: \"rule\" };
 declare function find(a: i64): Reply;
 declare function later(a: (a: i64) => string): void;
-declare function save(a: Row): void;
-declare function show(a: Block[]): void;
+declare function save(a: Readonly<Row>): void;
+declare function show(a: readonly Readonly<Block>[]): void;
 export declare function check(a: Reply): string;
-export declare function blocks(a: i64): Block[];
+export declare function blocks(a: i64): readonly Readonly<Block>[];
 export declare function run(a: i64): string;
 ";
 

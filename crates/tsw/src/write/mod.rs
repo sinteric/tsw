@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use oxc_span::Span;
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
@@ -21,6 +22,7 @@ mod asyncs;
 mod budget;
 mod chain;
 mod core;
+mod crossing;
 mod each;
 mod errors;
 mod expr;
@@ -45,6 +47,7 @@ mod values;
 
 use asyncs::AsyncOut;
 use budget::Made;
+use crossing::Crossing;
 use errors::{Label, OpenFinally, Placed};
 use fixed::Fixed;
 use lits::{LitIds, lit_ids};
@@ -80,12 +83,14 @@ pub(crate) struct Out<'c> {
     pub(crate) wit_imports: Vec<Host>,
     pub(crate) boundary: BTreeMap<String, (Vec<Ty>, Ty)>,
     pub(crate) host_at: Vec<HostAt>,
+    pub(crate) crossing: Rc<Crossing>,
     pub(crate) call_hosts: HashMap<usize, HostAt>,
     pub(crate) call_fns: HashMap<usize, u32>,
     pub(crate) keep_idx: Option<u32>,
     pub(crate) fb: u32,
     pub(crate) fn_at: Vec<FnAt>,
     pub(crate) n_lifts: u32,
+    pub(crate) calls_values: bool,
     pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
     pub(crate) tids: Vec<Ty>,
     pub(crate) tid_at: HashMap<Ty, usize>,
@@ -132,7 +137,8 @@ impl Built {
 }
 
 pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written> {
-    let (places, widenings) = Places::of(checked);
+    let crossing = Crossing::of(checked);
+    let (places, widenings) = Places::of(checked, &crossing);
     let mut out = Out {
         t: checked.types.clone(),
         hosts: &checked.hosts,
@@ -160,12 +166,14 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         wit_imports: vec![],
         boundary: BTreeMap::new(),
         host_at: vec![],
+        crossing: Rc::new(crossing),
         call_hosts: HashMap::new(),
         call_fns: HashMap::new(),
         keep_idx: None,
         fb: 0,
         fn_at: vec![],
         n_lifts: 0,
+        calls_values: false,
         env_ptrs: vec![],
         tids: vec![],
         tid_at: HashMap::new(),

@@ -1,0 +1,2 @@
+9:39: expected string[], got readonly string[]: the value is only read here, and still a type written with `readonly` goes only to a type written with it; copy it, `[...seen]`, or declare that place as readonly string[] [readonly-value]
+fix 9:39: `seen` -> `[...seen]`

@@ -200,10 +200,10 @@ const DECLS: &str = "type Doc = { title: string; size: i64 };
 type Hold = { kind: \"flag\"; flag: boolean } | { kind: \"busy\"; why: string };
 type Mode = \"read\" | \"edit\";
 declare class Order {
-  held(value: Hold): Order;
+  held(value: Readonly<Hold>): Order;
   why(): string;
 }
-declare function describe(doc: Doc, mode: Mode): string;
+declare function describe(doc: Readonly<Doc>, mode: Mode): string;
 declare function each(f: (k: i64) => i64): i64;
 declare function load(id: i64): Promise<string>;
 declare function order(): Order;

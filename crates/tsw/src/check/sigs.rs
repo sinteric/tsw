@@ -57,7 +57,7 @@ impl<'s> Check<'s> {
         };
         let ft = (*self.t.fns[k]).clone();
         self.arrow_form(code)?;
-        self.arrow_fits(code, &ft.params, &ft.ret)?;
+        self.arrow_fits(code, &ft, |_, a, b| a == b)?;
         self.async_fits(code, k)?;
         Ok(ft)
     }

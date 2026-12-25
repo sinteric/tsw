@@ -20,7 +20,7 @@ fn a_record_is_declared_by_its_name() {
     let d = w.declarations();
     assert_eq!(
         d,
-        "type row = { a: i64; b: string };\ndeclare function show(r: row): void;\nexport declare function run(): void;\n"
+        "type row = { a: i64; b: string };\ndeclare function show(r: Readonly<row>): void;\nexport declare function run(): void;\n"
     );
     fits(RUN, &w);
     assert_eq!(
@@ -39,7 +39,7 @@ fn a_nested_record_is_declared_after_the_one_it_holds() {
     let d = w.declarations();
     assert_eq!(
         d,
-        "type pt = { x: i64 };\ntype seg = { a: pt; b: pt[] };\ndeclare function link(s: seg): pt | null;\nexport declare function run(): void;\n"
+        "type pt = { x: i64 };\ntype seg = { a: pt; b: pt[] };\ndeclare function link(s: Readonly<seg>): pt | null;\nexport declare function run(): void;\n"
     );
     fits(RUN, &w);
     assert_eq!(
@@ -97,8 +97,8 @@ fn a_list_of_options_is_written_in_parentheses() {
     );
     let d = w.declarations();
     assert!(d.contains("srcs(): (string | null)[]"), "{d}");
-    assert!(d.contains("one(x: src)"), "{d}");
-    assert!(d.contains("many(xs: src[])"), "{d}");
+    assert!(d.contains("one(x: Readonly<src>)"), "{d}");
+    assert!(d.contains("many(xs: readonly Readonly<src>[])"), "{d}");
     assert_eq!(
         World::from_declarations(&d)
             .expect("reads back")
@@ -141,7 +141,10 @@ fn nullable_numbers_fit_as_fields_and_elements() {
         d.contains("type item = { count: i64 | null; done: boolean | null };"),
         "{d}"
     );
-    assert!(d.contains("ws(xs: (f64 | null)[]): (i64 | null)[]"), "{d}");
+    assert!(
+        d.contains("ws(xs: readonly (f64 | null)[]): (i64 | null)[]"),
+        "{d}"
+    );
     fits(RUN, &w);
     assert_eq!(
         World::from_declarations(&d)

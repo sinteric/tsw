@@ -195,10 +195,10 @@ impl<'s> Check<'s> {
             Ty::Null(t, _) => &**t,
             t => t,
         };
-        let Ty::Array(el, ro, known) = got else {
+        let Ty::Array(el, seal, known) = got else {
             return Ok(());
         };
-        let wide = Ty::Array(Box::new(el.clone().value()), *ro, known.clone());
+        let wide = Ty::Array(Box::new(el.clone().value()), *seal, known.clone());
         if wide == *got || !self.t.assignable(&wide, want) {
             return Ok(());
         }

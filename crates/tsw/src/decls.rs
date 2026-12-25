@@ -1,5 +1,5 @@
 use crate::wit::{Field, FuncType, Tag, WIT_DEPTH, Wit};
-use crate::world::{OPEN_EXPORTS, World, WorldFunc, WorldResource, WorldType};
+use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -128,6 +128,7 @@ struct Reader<'t> {
     at: usize,
     world: World,
     depth: usize,
+    way: Way,
     locals: Vec<String>,
 }
 
@@ -156,6 +157,7 @@ pub(crate) fn read(text: &str) -> Result<World, String> {
         at: 0,
         world: World::default(),
         depth: 0,
+        way: Way::Neither,
         locals: vec![],
     };
     while r.at < r.toks.len() {
@@ -246,7 +248,7 @@ impl Reader<'_> {
             return self.namespace();
         }
         self.word("function")?;
-        let f = self.sig()?;
+        let f = self.sig(Way::ToHost)?;
         self.punct(';')?;
         self.import(f)
     }
@@ -271,7 +273,7 @@ impl Reader<'_> {
         self.word("declare")?;
         self.word("function")?;
         let line = self.line();
-        let f = self.sig()?;
+        let f = self.sig(Way::ToProgram)?;
         self.punct(';')?;
         if !f.type_params.is_empty() {
             return Err(format!(
@@ -389,12 +391,13 @@ impl Reader<'_> {
         if self.is_punct(';') {
             self.at += 1;
         }
-        Ok((Tag { field, bools }, (kind, self.fields()?)))
+        let fields = self.moving(Way::Neither, Self::fields)?;
+        Ok((Tag { field, bools }, (kind, fields)))
     }
 
     fn record(&mut self) -> Result<Wit, String> {
         self.punct('{')?;
-        self.fields().map(Wit::Record)
+        self.moving(Way::Neither, Self::fields).map(Wit::Record)
     }
 
     fn typed(&mut self, name: String) -> Result<Field, String> {
@@ -434,7 +437,7 @@ impl Reader<'_> {
         self.punct('{')?;
         let mut methods: Vec<WorldFunc> = vec![];
         while !self.is_punct('}') {
-            let m = self.sig()?;
+            let m = self.sig(Way::ToHost)?;
             self.punct(';')?;
             if !m.type_params.is_empty() {
                 return Err(format!(
@@ -465,7 +468,7 @@ impl Reader<'_> {
         self.punct('{')?;
         while !self.is_punct('}') {
             self.word("function")?;
-            let mut f = self.sig()?;
+            let mut f = self.sig(Way::ToHost)?;
             self.punct(';')?;
             f.name = format!("{space}.{}", f.name);
             self.import(f)?;
@@ -488,12 +491,23 @@ impl Reader<'_> {
         Ok(ps)
     }
 
-    fn sig(&mut self) -> Result<WorldFunc, String> {
+    fn moving<T>(
+        &mut self,
+        way: Way,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let was = std::mem::replace(&mut self.way, way);
+        let done = f(self);
+        self.way = was;
+        done
+    }
+
+    fn sig(&mut self, way: Way) -> Result<WorldFunc, String> {
         let name = self.name()?;
         let type_params = self.type_params()?;
-        let params = self.params()?;
+        let params = self.moving(way, Self::params)?;
         self.punct(':')?;
-        let (result, is_async) = self.result()?;
+        let (result, is_async) = self.moving(way.back(), Self::result)?;
         Ok(WorldFunc {
             name,
             type_params,
@@ -521,7 +535,7 @@ impl Reader<'_> {
 
     fn func_type(&mut self) -> Result<Wit, String> {
         self.nest()?;
-        let params = self.params()?;
+        let params = self.moving(self.way.back(), Self::params)?;
         if self.peek() != Some(&Tok::Arrow) {
             return self.fail("`=>`");
         }
@@ -611,7 +625,28 @@ impl Reader<'_> {
         Ok(w)
     }
 
+    fn only_read(&self) -> Result<(), String> {
+        if self.way == Way::ToHost {
+            return Ok(());
+        }
+        Err(format!(
+            "line {}: only what the program gives the host is written readonly: write the type alone here",
+            self.line()
+        ))
+    }
+
     fn postfix(&mut self) -> Result<Arm, String> {
+        if self.is_word("readonly") {
+            self.only_read()?;
+            self.at += 1;
+            if self.is_word("readonly") {
+                return self.fail("`readonly` once");
+            }
+            return match self.postfix()? {
+                Arm::Ty(w @ Wit::List(_)) => Ok(Arm::Ty(w)),
+                _ => self.fail("a list, `readonly T[]`"),
+            };
+        }
         let mut arm = if self.starts_case() {
             let (tag, case) = self.case()?;
             Arm::Case(tag, case)
@@ -639,6 +674,14 @@ impl Reader<'_> {
         self.fail("`>`")
     }
 
+    fn inside(&mut self) -> Result<Wit, String> {
+        self.only_read()?;
+        self.at += 2;
+        let w = self.ty()?;
+        self.punct('>')?;
+        Ok(w)
+    }
+
     fn primary(&mut self) -> Result<Wit, String> {
         if self.is_punct('(') {
             self.at += 1;
@@ -655,6 +698,14 @@ impl Reader<'_> {
             return Ok(w);
         }
         let start = self.toks.get(self.at).map_or(0, |t| t.2);
+        if self.peek_at(1) == Some(&Tok::Punct('<')) {
+            if self.is_word("Readonly") {
+                return self.inside();
+            }
+            if self.is_word("ReadonlyArray") {
+                return Ok(Wit::List(Box::new(self.inside()?)));
+            }
+        }
         let n = self.name()?;
         if let Some((_, w)) = PRIMS.iter().find(|(p, _)| *p == n) {
             return Ok(w.clone());

@@ -175,6 +175,23 @@ pub fn camel(name: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    ToHost,
+    ToProgram,
+    Neither,
+}
+
+impl Way {
+    pub(crate) fn back(self) -> Way {
+        match self {
+            Way::ToHost => Way::ToProgram,
+            Way::ToProgram => Way::ToHost,
+            Way::Neither => Way::Neither,
+        }
+    }
+}
+
 fn type_params(ps: &[String]) -> String {
     if ps.is_empty() {
         String::new()
@@ -186,34 +203,53 @@ fn type_params(ps: &[String]) -> String {
 fn params_ts(f: &WorldFunc, named: &[WorldType]) -> String {
     f.params
         .iter()
-        .map(|p| field_ts(p, named))
+        .map(|p| field_ts(p, Way::ToHost, named))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 pub(crate) fn func_type_ts(f: &FuncType, named: &[WorldType]) -> String {
-    let ps: Vec<String> = f.params.iter().map(|p| field_ts(p, named)).collect();
-    let r = f
-        .result
-        .as_ref()
-        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
-    let r = if f.is_async {
-        format!("Promise<{r}>")
-    } else {
-        r
-    };
+    func_ts(f, Way::Neither, named)
+}
+
+fn func_ts(f: &FuncType, way: Way, named: &[WorldType]) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| field_ts(p, way.back(), named))
+        .collect();
+    let r = result_ts(f.result.as_ref(), f.is_async, way, named);
     format!("({}) => {r}", ps.join(", "))
 }
 
-pub(crate) fn result_ts(f: &WorldFunc, named: &[WorldType]) -> String {
-    let r = f
-        .result
-        .as_ref()
-        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
-    if f.is_async {
-        format!("Promise<{r}>")
-    } else {
-        r
+fn result_ts(result: Option<&Wit>, is_async: bool, way: Way, named: &[WorldType]) -> String {
+    let r = result.map_or_else(|| "void".to_owned(), |w| moved_ts(w, way, named));
+    if is_async { format!("Promise<{r}>") } else { r }
+}
+
+fn moved_ts(w: &Wit, way: Way, named: &[WorldType]) -> String {
+    match (w, way) {
+        (Wit::List(t), _) => {
+            let el = moved_ts(t, way, named);
+            let el = if el.contains(' ') {
+                format!("({el})")
+            } else {
+                el
+            };
+            match way {
+                Way::ToHost => format!("readonly {el}[]"),
+                Way::ToProgram | Way::Neither => format!("{el}[]"),
+            }
+        }
+        (Wit::Option(t), _) if matches!(**t, Wit::Func(_)) => {
+            format!("({}) | null", moved_ts(t, way, named))
+        }
+        (Wit::Option(t), _) => format!("{} | null", moved_ts(t, way, named)),
+        (Wit::Record(_) | Wit::Tagged(..), Way::ToHost) => {
+            format!("Readonly<{}>", wit_ts(w, named))
+        }
+        (Wit::Func(f), _) => func_ts(f, way, named),
+        _ => wit_ts(w, named),
     }
 }
 
@@ -223,7 +259,7 @@ fn sig_ts(f: &WorldFunc, named: &[WorldType]) -> String {
         f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, n)| n),
         type_params(&f.type_params),
         params_ts(f, named),
-        result_ts(f, named)
+        result_ts(f.result.as_ref(), f.is_async, Way::ToProgram, named)
     )
 }
 
@@ -240,17 +276,12 @@ fn declare_export(e: &WorldExport, named: &[WorldType]) -> String {
         .params
         .iter()
         .enumerate()
-        .map(|(i, t)| format!("{}: {}", export_param(i), wit_ts(t, named)))
+        .map(|(i, t)| {
+            let t = moved_ts(t, Way::ToProgram, named);
+            format!("{}: {t}", export_param(i))
+        })
         .collect();
-    let r = e
-        .result
-        .as_ref()
-        .map_or_else(|| "void".to_owned(), |w| wit_ts(w, named));
-    let r = if e.is_async {
-        format!("Promise<{r}>")
-    } else {
-        r
-    };
+    let r = result_ts(e.result.as_ref(), e.is_async, Way::ToHost, named);
     format!(
         "export declare function {}({}): {r};",
         e.name,
@@ -661,10 +692,10 @@ impl WitText {
     }
 }
 
-fn field_ts(f: &Field, named: &[WorldType]) -> String {
+fn field_ts(f: &Field, way: Way, named: &[WorldType]) -> String {
     match &f.ty {
-        Wit::Option(t) if f.is_optional() => format!("{}?: {}", f.name, wit_ts(t, named)),
-        t => format!("{}: {}", f.name, wit_ts(t, named)),
+        Wit::Option(t) if f.is_optional() => format!("{}?: {}", f.name, moved_ts(t, way, named)),
+        t => format!("{}: {}", f.name, moved_ts(t, way, named)),
     }
 }
 
@@ -674,7 +705,10 @@ fn enum_ts(cases: &[String]) -> String {
 }
 
 fn record_ts(fs: &[Field], named: &[WorldType]) -> String {
-    let fs: Vec<String> = fs.iter().map(|f| field_ts(f, named)).collect();
+    let fs: Vec<String> = fs
+        .iter()
+        .map(|f| field_ts(f, Way::Neither, named))
+        .collect();
     format!("{{ {} }}", fs.join("; "))
 }
 
@@ -683,7 +717,7 @@ fn tagged_ts(tag: &Tag, cs: &[(String, Vec<Field>)], named: &[WorldType]) -> Str
         .map(|(k, fs)| {
             let kind = if tag.bools { k.clone() } else { text_ts(k) };
             let mut parts = vec![format!("{}: {kind}", tag.field)];
-            parts.extend(fs.iter().map(|f| field_ts(f, named)));
+            parts.extend(fs.iter().map(|f| field_ts(f, Way::Neither, named)));
             format!("{{ {} }}", parts.join("; "))
         })
         .collect::<Vec<_>>()
@@ -706,16 +740,7 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
         Wit::Places => "Places".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
-        Wit::List(t) => {
-            let el = wit_ts(t, named);
-            if el.contains(' ') {
-                format!("({el})[]")
-            } else {
-                format!("{el}[]")
-            }
-        }
-        Wit::Option(t) if matches!(**t, Wit::Func(_)) => format!("({}) | null", wit_ts(t, named)),
-        Wit::Option(t) => format!("{} | null", wit_ts(t, named)),
+        Wit::List(_) | Wit::Option(_) => moved_ts(w, Way::Neither, named),
         Wit::Record(fs) => named
             .iter()
             .find(|t| t.type_params.is_empty() && t.ty == *w)
