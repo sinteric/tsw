@@ -140,15 +140,15 @@ impl<'s> Check<'s> {
         if let (Ty::Num(a), Ty::Num(b)) = (&l.ty, &r.ty)
             && a != b
         {
-            return self.mixed_numbers(n, *a, *b);
+            return self.mixed_numbers(n.span, *a, *b);
         }
         let r = self.fit(r, &l.ty, n.right.span())?;
         self.apply(n, l, r)
     }
 
-    pub(crate) fn mixed_numbers<T>(&self, n: &'s BinaryExpression<'s>, a: Num, b: Num) -> C<T> {
+    pub(crate) fn mixed_numbers<T>(&self, span: Span, a: Num, b: Num) -> C<T> {
         fail(
-            n.span,
+            span,
             "no-mixed-numbers",
             format!(
                 "cannot mix {} and {}: convert one side with `{}(...)` or `{}(...)`; a number written without a type, like `const k = 2`, is i64",

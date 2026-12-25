@@ -1,0 +1,468 @@
+use std::rc::Rc;
+
+use oxc_ast::ast::{
+    ArrowFunctionBody, ArrowFunctionExpression, Expression, FormalParameters, Function,
+    ReturnStatement, Statement, TSType, TSTypeAnnotation, TSTypeParameterDeclaration,
+};
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{Expr, FuncId, Kind, Shape, Stmt, StmtKind, Target};
+use crate::syntax::unparen;
+use crate::types::{FnSig, Ty};
+
+use super::flow::Fact;
+use super::{C, Check, Fail, Returns, fail};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Code<'s> {
+    Fn(&'s Function<'s>),
+    Arrow(&'s ArrowFunctionExpression<'s>, Option<&'s TSType<'s>>),
+}
+
+pub(crate) enum Body<'s> {
+    Block(&'s [Statement<'s>]),
+    Value(&'s Expression<'s>),
+}
+
+impl<'s> Code<'s> {
+    pub(crate) fn params(self) -> &'s FormalParameters<'s> {
+        match self {
+            Code::Fn(f) => &f.params,
+            Code::Arrow(f, _) => &f.params,
+        }
+    }
+
+    pub(crate) fn ret(self) -> Option<&'s TSTypeAnnotation<'s>> {
+        match self {
+            Code::Fn(f) => f.return_type.as_deref(),
+            Code::Arrow(f, _) => f.return_type.as_deref(),
+        }
+    }
+
+    pub(crate) fn generics(self) -> Option<&'s TSTypeParameterDeclaration<'s>> {
+        match self {
+            Code::Fn(f) => f.type_parameters.as_deref(),
+            Code::Arrow(f, _) => f.type_parameters.as_deref(),
+        }
+    }
+
+    pub(crate) fn asy(self) -> bool {
+        match self {
+            Code::Fn(f) => f.r#async,
+            Code::Arrow(f, _) => f.r#async,
+        }
+    }
+
+    pub(crate) fn span(self) -> Span {
+        match self {
+            Code::Fn(f) => f.span,
+            Code::Arrow(f, _) => f.span,
+        }
+    }
+
+    pub(crate) fn named_at(self) -> Span {
+        match self {
+            Code::Fn(f) => f.id.as_ref().map_or(f.params.span, |id| id.span),
+            Code::Arrow(f, _) => f.params.span,
+        }
+    }
+
+    pub(crate) fn body(self) -> Body<'s> {
+        let b = match self {
+            Code::Fn(f) => return Body::Block(f.body.as_ref().map_or(&[], |b| &b.statements)),
+            Code::Arrow(f, _) => &f.body,
+        };
+        match b {
+            ArrowFunctionBody::FunctionBody(b) => Body::Block(&b.statements),
+            e => Body::Value(
+                e.as_expression()
+                    .expect("an arrow body is a block or an expression"),
+            ),
+        }
+    }
+
+    pub(crate) fn gives_nothing(self) -> bool {
+        match self.body() {
+            Body::Block(ss) => !ss.iter().any(returns_value),
+            Body::Value(_) => false,
+        }
+    }
+
+    pub(crate) fn plain(self) -> C<()> {
+        let Code::Fn(f) = self else {
+            return Ok(());
+        };
+        if f.generator {
+            return fail(
+                f.span,
+                "no-generators",
+                "generator functions are not supported",
+            );
+        }
+        if let Some(t) = &f.this_param {
+            return fail(
+                t.span,
+                "plain-parameters",
+                "`this` parameters are not supported",
+            );
+        }
+        Ok(())
+    }
+}
+
+fn returns_value(s: &Statement<'_>) -> bool {
+    match s {
+        Statement::ReturnStatement(r) => r.argument.is_some(),
+        Statement::BlockStatement(b) => b.body.iter().any(returns_value),
+        Statement::IfStatement(i) => {
+            returns_value(&i.consequent) || i.alternate.as_ref().is_some_and(returns_value)
+        }
+        Statement::WhileStatement(w) => returns_value(&w.body),
+        Statement::DoWhileStatement(w) => returns_value(&w.body),
+        Statement::ForStatement(f) => returns_value(&f.body),
+        Statement::ForOfStatement(f) => returns_value(&f.body),
+        Statement::SwitchStatement(s) => s
+            .cases
+            .iter()
+            .any(|c| c.consequent.iter().any(returns_value)),
+        _ => false,
+    }
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn settled(&mut self, t: Target) -> C<()> {
+        let Target::Func(f) = t else {
+            return Ok(());
+        };
+        if self.open.contains_key(&f) {
+            self.needs.push(f);
+            return Err(Fail::Told);
+        }
+        if self.unknown.contains(&f) {
+            return Err(Fail::Told);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn result_of(&mut self, t: Target) -> C<Fact> {
+        self.settled(t)?;
+        if let Target::Func(f) = t
+            && let Some(gives) = self.gives.get(&f)
+        {
+            return Ok(gives.clone());
+        }
+        Ok(Fact::bare(self.target_sig(t).ret.clone()))
+    }
+
+    pub(crate) fn run_jobs(&mut self) {
+        let mut at = 0;
+        while at < self.jobs.len() {
+            self.run_with_needs(at);
+            at += 1;
+        }
+    }
+
+    fn run_with_needs(&mut self, first: usize) {
+        let mut stack = vec![first];
+        while let Some(&at) = stack.last() {
+            if self.jobs[at].ran {
+                stack.pop();
+                continue;
+            }
+            let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
+            let func = self.jobs[at].func;
+            let done = self.run_job(at);
+            let mut needs = std::mem::take(&mut self.needs);
+            needs.retain(|f| self.open.contains_key(f));
+            if needs.is_empty() {
+                self.jobs[at].ran = true;
+                stack.pop();
+                self.finish(func, done);
+                continue;
+            }
+            self.diags.truncate(told);
+            self.numbers.truncate(numbers);
+            self.drop_values(made);
+            for f in needs {
+                let Some(&job) = self.open.get(&f) else {
+                    continue;
+                };
+                if stack.contains(&job) {
+                    self.goes_round(f);
+                } else {
+                    stack.push(job);
+                }
+            }
+        }
+    }
+
+    fn drop_values(&mut self, from: usize) {
+        for f in &mut self.done[from..] {
+            if f.as_ref()
+                .is_some_and(|f| matches!(f.shape, Shape::Value { .. }))
+            {
+                *f = None;
+            }
+        }
+    }
+
+    pub(crate) fn needs_result<T>(name: &str, span: Span) -> C<T> {
+        fail(
+            span,
+            "write-types",
+            format!(
+                "what `{name}` returns depends on a call of `{name}` itself: write its return type"
+            ),
+        )
+    }
+
+    fn goes_round(&mut self, f: FuncId) {
+        let job = self.open.remove(&f).expect("only an open function waits");
+        let (name, span) = self.jobs[job].named();
+        let r = Self::needs_result::<()>(&name, span);
+        self.told(r);
+        self.unknown.insert(f);
+    }
+
+    fn finish(&mut self, func: FuncId, done: Option<(crate::ir::Func, Fact)>) {
+        let open = self.open.remove(&func).is_some();
+        let Some((done, gives)) = done else {
+            if open {
+                self.unknown.insert(func);
+            }
+            return;
+        };
+        if open {
+            let sig = FnSig {
+                ret: done.ret.clone(),
+                ..(*self.sigs[func]).clone()
+            };
+            self.sigs[func] = Rc::new(sig);
+            if gives != Fact::bare(done.ret.clone()) {
+                self.gives.insert(func, gives);
+            }
+        }
+        self.done[func] = Some(done);
+    }
+
+    pub(crate) fn code_body(
+        &mut self,
+        code: Code<'s>,
+        want: Option<&Ty>,
+    ) -> C<(Vec<Stmt>, Ty, Fact)> {
+        match code.body() {
+            Body::Block(ss) => self.fn_body(ss, want, code.span()),
+            Body::Value(e) => self.expr_body(e, want),
+        }
+    }
+
+    fn expr_body(&mut self, e: &'s Expression<'s>, want: Option<&Ty>) -> C<(Vec<Stmt>, Ty, Fact)> {
+        let mut out = vec![];
+        if want == Some(&Ty::Void) {
+            let out = self.expr_stmt(e)?;
+            return Ok((out, Ty::Void, Fact::bare(Ty::Void)));
+        }
+        let x = self.initial(e, want, &mut out)?;
+        let span = e.span();
+        if x.ty == Ty::Void {
+            out.push(Stmt {
+                kind: StmtKind::Expr(x),
+                span,
+            });
+            return Ok((out, Ty::Void, Fact::bare(Ty::Void)));
+        }
+        if x.ty == Ty::NullLit {
+            return only_null(span);
+        }
+        let (ty, gives) = match want {
+            Some(t) => (t.clone(), Fact::bare(t.clone())),
+            None => {
+                let ty = x.ty.clone().value();
+                let gives = self.exact(&ty, &x).given();
+                (ty, gives)
+            }
+        };
+        out.push(Stmt {
+            kind: StmtKind::Return(Some(self.convert(x, &ty))),
+            span,
+        });
+        Ok((out, ty, gives))
+    }
+
+    pub(crate) fn body_of(
+        &mut self,
+        ss: &'s [Statement<'s>],
+        returns: Returns,
+        span: Span,
+    ) -> C<(Vec<Stmt>, Ty, Fact)> {
+        let told = self.diags.len();
+        self.f().returns.push(returns);
+        let mut body = self.stmts(ss);
+        let r = self.f().returns.pop().expect("the entry pushed above");
+        if self.diags.len() > told || !self.needs.is_empty() {
+            return Err(Fail::Told);
+        }
+        if let Some(ret) = r.want {
+            self.every_path(&ret, span)?;
+            return Ok((body, ret.clone(), Fact::bare(ret)));
+        }
+        let ret = r.found.unwrap_or(Ty::Void);
+        if ret == Ty::NullLit {
+            return only_null(span);
+        }
+        if no_element(&ret) {
+            return fail(
+                span,
+                "typed-empty-array",
+                "this function returns only `[]`: give it a return type, `(...): T[]`",
+            );
+        }
+        self.every_path(&ret, span)?;
+        self.fit_returns(&mut body, &ret)?;
+        let gives = r.gives.map_or_else(|| Fact::bare(ret.clone()), Fact::given);
+        Ok((body, ret, gives))
+    }
+
+    fn every_path(&self, ret: &Ty, span: Span) -> C<()> {
+        if *ret != Ty::Void && self.live() {
+            return fail(span, "every-path-returns", "not every path returns a value");
+        }
+        Ok(())
+    }
+
+    fn fit_returns(&self, ss: &mut [Stmt], ret: &Ty) -> C<()> {
+        for s in ss {
+            match &mut s.kind {
+                StmtKind::Return(Some(x)) => {
+                    let span = x.span;
+                    let mut got = std::mem::replace(x, Expr::new(Kind::Null, Ty::NullLit, span));
+                    if no_element(&got.ty) {
+                        got.ty = match ret {
+                            Ty::Null(t) => (**t).clone(),
+                            t => t.clone(),
+                        };
+                    }
+                    *x = self.fit(got, ret, span)?;
+                }
+                StmtKind::If(_, a, b) => {
+                    self.fit_returns(a, ret)?;
+                    self.fit_returns(b, ret)?;
+                }
+                StmtKind::Loop(l) => self.fit_returns(&mut l.body, ret)?,
+                StmtKind::Each(e) => self.fit_returns(&mut e.body, ret)?,
+                StmtKind::Switch(sw) => {
+                    for a in &mut sw.arms {
+                        self.fit_returns(&mut a.body, ret)?;
+                    }
+                    if let Some(rest) = &mut sw.rest {
+                        self.fit_returns(rest, ret)?;
+                    }
+                }
+                StmtKind::Block(b) => self.fit_returns(b, ret)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn found_return(
+        &mut self,
+        r: &'s ReturnStatement<'s>,
+        found: Option<Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> C<Option<Expr>> {
+        let Some(a) = &r.argument else {
+            return match found {
+                None | Some(Ty::Void) => {
+                    self.found(Ty::Void, None);
+                    Ok(None)
+                }
+                Some(_) => fail(r.span, "every-path-returns", "missing return value"),
+            };
+        };
+        if found == Some(Ty::Void) {
+            return fail(
+                a.span(),
+                "every-path-returns",
+                "an earlier `return;` gives no value, and this one does",
+            );
+        }
+        let hint = found.as_ref().filter(|t| !no_element(t));
+        let x = match (hint, unparen(a)) {
+            (None | Some(Ty::NullLit), Expression::ArrayExpression(l)) if l.elements.is_empty() => {
+                let ty = Fact::bare(Ty::Never).list();
+                Expr::new(Kind::Array(vec![]), ty, a.span())
+            }
+            (Some(t), e) if !matches!(e, Expression::AwaitExpression(_)) => {
+                self.note_slot(a, false);
+                self.arm(a, t)?
+            }
+            _ => self.initial(a, None, out)?,
+        };
+        if x.ty == Ty::Void {
+            return fail(a.span(), "void-is-not-a-value", "void value");
+        }
+        let was_empty = found.as_ref().is_some_and(no_element);
+        let ty = match found {
+            None if x.ty == Ty::NullLit => Ty::NullLit,
+            None => x.ty.clone().value(),
+            Some(t) if no_element(&t) || no_element(&x.ty) => one_list(t, &x.ty),
+            Some(t) => self.meet(&Expr::new(Kind::Null, t, x.span), &x)?,
+        };
+        let fact = if was_empty || no_element(&x.ty) {
+            Fact::bare(ty.clone())
+        } else {
+            self.exact(&ty, &x)
+        };
+        self.found(ty, Some(fact));
+        Ok(Some(x))
+    }
+
+    fn found(&mut self, ty: Ty, fact: Option<Fact>) {
+        let all = self.f().returns.last_mut();
+        let all = all.expect("a body is being checked").gives.take();
+        let gives = match (all, fact) {
+            (Some(a), Some(b)) => {
+                let met = self.wider_ty(&a.ty, &b.ty).unwrap_or_else(|| ty.clone());
+                Some(Fact {
+                    ty: met,
+                    ..self.both(a, &b)
+                })
+            }
+            (a, b) => a.or(b),
+        };
+        let entry = self
+            .f()
+            .returns
+            .last_mut()
+            .expect("a body is being checked");
+        entry.found = Some(ty);
+        entry.gives = gives;
+    }
+}
+
+fn no_element(t: &Ty) -> bool {
+    match t {
+        Ty::Null(t) => no_element(t),
+        Ty::Array(el, ..) => **el == Ty::Never,
+        _ => false,
+    }
+}
+
+fn one_list(a: Ty, b: &Ty) -> Ty {
+    let null = matches!(a, Ty::Null(_)) || matches!(b, Ty::Null(_) | Ty::NullLit);
+    let t = if no_element(&a) && *b != Ty::NullLit {
+        b.clone().value()
+    } else {
+        a
+    };
+    if null { t.or_null() } else { t }
+}
+
+fn only_null<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "null-with-a-type",
+        "this function returns only `null`: give it a return type, `(...): T | null`",
+    )
+}

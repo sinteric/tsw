@@ -10,7 +10,8 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::cond::Test;
-use super::flow::Path;
+use super::flow::{Fact, Path};
+use super::infer::Code;
 use super::{C, Check, Name, Returns, Var, fail};
 
 pub(crate) struct NewVar {
@@ -22,31 +23,45 @@ pub(crate) struct NewVar {
     pub(crate) frozen: bool,
 }
 
-impl<'s> Check<'s> {
-    pub(crate) fn fn_body(&mut self, ss: &'s [Statement<'s>], ret: &Ty, span: Span) -> Vec<Stmt> {
-        let lam = self.fr().closure.is_some();
-        self.f().returns.push(Returns {
-            want: Some(ret.clone()),
-            gives: None,
-            lam,
-            each: false,
-        });
-        let told = self.diags.len();
-        let body = self.stmts(ss);
-        self.f().returns.pop();
-        if *ret != Ty::Void && self.live() && self.diags.len() == told {
-            let r = fail::<()>(span, "every-path-returns", "not every path returns a value");
-            self.told(r);
+impl NewVar {
+    pub(crate) fn constant() -> NewVar {
+        NewVar {
+            mutable: false,
+            read: false,
+            known: None,
+            fixed: None,
+            ro_init: None,
+            frozen: false,
         }
-        body
+    }
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn fn_body(
+        &mut self,
+        ss: &'s [Statement<'s>],
+        want: Option<&Ty>,
+        span: Span,
+    ) -> C<(Vec<Stmt>, Ty, Fact)> {
+        let returns = Returns {
+            want: want.cloned(),
+            found: None,
+            gives: None,
+            lam: self.fr().closure.is_some(),
+            each: false,
+        };
+        self.body_of(ss, returns, span)
     }
 
     pub(crate) fn stmts(&mut self, ss: &'s [Statement<'s>]) -> Vec<Stmt> {
         let mut out = vec![];
-        for s in ss {
+        let later = self.local_order(ss);
+        for (i, s) in ss.iter().enumerate() {
+            self.define_locals(&later, i, &mut out);
             let r = self.stmt(s, &mut out);
             self.told(r);
         }
+        self.define_locals(&later, ss.len(), &mut out);
         out
     }
 
@@ -73,7 +88,7 @@ impl<'s> Check<'s> {
     fn stmt(&mut self, s: &'s Statement<'s>, out: &mut Vec<Stmt>) -> C<()> {
         let span = s.span();
         let kind = match s {
-            Statement::EmptyStatement(_) => return Ok(()),
+            Statement::EmptyStatement(_) | Statement::FunctionDeclaration(_) => return Ok(()),
             Statement::VariableDeclaration(v) => return self.var_decl(v, out),
             Statement::ExpressionStatement(es) => {
                 out.extend(self.expr_stmt(&es.expression)?);
@@ -84,6 +99,7 @@ impl<'s> Check<'s> {
             Statement::BlockStatement(b) => StmtKind::Block(self.stmts(&b.body)),
             Statement::IfStatement(i) => self.if_stmt(i)?,
             Statement::WhileStatement(w) => self.while_stmt(w),
+            Statement::DoWhileStatement(w) => self.do_while(w),
             Statement::ForStatement(f) => self.for_stmt(f)?,
             Statement::ForOfStatement(f) => self.for_of(f)?,
             Statement::BreakStatement(b) => {
@@ -140,7 +156,8 @@ impl<'s> Check<'s> {
     fn returned(&mut self, r: &'s ReturnStatement<'s>, out: &mut Vec<Stmt>) -> C<Option<Expr>> {
         let entry = self.fr().returns.last();
         let entry = entry.expect("a body is being checked");
-        let (want, lam, each) = (entry.want.clone(), entry.lam, entry.each);
+        let (want, found) = (entry.want.clone(), entry.found.clone());
+        let (lam, each) = (entry.lam, entry.each);
         if self.fr().ctor {
             return fail(
                 r.span,
@@ -148,17 +165,16 @@ impl<'s> Check<'s> {
                 "a constructor does not return: it makes `this`",
             );
         }
+        let Some(want) = want else {
+            return self.found_return(r, found, out);
+        };
         let Some(a) = &r.argument else {
             return match want {
-                None => {
-                    self.returns(Ty::Void);
-                    Ok(None)
-                }
-                Some(Ty::Void) => Ok(None),
-                Some(_) => fail(r.span, "every-path-returns", "missing return value"),
+                Ty::Void => Ok(None),
+                _ => fail(r.span, "every-path-returns", "missing return value"),
             };
         };
-        if want == Some(Ty::Void) {
+        if want == Ty::Void {
             let msg = if each {
                 "a forEach callback returns nothing: write `return;`"
             } else if lam {
@@ -168,51 +184,7 @@ impl<'s> Check<'s> {
             };
             return fail(a.span(), "void-is-not-a-value", msg);
         }
-        if let Some(t) = &want {
-            if let Expression::AwaitExpression(w) = a {
-                let got = self.await_into(w, out)?;
-                return self.fit(got, t, a.span()).map(Some);
-            }
-            self.note_slot(a, false);
-            let x = self.expr_as(a, t)?;
-            self.gives(t, &x);
-            return Ok(Some(x));
-        }
-        let x = self.expr(a, None)?;
-        let ty = match x.ty.clone() {
-            Ty::NullLit => {
-                return fail(
-                    a.span(),
-                    "null-with-a-type",
-                    "this function returns `null` first: give it a return type, `(...): T | null => ...`",
-                );
-            }
-            Ty::Void => return fail(a.span(), "void-is-not-a-value", "void value"),
-            t => t.value(),
-        };
-        let first = self.exact(&ty, &x);
-        self.f()
-            .returns
-            .last_mut()
-            .expect("a body is being checked")
-            .gives = Some(first);
-        self.returns(ty.clone());
-        Ok(Some(self.convert(x, &ty)))
-    }
-
-    fn gives(&mut self, ty: &Ty, x: &Expr) {
-        let entry = self.f().returns.last_mut();
-        let Some(all) = entry.expect("a body is being checked").gives.take() else {
-            return;
-        };
-        let all = self.both(all, &self.exact(ty, x));
-        let entry = self.f().returns.last_mut();
-        entry.expect("a body is being checked").gives = Some(all);
-    }
-
-    fn returns(&mut self, t: Ty) {
-        let entry = self.f().returns.last_mut();
-        entry.expect("a body is being checked").want = Some(t);
+        self.initial(a, Some(&want), out).map(Some)
     }
 
     pub(crate) fn declare(&mut self, b: &'s BindingIdentifier<'s>, id: LocalId, new: &NewVar) {
@@ -234,9 +206,13 @@ impl<'s> Check<'s> {
 
     pub(crate) fn no_names(&mut self, p: &'s BindingPattern<'s>) {
         for b in p.get_binding_identifiers() {
-            if let Some(sym) = b.symbol_id.get() {
-                self.f().names.entry(sym).or_insert(Name::Bad);
-            }
+            self.no_name(b);
+        }
+    }
+
+    pub(crate) fn no_name(&mut self, b: &BindingIdentifier<'s>) {
+        if let Some(sym) = b.symbol_id.get() {
+            self.f().names.entry(sym).or_insert(Name::Bad);
         }
     }
 
@@ -311,9 +287,17 @@ impl<'s> Check<'s> {
                     );
                 }
             };
-            if !typed.is_some_and(|k| self.t.fns[k].asy) {
-                return self.define_local(b, f, mutable, typed, d.span);
+            if mutable {
+                let name = b.name.as_str();
+                return fail(
+                    d.span,
+                    "local-function-const",
+                    format!(
+                        "a `let` that holds a function needs its type, `let {name}: (x: i64) => i64 = ...`; a local function that does not change is a const, `const {name} = (...) => ...`"
+                    ),
+                );
             }
+            return self.define_local(b, Code::Arrow(f, None), typed, out);
         }
         let x = self.initial(init, written.as_ref(), out)?;
         let ty = match x.ty.clone() {
@@ -473,15 +457,11 @@ fn refused(s: &Statement<'_>) -> C<()> {
         ),
         Statement::ThrowStatement(_) => fail(span, "no-throw", "throw is not supported"),
         Statement::TryStatement(_) => fail(span, "no-try", "try is not supported"),
-        Statement::FunctionDeclaration(_) => fail(
+        Statement::ForInStatement(_) => fail(
             span,
             "known-statement",
-            "nested functions are not supported yet",
+            "`for ... in` is not supported: go through the values with `for (const x of xs)`",
         ),
-        Statement::ForInStatement(_) => fail(span, "known-statement", "for-in is not allowed"),
-        Statement::DoWhileStatement(_) => {
-            fail(span, "known-statement", "do-while is not supported yet")
-        }
         _ => fail(span, "known-statement", "statement not supported"),
     }
 }

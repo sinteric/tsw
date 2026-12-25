@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use harness::{Source, root, tsc};
+use harness::{Checker, Source, root, tsc};
 
-const COMPILE: &[&str] = &[];
+const COMPILE: &[&str] = &["meeting-slots"];
+
+const UNUSED_GENERIC_CLASS: &[&str] = &["event-emitter"];
 
 fn programs() -> BTreeMap<String, String> {
     std::fs::read_dir(root().join("tests/ordinary"))
@@ -33,6 +35,9 @@ fn ordinary_programs_that_compile() {
     let mut passed = vec![];
     for (name, src) in &programs {
         match tsw::compile(src) {
+            Ok(_) if UNUSED_GENERIC_CLASS.contains(&name.as_str()) => {
+                eprintln!("{name}: nothing in it is checked before a program uses its class");
+            }
             Ok(_) => passed.push(name.as_str()),
             Err(e) => eprintln!("{name}: {e}"),
         }
@@ -47,4 +52,17 @@ fn ordinary_programs_that_compile() {
         .map(|n| Source::single(*n, programs[*n].as_str()))
         .collect();
     assert_eq!(tsc(&sources).expect("tsc runs"), []);
+}
+
+#[test]
+fn ordinary_programs_match_node() {
+    let programs = programs();
+    let mut c = Checker::new().expect("Node runs");
+    for name in COMPILE {
+        let run = root().join(format!("tests/ordinary/runs/{name}.ts"));
+        let run = std::fs::read_to_string(run).expect("a program that compiles has a run");
+        let src = format!("{}{run}", programs[*name]);
+        let got = c.check(&src).unwrap_or_else(|m| panic!("{name}: {m}"));
+        assert!(got.calls > 0, "{name} runs");
+    }
 }

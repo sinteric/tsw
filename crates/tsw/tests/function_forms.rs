@@ -1,0 +1,204 @@
+fn errors(src: &str) -> Vec<String> {
+    let Err(e) = tsw::compile(src) else {
+        return vec![];
+    };
+    e.all()
+        .map(|e| format!("{}:{} {}", e.line, e.col, e.rule.unwrap_or("-")))
+        .collect()
+}
+
+fn message(src: &str) -> String {
+    tsw::compile(src).err().expect("the program is refused").msg
+}
+
+#[test]
+fn a_local_name_is_not_used_above_its_line() {
+    let src = "function f(): i64 {
+  return 1;
+}
+
+export function run(n: i64): i64 {
+  const x = f();
+  const f = (): i64 => 2;
+  return x + n + f();
+}
+";
+    assert_eq!(errors(src), ["6:13 known-name"]);
+    assert_eq!(
+        message(src),
+        "`f` is declared below this line: move its declaration up"
+    );
+}
+
+#[test]
+fn a_nested_function_is_called_once_what_it_uses_is_declared() {
+    let src = "export function run(n: i64): i64 {
+  const a = early(n);
+  const k = 3;
+  function early(x: i64): i64 {
+    return x + k;
+  }
+  return a + early(n);
+}
+";
+    assert_eq!(errors(src), ["2:13 known-name"]);
+    let fixed = src.replace(
+        "  const a = early(n);\n  const k = 3;\n",
+        "  const k = 3;\n  const a = early(n);\n",
+    );
+    assert_eq!(errors(&fixed), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_that_calls_itself_writes_its_result() {
+    let src = "function down(n: i64) {
+  return n <= 0 ? 0 : down(n - 1);
+}
+
+export function run(n: i64): i64 {
+  const go = (k: i64) => (k <= 0 ? 0 : go(k - 1));
+  return go(n) + down(n);
+}
+";
+    assert_eq!(errors(src), ["1:10 write-types", "6:9 write-types"]);
+}
+
+#[test]
+fn a_pattern_is_checked_part_by_part() {
+    let src = "type P = { x: i64; y: i64 };
+
+export function run(p: P, q: P | null, s: string): i64 {
+  const { z } = p;
+  const { x: a } = q;
+  const [b] = s;
+  const [c, d] = [1];
+  const { x: e = 3 } = p;
+  return a + z;
+}
+";
+    assert_eq!(
+        errors(src),
+        [
+            "4:11 known-field",
+            "5:11 index-is-nullable",
+            "6:9 destructure-names",
+            "7:9 destructure-names",
+            "8:18 destructure-names",
+        ]
+    );
+}
+
+#[test]
+fn a_pattern_in_an_assignment_changes_only_variables() {
+    let src = "export function run(n: i64): i64 {
+  let a = n;
+  const b = 2;
+  [a, b] = [b, a];
+  return a;
+}
+";
+    assert_eq!(errors(src), ["4:7 only-let-changes"]);
+}
+
+#[test]
+fn a_switch_on_values_checks_every_case() {
+    let src = "export function run(n: i64, s: string | null): i64 {
+  switch (n) {
+    case \"x\":
+      return 1;
+    case 1.5:
+      return 2;
+    case null:
+      return 3;
+  }
+  switch (s) {
+    case null:
+      return 4;
+    case 5:
+      return s.length;
+  }
+  return 0;
+}
+";
+    assert_eq!(
+        errors(src),
+        [
+            "3:10 comparable-values",
+            "5:10 number-in-range",
+            "7:10 never-null",
+            "13:10 comparable-values",
+        ]
+    );
+}
+
+#[test]
+fn a_case_of_switch_true_is_a_boolean_that_can_be_true() {
+    let src = "export function run(n: i64, s: string | null): i64 {
+  switch (true) {
+    case s:
+      return 1;
+    case s && n > 3:
+      return 2;
+    case false:
+      return 3;
+  }
+  return 0;
+}
+";
+    assert_eq!(
+        errors(src),
+        ["3:10 comparable-values", "7:10 known-literal"]
+    );
+}
+
+#[test]
+fn a_case_is_compared_with_the_type_at_the_start_of_the_switch() {
+    let src = "export function run(b: boolean): i64 {
+  if (b) {
+    switch (b) {
+      case true:
+        return 1;
+      case false:
+        return 2;
+    }
+  }
+  return 0;
+}
+";
+    assert_eq!(errors(src), ["6:12 known-literal"]);
+}
+
+#[test]
+fn a_result_of_a_union_and_text_is_text() {
+    let src = "type Size = \"s\" | \"m\";
+
+function either(b: boolean, s: string, z: Size) {
+  if (b) {
+    return z;
+  }
+  return s;
+}
+
+export function run(b: boolean, s: string): i64 {
+  const z: Size = either(b, s, \"m\");
+  return z.length;
+}
+";
+    assert_eq!(errors(src), ["11:19 known-literal"]);
+}
+
+#[test]
+fn a_switch_on_every_boolean_ends_the_function() {
+    let src = "export function run(b: boolean): i64 {
+  switch (b) {
+    case true:
+      return 1;
+    case false:
+      return 2;
+  }
+}
+";
+    assert_eq!(errors(src), Vec::<String>::new());
+    let missing = src.replace("    case false:\n      return 2;\n", "");
+    assert_eq!(errors(&missing), ["1:8 every-path-returns"]);
+}

@@ -1,21 +1,25 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    BindingPattern, Class, Declaration, FormalParameter, Function, Program, Statement,
-    TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
-    TSNamespaceDeclarationKind, TSType, TSUnionType, VariableDeclaration,
+    BindingIdentifier, BindingPattern, Class, Declaration, Expression, FormalParameter, Function,
+    Program, Statement, TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
+    TSNamespaceDeclarationKind, TSType, TSUnionType, VariableDeclaration, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::files::EXPORT_FORM;
-use crate::ir::{Export, Func, FuncId, Host, HostId, Shape};
-use crate::syntax::builtin;
+use crate::ir::{Export, Expr, Func, FuncId, Host, HostId, Kind, LocalId, Shape, Stmt};
+use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ro, StructDef, Ty, UnionDef, Variant};
 
+use super::destructure::From;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
+use super::infer::Code;
 use super::resolve::{Alias, is_lit_union, is_object_union};
-use super::{C, Check, Frame, Name, Var, fail, fail_fix};
+use super::stmt::NewVar;
+use super::{C, Check, Frame, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -24,23 +28,40 @@ const TOP_LEVEL: &str = "only functions, classes and types at top level";
 pub(crate) struct Decls<'s> {
     aliases: Vec<(&'s str, &'s TSType<'s>, Span)>,
     ifaces: Vec<&'s TSInterfaceDeclaration<'s>>,
-    funcs: Vec<(&'s Function<'s>, bool)>,
+    funcs: Vec<Named<'s>>,
     host_decls: Vec<(&'s Function<'s>, Option<&'s str>)>,
     classes: Vec<&'s Class<'s>>,
     uclasses: Vec<&'s Class<'s>>,
     consts: Vec<&'s VariableDeclaration<'s>>,
 }
 
+struct Named<'s> {
+    name: &'s str,
+    span: Span,
+    code: Code<'s>,
+    exported: bool,
+}
+
 pub(crate) struct Job<'s> {
     pub(crate) func: FuncId,
     pub(crate) gcx: GenCx<'s>,
     pub(crate) work: Work<'s>,
+    pub(crate) ran: bool,
+}
+
+impl Job<'_> {
+    pub(crate) fn named(&self) -> (Rc<str>, Span) {
+        match &self.work {
+            Work::Body { code, name, .. } => (Rc::clone(name), code.named_at()),
+            Work::Ctor { c, .. } => ("constructor".into(), c.span),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(crate) enum Work<'s> {
     Body {
-        f: &'s Function<'s>,
+        code: Code<'s>,
         name: Rc<str>,
         this: Option<usize>,
     },
@@ -107,8 +128,8 @@ impl<'s> Check<'s> {
         self.module_consts(&d.consts);
         self.flush_classes();
         let mut exports = vec![];
-        for (f, exported) in &d.funcs {
-            let r = self.declare_fn(f, *exported, &mut exports);
+        for f in &d.funcs {
+            let r = self.declare_fn(f, &mut exports);
             self.told(r);
         }
         for (ci, c) in d.uclasses.iter().enumerate() {
@@ -117,13 +138,14 @@ impl<'s> Check<'s> {
         }
         if self.diags.is_empty() {
             self.run_jobs();
+            self.results_cross(&d.funcs);
         }
         exports
     }
 
     fn collect(&mut self, st: &'s Statement<'s>, d: &mut Decls<'s>) -> C<()> {
         if let Statement::VariableDeclaration(v) = st {
-            d.consts.push(v);
+            collect_consts(v, false, d);
             return Ok(());
         }
         let main = st.span().start >= self.entry_from;
@@ -140,8 +162,18 @@ impl<'s> Check<'s> {
                 return no_body(f, exported);
             }
             Declaration::TSNamespaceDeclaration(n) => self.namespace(n, d)?,
-            Declaration::FunctionDeclaration(f) => d.funcs.push((f, exported)),
-            Declaration::ClassDeclaration(c) => self.collect_class(c, exported, d)?,
+            Declaration::FunctionDeclaration(f) => {
+                let Some(id) = &f.id else {
+                    return fail(f.span, "valid-syntax", "function needs a name");
+                };
+                d.funcs.push(Named {
+                    name: id.name.as_str(),
+                    span: id.span,
+                    code: Code::Fn(f),
+                    exported,
+                });
+            }
+            Declaration::ClassDeclaration(c) => self.collect_class(c, d)?,
             Declaration::TSTypeAliasDeclaration(t) => {
                 let ty = &t.type_annotation;
                 if matches!(ty, TSType::TSConditionalType(_) | TSType::TSMappedType(_)) {
@@ -170,20 +202,13 @@ impl<'s> Check<'s> {
                     d.ifaces.push(i);
                 }
             }
-            Declaration::VariableDeclaration(v) if !exported => d.consts.push(v),
-            Declaration::VariableDeclaration(v) => {
-                return fail(
-                    v.span,
-                    "no-export-constant",
-                    "a constant is not exported: export a function that returns it",
-                );
-            }
+            Declaration::VariableDeclaration(v) => collect_consts(v, exported, d),
             other => return fail(other.span(), "top-level-declarations", TOP_LEVEL),
         }
         Ok(())
     }
 
-    fn collect_class(&mut self, c: &'s Class<'s>, exported: bool, d: &mut Decls<'s>) -> C<()> {
+    fn collect_class(&mut self, c: &'s Class<'s>, d: &mut Decls<'s>) -> C<()> {
         let generic = c.type_parameters.is_some();
         if c.declare {
             let Some(id) = &c.id else {
@@ -195,13 +220,6 @@ impl<'s> Check<'s> {
             }
             let ps = self.type_params(c.type_parameters.as_deref())?;
             return self.gen_type(id.name.as_str(), ps, GenKind::Res(c), id.span);
-        }
-        if exported {
-            return fail(
-                c.span,
-                "no-export-class",
-                "classes are not exported: export a function that uses the class",
-            );
         }
         let n = self.class_checks(c)?;
         if generic {
@@ -460,7 +478,8 @@ impl<'s> Check<'s> {
         if f.type_parameters.is_some() {
             let params = self.type_params(f.type_parameters.as_deref())?;
             let host = true;
-            self.gfns.insert(name, GenFn { f, params, host });
+            let code = Code::Fn(f);
+            self.gfns.insert(name, GenFn { code, params, host });
             return Ok(());
         }
         let h = self.host_decl(f, name)?;
@@ -480,7 +499,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> C<HostId> {
         let sig = self.host_sig(f)?;
-        self.crossing_sig(f, &sig)?;
+        self.crossing_sig(Code::Fn(f), &sig)?;
         Ok(self.new_host(Host {
             name: name.to_owned(),
             params: sig.params,
@@ -489,49 +508,56 @@ impl<'s> Check<'s> {
         }))
     }
 
-    pub(crate) fn crossing_sig(&self, f: &'s Function<'s>, sig: &FnSig) -> C<()> {
-        for (prm, t) in f.params.items.iter().zip(&sig.params) {
+    pub(crate) fn crossing_sig(&self, code: Code<'s>, sig: &FnSig) -> C<()> {
+        for (prm, t) in code.params().items.iter().zip(&sig.params) {
             self.crossing_ok(t, prm.span)?;
         }
-        if let Some(rt) = &f.return_type {
+        if let Some(rt) = code.ret() {
             self.crossing_ok(&sig.ret, rt.span)?;
         }
         Ok(())
     }
 
-    fn declare_fn(
-        &mut self,
-        f: &'s Function<'s>,
-        exported: bool,
-        exports: &mut Vec<Export>,
-    ) -> C<()> {
-        let Some(id) = &f.id else {
-            return fail(f.span, "valid-syntax", "function needs a name");
-        };
-        let name = id.name.as_str();
-        if self.taken(name) {
-            return taken_name(id.span, name);
+    fn results_cross(&mut self, funcs: &[Named<'s>]) {
+        for f in funcs.iter().filter(|f| f.exported) {
+            let Some(func) = self.fns.get(f.name) else {
+                continue;
+            };
+            let r = self.crossing_ok(&self.sigs[*func].ret, f.span);
+            self.told(r);
         }
-        if f.type_parameters.is_some() {
+    }
+
+    fn declare_fn(&mut self, f: &Named<'s>, exports: &mut Vec<Export>) -> C<()> {
+        let Named {
+            name,
+            span,
+            code,
+            exported,
+        } = *f;
+        if self.taken(name) {
+            return taken_name(span, name);
+        }
+        if let (Some(ps), Code::Fn(_) | Code::Arrow(_, None)) = (code.generics(), code) {
             if exported {
                 return fail(
-                    id.span,
+                    span,
                     "no-generic-export",
                     format!(
                         "an exported function cannot be generic, because the host calls it with fixed types: export a function that calls `{name}<...>` with the types it needs"
                     ),
                 );
             }
-            let params = self.type_params(f.type_parameters.as_deref())?;
+            let params = self.type_params(Some(ps))?;
             let host = false;
-            self.gfns.insert(name, GenFn { f, params, host });
+            self.gfns.insert(name, GenFn { code, params, host });
             return Ok(());
         }
-        let sig = self.fn_sig(f)?;
+        let (sig, open) = self.fn_sig(code)?;
         if exported {
-            self.crossing_sig(f, &sig)?;
+            self.crossing_sig(code, &sig)?;
         }
-        let func = self.push_fn(f, name, sig, None);
+        let func = self.push_fn(code, name, sig, open, None);
         self.fns.insert(name, func);
         if exported {
             exports.push(Export {
@@ -550,87 +576,83 @@ impl<'s> Check<'s> {
 
     pub(crate) fn push_fn(
         &mut self,
-        f: &'s Function<'s>,
+        code: Code<'s>,
         name: &str,
         sig: FnSig,
+        open: bool,
         this: Option<usize>,
     ) -> FuncId {
         let func = self.reserve(Rc::new(sig));
-        let ds: Vec<_> = f
-            .params
-            .items
-            .iter()
-            .map(|p| p.initializer.as_deref())
-            .collect();
-        self.note_defaults(func, ds);
+        let ps = code.params().items.iter();
+        self.note_defaults(func, ps.map(|p| p.initializer.as_deref()).collect());
+        if open {
+            self.open.insert(func, self.jobs.len());
+        }
         let work = Work::Body {
-            f,
+            code,
             name: name.into(),
             this,
         };
         let gcx = self.gcx.clone();
-        self.jobs.push(Job { func, gcx, work });
+        self.jobs.push(Job {
+            func,
+            gcx,
+            work,
+            ran: false,
+        });
         func
     }
 
-    fn run_jobs(&mut self) {
-        let mut at = 0;
-        while at < self.jobs.len() {
-            let Job { func, gcx, work } = &self.jobs[at];
-            let (func, gcx, work) = (*func, gcx.clone(), work.clone());
-            at += 1;
-            self.heads.clear();
-            let sig = Rc::clone(&self.sigs[func]);
-            let r = self.in_gen(gcx, |s| {
-                Ok(match work {
-                    Work::Body { f, name, this } => s.function(f, &name, &sig, this),
-                    Work::Ctor { class, c } => s.ctor(class, c, &sig),
-                })
-            });
-            if let Some(done) = self.told(r) {
-                self.done[func] = Some(done);
+    pub(crate) fn run_job(&mut self, at: usize) -> Option<(Func, Fact)> {
+        let job = &self.jobs[at];
+        let (func, gcx, work) = (job.func, job.gcx.clone(), job.work.clone());
+        self.heads.clear();
+        let sig = Rc::clone(&self.sigs[func]);
+        let open = self.open.contains_key(&func) || self.unknown.contains(&func);
+        let r = self.in_gen(gcx, |s| match work {
+            Work::Body { code, name, this } => {
+                let want = (!open).then_some(&sig.ret);
+                s.function(code, &name, &sig, want, this)
             }
-        }
+            Work::Ctor { class, c } => {
+                let made = s.ctor(class, c, &sig);
+                Ok((made, Fact::bare(sig.ret.clone())))
+            }
+        });
+        self.told(r)
     }
 
     pub(crate) fn bind_param(
         &mut self,
         prm: &'s FormalParameter<'s>,
         t: &Fact,
-    ) -> crate::ir::LocalId {
+        first: &mut Vec<Stmt>,
+    ) -> LocalId {
         let id = self.new_local(t.ty.clone());
-        let BindingPattern::BindingIdentifier(b) = &prm.pattern else {
-            let r = fail(
-                prm.span,
-                "plain-parameters",
-                "destructuring is not supported in a parameter: name it, and take the fields in the body",
-            );
-            self.told::<()>(r);
-            return id;
+        let new = NewVar {
+            known: t.known.clone(),
+            ..NewVar::constant()
         };
-        if let Some(sym) = b.symbol_id.get() {
-            let v = Var {
-                id,
-                mutable: false,
-                last: 0,
-                read: None,
-                known: t.known.clone(),
-                fixed: None,
-                ro_init: None,
-                frozen: false,
-            };
-            self.f().names.insert(sym, Name::Var(v));
+        if let BindingPattern::BindingIdentifier(b) = &prm.pattern {
+            self.declare(b, id, &new);
+            return id;
         }
+        let x = Expr::new(Kind::Local(id), t.ty.clone(), prm.pattern.span()).with(t.known.clone());
+        let from = From::value(x);
+        let r = self.bind(&prm.pattern, from, false, first);
+        self.told(r);
+        self.no_names(&prm.pattern);
         id
     }
 
     fn function(
         &mut self,
-        f: &'s Function<'s>,
+        code: Code<'s>,
         name: &str,
         sig: &FnSig,
+        want: Option<&Ty>,
         this: Option<usize>,
-    ) -> Func {
+    ) -> C<(Func, Fact)> {
         self.frames.push(Frame::new());
         let mut params = vec![];
         if let Some(ci) = this {
@@ -641,25 +663,52 @@ impl<'s> Check<'s> {
             fr.class = Some(ci);
             params.push(id);
         }
-        for (prm, t) in f.params.items.iter().zip(&sig.params) {
-            params.push(self.bind_param(prm, &Fact::bare(t.clone())));
-        }
+        let given: Vec<Fact> = sig.params.iter().cloned().map(Fact::bare).collect();
+        let (named, mut first) = self.bind_given(code.params(), &given);
+        params.extend(named);
         self.f().asy = sig.asy;
-        let mut body = vec![];
-        if let Some(b) = &f.body {
-            body = self.fn_body(&b.statements, &sig.ret, f.span);
-        }
+        let made = self.code_body(code, want);
         let fr = self.frames.pop().expect("the frame pushed above");
-        Func {
+        let (body, ret, gives) = made?;
+        first.extend(body);
+        let func = Func {
             name: name.to_owned(),
-            span: f.span,
+            span: code.span(),
             shape: Shape::Plain,
             locals: fr.locals,
             lams: fr.lams,
             params,
-            ret: sig.ret.clone(),
+            ret,
             asy: sig.asy,
-            body,
-        }
+            body: first,
+        };
+        Ok((func, gives))
     }
+}
+
+fn collect_consts<'s>(v: &'s VariableDeclaration<'s>, exported: bool, d: &mut Decls<'s>) {
+    d.consts.push(v);
+    d.funcs.extend(v.declarations.iter().filter_map(|x| {
+        let (b, code) = const_fn(v, x)?;
+        Some(Named {
+            name: b.name.as_str(),
+            span: b.span,
+            code,
+            exported,
+        })
+    }));
+}
+
+pub(crate) fn const_fn<'s>(
+    v: &VariableDeclaration<'s>,
+    d: &'s VariableDeclarator<'s>,
+) -> Option<(&'s BindingIdentifier<'s>, Code<'s>)> {
+    let Some(Expression::ArrowFunctionExpression(f)) = d.init.as_ref().map(unparen) else {
+        return None;
+    };
+    let BindingPattern::BindingIdentifier(b) = &d.id else {
+        return None;
+    };
+    let written = d.type_annotation.as_ref().map(|t| &t.type_annotation);
+    (v.kind == VariableDeclarationKind::Const).then_some((b, Code::Arrow(f, written)))
 }

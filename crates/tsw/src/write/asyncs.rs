@@ -197,7 +197,7 @@ impl<'c> Out<'c> {
     }
 
     fn given(&self, f: FuncId) -> Vec<LocalId> {
-        let func = &self.funcs[f];
+        let func = self.func(f);
         let mut out = vec![];
         if let Shape::Value { caps, .. } = &func.shape {
             out.extend(caps.iter().map(|c| c.inner));
@@ -226,7 +226,7 @@ impl<'c> Out<'c> {
             self.restore(id);
         }
         self.e(I::End);
-        let func = &self.funcs[f];
+        let func = self.func(f);
         self.stmts(&func.body);
         if func.ret == Ty::Void {
             self.set_state(-1);
@@ -239,7 +239,7 @@ impl<'c> Out<'c> {
     pub(crate) fn async_start(&mut self, f: FuncId) -> (Sig, WFunction) {
         let at = self.fn_at[f];
         let ids = self.given(f);
-        let func = &self.funcs[f];
+        let func = self.func(f);
         let mut pv = vec![];
         for id in ids {
             let l = &func.locals[id];
@@ -274,7 +274,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn async_result(&mut self, f: FuncId) -> (Sig, WFunction) {
-        let ret = &self.funcs[f].ret;
+        let ret = &self.func(f).ret;
         self.begin_fn(ret);
         self.n_params = 1;
         self.e(I::LocalGet(0));
@@ -371,7 +371,7 @@ impl<'c> Out<'c> {
 
     fn wait_call(&mut self, f: FuncId, args: &'c [Expr], k: i64) {
         let at = self.fn_at[f];
-        let ret = &self.funcs[f].ret;
+        let ret = &self.func(f).ret;
         let fp = self.fp();
         let sub_ty = Ty::Null(Box::new(Ty::Struct(at.frame, Ro::Mut)));
         let sub_off = self.frame_field(format!("$sub{k}"), sub_ty);

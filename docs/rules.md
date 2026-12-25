@@ -429,7 +429,11 @@ export function sign(n: i64): i64 {
 
 ### `write-types`
 
-A parameter, a result and a field have their types written down.
+A parameter and a field have their types written down. A parameter with a
+literal default takes the default's type, and a function passed where a
+function type is known takes its types from there. A result's type may be left
+out: the compiler reads it from what the function returns, as `tsc` does. A
+function that calls itself, directly or through others, writes it.
 
 ```ts reject write-types
 export function twice(n) {
@@ -545,22 +549,6 @@ function one(): i64 {
 
 export function start(): i64 {
   return one();
-}
-```
-
-### `no-export-constant`
-
-The host calls functions, so a constant leaves through one.
-
-```ts reject no-export-constant
-export const LIMIT: i64 = 10;
-```
-
-```ts fix no-export-constant
-const LIMIT: i64 = 10;
-
-export function limit(): i64 {
-  return LIMIT;
 }
 ```
 
@@ -756,32 +744,26 @@ export function same(n: i64): i64 {
 
 ### `plain-parameters`
 
-A parameter is a name with a type. The body takes an object apart.
+A parameter is a name or a pattern, with a type. A function takes a list as an
+array, not as `...rest`, and declares fields apart from its parameters.
 
 ```ts reject plain-parameters
-type Point = { x: i64; y: i64 };
-
-function sum({ x, y }: Point): i64 {
-  return x + y;
+function sum(...xs: i64[]): i64 {
+  return xs.reduce((s, x) => s + x, 0);
 }
 
 export function run(n: i64): i64 {
-  const p: Point = { x: n, y: 1 };
-  return sum(p);
+  return sum(n, 1);
 }
 ```
 
 ```ts fix plain-parameters
-type Point = { x: i64; y: i64 };
-
-function sum(p: Point): i64 {
-  const { x, y } = p;
-  return x + y;
+function sum(xs: i64[]): i64 {
+  return xs.reduce((s, x) => s + x, 0);
 }
 
 export function run(n: i64): i64 {
-  const p: Point = { x: n, y: 1 };
-  return sum(p);
+  return sum([n, 1]);
 }
 ```
 
@@ -1293,25 +1275,27 @@ export function run(n: i64): i64 {
 
 ### `known-statement`
 
-`for ... in`, `do ... while` and `with` are not statements of the language.
+`for ... in` and `with` are not statements of the language.
 
 ```ts reject known-statement
-export function count(n: i64): i64 {
-  let i = 0;
-  do {
-    i += 1;
-  } while (i < n);
-  return i;
+export function total(n: i64): i64 {
+  const xs: i64[] = [n, 2];
+  let sum = 0;
+  for (const i in xs) {
+    sum += 1;
+  }
+  return sum;
 }
 ```
 
 ```ts fix known-statement
-export function count(n: i64): i64 {
-  let i = 1;
-  while (i < n) {
-    i += 1;
+export function total(n: i64): i64 {
+  const xs: i64[] = [n, 2];
+  let sum = 0;
+  for (const x of xs) {
+    sum += x;
   }
-  return i;
+  return sum;
 }
 ```
 
@@ -1437,12 +1421,14 @@ export function run(n: i64): i64 {
 
 ### `switch-on-kinds`
 
-`switch` picks by the `kind` of a union or by a union of strings, so that
-every case is known. Other values are tested with `if`.
+`switch` works on the `kind` of a union, on a union of strings, on numbers, on
+a `string`, on a `boolean`, and on any of these that may be `null`. Objects,
+arrays and decimals are not compared by it: test them with `if`.
 
 ```ts reject switch-on-kinds
 export function run(n: i64): i64 {
-  switch (n) {
+  const price = toDecimal(n);
+  switch (price) {
     default:
       return 0;
   }
@@ -1451,17 +1437,47 @@ export function run(n: i64): i64 {
 
 ```ts fix switch-on-kinds
 export function run(n: i64): i64 {
-  if (n === 1) {
+  const price = toDecimal(n);
+  if (price.gt(decimal("10"))) {
     return 10;
   }
   return 0;
 }
 ```
 
+A `switch` on numbers, text or booleans tests its cases from the top, as
+JavaScript does, so a case may be any value of the type, and `switch (true)`
+takes the first case that is true. It needs no `default`: when no case fits,
+the program goes on after the `switch`.
+
+```ts example
+export function name(n: i64): string {
+  switch (n) {
+    case 0:
+      return "none";
+    case 1:
+    case 2:
+      return "a few";
+  }
+  return "many";
+}
+
+export function grade(score: f64): string {
+  switch (true) {
+    case score >= 90:
+      return "A";
+    case score >= 70:
+      return "B";
+    default:
+      return "C";
+  }
+}
+```
+
 ### `case-forms`
 
-A `case` is a string of the union, each once, and each body but
-the last ends with `break`, `return` or `continue`. `default` has a body of its
+On a union, a `case` is a string of the union, each once. Each body but the
+last ends with `break`, `return` or `continue`. `default` has a body of its
 own.
 
 ```ts reject case-forms
@@ -2075,8 +2091,11 @@ export function label(x: f64): string {
 
 - Its value is built from literals, `null`, the constants above it, the
   operators, templates, `cond ? a : b`, field reads, object and array
-  literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. A function call,
-  `new` or a function is not a constant value.
+  literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. A function call or
+  `new` is not a constant value.
+- `const area = (w: i64, h: i64) => w * h;` declares a function, the same as
+  `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
+  it to the host.
 - It takes the type written on it. With no type, a number is `i64` and a
   decimal number is `f64`, as for a local `const`; an object needs its type.
 - A constant uses only the constants above it, as in JavaScript, where a
@@ -2188,15 +2207,29 @@ export function widen(n: i64): i64 {
 - A parameter may have a default, `rate: f64 = 0.5`. A call may leave out
   the last arguments that have one, and the compiler fills them in where the
   function is called, so a default is built from literals and module
-  constants. Methods and constructors take defaults too; functions inside
-  functions and `async` functions do not. A default goes where its parameter
+  constants. A parameter with a default and no type takes the type of the
+  default: `count = 1` is an `i64`. Methods, constructors, `async` functions
+  and functions inside functions take defaults too; a function used as a value
+  is called with every argument. A default goes where its parameter
   goes, so a readonly constant is a default only for a readonly parameter:
   copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
 - `const { x, y } = p` and `const { x: left } = p` read fields of a record,
-  a class or a union narrowed to one kind into their own variables, one level
-  deep, as `const x = p.x` would. `let { x } = p` gives copies the code may
+  a class or a union narrowed to one kind into their own variables, as
+  `const x = p.x` would. `let { x } = p` gives copies the code may
   change. `const { x, y } = await load();` waits as `const p = await load();`
   does.
+- `const [a, b] = xs` reads elements from the start of an array. An array can
+  be shorter than the pattern, so each is `T | null`, as `xs[0]` is.
+  `const [a = 0] = xs` gives a missing element a value, `const [, b] = xs`
+  skips one, and `const [first, ...rest] = xs` copies the rest into a new
+  array. On a list written in place, `const [a, b] = [n, "x"]`, each name
+  takes its own value and type.
+- Patterns nest, `const { from: { x }, tags: [tag] } = line`, and also stand
+  in a parameter, `function area({ w, h }: Size)`, in an arrow,
+  `ps.map(({ x }) => x)`, and in a loop, `for (const { x, y } of ps)`.
+- An assignment takes a pattern of what can be assigned:
+  `[a, b] = [b, a];`, `[xs[i], xs[j]] = [xs[j]!, xs[i]!];`,
+  `({ x, y } = p);`. The right side is read first, so a swap works.
 
 ```ts example
 const RATE: f64 = 0.1;
@@ -2211,6 +2244,18 @@ export function charge(total: f64, items: i64): f64 {
   const order: Order = { total, items };
   const { total: sum, items: count } = order;
   return fee(sum) + fee(toF64(count), 1.0);
+}
+
+function dearest([first, ...rest]: Order[]): f64 {
+  let best = first ? first.total : 0;
+  for (const { total } of rest) {
+    best = Math.max(best, total);
+  }
+  return best;
+}
+
+export function top(a: f64, b: f64): f64 {
+  return dearest([{ total: a, items: 1 }, { total: b, items: 2 }]);
 }
 ```
 
@@ -2256,37 +2301,11 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `async-takes-every-argument`
-
-An `async` function is called with every argument, so its parameters take
-no default.
-
-```ts reject async-takes-every-argument
-async function wait(ms: i64 = 10): Promise<i64> {
-  return ms;
-}
-
-export async function run(n: i64): Promise<i64> {
-  const ms = await wait();
-  return ms + n;
-}
-```
-
-```ts fix async-takes-every-argument
-async function wait(ms: i64): Promise<i64> {
-  return ms;
-}
-
-export async function run(n: i64): Promise<i64> {
-  const ms = await wait(10);
-  return ms + n;
-}
-```
-
 ### `destructure-names`
 
-Destructuring reads fields into plain names. A nested pattern, a default
-or `...rest` is not part of tsw: read the field, then destructure it.
+A pattern names fields of an object, or elements of an array from its start.
+`...rest` takes the rest of an array; for an object, name each field. A field
+is always there, so it takes no default.
 
 ```ts reject destructure-names
 type P = { x: i64; y: i64 };
@@ -2305,27 +2324,6 @@ export function sum(n: i64): i64 {
   const p: P = { x: n, y: 1 };
   const { x, y } = p;
   return x + y;
-}
-```
-
-### `no-array-destructuring`
-
-An array can be shorter than the pattern, so each element is `T | null`.
-Read them by index, and the compiler writes that for a named array.
-
-```ts reject no-array-destructuring
-export function first(n: i64): i64 {
-  const xs: i64[] = [n, 2];
-  const [a, b] = xs;
-  return (a ?? 0) + (b ?? 0);
-}
-```
-
-```ts fix no-array-destructuring
-export function first(n: i64): i64 {
-  const xs: i64[] = [n, 2];
-  const a = xs[0], b = xs[1];
-  return (a ?? 0) + (b ?? 0);
 }
 ```
 
@@ -2366,9 +2364,10 @@ export function clamp(n: i64, hi: i64): i64 {
   the same import.
 - `export` goes on a function, class, type, interface or constant. A file
   sees only its own names and the names it imports.
-- Only the main file's exported functions are called by the host. An exported
-  function of another file is for the files that import it, so it may be
-  generic, and another file may export a class or a constant.
+- Only the main file's exported functions are called by the host, a constant
+  that holds a function included. The host does not see its exported classes
+  and other constants. An exported function of another file is for the files
+  that import it, so it may be generic.
 - Every top-level name in a program is different, in every file, and an
   imported name keeps its name. So a name means one thing everywhere.
 - Files have no variables outside functions either, see
@@ -3051,6 +3050,10 @@ const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
   which gives its parameters and result their types:
   `const late: Check = (t) => t.due < 10;`. A `let` that holds a function has
   a function type.
+- A function inside a function is written as `const f = (x: i64) => ...` or as
+  `function f(x: i64) { ... }`. The second form can be called above its line,
+  once the variables that it uses are declared. Both may call themselves, and
+  then write their result's type.
 - A function value of a generic function is made with an arrow that calls it,
   `(x) => first(x)`. A host function that takes a function, or an `async` host
   function, is made into a value the same way. Function values are not
@@ -3163,21 +3166,19 @@ export function steps(n: i64): i64 {
 
 ### `function-value-type`
 
-A local function used as a value needs a known type: give it a return type,
-or put it where a function type is written.
+A function used as a value needs a known type: put it where a function type is
+written, or give its parameters their types.
 
 ```ts reject function-value-type
 export function pick(n: i64): i64 {
-  const double = (x: i64) => x * 2;
-  const fs = [double];
+  const fs = [(x) => x * 2];
   return fs.length + n;
 }
 ```
 
 ```ts fix function-value-type
 export function pick(n: i64): i64 {
-  const double = (x: i64): i64 => x * 2;
-  const fs = [double];
+  const fs = [(x: i64) => x * 2];
   return fs.length + n;
 }
 ```
@@ -3214,25 +3215,6 @@ export async function run(n: i64): Promise<i64> {
 }
 ```
 
-### `local-function-types`
-
-A local function named with `const` has types on its parameters, because
-nothing around it says what they are.
-
-```ts reject local-function-types
-export function twice(n: i64): i64 {
-  const f = x => x * 2;
-  return f(n);
-}
-```
-
-```ts fix local-function-types
-export function twice(n: i64): i64 {
-  const f = (x: i64): i64 => x * 2;
-  return f(n);
-}
-```
-
 ### `local-function-const`
 
 A local function that does not change is a `const`. A `let` that holds a
@@ -3254,22 +3236,32 @@ export function twice(n: i64): i64 {
 
 ### `no-recursive-local`
 
-A local function does not call itself. Make it a top-level function.
+A function inside a function may call itself, but two of them may not call
+each other in a circle. Make them top-level functions.
 
 ```ts reject no-recursive-local
-export function fact(n: i64): i64 {
-  const f = (k: i64): i64 => (k <= 1 ? 1 : k * f(k - 1));
-  return f(n);
+export function isEven(n: i64): boolean {
+  function even(k: i64): boolean {
+    return k <= 0 ? k === 0 : odd(k - 1);
+  }
+  function odd(k: i64): boolean {
+    return k <= 0 ? false : even(k - 1);
+  }
+  return n < 100 && even(n);
 }
 ```
 
 ```ts fix no-recursive-local
-function f(k: i64): i64 {
-  return k <= 1 ? 1 : k * f(k - 1);
+function even(k: i64): boolean {
+  return k <= 0 ? k === 0 : odd(k - 1);
 }
 
-export function fact(n: i64): i64 {
-  return f(n);
+function odd(k: i64): boolean {
+  return k <= 0 ? false : even(k - 1);
+}
+
+export function isEven(n: i64): boolean {
+  return n < 100 && even(n);
 }
 ```
 
@@ -4499,32 +4491,6 @@ export function f(): i64 {
 }
 ```
 
-### `no-export-class`
-
-The main file exports functions for the host to call, not classes. Export a
-function that uses the class. Another file of the program may export a class,
-see [Files](#files).
-
-```ts reject no-export-class
-export class Box {
-  n: i64 = 0;
-}
-
-export function f(): i64 {
-  return 0;
-}
-```
-
-```ts fix no-export-class
-class Box {
-  n: i64 = 0;
-}
-
-export function f(): i64 {
-  return new Box().n;
-}
-```
-
 ### `no-detached-method`
 
 A method is called, never taken as a value.
@@ -5098,7 +5064,7 @@ export function f(): i64 {
   `return await f();`. A declaration with an `await` declares that one
   variable, and an `await` is not one part of a comma expression or of a
   `for` header. A Promise is never stored, passed or `.then`-ed.
-- Awaits can be inside `if`, `for`, `while` and `switch`.
+- Awaits can be inside `if`, `for`, `while`, `do` and `switch`.
 - A resource and a host function can take type parameters,
   `declare class Cell<T> { get(): T; set(v: T): void; }` and
   `declare function cell<T>(v: T): Cell<T>;`. The host has no generics,
@@ -5568,29 +5534,6 @@ export async function f(k: i64): Promise<i64> {
   const v = await loadNum(k);
   b.n = v;
   return b.n;
-}
-```
-
-### `no-async-arrow`
-
-An `async` arrow needs a function type returning a `Promise` where it stands,
-so it is a value that is awaited, or a top-level `async function`.
-
-```ts reject no-async-arrow
-export function f(): i64 {
-  const g = async () => 1;
-  return 0;
-}
-```
-
-```ts fix no-async-arrow
-async function g(): Promise<i64> {
-  return 1;
-}
-
-export async function f(): Promise<i64> {
-  const n = await g();
-  return n;
 }
 ```
 

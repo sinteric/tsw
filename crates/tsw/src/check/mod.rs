@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ArrowFunctionExpression, Expression, IdentifierReference, Program};
+use oxc_ast::ast::{Expression, IdentifierReference, Program};
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
@@ -33,9 +33,11 @@ mod fit;
 mod flow;
 mod generic;
 mod held;
+mod infer;
 mod literal;
 mod loops;
 mod members;
+mod nested;
 mod numbers;
 mod readonly;
 mod resolve;
@@ -92,6 +94,21 @@ pub(crate) struct Var {
     pub(crate) frozen: bool,
 }
 
+impl Var {
+    pub(crate) fn constant(id: LocalId) -> Var {
+        Var {
+            id,
+            mutable: false,
+            last: 0,
+            read: None,
+            known: None,
+            fixed: None,
+            ro_init: None,
+            frozen: false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Name {
     Var(Var),
@@ -99,20 +116,23 @@ pub(crate) enum Name {
     Bad,
 }
 
+pub(crate) type Defaults<'s> = Rc<[Option<&'s Expression<'s>>]>;
+
 #[derive(Clone)]
 pub(crate) struct LocalFn<'s> {
     pub(crate) lam: usize,
-    pub(crate) open: bool,
     pub(crate) params: Vec<Ty>,
+    pub(crate) defaults: Defaults<'s>,
     pub(crate) ret: Fact,
     pub(crate) written_ret: bool,
-    pub(crate) arrow: &'s ArrowFunctionExpression<'s>,
+    pub(crate) code: infer::Code<'s>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) flow: Flow,
 }
 
 pub(crate) struct Returns {
     pub(crate) want: Option<Ty>,
+    pub(crate) found: Option<Ty>,
     pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,
     pub(crate) each: bool,
@@ -127,6 +147,7 @@ pub(crate) struct LoopFlow {
 
 pub(crate) struct Closure {
     pub(crate) start: u32,
+    pub(crate) bare: bool,
     pub(crate) way: ir::Way,
     pub(crate) caps: Vec<ir::Capture>,
     pub(crate) named: Option<Span>,
@@ -141,6 +162,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) this: Option<LocalId>,
     pub(crate) class: Option<usize>,
     pub(crate) ctor: bool,
+    pub(crate) bare: bool,
     pub(crate) asy: bool,
     pub(crate) inline: usize,
     pub(crate) flow: Flow,
@@ -161,6 +183,7 @@ impl Frame<'_> {
             this: None,
             class: None,
             ctor: false,
+            bare: false,
             asy: false,
             inline: 0,
             flow: Flow::start(),
@@ -199,6 +222,11 @@ pub(crate) struct Check<'s> {
     pub(crate) ready: bool,
     pub(crate) made: Vec<undo::Made<'s>>,
     pub(crate) jobs: Vec<decl::Job<'s>>,
+    pub(crate) open: HashMap<FuncId, usize>,
+    pub(crate) needs: Vec<FuncId>,
+    pub(crate) unknown: HashSet<FuncId>,
+    pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
+    pub(crate) gives: HashMap<FuncId, Fact>,
     pub(crate) done: Vec<Option<ir::Func>>,
     pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
     pub(crate) consts: Vec<Option<ConstDef<'s>>>,
@@ -214,7 +242,7 @@ pub(crate) struct Check<'s> {
 pub(crate) struct Checked {
     pub(crate) types: Types,
     pub(crate) hosts: Vec<ir::Host>,
-    pub(crate) funcs: Vec<ir::Func>,
+    pub(crate) funcs: Vec<Option<ir::Func>>,
     pub(crate) exports: Vec<ir::Export>,
     pub(crate) spaces: HashSet<String>,
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
@@ -258,6 +286,11 @@ pub(crate) fn check<'s>(
         ready: false,
         made: vec![],
         jobs: vec![],
+        open: HashMap::new(),
+        needs: vec![],
+        unknown: HashSet::new(),
+        local_defaults: HashMap::new(),
+        gives: HashMap::new(),
         done: vec![],
         named: HashMap::new(),
         consts: vec![],
@@ -277,7 +310,7 @@ pub(crate) fn check<'s>(
     Ok(Checked {
         types: cx.t,
         hosts: cx.hosts,
-        funcs: cx.done.into_iter().flatten().collect(),
+        funcs: cx.done,
         exports,
         spaces: cx.spaces.iter().map(|s| (*s).to_owned()).collect(),
         numbers: cx.numbers.into_iter().collect(),

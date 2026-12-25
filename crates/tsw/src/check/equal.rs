@@ -1,6 +1,7 @@
 use oxc_ast::ast::{
     BinaryExpression, BinaryOperator as B, Expression, StaticMemberExpression, StringLiteral,
 };
+use oxc_span::Span;
 
 use crate::ir::{Expr, Kind};
 use crate::known::Known;
@@ -12,6 +13,26 @@ use super::cond::Test;
 use super::expr::peel;
 use super::flow::{Fact, Flow};
 use super::{C, Check, fail};
+
+pub(crate) struct Pair<'s> {
+    pub(crate) left: &'s Expression<'s>,
+    pub(crate) right: &'s Expression<'s>,
+    pub(crate) op: B,
+    pub(crate) by_case: bool,
+    pub(crate) span: Span,
+}
+
+impl<'s> Pair<'s> {
+    fn of(b: &'s BinaryExpression<'s>) -> Pair<'s> {
+        Pair {
+            left: &b.left,
+            right: &b.right,
+            op: b.operator,
+            by_case: false,
+            span: b.span,
+        }
+    }
+}
 
 fn kind_pair<'s>(
     b: &'s BinaryExpression<'s>,
@@ -60,7 +81,10 @@ impl<'s> Check<'s> {
             return self.null_test(b, side);
         }
         let (l, r) = self.eq_sides(b)?;
-        self.same_test(b, l, r)
+        if *inner(&l.ty) == Ty::Dec || *inner(&r.ty) == Ty::Dec {
+            return self.dec_op(b);
+        }
+        self.same_test(&Pair::of(b), l, r)
     }
 
     fn eq_sides(&mut self, b: &'s BinaryExpression<'s>) -> C<(Expr, Expr)> {
@@ -79,11 +103,21 @@ impl<'s> Check<'s> {
 
     fn null_test(&mut self, b: &'s BinaryExpression<'s>, side: &'s Expression<'s>) -> C<Test> {
         let now = self.expr(side, None)?;
+        self.is_null_test(side, now, is_equal(b.operator), b.span)
+    }
+
+    pub(crate) fn is_null_test(
+        &mut self,
+        side: &'s Expression<'s>,
+        now: Expr,
+        equal: bool,
+        span: Span,
+    ) -> C<Test> {
         let whole = Fact::of(&now);
         let x = peel(now);
         if !matches!(x.ty, Ty::Null(_)) {
             return fail(
-                b.span,
+                span,
                 "never-null",
                 format!(
                     "{} is never null; this test is always the same",
@@ -96,12 +130,11 @@ impl<'s> Check<'s> {
             null.learn(&p, Fact::bare(Ty::NullLit));
             some.learn(&p, whole.not_null());
         }
-        let equal = is_equal(b.operator);
-        let x = Expr::new(Kind::IsNull(Box::new(x), equal), Ty::Bool, b.span);
+        let x = Expr::new(Kind::IsNull(Box::new(x), equal), Ty::Bool, span);
         Ok(sided(x, equal, null, some))
     }
 
-    fn common(&mut self, b: &'s BinaryExpression<'s>, l: &Expr, r: &Expr) -> C<Ty> {
+    fn common(&mut self, b: &Pair<'s>, l: &Expr, r: &Expr) -> C<Ty> {
         let (x, y) = (inner(&l.ty), inner(&r.ty));
         let ty = match (x, y) {
             (Ty::NullLit | Ty::Never, Ty::NullLit | Ty::Never) => Ty::Bool,
@@ -112,7 +145,7 @@ impl<'s> Check<'s> {
             }
             (Ty::Lits(_), Ty::Str) => self.lits_or_text(x, r),
             (Ty::Str, Ty::Lits(_)) => self.lits_or_text(y, l),
-            (Ty::Num(x), Ty::Num(y)) if x != y => return self.mixed_numbers(b, *x, *y),
+            (Ty::Num(x), Ty::Num(y)) if x != y => return self.mixed_numbers(b.span, *x, *y),
             (x, y) if x == y => x.clone(),
             _ => {
                 return fail(
@@ -143,21 +176,16 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn same_test(&mut self, b: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Test> {
-        if *inner(&l.ty) == Ty::Dec || *inner(&r.ty) == Ty::Dec {
-            return self.dec_op(b);
-        }
-        let ty = self.common(b, &l, &r)?;
-        let (fl, fr) = (Fact::of(&l), Fact::of(&r));
+    pub(crate) fn can_be_same(&self, span: Span, l: &Fact, r: &Fact) -> C<()> {
         let null = maybe(&l.ty) && maybe(&r.ty);
-        if let (Some(x), Some(y)) = (self.values(&fl), self.values(&fr))
+        if let (Some(x), Some(y)) = (self.values(l), self.values(r))
             && !null
             && !x.is_empty()
             && !y.is_empty()
             && !x.meets(&y)
         {
             return fail(
-                b.span,
+                span,
                 "known-literal",
                 format!(
                     "one side is {} here and the other {}, so this test is always the same",
@@ -166,9 +194,20 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        Ok(())
+    }
+
+    pub(crate) fn same_test(&mut self, b: &Pair<'s>, l: Expr, r: Expr) -> C<Test> {
+        let ty = self.common(b, &l, &r)?;
+        if !b.by_case {
+            self.can_be_same(b.span, &Fact::of(&l), &Fact::of(&r))?;
+        }
         let (fl, fr) = (Fact::there(&l), Fact::there(&r));
         let (mut same, mut other) = (self.fr().flow.clone(), self.fr().flow.clone());
-        for (e, mine, theirs) in [(&b.left, &fl, &fr), (&b.right, &fr, &fl)] {
+        for (e, mine, theirs) in [(b.left, &fl, &fr), (b.right, &fr, &fl)] {
+            if b.by_case && std::ptr::eq(e, b.right) {
+                continue;
+            }
             let Some(p) = self.path_of(e)? else {
                 continue;
             };
@@ -177,7 +216,7 @@ impl<'s> Check<'s> {
                 other.learn(&p, f);
             }
         }
-        let equal = is_equal(b.operator);
+        let equal = is_equal(b.op);
         let ty = if maybe(&l.ty) || maybe(&r.ty) {
             ty.or_null()
         } else {
@@ -245,7 +284,7 @@ impl<'s> Check<'s> {
         let (Ty::Union(u, r) | Ty::Variant(u, _, r) | Ty::Cases(u, _, r)) = on.ty else {
             let l = self.member_of(on, m)?;
             let r = self.text_lit(s, Some(&l.ty))?;
-            return self.same_test(b, l, r);
+            return self.same_test(&Pair::of(b), l, r);
         };
         let v = self.kind_index(u, s.value.as_str().unwrap_or(""), s.span)?;
         let cases = self.t.cases_of(&on.ty);

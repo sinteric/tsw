@@ -1,1 +1,1 @@
-3:3: do-while is not supported yet [known-statement]
+4:3: `for ... in` is not supported: go through the values with `for (const x of xs)` [known-statement]

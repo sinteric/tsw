@@ -1,1 +1,1 @@
-2:16: generic arrow functions are not supported: write a top-level generic function, `function f<T>(x: T): T { ... }` [no-generic-arrow]
+2:16: a function inside a function is not generic: write a top-level generic function, `function f<T>(x: T): T { ... }` [no-generic-arrow]

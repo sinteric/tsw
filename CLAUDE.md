@@ -439,8 +439,9 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
-  Three programs outside the tests differ on purpose: `tsc` calls a `const`
-  "implicitly any" when a loop's narrowing depends on it, it takes `a` for
+  Three programs outside the tests differ on purpose: `tsc` calls a `const`,
+  or a local function without a written result, "implicitly any" when a loop's
+  narrowing depends on it, it takes `a` for
   `null` after `!(a ?? b)`, which is not so for an `a` of `0`, and it gives
   `xs[i]` a type without `null`, so it refuses to compare
   `xs[0] ?? "other"` with `"other"` when the elements cannot be that.
@@ -448,8 +449,15 @@ that `crates/harness/package-lock.json` pins.
   `tests/ordinary/`, each written by an AI model from its request in
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
   with JavaScript's library. `COMPILE` names those that tsw compiles as they
-  are, and those must pass `tsc` with tsw's library too; the test prints the
-  first error of each of the others.
+  are, and those must pass `tsc` with tsw's library too and match Node when
+  `tests/ordinary/runs/<name>.ts` calls them; the test prints the first error
+  of each of the others. `UNUSED_GENERIC_CLASS` names those that compile only
+  because nothing uses their generic class, whose body is checked per use.
+- `crates/tsw/tests/function_forms.rs`: the errors of functions without a
+  written result, nested functions, patterns and a `switch` on values.
+  `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,
+  `tests/corpus/patterns.ts` and `tests/corpus/switch_values.ts` run them
+  against Node.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

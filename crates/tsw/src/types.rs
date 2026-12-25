@@ -208,7 +208,6 @@ pub(crate) struct FnSig {
 pub(crate) struct Method {
     pub(crate) name: String,
     pub(crate) func: usize,
-    pub(crate) sig: Rc<FnSig>,
     pub(crate) private: bool,
 }
 

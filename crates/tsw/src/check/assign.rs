@@ -12,7 +12,13 @@ use crate::types::{Ro, Ty};
 use super::flow::{Fact, Path};
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
 
-type Change<'s> = (Option<B>, Option<&'s Expression<'s>>);
+pub(crate) enum Rhs<'s> {
+    One,
+    Code(&'s Expression<'s>),
+    Made(Expr),
+}
+
+type Change<'s> = (Option<B>, Rhs<'s>);
 
 fn operator(op: AssignmentOperator) -> Option<Option<B>> {
     use AssignmentOperator as A;
@@ -45,12 +51,9 @@ impl<'s> Check<'s> {
             AssignmentTarget::AssignmentTargetIdentifier(_)
             | AssignmentTarget::StaticMemberExpression(_)
             | AssignmentTarget::ComputedMemberExpression(_) => a.left.to_simple_assignment_target(),
+            _ if op.is_none() => return self.assign_parts(a, out),
             _ => {
-                return fail(
-                    a.span,
-                    "destructure-names",
-                    "destructuring assignment is not supported",
-                );
+                return fail(a.span, "valid-syntax", "a pattern takes `=` alone");
             }
         };
         if let Expression::AwaitExpression(w) = &a.right {
@@ -73,7 +76,7 @@ impl<'s> Check<'s> {
         {
             self.note_slot(&a.right, false);
         }
-        self.change(target, (op, Some(&a.right)), a.span, out)
+        self.change(target, (op, Rhs::Code(&a.right)), a.span, out)
     }
 
     pub(crate) fn update(&mut self, u: &'s UpdateExpression<'s>, out: &mut Vec<Stmt>) -> C<()> {
@@ -82,10 +85,10 @@ impl<'s> Check<'s> {
         } else {
             B::Subtraction
         };
-        self.change(&u.argument, (Some(op), None), u.span, out)
+        self.change(&u.argument, (Some(op), Rhs::One), u.span, out)
     }
 
-    fn change(
+    pub(crate) fn change(
         &mut self,
         target: &'s SimpleAssignmentTarget<'s>,
         by: Change<'s>,
@@ -169,7 +172,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn change_local(
+    pub(crate) fn change_local(
         &mut self,
         id: &'s IdentifierReference<'s>,
         (op, rhs): Change<'s>,
@@ -178,9 +181,16 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let v = self.changeable(id)?;
         let declared = self.local_ty(v.id).clone();
-        let x = match (op, rhs) {
-            (None, Some(r)) => self.expr_as(r, &declared)?,
-            (Some(op), rhs) => {
+        let x = match op {
+            None => match rhs {
+                Rhs::Code(r) => self.expr_as(r, &declared)?,
+                Rhs::Made(x) => {
+                    let at = x.span;
+                    self.fit(x, &declared, at)?
+                }
+                Rhs::One => unreachable!("`++` has an operator"),
+            },
+            Some(op) => {
                 let now = self.var_value(&v, id.span);
                 let ty = now.ty.clone();
                 let right = self.operand(op, &ty, rhs, span)?;
@@ -191,20 +201,20 @@ impl<'s> Check<'s> {
                 };
                 self.convert(Expr::new(kind, ty, span), &declared)
             }
-            (None, None) => unreachable!("an assignment has a value"),
         };
         self.set_local(&v, x, span, out)
     }
 
-    fn operand(&mut self, op: B, t: &Ty, rhs: Option<&'s Expression<'s>>, span: Span) -> C<Expr> {
+    fn operand(&mut self, op: B, t: &Ty, rhs: Rhs<'s>, span: Span) -> C<Expr> {
         let x = match rhs {
-            Some(r) if op == B::Addition && *t == Ty::Str => {
+            Rhs::Code(r) if op == B::Addition && *t == Ty::Str => {
                 let x = self.expr(r, Some(t))?;
                 self.mixed_add(t, &x.ty, span)?;
                 self.fit(x, t, r.span())?
             }
-            Some(r) => self.expr_as(r, t)?,
-            None => match t {
+            Rhs::Code(r) => self.expr_as(r, t)?,
+            Rhs::Made(_) => unreachable!("a pattern assigns without an operator"),
+            Rhs::One => match t {
                 Ty::Num(n) if n.is_float() => Expr::new(Kind::Float(1.0), t.clone(), span),
                 Ty::Num(_) => Expr::new(Kind::Int(1), t.clone(), span),
                 _ => return fail(span, "known-operator", "++/-- needs a number"),
@@ -226,7 +236,15 @@ impl<'s> Check<'s> {
         let t = &to.ty;
         let (kind, own) = match op {
             None => {
-                let x = self.elem_as(rhs.expect("an assignment has a value"), to)?;
+                let x = match rhs {
+                    Rhs::Code(r) => self.elem_as(r, to)?,
+                    Rhs::Made(x) => {
+                        let at = x.span;
+                        let x = self.fit(x, t, at)?;
+                        self.within(x, to)?
+                    }
+                    Rhs::One => unreachable!("`++` has an operator"),
+                };
                 let own = self.assigned(t, &x);
                 (StmtKind::Set(place, x), own)
             }

@@ -77,7 +77,7 @@ impl<'c> Out<'c> {
             self.host_at.push(at);
         }
         for ex in exports {
-            let f = &self.funcs[ex.func];
+            let f = self.func(ex.func);
             let params: Vec<Ty> = f.params.iter().map(|p| f.locals[*p].ty.clone()).collect();
             if f.asy {
                 let result = format!("{}$result", ex.name);
@@ -110,7 +110,7 @@ impl<'c> Out<'c> {
         for ex in exports {
             let at = self.fn_at[ex.func];
             out.push((ex.name.clone(), at.idx));
-            if self.funcs[ex.func].asy {
+            if self.func(ex.func).asy {
                 out.push((format!("{}$resume", ex.name), at.resume));
                 out.push((format!("{}$result", ex.name), at.idx + 1));
             }
@@ -121,6 +121,10 @@ impl<'c> Out<'c> {
     fn place_fns(&mut self) {
         for f in self.funcs {
             let mut at = FnAt::default();
+            let Some(f) = f else {
+                self.fn_at.push(at);
+                continue;
+            };
             if f.asy && !matches!(f.shape, Shape::Named { .. }) {
                 at.frame = self.new_frame(&f.name, &f.ret);
             }
@@ -156,6 +160,9 @@ impl<'c> Out<'c> {
         let mut at = 8;
         for c in caps {
             let l = &f.locals[c.inner];
+            if let Src::Me = c.src {
+                continue;
+            }
             if let Src::Cell(_) = c.src {
                 out.push((at, self.cell_ty(&l.ty)));
                 at += 8;
@@ -171,7 +178,8 @@ impl<'c> Out<'c> {
 
     pub(crate) fn jobs(&self, exports: &[Export]) -> Vec<Job> {
         let mut out = vec![];
-        for (k, f) in self.funcs.iter().enumerate() {
+        let made = self.funcs.iter().enumerate();
+        for (k, f) in made.filter_map(|(k, f)| Some((k, f.as_ref()?))) {
             match &f.shape {
                 Shape::Named { .. } => {}
                 Shape::Value { .. } if !f.asy => {}

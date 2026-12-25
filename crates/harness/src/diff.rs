@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::js::{Export, Js, Scalar, to_js};
+use crate::js::{Export, Scalar, exports, to_js};
 use crate::node::{Answer, Node, Reply};
 use crate::wasm::{CallError, Mode, Program, Runner};
 use crate::{Outcome, Value};
@@ -168,42 +168,41 @@ impl Checker {
         let out = tsw::compile_files_with(entry, &read, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
         let mut code = String::new();
-        let mut exports = vec![];
         for m in &out.modules {
             let src = read(&m.path).unwrap_or_default();
             let js = to_js(&src, &m.numbers)
                 .map_err(|e| fail(format!("printer: {}: {e}", m.path), ""))?;
-            code.push_str(&js.code);
-            exports = js.exports;
+            code.push_str(&js);
         }
-        self.compare(out, Js { code, exports }, &arg_sets, &fail)
+        self.compare(out, code, &arg_sets, &fail)
     }
 
     fn compare(
         &mut self,
         out: tsw::Output,
-        js: Js,
+        js: String,
         args_for: &dyn Fn(&Export) -> Vec<Vec<Value>>,
         fail: &dyn Fn(String, &str) -> Box<Mismatch>,
     ) -> Result<Report, Box<Mismatch>> {
         let mut prog = self
             .runner
             .load_with(&out.wasm, &out.interface)
-            .map_err(|e| fail(e, &js.code))?;
+            .map_err(|e| fail(e, &js))?;
         let mut report = Report::default();
-        let calls = run_wasm(&mut prog, &js.exports, args_for, &mut report)
-            .map_err(|e| fail(e, &js.code))?;
+        let exports = exports(&out.interface);
+        let calls =
+            run_wasm(&mut prog, &exports, args_for, &mut report).map_err(|e| fail(e, &js))?;
         let req: Vec<(&str, &[Value])> = calls
             .iter()
             .map(|c| (c.export.name.as_str(), c.args.as_slice()))
             .collect();
         let answers = self
             .node
-            .run(&js.code, &req)
-            .map_err(|e| fail(format!("node: {e}"), &js.code))?;
+            .run(&js, &req)
+            .map_err(|e| fail(format!("node: {e}"), &js))?;
         for (c, r) in calls.iter().zip(&answers) {
             if let Some(what) = differ(c, r) {
-                return Err(fail(what, &js.code));
+                return Err(fail(what, &js));
             }
             report.calls += 1 + c.later.len();
             if matches!(c.wasm, Outcome::Trap(_)) {

@@ -16,6 +16,10 @@ impl<'s> Check<'s> {
 
     pub(crate) fn elem_as(&mut self, e: &'s Expression<'s>, want: &Fact) -> C<Expr> {
         let x = self.expr_as(e, &want.ty)?;
+        self.within(x, want)
+    }
+
+    pub(crate) fn within(&self, x: Expr, want: &Fact) -> C<Expr> {
         let Some(k) = &want.known else {
             return Ok(x);
         };
@@ -23,7 +27,7 @@ impl<'s> Check<'s> {
         if own.ty == Ty::NullLit || own.known.is_some_and(|v| v.within(k)) {
             return Ok(x);
         }
-        self.outside(k, &want.ty, e.span())
+        self.outside(k, &want.ty, x.span)
     }
 
     pub(crate) fn outside<T>(&self, k: &Known, ty: &Ty, span: Span) -> C<T> {

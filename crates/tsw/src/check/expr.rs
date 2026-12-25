@@ -4,6 +4,7 @@ use oxc_ast::ast::{
     ObjectPropertyKind, PropertyKey, TSNonNullExpression, TemplateLiteral, UnaryExpression,
     UnaryOperator,
 };
+use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Bit, Expr, Kind, Piece};
@@ -14,6 +15,7 @@ use crate::types::{Ro, Ty};
 use super::cond::Test;
 use super::flow::{Fact, Path};
 use super::held::Held;
+use super::infer::Code;
 use super::resolve::too_deep_msg;
 use super::{C, Check, Fail, Frame, Name, Var, fail, fail_fix};
 
@@ -102,7 +104,9 @@ impl<'s> Check<'s> {
                 self.this_ready(x.span)?;
                 self.this_value(x.span)
             }
-            Expression::ArrowFunctionExpression(x) => self.untyped_arrow(x),
+            Expression::ArrowFunctionExpression(x) => {
+                self.untyped_value(Code::Arrow(x, None), None)
+            }
             Expression::AwaitExpression(a) => self.await_inside(a),
             Expression::ChainExpression(ch) => self.optional_chain(ch),
             Expression::TSNonNullExpression(x) => self.not_null(x, exp),
@@ -115,10 +119,24 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn lookup(&mut self, id: &IdentifierReference<'s>) -> C<Option<Name>> {
-        match self.symbol(id) {
-            Some(sym) => self.find(sym, self.frames.len() - 1, id.span),
-            None => Ok(None),
+        let Some(sym) = self.symbol(id) else {
+            return Ok(None);
+        };
+        let found = self.find(sym, self.frames.len() - 1, id.span)?;
+        if found.is_none() && self.scoping.symbol_scope_id(sym) != self.scoping.root_scope_id() {
+            return self.too_early(sym, id);
         }
+        Ok(found)
+    }
+
+    fn too_early<T>(&self, sym: SymbolId, id: &IdentifierReference<'s>) -> C<T> {
+        let n = id.name.as_str();
+        let why = if self.scoping.symbol_flags(sym).is_function() {
+            format!("`{n}` uses values that are declared below this line: call it after them")
+        } else {
+            format!("`{n}` is declared below this line: move its declaration up")
+        };
+        fail(id.span, "known-name", why)
     }
 
     pub(crate) fn path_of(&mut self, e: &'s Expression<'s>) -> C<Option<Path<'s>>> {
@@ -334,7 +352,7 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn meet(&self, a: &Expr, b: &Expr) -> C<Ty> {
+    pub(crate) fn meet(&self, a: &Expr, b: &Expr) -> C<Ty> {
         let (x, y) = (a.ty.clone().value(), b.ty.clone().value());
         if let Some(t) = self.both_types(&x, &y) {
             return Ok(t);
