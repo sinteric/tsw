@@ -25,6 +25,20 @@ declare function parseI64(s: string): i64 | null;
 declare function parseF64(s: string): f64 | null;
 
 declare function assert(condition: boolean): asserts condition;
+declare function String(value: unknown): string;
+
+interface Error {
+  name: string;
+  message: string;
+}
+
+interface ErrorConstructor {
+  new (message?: string): Error;
+  readonly prototype: Error;
+}
+
+declare const Error: ErrorConstructor;
+
 declare function drop(resource: object): void;
 
 declare const placesBrand: unique symbol;

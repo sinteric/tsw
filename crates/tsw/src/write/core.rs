@@ -91,6 +91,11 @@ impl Out<'_> {
             I::Unreachable => {
                 self.mark(TrapKind::Stop);
             }
+            I::Block(_) | I::Loop(_) | I::If(_) => self.depth += 1,
+            I::End => {
+                self.depth -= 1;
+                self.close_labels();
+            }
             _ => {}
         }
         self.code.push(i);

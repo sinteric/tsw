@@ -11,7 +11,7 @@ use super::cond::Test;
 use super::generic::Early;
 use super::members::not_null;
 use super::sigs::enough;
-use super::{C, Check, Defaults, Fail, Name, fail};
+use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
 
 pub(crate) type Args<'a, 's> = &'a [&'s Expression<'s>];
 
@@ -202,6 +202,14 @@ impl<'s> Check<'s> {
             }
             match self.named_target(name) {
                 Some(t) => (t, vec![]),
+                None if self.error_named(name).is_some() => {
+                    return fail_fix(
+                        c.span,
+                        "known-name",
+                        format!("`{name}` is a class: write `new {name}(...)`"),
+                        Some((Span::empty(c.span.start), "new ".to_owned())),
+                    );
+                }
                 None => {
                     return fail(c.span, "known-name", format!("unknown function `{name}`"));
                 }
@@ -243,6 +251,7 @@ impl<'s> Check<'s> {
                 Expr::new(Kind::Lib(Lib::Assert, vec![x]), Ty::Void, c.span)
             }
             "drop" => self.drop_call(c, args)?,
+            "String" => self.string_call(c, args)?,
             "decimal" | "parseDecimal" | "toDecimal" => self.dec_builtin(c, name, args)?,
             "parseI64" | "parseF64" => self.parse_call(c, name, args)?,
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
@@ -314,6 +323,7 @@ impl<'s> Check<'s> {
             Ty::Array(..) => self.array_method(on, m, args, exp, c.span),
             Ty::Res(_) => self.res_method(c, m, on, args),
             Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
+            Ty::Unknown => self.unknown_member(method, m.span),
             t => self.no_method(&t, method, m.span),
         }
     }
@@ -343,8 +353,8 @@ impl<'s> Check<'s> {
         let md = self
             .t
             .class_of(ot)
-            .and_then(|ci| self.t.classes[ci].methods.iter().find(|x| x.name == method));
-        let Some(md) = md else {
+            .and_then(|ci| self.method_of(ci, method));
+        let Some((_, md)) = md else {
             return self.no_method(ot, method, m.span);
         };
         self.private_ok(ot, method, m.span)?;

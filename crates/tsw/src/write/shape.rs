@@ -32,7 +32,7 @@ pub(crate) fn tag_width(n: usize) -> u32 {
 impl Out<'_> {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
-            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) => return None,
+            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) | Ty::Unknown => return None,
             Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,

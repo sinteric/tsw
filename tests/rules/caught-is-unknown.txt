@@ -1,0 +1,1 @@
+8:12: `unknown` has no `message`: test it with `instanceof` first, or write it as text, `${e}` [caught-is-unknown]

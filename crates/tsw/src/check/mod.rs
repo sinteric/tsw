@@ -37,6 +37,7 @@ mod frozen;
 mod generic;
 mod held;
 mod infer;
+mod inherit;
 mod literal;
 mod loops;
 mod members;
@@ -51,6 +52,7 @@ mod sigs;
 mod stmt;
 mod strings;
 mod switch;
+mod tries;
 mod undo;
 mod values;
 mod why;
@@ -171,6 +173,7 @@ pub(crate) struct Returns<'s> {
     pub(crate) found: Option<Ty>,
     pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,
+    pub(crate) arrow: bool,
     pub(crate) goal: Goal,
     pub(crate) from: Vec<Origin<'s>>,
 }
@@ -203,6 +206,9 @@ pub(crate) struct Frame<'s> {
     pub(crate) asy: bool,
     pub(crate) inline: usize,
     pub(crate) flow: Flow,
+    pub(crate) thrown: Vec<Flow>,
+    pub(crate) touched: Vec<LocalId>,
+    pub(crate) before: Option<inherit::Before<'s>>,
     pub(crate) returns: Vec<Returns<'s>>,
     pub(crate) loops: Vec<LoopFlow>,
     pub(crate) closure: Option<Closure>,
@@ -226,6 +232,9 @@ impl Frame<'_> {
             asy: false,
             inline: 0,
             flow: Flow::start(),
+            thrown: vec![],
+            touched: vec![],
+            before: None,
             returns: vec![],
             loops: vec![],
             closure: None,

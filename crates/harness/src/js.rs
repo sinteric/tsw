@@ -9,8 +9,8 @@ use oxc_ast::ast::{
     Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
     LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
     ObjectPropertyKind, PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-    SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral, UnaryExpression, UnaryOperator,
-    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral, TryStatement, UnaryExpression,
+    UnaryOperator, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -249,7 +249,12 @@ impl Printer<'_> {
         let Some(id) = &c.id else {
             return Err("class without a name".into());
         };
-        let _ = writeln!(self.out, "class {} {{", id.name);
+        let _ = write!(self.out, "class {} ", id.name);
+        if let Some(h) = &c.heritage {
+            self.w("extends ");
+            self.expr(&h.expression)?;
+        }
+        self.w(" {\n");
         for el in &c.body.body {
             match el {
                 ClassElement::PropertyDefinition(p) => {
@@ -374,6 +379,12 @@ impl Printer<'_> {
             Statement::BreakStatement(b) => self.jump("break", b.label.as_ref()),
             Statement::ContinueStatement(c) => self.jump("continue", c.label.as_ref()),
             Statement::SwitchStatement(sw) => self.switch_stmt(sw)?,
+            Statement::ThrowStatement(t) => {
+                self.w("throw ");
+                self.expr(&t.argument)?;
+                self.w(";\n");
+            }
+            Statement::TryStatement(t) => self.try_stmt(t)?,
             Statement::LabeledStatement(l) => {
                 self.w(&l.label.name);
                 self.w(": ");
@@ -396,6 +407,46 @@ impl Printer<'_> {
             other => return Err(format!("cannot print statement at {:?}", other.span())),
         }
         Ok(())
+    }
+
+    fn try_stmt(&mut self, t: &TryStatement) -> R {
+        if t.finalizer.is_some() {
+            self.w("try {\n");
+        }
+        if t.handler.is_some() {
+            self.w("try {\n");
+        }
+        self.stmts(&t.block.body)?;
+        let caught = self.name();
+        if let Some(h) = &t.handler {
+            let _ = write!(self.out, "}} catch ({caught}) {{\n__caught({caught});\n");
+            if let Some(p) = &h.param {
+                self.w("let ");
+                self.pattern(&p.pattern)?;
+                let _ = writeln!(self.out, " = {caught};");
+            }
+            self.w("{\n");
+            self.stmts(&h.body.body)?;
+            self.w("}\n");
+        }
+        let Some(last) = &t.finalizer else {
+            self.w("}\n");
+            return Ok(());
+        };
+        if t.handler.is_some() {
+            self.w("}\n");
+        }
+        let _ = write!(
+            self.out,
+            "}} catch ({caught}) {{\nthrow __caught({caught});\n}} finally {{\nif (!__stopped) {{\n"
+        );
+        self.stmts(&last.body)?;
+        self.w("}\n}\n");
+        Ok(())
+    }
+
+    fn stmts(&mut self, ss: &[Statement]) -> R {
+        ss.iter().try_for_each(|s| self.stmt(s))
     }
 
     fn for_stmt(&mut self, f: &ForStatement) -> R {
@@ -686,6 +737,7 @@ impl Printer<'_> {
                 self.w(&lit);
             }
             Expression::TemplateLiteral(t) => self.template(t)?,
+            Expression::Identifier(id) if id.name == "Error" => self.w("__Error"),
             Expression::Identifier(id) => self.w(&id.name),
             Expression::ThisExpression(_) => self.w("this"),
             Expression::UnaryExpression(u) => self.unary(u)?,
@@ -800,6 +852,7 @@ impl Printer<'_> {
             BinaryOperator::LessEqualThan => "<=",
             BinaryOperator::GreaterThan => ">",
             BinaryOperator::GreaterEqualThan => ">=",
+            BinaryOperator::Instanceof => "instanceof",
             other => return Err(format!("cannot print binary {}", other.as_str())),
         };
         self.w("(");
@@ -892,10 +945,12 @@ impl Printer<'_> {
                 return self.args_then(&c.arguments, &t);
             }
             Expression::Identifier(id) => self.w(match id.name.as_str() {
+                "String" if self.arg_is_f32(&c.arguments) => "__f32s",
                 "parseI64" => "__pint",
                 "parseF64" => "__pnum",
                 n => n,
             }),
+            Expression::Super(_) => self.w("super"),
             Expression::StaticMemberExpression(m)
                 if ty != Some("f32")
                     && matches!(&m.object, Expression::Identifier(o) if o.name == "Math")
@@ -926,6 +981,11 @@ impl Printer<'_> {
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)
+    }
+
+    fn arg_is_f32(&self, args: &[Argument]) -> bool {
+        args.first()
+            .is_some_and(|a| self.ty(a.span()) == Some("f32"))
     }
 
     fn arrow(&mut self, f: &ArrowFunctionExpression) -> R {

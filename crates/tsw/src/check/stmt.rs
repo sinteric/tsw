@@ -46,15 +46,20 @@ impl<'s> Check<'s> {
         want: Option<&Ty>,
         span: Span,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
-        let returns = Returns {
+        let returns = self.returns(want, false);
+        self.body_of(ss, returns, span)
+    }
+
+    pub(crate) fn returns(&self, want: Option<&Ty>, arrow: bool) -> Returns<'s> {
+        Returns {
             want: want.cloned(),
             found: None,
             gives: None,
             lam: self.fr().closure.is_some(),
+            arrow,
             goal: Goal::Value,
             from: vec![],
-        };
-        self.body_of(ss, returns, span)
+        }
     }
 
     pub(crate) fn stmts(&mut self, ss: &'s [Statement<'s>]) -> Vec<Stmt> {
@@ -116,6 +121,8 @@ impl<'s> Check<'s> {
                 self.leave_loop(false, span)?;
                 StmtKind::Continue
             }
+            Statement::ThrowStatement(t) => self.throw_stmt(t)?,
+            Statement::TryStatement(t) => self.try_stmt(t)?,
             other => return refused(other),
         };
         out.push(Stmt { kind, span });
@@ -430,6 +437,9 @@ impl<'s> Check<'s> {
                 let x = self.await_into(a, out)?;
                 return self.not_ignored(&x.ty, e.span());
             }
+            Expression::CallExpression(c) if matches!(c.callee, Expression::Super(_)) => {
+                return self.super_call(c, out);
+            }
             x @ Expression::CallExpression(_) => {
                 self.note_slot(x, true);
                 self.expr(x, None)?
@@ -456,10 +466,14 @@ impl<'s> Check<'s> {
             }
         };
         self.not_ignored(&x.ty, e.span())?;
+        let ends = self.ends_here(&x, e)?;
         out.push(Stmt {
             kind: StmtKind::Expr(x),
             span: e.span(),
         });
+        if ends {
+            self.stop_here();
+        }
         Ok(())
     }
 
@@ -492,8 +506,6 @@ fn refused(s: &Statement<'_>) -> C<()> {
             "no-labels",
             "labels are not supported: `break` and `continue` act on the nearest loop; to leave an outer loop, move the inner loop into a function and return",
         ),
-        Statement::ThrowStatement(_) => fail(span, "no-throw", "throw is not supported"),
-        Statement::TryStatement(_) => fail(span, "no-try", "try is not supported"),
         Statement::ForInStatement(_) => fail(
             span,
             "known-statement",

@@ -62,13 +62,10 @@ impl<'c> Out<'c> {
             StmtKind::Continue => self.jump(Label::Continue),
             StmtKind::Return(x) => self.return_stmt(x.as_ref()),
             StmtKind::Block(ss) => self.stmts(ss),
+            StmtKind::Throw(x) => self.throw(x),
+            StmtKind::Catch(c) => self.catch(c, waits(s)),
+            StmtKind::Finally(f) => self.finally(f, waits(s)),
         }
-    }
-
-    pub(crate) fn jump(&mut self, to: Label) {
-        let depth = self.labels.iter().rev().position(|l| *l == to);
-        let depth = depth.expect("a jump has a place to go");
-        self.e(I::Br(depth as u32));
     }
 
     pub(crate) fn start_local(&mut self, id: LocalId) {
@@ -216,40 +213,14 @@ impl<'c> Out<'c> {
         self.e(I::I32Add);
     }
 
-    fn return_stmt(&mut self, x: Option<&'c Expr>) {
-        if self.in_lams > 0 {
-            if let Some(x) = x {
-                self.expr(x);
-            }
-            self.jump(Label::Ret);
-            return;
-        }
-        let Some(fp) = self.asy.as_ref().map(|a| a.fp) else {
-            if let Some(x) = x {
-                self.expr(x);
-            }
-            self.e(I::Return);
-            return;
-        };
-        if let Some(x) = x {
-            self.e(I::LocalGet(fp));
-            self.expr(x);
-            self.store(&x.ty, 8);
-        }
-        self.set_state(-1);
-        self.e(I::Return);
-    }
-
     fn if_stmt(&mut self, test: &'c Expr, then: &'c [Stmt], or: &'c [Stmt]) {
         self.test_or_rewind(Some(test), count(then), count(then) + count(or));
         self.e(I::If(BlockType::Empty));
-        self.labels.push(Label::Other);
         self.stmts(then);
         if !or.is_empty() {
             self.e(I::Else);
             self.stmts(or);
         }
-        self.labels.pop();
         self.e(I::End);
     }
 
@@ -268,7 +239,7 @@ impl<'c> Out<'c> {
 
     fn do_while(&mut self, l: &'c Loop, n: i64) {
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Break);
+        self.label(Label::Break);
         if n > 0 {
             self.test_or_rewind(None, n, n);
             self.e(I::I32Eqz);
@@ -276,19 +247,15 @@ impl<'c> Out<'c> {
         }
         self.e(I::Loop(BlockType::Empty));
         self.spend();
-        self.labels.push(Label::Other);
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Continue);
+        self.label(Label::Continue);
         self.stmts(&l.body);
-        self.labels.pop();
         self.e(I::End);
         if let Some(test) = &l.test {
             self.expr(test);
             self.e(I::BrIf(0));
         }
-        self.labels.pop();
         self.e(I::End);
-        self.labels.pop();
         self.e(I::End);
     }
 
@@ -298,11 +265,12 @@ impl<'c> Out<'c> {
         }
         let whole = !l.step.is_empty();
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Break);
+        self.label(Label::Break);
         self.e(I::Loop(BlockType::Empty));
         self.spend();
-        self.labels
-            .push(if whole { Label::Other } else { Label::Continue });
+        if !whole {
+            self.label(Label::Continue);
+        }
         if l.test.is_some() || n > 0 {
             self.test_or_rewind(l.test.as_ref(), n, n);
             self.e(I::I32Eqz);
@@ -310,11 +278,10 @@ impl<'c> Out<'c> {
         }
         if whole {
             self.e(I::Block(BlockType::Empty));
-            self.labels.push(Label::Continue);
+            self.label(Label::Continue);
         }
         self.stmts(&l.body);
         if whole {
-            self.labels.pop();
             self.e(I::End);
             self.stmts(&l.step);
         }
@@ -323,13 +290,11 @@ impl<'c> Out<'c> {
 
     fn end_loop(&mut self) {
         self.e(I::Br(0));
-        self.labels.pop();
         self.e(I::End);
-        self.labels.pop();
         self.e(I::End);
     }
 
-    fn guarded_if(&mut self, on: bool, work: impl FnOnce(&mut Self)) {
+    pub(crate) fn guarded_if(&mut self, on: bool, work: impl FnOnce(&mut Self)) {
         if on {
             self.guard_open();
         }
@@ -351,10 +316,9 @@ impl<'c> Out<'c> {
         });
         self.shown.extend([f.held, f.at]);
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Break);
+        self.label(Label::Break);
         self.e(I::Loop(BlockType::Empty));
         self.spend();
-        self.labels.push(Label::Other);
         let more = |s: &mut Self| {
             s.e(I::LocalGet(i));
             s.e(I::LocalGet(arr));
@@ -377,9 +341,8 @@ impl<'c> Out<'c> {
         });
         self.shown.push(f.item);
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Continue);
+        self.label(Label::Continue);
         self.stmts(&f.body);
-        self.labels.pop();
         self.e(I::End);
         self.e(I::LocalGet(i));
         self.e(I::I64Const(1));
@@ -402,7 +365,7 @@ impl<'c> Out<'c> {
             }
         }
         self.e(I::Block(BlockType::Empty));
-        self.labels.push(Label::Break);
+        self.label(Label::Break);
         let arms = sw.arms.iter().map(|a| (Some(&a.test), &a.body));
         for (test, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
             let test = |s: &mut Self| match test {
@@ -420,12 +383,9 @@ impl<'c> Out<'c> {
                 test(self);
             }
             self.e(I::If(BlockType::Empty));
-            self.labels.push(Label::Other);
             self.stmts(body);
-            self.labels.pop();
             self.e(I::End);
         }
-        self.labels.pop();
         self.e(I::End);
     }
 

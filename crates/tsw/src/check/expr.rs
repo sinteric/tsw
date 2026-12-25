@@ -537,6 +537,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn this_value(&mut self, span: Span) -> C<Expr> {
+        self.after_super(span)?;
         match self.find_this(self.frames.len() - 1, span)? {
             Some(id) => Ok(Expr::new(Kind::Local(id), self.local_ty(id).clone(), span)),
             None => fail(
@@ -733,16 +734,20 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Template(bits), Ty::Str, t.span).with(known))
     }
 
-    fn printed(&mut self, e: &'s Expression<'s>) -> C<Expr> {
+    pub(crate) fn printed(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
         match &x.ty {
             Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Places | Ty::Dec | Ty::Bool => Ok(x),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
+            t if self.t.assignable(t, &Ty::Unknown) => {
+                let span = x.span;
+                Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))
+            }
             Ty::Null(..) | Ty::NullLit => fail(
                 e.span(),
                 "template-not-null",
                 format!(
-                    "{} may be {}, and a template prints only what is there: check `{}` or use `??` first",
+                    "{} may be {}, and only what is there can be written as text: check `{}` or use `??` first",
                     self.name(&x.ty),
                     nothing(&x.ty),
                     not_null(&x.ty)
@@ -752,7 +757,7 @@ impl<'s> Check<'s> {
                 e.span(),
                 "template-scalars",
                 format!(
-                    "a template takes a string, a number, a decimal or a boolean, not {}: put a field of it in the template",
+                    "a string, a number, a decimal, a boolean or an error can be written as text, not {}: write a field of it",
                     self.name(t)
                 ),
             ),

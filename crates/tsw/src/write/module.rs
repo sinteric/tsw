@@ -14,10 +14,11 @@ use super::fncalls::HOST_FN;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_HOLD, F_PACK, F_REALLOC, F_RELF, F_RESET, F_THAW,
     F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI,
-    G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_TO, INBOX_LEN, STACK_AT, TID_RAW, ma,
+    G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_THROWN, G_TO, INBOX_LEN, STACK_AT, THROWN_SIZE, TID_RAW,
+    ma,
 };
 use crate::runtime::{self, helpers};
-use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL};
+use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL, THROWN_GLOBAL};
 use crate::types::Ty;
 use crate::{R, casemap, decops, err_rule, numparse, remainder, strops, text};
 
@@ -91,14 +92,8 @@ impl Out<'_> {
         }
         let words = self.text_data();
         let cases = self.uses_case.then(|| casemap::place(&mut self.data));
-        let scratch = self.uses_dec.then(|| {
-            while !self.data.len().is_multiple_of(16) {
-                self.data.push(0);
-            }
-            let at = self.data.len() as i32;
-            self.data.extend([0u8; decops::SCRATCH]);
-            at
-        });
+        let scratch = self.uses_dec.then(|| self.area(decops::SCRATCH));
+        let thrown = self.throws.escapes.then(|| self.area(THROWN_SIZE));
         let inbox = ((self.data.len() + 15) & !15) as i32;
         let inbox_len = if self.uses_inbox { INBOX_LEN } else { 0 };
         let heap_base = inbox + inbox_len;
@@ -122,9 +117,14 @@ impl Out<'_> {
         });
         module.section(&mem);
         let stack = self.call_stack.then_some(STACK_AT as i32);
-        module.section(&globals(heap_base, inbox, inbox_len, stack));
+        module.section(&globals([heap_base, inbox, inbox_len], stack, thrown));
         let fb = self.fb;
-        module.section(&export_section(fb, &exports, self.call_stack));
+        module.section(&export_section(
+            fb,
+            &exports,
+            self.call_stack,
+            self.throws.escapes,
+        ));
         if n_lifts > 0 {
             let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
             let mut el = ElementSection::new();
@@ -135,7 +135,7 @@ impl Out<'_> {
             );
             module.section(&el);
         }
-        let code = self.code_section(words.as_ref(), cases.as_ref(), scratch, &bodies);
+        let code = self.code_section(words.as_ref(), cases.as_ref(), (scratch, thrown), &bodies);
         module.section(&code);
         let mut data = DataSection::new();
         data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
@@ -143,11 +143,17 @@ impl Out<'_> {
         Ok(module.finish())
     }
 
+    fn area(&mut self, len: usize) -> i32 {
+        let at = self.data.len().next_multiple_of(16);
+        self.data.resize(at + len, 0);
+        at as i32
+    }
+
     fn code_section(
         &self,
         words: Option<&text::Words>,
         cases: Option<&casemap::Tables>,
-        scratch: Option<i32>,
+        (scratch, thrown): (Option<i32>, Option<i32>),
         bodies: &[WFunction],
     ) -> CodeSection {
         let fb = self.fb;
@@ -185,6 +191,8 @@ impl Out<'_> {
             code.function(f);
         }
         code.function(&remainder::body());
+        code.function(&self.throw_fn());
+        code.function(&self.raise_fn(thrown));
         for b in bodies {
             code.function(b);
         }
@@ -507,11 +515,19 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     .into_iter()
     .chain(decops::types())
     .chain(numparse::types())
-    .chain([remainder::signature()])
+    .chain([
+        remainder::signature(),
+        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![], vec![]),
+    ])
     .collect()
 }
 
-fn globals(heap_base: i32, inbox: i32, inbox_len: i32, stack: Option<i32>) -> GlobalSection {
+fn globals(
+    [heap_base, inbox, inbox_len]: [i32; 3],
+    stack: Option<i32>,
+    thrown: Option<i32>,
+) -> GlobalSection {
     let mut g = GlobalSection::new();
     let gt = |m| GlobalType {
         val_type: ValType::I32,
@@ -540,14 +556,22 @@ fn globals(heap_base: i32, inbox: i32, inbox_len: i32, stack: Option<i32>) -> Gl
         },
         &ConstExpr::i64_const(-1),
     );
+    g.global(gt(true), &ConstExpr::i32_const(0));
+    g.global(gt(false), &ConstExpr::i32_const(thrown.unwrap_or(0)));
     if let Some(stack) = stack {
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(false), &ConstExpr::i32_const(stack));
+        g.global(gt(true), &ConstExpr::i32_const(0));
     }
     g
 }
 
-fn export_section(fb: u32, exports: &[(String, u32)], call_stack: bool) -> ExportSection {
+fn export_section(
+    fb: u32,
+    exports: &[(String, u32)],
+    call_stack: bool,
+    throws: bool,
+) -> ExportSection {
     let mut ex = ExportSection::new();
     ex.export("memory", ExportKind::Memory, 0);
     ex.export("__reset", ExportKind::Func, fb + F_RESET);
@@ -568,6 +592,9 @@ fn export_section(fb: u32, exports: &[(String, u32)], call_stack: bool) -> Expor
     ex.export("__inbox_len", ExportKind::Global, G_INBOX_LEN);
     ex.export(SITE_GLOBAL, ExportKind::Global, G_SITE);
     ex.export(BUDGET_GLOBAL, ExportKind::Global, G_BUDGET);
+    if throws {
+        ex.export(THROWN_GLOBAL, ExportKind::Global, G_THROWN);
+    }
     if call_stack {
         ex.export(DEPTH_GLOBAL, ExportKind::Global, G_DEPTH);
         ex.export(STACK_GLOBAL, ExportKind::Global, G_STACK);

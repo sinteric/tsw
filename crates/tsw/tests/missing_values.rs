@@ -166,7 +166,7 @@ fn a_question_mark_stands_only_where_it_does_something() {
         refused(
             "function f(p: P): string { return `${p.due}`; }",
             "template-not-null",
-            "prints only what is there",
+            "only what is there can be written",
         ),
     ]);
 }
@@ -183,6 +183,11 @@ fn an_object_has_room_for_what_may_be_left_out() {
             "type R = { due: string }; function f(p: P): R { return { ...p }; }",
             "every-field",
             "the spread may leave `due` out",
+        ),
+        refused(
+            "type R = { due?: string }; function f(p: { n: i64 }): R { return { ...p }; }",
+            "object-spread",
+            "nothing copied here is a field of R, which has `due`",
         ),
         refused(
             "function f({ q = null }: P): void {}",

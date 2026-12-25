@@ -39,7 +39,7 @@ impl<'s> Check<'s> {
             (true, Some(t)) => t,
             (true, None) => return self.needs_promise(rt.type_annotation.span()),
             (false, Some(_)) => return self.needs_async(rt.span, code),
-            (false, None) => self.resolve(&rt.type_annotation)?,
+            (false, None) => self.result_type(&rt.type_annotation)?,
         };
         Ok((FnSig { params, ret, asy }, false))
     }
@@ -64,7 +64,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn param_type(&mut self, prm: &'s FormalParameter<'s>) -> C<Ty> {
         if let Some(ta) = &prm.type_annotation {
-            let t = self.resolve(&ta.type_annotation)?;
+            let t = self.result_type(&ta.type_annotation)?;
             if prm.optional {
                 return self.left_out(t, self.text(prm.pattern.span()), prm.span);
             }

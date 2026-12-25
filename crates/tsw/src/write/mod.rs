@@ -22,6 +22,7 @@ mod budget;
 mod chain;
 mod core;
 mod each;
+mod errors;
 mod expr;
 mod fixed;
 mod fncalls;
@@ -36,23 +37,18 @@ mod shape;
 mod sort;
 mod stmt;
 mod strings;
+mod throws;
 mod values;
 
 use asyncs::AsyncOut;
 use budget::Made;
+use errors::{Label, OpenFinally, Placed};
 use fixed::Fixed;
 use lits::{LitIds, lit_ids};
 use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
 use shape::Sig;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Label {
-    Other,
-    Break,
-    Continue,
-    Ret,
-}
+use throws::Throws;
 
 pub(crate) struct Out<'c> {
     pub(crate) t: Types,
@@ -94,7 +90,10 @@ pub(crate) struct Out<'c> {
     pub(crate) locals: Vec<ValType>,
     pub(crate) n_params: u32,
     pub(crate) ck: Option<[u32; 3]>,
-    pub(crate) labels: Vec<Label>,
+    pub(crate) labels: Vec<Placed>,
+    pub(crate) depth: u32,
+    pub(crate) finals: Vec<OpenFinally>,
+    pub(crate) throws: Throws,
     pub(crate) ret: Ty,
     pub(crate) func: Option<&'c Func>,
     pub(crate) vars: Vec<u32>,
@@ -171,6 +170,9 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         n_params: 0,
         ck: None,
         labels: vec![],
+        depth: 0,
+        finals: vec![],
+        throws: Throws::of(checked),
         ret: Ty::Void,
         func: None,
         vars: vec![],
@@ -232,15 +234,20 @@ impl<'c> Out<'c> {
             exports.push((n, next));
             next += 1;
         }
+        let raising = self.raising(&checked.exports);
         for ex in &mut exports {
-            let Some((params, ret)) = self.boundary.get(&ex.0).cloned() else {
+            let throws = raising.contains(&ex.1);
+            let (t, b) = if let Some((params, ret)) = self.boundary.get(&ex.0).cloned() {
+                if !throws && !self.needs_wrapper(&params, &ret) {
+                    continue;
+                }
+                let inner = types[(ex.1 - base) as usize].clone();
+                self.export_wrapper((ex.1, throws), &params, &ret, inner)
+            } else if throws {
+                self.resume_wrapper(ex.1)
+            } else {
                 continue;
             };
-            if !self.needs_wrapper(&params, &ret) {
-                continue;
-            }
-            let inner = types[(ex.1 - base) as usize].clone();
-            let (t, b) = self.export_wrapper(ex.1, &params, &ret, inner);
             types.push(t);
             bodies.push(b);
             ex.1 = next;
@@ -265,6 +272,7 @@ impl<'c> Out<'c> {
         self.locals.clear();
         self.ck = None;
         self.labels.clear();
+        self.depth = 0;
         self.ret = ret.clone();
         self.func = None;
         self.vars.clear();
@@ -313,7 +321,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn end_fn(&mut self) -> WFunction {
-        self.e(I::End);
+        self.code.push(I::End);
         let mut func = WFunction::new(self.locals.iter().map(|v| (1u32, *v)));
         for i in &self.code {
             func.instruction(i);
@@ -333,20 +341,23 @@ impl<'c> Out<'c> {
     fn body(&mut self, f: FuncId) -> (Sig, WFunction) {
         let func = self.func(f);
         self.open_fn(f, 0, 0);
-        let made = match func.shape {
-            Shape::Ctor { this } => {
-                self.new_object(this);
-                self.stmts(&func.body);
-                let me = self.var(this);
-                self.e(I::LocalGet(me));
-                vec![ValType::I32]
+        let throws = self.throws.func(f);
+        self.may_throw(throws);
+        if let Shape::Ctor { this } = func.shape {
+            self.new_object(this);
+            self.stmts(&func.body);
+            let me = self.var(this);
+            self.e(I::LocalGet(me));
+            if throws {
+                self.e(I::Return);
             }
-            _ => {
-                self.whole_body(&func.body);
-                func.ret.vals()
-            }
-        };
-        ((self.params_of(f), made), self.end_fn())
+        } else {
+            self.whole_body(&func.body);
+        }
+        if throws {
+            self.end_throwing(&func.ret);
+        }
+        ((self.params_of(f), func.ret.vals()), self.end_fn())
     }
 
     fn new_object(&mut self, this: LocalId) {

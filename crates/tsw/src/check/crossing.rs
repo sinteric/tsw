@@ -31,7 +31,17 @@ impl Check<'_> {
                 "name-unions-across",
                 format!("`{b}` as a type cannot cross to the host: write `boolean`"),
             ),
-            Ty::NullLit | Ty::Never => fail(
+            Ty::Unknown => fail(
+                span,
+                "no-unknown-across",
+                "`unknown` cannot cross to the host, which needs to know what comes: give the type that it is",
+            ),
+            Ty::Never => fail(
+                span,
+                "never-in-functions",
+                "`never` cannot cross to the host: give the result the type `void`",
+            ),
+            Ty::NullLit => fail(
                 span,
                 "null-with-a-type",
                 "`null` alone cannot cross to the host",

@@ -7,13 +7,14 @@ use crate::ir::{Capture, Expr, FuncId, Shape, Src, Target};
 use crate::layout::{ENV_TID, F_ALLOC, F_THAW, ma};
 use crate::types::{Ro, Ty};
 
+use super::Out;
 use super::fncalls::HOST_FN;
 use super::plan::HostAt;
 use super::shape::Sig;
-use super::{Label, Out};
 
 #[derive(Clone, Copy)]
 struct Slots {
+    ty: usize,
     sub: u32,
     func: u32,
 }
@@ -102,8 +103,13 @@ impl<'c> Out<'c> {
             }
             _ => {
                 self.open_fn(f, 1, 0);
+                let throws = self.throws.func(f);
+                self.may_throw(throws);
                 self.bind_caps(f);
                 self.whole_body(&func.body);
+                if throws {
+                    self.end_throwing(&func.ret);
+                }
             }
         }
         ((pv, func.ret.vals()), self.end_fn())
@@ -185,6 +191,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalTee(env));
         self.exprs(args);
         self.indirect(env, k);
+        self.after_call(self.throws.value(k), &self.t.fns[k].ret.clone());
     }
 
     pub(crate) fn wait_value(&mut self, f: &'c Expr, args: &'c [Expr], k: i64) {
@@ -195,6 +202,7 @@ impl<'c> Out<'c> {
         let frame = self.value_frame(&sig.ret);
         let sub = Ty::Struct(frame, Ro::Mut).or_null();
         let slots = Slots {
+            ty: fk,
             sub: self.frame_field(format!("$sub{k}"), sub),
             func: self.frame_field(format!("$fn{k}"), Ty::Fn(fk)),
         };
@@ -237,7 +245,6 @@ impl<'c> Out<'c> {
         }
         self.when_resumed();
         self.resume_value(host.is_some(), slots, k);
-        self.labels.pop();
         self.e(I::End);
         self.value_result(&sig.ret, host, slots);
     }
@@ -266,6 +273,7 @@ impl<'c> Out<'c> {
         });
         let sub = self.tmp(ValType::I32);
         self.e(I::LocalSet(sub));
+        self.passed_on(self.throws.value(slots.ty));
         self.e(I::LocalGet(fp));
         self.e(I::LocalGet(sub));
         self.e(I::I32Store(ma(slots.sub, 2)));
@@ -290,6 +298,7 @@ impl<'c> Out<'c> {
             type_index,
             table_index: 0,
         });
+        self.passed_on(self.throws.value(slots.ty));
         self.frame_i32(slots.sub);
         self.not_done();
         self.wait_again_if(k);
@@ -312,11 +321,9 @@ impl<'c> Out<'c> {
         };
         self.frame_i32(slots.func);
         self.if_host_fn(bt);
-        self.labels.push(Label::Other);
         self.call_import(result, &[], ret);
         self.e(I::Else);
         self.sub_result(ret, slots.sub);
-        self.labels.pop();
         self.e(I::End);
     }
 }

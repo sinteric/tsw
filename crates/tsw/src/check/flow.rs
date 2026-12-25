@@ -162,6 +162,22 @@ impl Flow {
         }
     }
 
+    pub(crate) fn kept(mut self, after: &Flow, touched: &[LocalId]) -> Flow {
+        for root in touched {
+            self.facts.remove(root);
+        }
+        for (root, at) in &after.facts {
+            let own = self.facts.entry(*root).or_default();
+            for (n, f) in at {
+                if !own.iter().any(|(m, _)| m == n) {
+                    own.push((n.clone(), f.clone()));
+                }
+            }
+        }
+        self.unset.retain(|n| after.unset.contains(n));
+        self
+    }
+
     pub(crate) fn unset(&mut self, names: Vec<String>) {
         self.unset = names;
     }

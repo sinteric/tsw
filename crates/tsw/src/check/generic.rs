@@ -338,12 +338,15 @@ impl<'s> Check<'s> {
         let ci = self.t.classes.len();
         let st = self.new_struct(name, Some(ci));
         self.t.classes.push(Rc::new(ClassDef {
+            base: None,
+            init: None,
             st,
             methods: vec![],
             ctor: 0,
             ctor_params: vec![],
             readonly: vec![],
             private: vec![],
+            owner: vec![],
         }));
         st
     }

@@ -62,11 +62,7 @@ pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
             "strict-equality",
             "`==` and `!=` compare only with `null`: use `===` or `!==`",
         ),
-        B::In | B::Instanceof => fail(
-            b.span,
-            "known-operator",
-            "`in`/`instanceof` are not allowed",
-        ),
+        B::In => fail(b.span, "known-operator", "`in` is not allowed"),
         B::Exponential | B::ShiftRightZeroFill => fail(
             b.span,
             "known-operator",
@@ -84,6 +80,9 @@ impl<'s> Check<'s> {
             self.f().flow = self.join(yes, no);
             return Ok(x);
         }
+        if b.operator == B::Instanceof {
+            return self.instance_value(b);
+        }
         self.plain_binary(b, exp)
     }
 
@@ -92,7 +91,7 @@ impl<'s> Check<'s> {
             vec![(b, exp.map(|t| t.there().clone()))];
         let mut top = b;
         while let Expression::BinaryExpression(l) = &top.left {
-            if is_eq(l.operator) {
+            if is_eq(l.operator) || l.operator == B::Instanceof {
                 break;
             }
             let hint = spine.last().and_then(|(_, h)| h.as_ref());

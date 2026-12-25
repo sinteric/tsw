@@ -7,9 +7,9 @@ use crate::ir::{Expr, FuncId, HostId, LocalId, Shape, Stmt, StmtKind, Wait};
 use crate::layout::{F_ALLOC, ma};
 use crate::types::{Ro, Ty};
 
+use super::Out;
 use super::shape::Sig;
 use super::stmt::count;
-use super::{Label, Out};
 
 pub(crate) struct AsyncOut {
     pub(crate) frame: usize,
@@ -22,7 +22,7 @@ pub(crate) struct AsyncOut {
 pub(crate) fn frame_head(ret: &Ty) -> Vec<(String, Ty)> {
     let mut head = vec![("$state".into(), Ty::I64)];
     match ret {
-        Ty::Void => head.push(("$ret".into(), Ty::I64)),
+        Ty::Void | Ty::Never => head.push(("$ret".into(), Ty::I64)),
         Ty::Null(x, _) if !x.is_ptr() => {
             head.push(("$ret".into(), (**x).clone()));
             head.push(("$rett".into(), Ty::Bool));
@@ -43,6 +43,8 @@ pub(crate) fn waits(s: &Stmt) -> i64 {
             arms + sw.rest.as_ref().map_or(0, |b| count(b))
         }
         StmtKind::Block(ss) => count(ss),
+        StmtKind::Catch(c) => count(&c.body) + count(&c.handler),
+        StmtKind::Finally(f) => count(&f.body) + count(&f.last),
         _ => 0,
     }
 }
@@ -147,7 +149,7 @@ impl<'c> Out<'c> {
         self.e(I::I64Store(ma(0, 3)));
     }
 
-    fn rs_zero(&mut self) {
+    pub(crate) fn rs_zero(&mut self) {
         let rs = self.asy().rs;
         self.e(I::LocalGet(rs));
         self.e(I::I64Eqz);
@@ -175,24 +177,20 @@ impl<'c> Out<'c> {
     pub(crate) fn rewind_cond(&mut self, lo: i64, n: i64, normal: impl FnOnce(&mut Self)) {
         self.rs_zero();
         self.e(I::If(BlockType::Result(ValType::I32)));
-        self.labels.push(Label::Other);
         normal(self);
         self.e(I::Else);
         self.in_range(lo, n);
-        self.labels.pop();
         self.e(I::End);
     }
 
     pub(crate) fn guard_open(&mut self) {
         self.rs_zero();
         self.e(I::If(BlockType::Empty));
-        self.labels.push(Label::Other);
         self.guarded = true;
     }
 
     pub(crate) fn guard_close(&mut self) {
         self.guarded = false;
-        self.labels.pop();
         self.e(I::End);
     }
 
@@ -227,11 +225,18 @@ impl<'c> Out<'c> {
         }
         self.e(I::End);
         let func = self.func(f);
+        let throws = self.throws.func(f);
+        self.may_throw(throws);
         self.stmts(&func.body);
         if func.ret == Ty::Void {
             self.set_state(-1);
         } else {
             self.e(I::Unreachable);
+        }
+        if throws {
+            self.e(I::Return);
+            self.e(I::End);
+            self.set_state(-1);
         }
         ((vec![ValType::I32], vec![]), self.end_fn())
     }
@@ -278,7 +283,7 @@ impl<'c> Out<'c> {
         self.begin_fn(ret);
         self.n_params = 1;
         self.e(I::LocalGet(0));
-        if *ret == Ty::Void {
+        if matches!(ret, Ty::Void | Ty::Never) {
             self.e(I::Drop);
         } else {
             self.load(ret, 8);
@@ -292,7 +297,6 @@ impl<'c> Out<'c> {
         self.in_range(k, 1);
         self.e(I::I32Or);
         self.e(I::If(BlockType::Empty));
-        self.labels.push(Label::Other);
         self.asy
             .as_mut()
             .expect("only an async function waits")
@@ -305,7 +309,6 @@ impl<'c> Out<'c> {
         if let Some(id) = id {
             self.start_local(id);
         }
-        self.labels.pop();
         self.e(I::End);
         self.shown.extend(id);
     }
@@ -313,7 +316,6 @@ impl<'c> Out<'c> {
     pub(crate) fn first_time(&mut self) {
         self.rs_zero();
         self.e(I::If(BlockType::Empty));
-        self.labels.push(Label::Other);
     }
 
     pub(crate) fn when_resumed(&mut self) {
@@ -363,7 +365,6 @@ impl<'c> Out<'c> {
         self.e(I::I32Eqz);
         self.suspend_if(k);
         self.when_resumed();
-        self.labels.pop();
         self.e(I::End);
         let result = at.result.expect("an async host function gives a result");
         self.call_import(result, &[], &host.ret);
@@ -380,6 +381,8 @@ impl<'c> Out<'c> {
         self.e(I::Call(at.idx));
         let sub = self.tmp(ValType::I32);
         self.e(I::LocalSet(sub));
+        let throws = self.throws.func(f);
+        self.passed_on(throws);
         self.e(I::LocalGet(fp));
         self.e(I::LocalGet(sub));
         self.e(I::I32Store(ma(sub_off, 2)));
@@ -390,17 +393,21 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(fp));
         self.e(I::I32Load(ma(sub_off, 2)));
         self.e(I::Call(at.resume));
+        self.passed_on(throws);
         self.e(I::LocalGet(fp));
         self.e(I::I32Load(ma(sub_off, 2)));
         self.not_done();
         self.wait_again_if(k);
-        self.labels.pop();
         self.e(I::End);
         self.sub_result(ret, sub_off);
     }
 
     pub(crate) fn sub_result(&mut self, ret: &Ty, sub_off: u32) {
         if *ret == Ty::Void {
+            return;
+        }
+        if *ret == Ty::Never {
+            self.e(I::Unreachable);
             return;
         }
         let fp = self.fp();

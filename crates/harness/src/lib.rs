@@ -33,6 +33,7 @@ pub enum Value {
 pub enum Outcome {
     Value(Value),
     Trap(String),
+    Thrown(String),
 }
 
 impl Value {
@@ -63,6 +64,7 @@ impl std::fmt::Display for Outcome {
         match self {
             Outcome::Value(v) => v.fmt(f),
             Outcome::Trap(m) => write!(f, "trap ({m})"),
+            Outcome::Thrown(m) => write!(f, "threw {m:?}"),
         }
     }
 }

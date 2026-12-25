@@ -106,6 +106,7 @@ impl<'s> Check<'s> {
         let fr = self.f();
         let flow = std::mem::replace(&mut fr.flow, closed);
         let loops = std::mem::take(&mut fr.loops);
+        let thrown = std::mem::take(&mut fr.thrown);
         let ctor = std::mem::replace(&mut fr.ctor, false);
         let bare = fr.bare;
         fr.bare = bare || !arrow;
@@ -115,12 +116,13 @@ impl<'s> Check<'s> {
         let fr = self.f();
         fr.flow = flow;
         fr.loops = loops;
+        fr.thrown = thrown;
         fr.ctor = ctor;
         fr.bare = bare;
         fr.inline -= 1;
-        for i in from..fr.sets.len() {
-            let root = fr.sets[i];
-            fr.flow.forget_root(root);
+        for i in from..self.fr().sets.len() {
+            let root = self.fr().sets[i];
+            self.forgotten(root);
         }
         let (body, ret, gives) = made?;
         Ok((Rc::new(Lam { params, ret, body }), gives))
@@ -192,6 +194,7 @@ impl<'s> Check<'s> {
             found: None,
             gives: None,
             lam: true,
+            arrow: matches!(code, Code::Arrow(..)),
             goal,
             from: vec![],
         };
@@ -239,7 +242,7 @@ impl<'s> Check<'s> {
         let defaults = self.fn_defaults(code, &params)?;
         self.local_defaults.insert(sym, Rc::clone(&defaults));
         let want = match (code.ret(), &ft) {
-            (Some(rt), _) => Some(self.resolve(&rt.type_annotation)?),
+            (Some(rt), _) => Some(self.result_type(&rt.type_annotation)?),
             (None, Some(ft)) => Some(ft.ret.clone()),
             (None, None) => None,
         };
@@ -294,12 +297,16 @@ impl<'s> Check<'s> {
 
     fn ready_local(&mut self, k: usize) -> LocalFn<'s> {
         let def = self.fr().fns[k].clone();
-        let fr = self.f();
         for root in &def.sets {
-            fr.flow.forget_root(*root);
-            fr.sets.push(*root);
+            self.forgotten(*root);
+            self.f().sets.push(*root);
         }
         def
+    }
+
+    fn forgotten(&mut self, root: LocalId) {
+        self.f().flow.forget_root(root);
+        self.changed(root);
     }
 
     pub(crate) fn call_local(&mut self, k: usize, args: Args<'_, 's>, span: Span) -> C<Expr> {
@@ -341,7 +348,7 @@ impl<'s> Check<'s> {
                 self.arrow_form(code)?;
                 let ps = self.given_params(f, given)?;
                 let rt = match &f.return_type {
-                    Some(rt) => Some(self.resolve(&rt.type_annotation)?),
+                    Some(rt) => Some(self.result_type(&rt.type_annotation)?),
                     None => want.cloned(),
                 };
                 let goal = match (&rt, goal) {
@@ -349,6 +356,13 @@ impl<'s> Check<'s> {
                     _ => goal,
                 };
                 let (lam, ret) = self.inline(code, &ps, rt, goal)?;
+                if ret.ty == Ty::Never {
+                    return fail(
+                        f.span,
+                        "write-types",
+                        "this function always throws, so what it gives has no type: write it, `(x): T => ...`",
+                    );
+                }
                 return Ok((Back::Inline(lam), ret));
             }
             Expression::Identifier(id) => match self.lookup(id)? {

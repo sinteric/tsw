@@ -6,7 +6,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Ty};
 
-use super::objects::parts_of;
+use super::objects::{bare, parts_of};
 use super::{C, Check, fail};
 
 pub(crate) const LONE: &str = "this string has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character";
@@ -86,6 +86,11 @@ impl<'s> Check<'s> {
                 span,
                 "null-with-a-type",
                 "`void` holds no value, so `void | null` is not a type",
+            ),
+            Ty::Unknown => fail(
+                span,
+                "caught-is-unknown",
+                "`unknown` holds an error, and this may be `null`: write `Error | null`",
             ),
             t => Ok(t.or_null()),
         }
@@ -214,8 +219,13 @@ impl<'s> Check<'s> {
             TSType::TSVoidKeyword(_) => Ty::Void,
             TSType::TSNumberKeyword(_) => Ty::F64,
             TSType::TSAnyKeyword(k) => return fail(k.span, "no-any", "`any` is not allowed"),
-            TSType::TSUnknownKeyword(k) => {
-                return fail(k.span, "no-any", "`unknown` is not allowed");
+            TSType::TSUnknownKeyword(_) => Ty::Unknown,
+            TSType::TSNeverKeyword(k) => {
+                return fail(
+                    k.span,
+                    "never-in-functions",
+                    "`never` is only the type of a parameter or of what a function returns",
+                );
             }
             TSType::TSUndefinedKeyword(k) => return no_undefined(k.span),
             TSType::TSNullKeyword(k) => {
@@ -251,6 +261,13 @@ impl<'s> Check<'s> {
         })
     }
 
+    pub(crate) fn result_type(&mut self, t: &'s TSType<'s>) -> C<Ty> {
+        match bare(t) {
+            TSType::TSNeverKeyword(_) => Ok(Ty::Never),
+            _ => self.resolve(t),
+        }
+    }
+
     fn fn_type(&mut self, f: &'s TSFunctionType<'s>) -> C<Ty> {
         if f.type_parameters.is_some() || f.params.rest.is_some() || f.this_param.is_some() {
             return fail(f.span, "known-type-form", FN_FORM);
@@ -263,11 +280,11 @@ impl<'s> Check<'s> {
             let Some(ta) = &p.type_annotation else {
                 return fail(p.span, "write-types", "parameter needs a type");
             };
-            params.push(self.resolve(&ta.type_annotation)?);
+            params.push(self.result_type(&ta.type_annotation)?);
         }
         let (ret, asy) = match self.promise_of(&f.return_type.type_annotation)? {
             Some(t) => (t, true),
-            None => (self.resolve(&f.return_type.type_annotation)?, false),
+            None => (self.result_type(&f.return_type.type_annotation)?, false),
         };
         Ok(Ty::Fn(self.t.fn_index(FnSig { params, ret, asy })))
     }
@@ -283,7 +300,7 @@ impl<'s> Check<'s> {
             return Ok(None);
         }
         match r.type_arguments.as_ref().map(|ta| ta.params.as_slice()) {
-            Some([one]) => Ok(Some(self.resolve(one)?)),
+            Some([one]) => Ok(Some(self.result_type(one)?)),
             _ => fail(r.span, "type-argument-count", "write `Promise<T>`"),
         }
     }
