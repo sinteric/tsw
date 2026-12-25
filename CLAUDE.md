@@ -366,6 +366,9 @@ call, so the budget covers the work between two awaits.
     and of length, comparison, search and slices on one long string, from
     `crates/bench/apps/text.ts` (`cargo run --release -p bench --bin text`),
     each on wasmi and wasmtime.
+    `cargo run --release -p bench --bin compile` times the compiler itself on
+    the samples, the corpus and the bench apps, and on programs of 100, 1,000
+    and 5,000 functions.
   - `crates/web-probe`: the compiler built for `wasm32-unknown-unknown`, as a
     browser build would use it. Its export `compile_all` compiles the samples
     and a program in two files and returns how many compiled. Its export
@@ -375,6 +378,7 @@ call, so the budget covers the work between two awaits.
     later, a budget stop, the nesting stop on host re-entry and an async
     export resumed with `complete`.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
+    `tests/ordinary/`: ordinary App programs, to count how many compile.
     `tests/rules/`: the expected message for each rejected rule example.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
@@ -417,6 +421,12 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
+- `crates/harness/tests/ordinary.rs`: 40 small App programs in
+  `tests/ordinary/`, each written by an AI model from its request in
+  `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
+  with JavaScript's library. `COMPILE` names those that tsw compiles as they
+  are, and those must pass `tsc` with tsw's library too; the test prints the
+  first error of each of the others.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

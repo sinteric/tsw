@@ -66,13 +66,16 @@ pub(crate) fn free_names(sem: &Semantic) -> HashMap<u32, Free> {
         }
     }
     let inside = |outer: Span, s: Span| outer.start <= s.start && s.end <= outer.end;
+    let mut by_place: Vec<usize> = (0..refs.len()).collect();
+    by_place.sort_by_key(|&i| refs[i].span.start);
     let mut out = HashMap::new();
     for a in arrows {
+        let from = by_place.partition_point(|&i| refs[i].span.start < a.start);
+        let len = by_place[from..].partition_point(|&i| refs[i].span.start < a.end);
+        let mut within = by_place[from..from + len].to_vec();
+        within.sort_unstable();
         let mut names: Vec<String> = vec![];
-        for id in &refs {
-            if !inside(a, id.span) {
-                continue;
-            }
+        for id in within.into_iter().map(|i| refs[i]) {
             let r = sem.scoping().get_reference(id.reference_id());
             let Some(sym) = r.symbol_id() else {
                 continue;
