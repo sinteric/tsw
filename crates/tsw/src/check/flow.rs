@@ -39,9 +39,9 @@ impl Fact {
 
     pub(crate) fn element(t: &Ty) -> Fact {
         match t {
-            Ty::Array(el, _, known) => Fact {
+            Ty::Array(el, ..) => Fact {
                 ty: (**el).clone(),
-                known: known.as_deref().cloned(),
+                known: t.elem_known().cloned(),
             },
             _ => unreachable!("elements belong to an array"),
         }

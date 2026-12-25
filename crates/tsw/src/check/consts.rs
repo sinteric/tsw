@@ -1,14 +1,19 @@
 use oxc_ast::ast::{
-    ArrayExpressionElement, BindingPattern, Expression, ObjectPropertyKind, UnaryOperator,
-    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
+    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression,
+    ObjectPropertyKind, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::Expr;
-use crate::syntax::{builtin, unparen};
-use crate::types::Ty;
+use std::rc::Rc;
+
+use crate::ir::{Expr, Func, FuncId, Kind, Shape, Stmt, StmtKind};
+use crate::known::Known;
+use crate::syntax::{builtin, ident_of, unparen};
+use crate::types::{FnSig, Ty};
 
 use super::decl::{const_fn, taken_name};
+use super::frozen::const_inner;
 use super::resolve::Alias;
 use super::{C, Check, Fail, Frame, fail};
 
@@ -17,6 +22,17 @@ pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,
     pub(crate) written: bool,
+    held: Option<(FuncId, Option<Known>)>,
+}
+
+fn holds_object(t: &Ty) -> bool {
+    match t {
+        Ty::Null(t) => holds_object(t),
+        t => matches!(
+            t,
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Array(..)
+        ),
+    }
 }
 
 impl<'s> Check<'s> {
@@ -89,23 +105,20 @@ impl<'s> Check<'s> {
             return taken_name(span, name);
         }
         self.const_shape(init, name)?;
-        let ty = match &d.type_annotation {
-            Some(ta) => {
-                let t = self.resolve(&ta.type_annotation)?;
-                self.apart(init, Some(&t), true)?;
-                t
-            }
-            None => match self.apart(init, None, true)? {
-                Ty::NullLit => {
-                    return fail(
-                        d.span,
-                        "null-with-a-type",
-                        "`null` needs a type: `const X: T | null = null`",
-                    );
-                }
-                t => t.value(),
-            },
+        let want = match &d.type_annotation {
+            Some(ta) => Some(self.resolve(&ta.type_annotation)?),
+            None => None,
         };
+        let (frame, x) = self.apart(init, want.as_ref(), true)?;
+        if want.is_none() && x.ty == Ty::NullLit {
+            return fail(
+                d.span,
+                "null-with-a-type",
+                "`null` needs a type: `const X: T | null = null`",
+            );
+        }
+        let written = want.is_some();
+        let ty = want.unwrap_or_else(|| x.ty.clone().value());
         if let Ty::Fn(_) | Ty::Res(_) | Ty::Void = ty {
             return fail(
                 d.span,
@@ -113,8 +126,37 @@ impl<'s> Check<'s> {
                 "a module constant holds a value made of literals",
             );
         }
-        let written = d.type_annotation.is_some();
-        Ok(ConstDef { init, ty, written })
+        let held = holds_object(&ty).then(|| {
+            let known = x.known.clone().filter(|_| !written);
+            (self.held_const(name, d.span, frame, x, ty.deep()), known)
+        });
+        Ok(ConstDef {
+            init,
+            ty,
+            written,
+            held,
+        })
+    }
+
+    fn held_const(&mut self, name: &str, span: Span, fr: Frame<'s>, x: Expr, ret: Ty) -> FuncId {
+        let func = self.reserve(Rc::new(FnSig {
+            params: vec![],
+            ret: ret.clone(),
+            asy: false,
+        }));
+        let kind = StmtKind::Return(Some(self.convert(x, &ret)));
+        self.done[func] = Some(Func {
+            name: name.to_owned(),
+            span,
+            shape: Shape::Constant,
+            locals: fr.locals,
+            lams: fr.lams,
+            params: vec![],
+            ret,
+            asy: false,
+            body: vec![Stmt { kind, span }],
+        });
+        func
     }
 
     pub(crate) fn apart(
@@ -122,7 +164,7 @@ impl<'s> Check<'s> {
         init: &'s Expression<'s>,
         want: Option<&Ty>,
         in_const: bool,
-    ) -> C<Ty> {
+    ) -> C<(Frame<'s>, Expr)> {
         self.frames.push(Frame::new());
         let outer = std::mem::replace(&mut self.in_const, in_const);
         let r = match want {
@@ -130,8 +172,8 @@ impl<'s> Check<'s> {
             None => self.expr(init, None),
         };
         self.in_const = outer;
-        self.frames.pop();
-        r.map(|e| e.ty)
+        let frame = self.frames.pop().expect("the frame pushed above");
+        r.map(|x| (frame, x))
     }
 
     pub(crate) fn const_shape(&self, e: &'s Expression<'s>, me: &str) -> C<()> {
@@ -210,6 +252,11 @@ impl<'s> Check<'s> {
                     not_constant(id.span)
                 }
             }
+            Expression::TSAsExpression(a) => match const_inner(a) {
+                Some(e) => self.const_shape(e, me),
+                None => not_constant(a.span),
+            },
+            Expression::CallExpression(c) if decimal_text(c) => Ok(()),
             other => not_constant(other.span()),
         }
     }
@@ -218,6 +265,10 @@ impl<'s> Check<'s> {
         let Some(def) = self.consts[k].clone() else {
             return Err(Fail::Told);
         };
+        if let Some((func, known)) = def.held {
+            let ty = if self.in_const { def.ty } else { def.ty.deep() };
+            return Ok(Expr::new(Kind::Call(func, vec![]), ty, span).with(known));
+        }
         let outer = std::mem::replace(&mut self.in_const, true);
         let r = self.expr_as(def.init, &def.ty);
         self.in_const = outer;
@@ -231,6 +282,11 @@ impl<'s> Check<'s> {
         e.span = span;
         Ok(self.as_lits(e, exp))
     }
+}
+
+fn decimal_text(c: &CallExpression<'_>) -> bool {
+    ident_of(&c.callee) == Some("decimal")
+        && matches!(&c.arguments[..], [Argument::StringLiteral(_)])
 }
 
 fn not_constant<T>(span: Span) -> C<T> {

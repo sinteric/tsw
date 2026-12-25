@@ -689,6 +689,7 @@ impl Printer<'_> {
                 self.expr(&x.expression)?;
                 self.w(")");
             }
+            Expression::TSAsExpression(x) => self.paren(&x.expression)?,
             Expression::ObjectExpression(o) => self.object(o)?,
             Expression::ArrowFunctionExpression(f) => self.arrow(f)?,
             Expression::ArrayExpression(a) => self.array(a)?,

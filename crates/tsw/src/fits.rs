@@ -1,4 +1,5 @@
-use crate::types::{Ro, Ty};
+use crate::known::Known;
+use crate::types::{Elems, Ro, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,14 @@ impl Trust {
             self.0.truncate(at);
         }
         ok
+    }
+}
+
+fn holds(from: Option<&Known>, to: Option<&Known>) -> bool {
+    match (from, to) {
+        (_, None) => true,
+        (Some(k), Some(w)) => k.within(w),
+        (None, Some(_)) => false,
     }
 }
 
@@ -53,12 +62,8 @@ impl Types {
         match (from, to) {
             (from, to) if is_object(from) && is_object(to) => self.objects_fit(from, to, by),
             (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
-                let holds = match (k, w) {
-                    (_, None) => true,
-                    (Some(k), Some(w)) => k.within(w),
-                    (None, Some(_)) => false,
-                };
-                holds
+                holds(from.elem_known(), to.elem_known())
+                    && self.spots_fit(k.as_deref(), w.as_deref(), by)
                     && if *t {
                         self.fits(a, b, false, by)
                     } else {
@@ -73,6 +78,23 @@ impl Types {
             (f, Ty::Null(t)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
             _ => false,
         }
+    }
+
+    fn spots_fit(&self, from: Option<&Elems>, to: Option<&Elems>, by: &mut Trust) -> bool {
+        let Some(to) = to.and_then(|e| e.spots.as_deref()) else {
+            return true;
+        };
+        let Some(from) = from.and_then(|e| e.spots.as_deref()) else {
+            return false;
+        };
+        from.len() == to.len()
+            && from.iter().zip(to).all(|(a, b)| {
+                holds(a.known.as_ref(), b.known.as_ref()) && self.fits(&a.ty, &b.ty, false, by)
+            })
+    }
+
+    pub(crate) fn field_known(&self, st: usize, i: usize) -> Option<&Known> {
+        self.structs[st].known.get(i)?.as_ref()
     }
 
     pub(crate) fn members(&self, t: &Ty) -> Vec<usize> {
@@ -118,6 +140,9 @@ impl Types {
         let Some(i) = self.public_field(a.st, name) else {
             return false;
         };
+        if !holds(self.field_known(a.st, i), self.field_known(b.st, j)) {
+            return false;
+        }
         let from = part(&self.fields(a.st)[i].1, a.ro);
         let to = part(to, b.ro);
         let only_read = b.ro == Ro::Deep || self.structs[b.st].ro.get(j) == Some(&true);
@@ -148,13 +173,15 @@ impl Types {
     fn literals_in(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
         match t {
             Ty::Lits(_) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
-            Ty::Array(el, _, known) => known.is_some() || self.literals_in(el, seen),
+            Ty::Array(el, _, elems) => elems.is_some() || self.literals_in(el, seen),
             Ty::Null(t) => self.literals_in(t, seen),
             Ty::Struct(i, _) if !seen.contains(i) => {
                 seen.push(*i);
-                self.fields(*i)
-                    .iter()
-                    .any(|(_, t)| self.literals_in(t, seen))
+                self.structs[*i].known.iter().any(Option::is_some)
+                    || self
+                        .fields(*i)
+                        .iter()
+                        .any(|(_, t)| self.literals_in(t, seen))
             }
             _ => false,
         }

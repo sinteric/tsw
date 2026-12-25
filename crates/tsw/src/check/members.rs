@@ -158,11 +158,24 @@ impl<'s> Check<'s> {
                 Ty::Lits(_) => self.convert(on, &Ty::Str),
                 _ => on,
             };
+            let count = on.ty.spots().map(|s| s.len() as f64);
+            let known = count.map(|n| Known::of(vec![Value::num(n)], false));
             let kind = Kind::Lib(Lib::Length, vec![on]);
-            return Ok(Expr::new(kind, Ty::I64, span));
+            return Ok(Expr::new(kind, Ty::I64, span).with(known));
         }
         let (i, ty) = self.readable(&on.ty, name, span)?;
-        Ok(self.plain_flag(Expr::new(Kind::Field(Box::new(on), i), ty, span)))
+        let known = self.known_field(&on.ty, name);
+        let x = Expr::new(Kind::Field(Box::new(on), i), ty, span).with(known);
+        Ok(self.plain_flag(x))
+    }
+
+    pub(crate) fn known_field(&self, on: &Ty, name: &str) -> Option<Known> {
+        let mut all: Option<Known> = None;
+        for st in self.t.members(on) {
+            let k = self.t.field_known(st, self.t.field_named(st, name)?)?;
+            all = Some(all.map_or_else(|| k.clone(), |a| a.or(k)));
+        }
+        all
     }
 
     pub(crate) fn plain_flag(&self, x: Expr) -> Expr {
@@ -221,6 +234,11 @@ impl<'s> Check<'s> {
         let on = self.expr(&c.object, None)?;
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
+        if let Some(spots) = on.ty.spots().cloned()
+            && let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..])
+        {
+            return self.spot_at(on, &spots, f64::from_bits(*i), c.span);
+        }
         let kind = Kind::Index(Box::new(on), Box::new(at));
         let x = Expr::new(kind, el.ty, c.span).with(el.known);
         Ok(match self.path_of_index(c)? {

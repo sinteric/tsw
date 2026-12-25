@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::known::Value;
-use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, StructDef, Ty, UnionDef};
+use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Spot, StructDef, Ty, UnionDef};
+
+const SHOWN_SPOTS: usize = 8;
 
 #[derive(Clone, Default)]
 pub(crate) struct Types {
@@ -55,7 +57,13 @@ impl Types {
                     kinds.join(" or ")
                 )
             }
-            Ty::Array(t, ro, known) => {
+            Ty::Array(..) if t.spots().is_some_and(|s| s.len() <= SHOWN_SPOTS) => {
+                let all = t.spots().into_iter().flat_map(|s| s.iter());
+                let all: Vec<String> = all.map(|s| self.spot_name(s)).collect();
+                format!("readonly [{}]", all.join(", "))
+            }
+            Ty::Array(el, ro, _) => {
+                let (known, t) = (t.elem_known(), el);
                 let el = match (known, &**t) {
                     (None, _) => self.name(t),
                     (Some(k), Ty::Null(_)) => format!("{} | null", k.shown(" | ")),
@@ -87,6 +95,13 @@ impl Types {
                     format!("({}) => {ret}", ps.join(", "))
                 }
             }
+        }
+    }
+
+    fn spot_name(&self, s: &Spot) -> String {
+        match &s.known {
+            Some(k) => k.shown(" | "),
+            None => self.name(&s.ty),
         }
     }
 
@@ -137,6 +152,10 @@ impl Types {
 
     pub(crate) fn field_named(&self, st: usize, name: &str) -> Option<usize> {
         self.fields(st).iter().position(|(n, _)| n == name)
+    }
+
+    pub(crate) fn type_of_field(&self, st: usize, name: &str) -> Option<&Ty> {
+        Some(&self.fields(st)[self.field_named(st, name)?].1)
     }
 
     pub(crate) fn kind_of(&self, u: usize, v: usize) -> Option<Value> {

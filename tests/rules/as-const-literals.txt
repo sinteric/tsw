@@ -1,0 +1,1 @@
+2:17: `as const` goes on a literal: a string, a number, a boolean, or a list or an object written in place [as-const-literals]

@@ -2,9 +2,11 @@ use oxc_ast::ast::{
     BinaryExpression, BinaryOperator as B, Expression, TemplateLiteral, UnaryOperator,
 };
 
+use crate::folds::{MAX_FOLD, number_text};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
 
+use super::frozen::const_inner;
 use super::{Check, Name};
 
 const MAX_DEPTH: usize = 200;
@@ -13,23 +15,6 @@ fn number(v: &Value) -> Option<f64> {
     match v {
         Value::Num(bits) => Some(f64::from_bits(*bits)),
         _ => None,
-    }
-}
-
-fn number_text(v: f64) -> String {
-    let size = v.abs();
-    if v == 0.0 || !v.is_finite() || (1e-6..1e21).contains(&size) {
-        return match v {
-            _ if v.is_nan() => "NaN".to_owned(),
-            f64::INFINITY => "Infinity".to_owned(),
-            f64::NEG_INFINITY => "-Infinity".to_owned(),
-            _ => v.to_string(),
-        };
-    }
-    let text = format!("{v:e}");
-    match text.split_once('e') {
-        Some((digits, power)) if !power.starts_with('-') => format!("{digits}e+{power}"),
-        _ => text,
     }
 }
 
@@ -52,7 +37,8 @@ fn int32(v: f64) -> i32 {
 fn combined(op: B, l: &Value, r: &Value) -> Option<Value> {
     let (Some(a), Some(b)) = (number(l), number(r)) else {
         let whole = format!("{}{}", text(l), text(r));
-        return (op == B::Addition).then(|| Value::Str(whole.into()));
+        let kept = op == B::Addition && whole.len() <= MAX_FOLD;
+        return kept.then(|| Value::Str(whole.into()));
     };
     let shift = int32(b) as u32 & 31;
     Some(Value::num(match op {
@@ -87,6 +73,9 @@ impl<'s> Check<'s> {
             if let Some(e) = t.expressions.get(i) {
                 whole.push_str(&text(&self.constant_at(e, depth + 1)?));
             }
+            if whole.len() > MAX_FOLD {
+                return None;
+            }
         }
         Some(Value::Str(whole.into()))
     }
@@ -107,6 +96,7 @@ impl<'s> Check<'s> {
                     _ => None,
                 }
             }
+            Expression::TSAsExpression(a) => self.constant_at(const_inner(a)?, depth + 1),
             Expression::BinaryExpression(b) => self.constant_chain(b, depth),
             Expression::Identifier(id) => match self.lookup(id).ok()? {
                 Some(Name::Var(v)) => v.fixed,

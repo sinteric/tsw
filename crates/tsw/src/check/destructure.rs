@@ -289,6 +289,14 @@ impl<'s> Check<'s> {
         or: Option<&'s Expression<'s>>,
         span: Span,
     ) -> C<From<'s>> {
+        if let Some(spots) = src.ty.spots() {
+            let x = self.spot_at(src.whole(span), spots, i as f64, span)?;
+            return Ok(From {
+                x,
+                path: None,
+                frozen: src.frozen,
+            });
+        }
         let el = Fact::element(&src.ty);
         let at = Expr::new(Kind::Int(i as i128), Ty::I64, span);
         let kind = Kind::Index(Box::new(src.whole(span)), Box::new(at));
@@ -325,7 +333,15 @@ impl<'s> Check<'s> {
     fn rest_of(&self, src: &Source<'s>, from: usize, span: Span) -> From<'s> {
         let at = Expr::new(Kind::Int(from as i128), Ty::I64, span);
         let kind = Kind::Lib(Lib::Slice, vec![src.whole(span), at]);
-        let ty = Fact::element(&src.ty).list();
+        let left = src
+            .ty
+            .spots()
+            .map(|s| s.iter().skip(from).cloned().collect());
+        let el = Fact::element(&src.ty);
+        let ty = match left {
+            Some(left) => Ty::fixed_list(&el.ty, el.known, left),
+            None => el.list(),
+        };
         From {
             x: Expr::new(kind, ty, span),
             path: None,
@@ -339,16 +355,18 @@ impl<'s> Check<'s> {
         };
         let mut fields = vec![];
         let mut pairs = vec![];
+        let mut known = vec![];
         for (i, (n, t)) in self.t.fields(st).iter().enumerate() {
             if named.contains(&n.as_str()) || self.t.public_field(st, n).is_none() {
                 continue;
             }
             pairs.push((i, fields.len()));
             let t = if ro == Ro::Mut { t.clone() } else { t.deep() };
+            known.push(self.t.field_known(st, i).cloned());
             fields.push((n.clone(), t));
         }
         let kept = vec![false; fields.len()];
-        let to = self.inline_struct(fields, kept);
+        let to = self.inline_struct(fields, kept, known);
         let kind = Kind::Object(vec![Part::Some(src.whole(span), pairs)]);
         Ok(From {
             x: Expr::new(kind, Ty::Struct(to, Ro::Mut), span),

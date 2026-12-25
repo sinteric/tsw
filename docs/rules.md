@@ -1176,6 +1176,52 @@ export function first(n: i64): i64 {
 }
 ```
 
+### `as-const-literals`
+
+`as const` goes on a literal: a string, a number, a boolean, or a list or an
+object written in place. It keeps every part readonly and gives it the type of
+its own value, so `["red", "green"] as const` is `readonly ["red", "green"]`,
+its `xs[0]` is `"red"` and never `null`, and its length is known. The elements
+of one list still share one type, and a list spread into it is one made with
+`as const` too.
+
+```ts reject as-const-literals
+export function run(n: i64): i64 {
+  const twice = n as const;
+  return twice * 2;
+}
+```
+
+```ts fix as-const-literals
+const STEPS = [1, 2, 5] as const;
+const PLAN = { name: "basic", seats: 3 } as const;
+
+export function run(n: i64): i64 {
+  return n * STEPS[1] + PLAN.seats;
+}
+```
+
+### `as-const-length`
+
+A list made with `as const` has as many elements as it is written with, so
+asking for one past its end is a mistake.
+
+```ts reject as-const-length
+const NAMES = ["sun", "mon"] as const;
+
+export function third(): string {
+  return NAMES[2];
+}
+```
+
+```ts fix as-const-length
+const NAMES = ["sun", "mon", "tue"] as const;
+
+export function third(): string {
+  return NAMES[2];
+}
+```
+
 ### `arrow-functions`
 
 A function inside a function is an arrow function.
@@ -2155,10 +2201,10 @@ export function label(x: f64): string {
 }
 ```
 
-- Its value is built from literals, `null`, the constants above it, the
-  operators, templates, `cond ? a : b`, field reads, object and array
-  literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. A function call or
-  `new` is not a constant value.
+- Its value is built from literals, `as const`, `null`, `decimal("...")`, the
+  constants above it, the operators, templates, `cond ? a : b`, field reads,
+  object and array literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. Any
+  other call and `new` are not constant values.
 - `const area = (w: i64, h: i64) => w * h;` declares a function, the same as
   `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
   it to the host.
@@ -2169,9 +2215,12 @@ export function label(x: f64): string {
 - An object or array constant is readonly all the way down: `STEPS` above is
   a `readonly i64[]` and `RANGE` a `Readonly<Range>`. See
   [Readonly values](#readonly-values) for what that allows.
-- Each use of an object or array constant builds it again. Nothing can change
-  it, so the program cannot tell, but a loop that reads a large constant many
-  times is faster when it reads it into a local once: `const steps = STEPS;`.
+- An object or array constant is made when the program is compiled and sits
+  ready in the module's memory, so a use of it builds nothing. Two kinds are
+  made at each use instead: one whose value would stop the program, like
+  `9223372036854775807 + 1`, which stops where it is used, and one whose
+  copies and templates come to more than a million elements and characters
+  in the whole program.
 
 ### `no-module-variables`
 
