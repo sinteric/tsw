@@ -2,7 +2,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
-use crate::types::{Num, Ty, slot_off, slots_size};
+use crate::types::{Num, Ty};
 
 use super::Out;
 use super::shape::{MAX_FLAT_PARAMS, Sig, align_to, is_compound, tag_width};
@@ -49,32 +49,46 @@ impl<'c> Out<'c> {
         let (tn, po, _, _) = self.tagged_layout(u);
         let tag = self.tmp(ValType::I32);
         self.get(v);
-        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::I32Load(ma(self.tag_off(u), 2)));
+        let ids = self.kind_ids(u);
+        self.id_to_index(&ids);
         self.e(I::LocalSet(tag));
         self.get(addr);
         self.get(tag);
         self.store_width(tn, off);
-        for (vi, var) in self.t.unions[u].variants.clone().iter().enumerate() {
-            if var.fields.is_empty() {
+        for (vi, st) in self.t.unions[u].variants.clone().into_iter().enumerate() {
+            let parts = self.case_parts(u, st);
+            if parts.is_empty() {
                 continue;
             }
-            let (_, _, offs) = self.case_layout(&var.fields);
             self.get(tag);
             self.e(I::I32Const(vi as i32));
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
-            for (k, ((_, ft), fo)) in var.fields.iter().zip(offs).enumerate() {
-                let x = self.new_local(ft);
-                self.get(v);
-                self.load(ft, 8 + slot_off(&var.fields, k));
-                self.set_vals(x, ft);
-                self.lower_mem(ft, x, addr, off + po + fo);
+            for (at, fo) in parts {
+                self.lower_field((st, at), v, addr, off + po + fo);
             }
             self.e(I::End);
         }
     }
 
-    fn lift_tagged(&mut self, t: &Ty, u: usize, addr: u32, off: u32) {
+    fn lower_field(&mut self, (st, at): (usize, usize), v: u32, addr: u32, off: u32) {
+        let ft = self.t.fields(st)[at].1.clone();
+        let x = self.new_local(&ft);
+        self.get(v);
+        self.load(&ft, self.field_off(st, at));
+        self.set_vals(x, &ft);
+        self.lower_mem(&ft, x, addr, off);
+    }
+
+    fn lift_field(&mut self, (st, at): (usize, usize), obj: u32, addr: u32, off: u32) {
+        let ft = self.t.fields(st)[at].1.clone();
+        self.get(obj);
+        self.lift_mem(&ft, addr, off);
+        self.store(&ft, self.field_off(st, at));
+    }
+
+    fn lift_tagged(&mut self, u: usize, addr: u32, off: u32) {
         let (tn, po, _, _) = self.tagged_layout(u);
         let vars = self.t.unions[u].variants.clone();
         let tag = self.tmp(ValType::I32);
@@ -82,28 +96,24 @@ impl<'c> Out<'c> {
         self.load_width(tn, off);
         self.e(I::LocalSet(tag));
         self.check_tag(tag, vars.len());
-        let tid = self.tid_of(&t.plain());
-        let obj = self.tmp(ValType::I32);
-        for (vi, var) in vars.iter().enumerate() {
-            let (_, _, offs) = self.case_layout(&var.fields);
+        let out = self.tmp(ValType::I32);
+        let ids = self.kind_ids(u);
+        for ((vi, st), id) in vars.into_iter().enumerate().zip(ids) {
             self.get(tag);
             self.e(I::I32Const(vi as i32));
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
-            self.e(I::I32Const((8 + slots_size(&var.fields)) as i32));
-            self.e(I::I32Const(tid));
-            self.e(I::Call(self.fb + F_ALLOC));
-            self.e(I::LocalTee(obj));
-            self.get(tag);
-            self.e(I::I32Store(ma(0, 2)));
-            for (k, ((_, ft), fo)) in var.fields.iter().zip(offs).enumerate() {
-                self.get(obj);
-                self.lift_mem(ft, addr, off + po + fo);
-                self.store(ft, 8 + slot_off(&var.fields, k));
+            let obj = self.new_struct(st);
+            self.get(obj);
+            self.e(I::LocalTee(out));
+            self.e(I::I32Const(id));
+            self.e(I::I32Store(ma(self.tag_off(u), 2)));
+            for (at, fo) in self.case_parts(u, st) {
+                self.lift_field((st, at), obj, addr, off + po + fo);
             }
             self.e(I::End);
         }
-        self.get(obj);
+        self.get(out);
     }
 
     fn tagged_from_mem(&mut self, u: usize, addr: u32, off: u32) {
@@ -118,17 +128,17 @@ impl<'c> Out<'c> {
             self.zero(*vt);
             self.e(I::LocalSet(*o));
         }
-        for (vi, var) in self.t.unions[u].variants.clone().iter().enumerate() {
-            if var.fields.is_empty() {
+        for (vi, fields) in self.all_cases(u).into_iter().enumerate() {
+            if fields.is_empty() {
                 continue;
             }
-            let (_, _, offs) = self.case_layout(&var.fields);
-            let case = self.case_flat(&var.fields);
+            let (_, _, offs) = self.case_layout(&fields);
+            let case = self.case_flat(&fields);
             self.get(tag);
             self.e(I::I32Const(vi as i32));
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
-            for ((_, ft), fo) in var.fields.iter().zip(offs) {
+            for (ft, fo) in fields.iter().zip(offs) {
                 self.flat_from_mem(ft, addr, off + po + fo);
             }
             let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
@@ -157,22 +167,22 @@ impl<'c> Out<'c> {
     ) {
         let (tn, po, _, _) = self.tagged_layout(u);
         let join = self.tagged_join(u);
-        let vars = self.t.unions[u].variants.clone();
+        let all = self.all_cases(u);
         let tag = flat.next().expect("one flat value per word");
         let joined: Vec<u32> = join
             .iter()
             .map(|_| flat.next().expect("one flat value per word"))
             .collect();
-        self.check_tag(tag, vars.len());
+        self.check_tag(tag, all.len());
         self.get(addr);
         self.get(tag);
         self.store_width(tn, off);
-        for (vi, var) in vars.iter().enumerate() {
-            if var.fields.is_empty() {
+        for (vi, fields) in all.iter().enumerate() {
+            if fields.is_empty() {
                 continue;
             }
-            let (_, _, offs) = self.case_layout(&var.fields);
-            let case = self.case_flat(&var.fields);
+            let (_, _, offs) = self.case_layout(fields);
+            let case = self.case_flat(fields);
             self.get(tag);
             self.e(I::I32Const(vi as i32));
             self.e(I::I32Eq);
@@ -184,7 +194,7 @@ impl<'c> Out<'c> {
                 self.e(I::LocalSet(*l));
             }
             let mut it = ls.into_iter();
-            for ((_, ft), fo) in var.fields.iter().zip(offs) {
+            for (ft, fo) in fields.iter().zip(offs) {
                 self.flat_to_mem(ft, &mut it, addr, off + po + fo);
             }
             self.e(I::End);
@@ -198,6 +208,17 @@ impl<'c> Out<'c> {
         self.e(I::I32GeU);
         self.trap_if();
         self.get(v);
+    }
+
+    fn lit_in(&mut self, set: usize) {
+        self.check_enum(set);
+        let ids = self.set_ids(set);
+        self.index_to_id(&ids);
+    }
+
+    fn lit_out(&mut self, set: usize) {
+        let ids = self.set_ids(set);
+        self.id_to_index(&ids);
     }
 
     fn check_fn_value(&mut self) {
@@ -326,6 +347,7 @@ impl<'c> Out<'c> {
             Ty::Lits(i) => {
                 self.get(addr);
                 self.get(v);
+                self.lit_out(*i);
                 self.enum_store(*i, off);
             }
             Ty::Str => {
@@ -349,9 +371,7 @@ impl<'c> Out<'c> {
             }
             Ty::Array(el, ..) => self.lower_list(el, v, addr, off),
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
-                self.lower_tagged(*u, v, addr, off)
-            }
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lower_tagged(*u, v, addr, off),
             Ty::Null(x) => self.lower_option(x, v, addr, off),
             _ => {
                 self.get(addr);
@@ -362,14 +382,8 @@ impl<'c> Out<'c> {
     }
 
     fn lower_record(&mut self, i: usize, v: u32, addr: u32, off: u32) {
-        let fields = self.t.structs[i].fields.clone();
-        let offs = self.field_offsets(i);
-        for (k, ((_, ft), fo)) in fields.iter().zip(offs).enumerate() {
-            let x = self.new_local(ft);
-            self.get(v);
-            self.load(ft, slot_off(&fields, k));
-            self.set_vals(x, ft);
-            self.lower_mem(ft, x, addr, off + fo);
+        for (k, fo) in self.field_offsets(i).into_iter().enumerate() {
+            self.lower_field((i, k), v, addr, off + fo);
         }
     }
 
@@ -471,7 +485,7 @@ impl<'c> Out<'c> {
             Ty::Lits(i) => {
                 self.get(addr);
                 self.enum_load(*i, off);
-                self.check_enum(*i);
+                self.lit_in(*i);
             }
             Ty::Str => {
                 self.uses_inbox = true;
@@ -491,10 +505,8 @@ impl<'c> Out<'c> {
                 let a = self.lift_list(el, addr, off);
                 self.get(a);
             }
-            Ty::Struct(i, _) => self.lift_record(t, *i, addr, off),
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
-                self.lift_tagged(t, *u, addr, off)
-            }
+            Ty::Struct(i, _) => self.lift_record(*i, addr, off),
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lift_tagged(*u, addr, off),
             Ty::Null(x) => self.lift_option(t, x, addr, off),
             Ty::Fn(_) => {
                 self.get(addr);
@@ -508,19 +520,10 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn lift_record(&mut self, t: &Ty, i: usize, addr: u32, off: u32) {
-        let fields = self.t.structs[i].fields.clone();
-        let offs = self.field_offsets(i);
-        let tid = self.tid_of(&t.plain());
-        self.e(I::I32Const(slots_size(&fields).max(8) as i32));
-        self.e(I::I32Const(tid));
-        self.e(I::Call(self.fb + F_ALLOC));
-        let obj = self.tmp(ValType::I32);
-        self.e(I::LocalSet(obj));
-        for (k, ((_, ft), fo)) in fields.iter().zip(offs).enumerate() {
-            self.get(obj);
-            self.lift_mem(ft, addr, off + fo);
-            self.store(ft, slot_off(&fields, k));
+    fn lift_record(&mut self, i: usize, addr: u32, off: u32) {
+        let obj = self.new_struct(i);
+        for (k, fo) in self.field_offsets(i).into_iter().enumerate() {
+            self.lift_field((i, k), obj, addr, off + fo);
         }
         self.get(obj);
     }
@@ -651,9 +654,7 @@ impl<'c> Out<'c> {
                     self.flat_from_mem(ft, addr, off + fo);
                 }
             }
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
-                self.tagged_from_mem(*u, addr, off)
-            }
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_from_mem(*u, addr, off),
             Ty::Null(x) => {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
@@ -676,9 +677,7 @@ impl<'c> Out<'c> {
                     self.flat_to_mem(ft, flat, addr, off + fo);
                 }
             }
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
-                self.tagged_to_mem(*u, flat, addr, off)
-            }
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_to_mem(*u, flat, addr, off),
             Ty::Null(x) => {
                 let l = flat.next().expect("one flat value per word");
                 self.get(addr);
@@ -739,12 +738,9 @@ impl<'c> Out<'c> {
     pub(crate) fn lower_args(&mut self, params: &[Ty]) {
         let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
         if total <= MAX_FLAT_PARAMS
-            && params.iter().all(|t| {
-                matches!(
-                    t,
-                    Ty::Num(_) | Ty::Bool | Ty::Res(_) | Ty::Fn(_) | Ty::Lits(_)
-                )
-            })
+            && params
+                .iter()
+                .all(|t| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Res(_) | Ty::Fn(_)))
         {
             return;
         }
@@ -782,6 +778,9 @@ impl<'c> Out<'c> {
             for j in 0..t.vals().len() as u32 {
                 self.get(v + j);
             }
+            if let Ty::Lits(i) = t {
+                self.lit_out(*i);
+            }
         }
     }
 
@@ -818,7 +817,7 @@ impl<'c> Out<'c> {
     fn check_scalar(&mut self, t: &Ty) {
         match t {
             Ty::Fn(_) => self.check_fn_value(),
-            Ty::Lits(i) => self.check_enum(*i),
+            Ty::Lits(i) => self.lit_in(*i),
             Ty::Places => self.check_places(),
             Ty::Bool => {
                 self.e(I::I32Const(0));
@@ -917,6 +916,9 @@ impl<'c> Out<'c> {
             return vec![ValType::I32];
         }
         if !is_compound(ret) {
+            if let Ty::Lits(i) = ret {
+                self.lit_out(*i);
+            }
             return ret.vals();
         }
         let v = self.spill_to(ret);

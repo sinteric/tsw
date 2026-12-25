@@ -1,0 +1,1 @@
+1:14: the members of a union share one field that tells them apart, each with a literal of its own: `{ kind: "a"; ... } | { kind: "b"; ... }` or `{ ok: true; ... } | { ok: false; ... }` [tag-in-unions]

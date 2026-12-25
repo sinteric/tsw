@@ -1,1 +1,1 @@
-12:10: R may be any kind: switch on `.kind` before reading `.v` [check-kind-first]
+12:10: only some members of R have `v`: test `.kind` first [check-kind-first]

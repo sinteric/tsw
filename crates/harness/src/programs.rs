@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{generate, split};
+use crate::{generate, generate_objects, split};
 
 #[derive(Debug)]
 pub enum BlockKind {
@@ -55,6 +55,10 @@ fn bytes(seed: u64, n: usize) -> Vec<u8> {
 }
 
 pub fn generated(seed: u64) -> Vec<(String, String)> {
+    if seed % 4 == 1 {
+        let src = generate_objects(&bytes(seed, 4096));
+        return vec![("main.ts".to_owned(), src)];
+    }
     let src = generate(&bytes(seed, 4096));
     if seed.is_multiple_of(3) {
         split(&src, 1 + (seed as usize / 3) % 3)

@@ -3,7 +3,7 @@ use wasm_encoder::{BlockType, Ieee32, Ieee64, Instruction as I, ValType};
 use crate::ir::{Expr, Kind, Lam, LamBody, Lib};
 use crate::layout::{F_SLEN, ma};
 use crate::sites::TrapKind;
-use crate::types::{Num, Ty, slot_off, slots_size};
+use crate::types::{Num, Ty};
 
 use super::{Label, Out};
 
@@ -44,7 +44,6 @@ impl<'c> Out<'c> {
             | Kind::NotNull(_)
             | Kind::Truthy(_)
             | Kind::Short(_)
-            | Kind::HasTag(..)
             | Kind::All(_)
             | Kind::Any(_)
             | Kind::Pick(_)
@@ -71,9 +70,7 @@ impl<'c> Out<'c> {
                 };
                 self.num_convert(*a, *b);
             }
-            Kind::Object { tag, from, fields } => {
-                self.object(&x.ty, *tag, from.as_deref(), fields);
-            }
+            Kind::Object(parts) => self.object(&x.ty, parts),
             Kind::Array(pieces) => self.array(super::stmt::element(&x.ty), pieces),
             Kind::Join(parts) => self.join_parts(parts),
             Kind::Template(bits) => self.template(bits),
@@ -121,7 +118,11 @@ impl<'c> Out<'c> {
                 let p = self.intern_dec(*bytes);
                 self.e(I::I32Const(p));
             }
-            (Kind::Lit(k), _) => self.e(I::I32Const(*k as i32)),
+            (Kind::Lit(k), t) => {
+                let set = t.plain_lits().expect("a literal has its set");
+                let id = self.lit_id(&self.t.lits[set].members[*k]);
+                self.e(I::I32Const(id));
+            }
             _ => {
                 for v in x.ty.vals() {
                     self.zero(v);
@@ -130,22 +131,16 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn fields_of(&self, on: &Ty) -> (u32, &[(String, Ty)]) {
-        match on {
-            Ty::Struct(s, _) => (0, &self.t.structs[*s].fields),
-            Ty::Variant(u, v, _) => (8, &self.t.unions[*u].variants[*v].fields),
-            _ => unreachable!("only an object has fields"),
-        }
-    }
-
     pub(crate) fn field_at(&self, on: &Ty, i: usize) -> (u32, Ty) {
-        let (base, fields) = self.fields_of(on);
-        (base + slot_off(fields, i), fields[i].1.clone())
+        let st = self.t.members(on)[0];
+        (self.field_off(st, i), self.t.fields(st)[i].1.clone())
     }
 
-    pub(crate) fn object_size(&self, on: &Ty) -> u32 {
-        let (base, fields) = self.fields_of(on);
-        base + slots_size(fields)
+    pub(crate) fn tag_off(&self, u: usize) -> u32 {
+        let def = &self.t.unions[u];
+        let st = def.variants[0];
+        let i = self.t.field_named(st, &def.tag);
+        self.field_off(st, i.expect("each member has the tag"))
     }
 
     pub(crate) fn load(&mut self, t: &Ty, off: u32) {
@@ -240,11 +235,8 @@ impl<'c> Out<'c> {
                 self.not_null(a, check);
                 self.narrow(a, b, check);
             }
-            (Ty::Union(..) | Ty::Cases(..), Ty::Variant(_, v, _)) if check => {
-                self.one_of_kinds(&[*v]);
-            }
-            (Ty::Union(..) | Ty::Cases(..), Ty::Cases(_, vs, _)) if check => {
-                self.one_of_kinds(vs);
+            (Ty::Union(u, _) | Ty::Cases(u, ..), Ty::Struct(..) | Ty::Cases(..)) if check => {
+                self.one_of_kinds(*u, to);
             }
             _ => {}
         }
@@ -293,13 +285,20 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    fn one_of_kinds(&mut self, kinds: &[usize]) {
+    fn one_of_kinds(&mut self, u: usize, to: &Ty) {
+        let kept = self.t.members(to);
+        let all = self.kind_ids(u);
+        let own = self.t.unions[u].variants.iter().zip(all);
+        let ids: Vec<i32> = own
+            .filter(|(st, _)| kept.contains(st))
+            .map(|(_, id)| id)
+            .collect();
         let p = self.tmp(ValType::I32);
         let tag = self.tmp(ValType::I32);
         self.e(I::LocalTee(p));
-        self.e(I::I32Load(ma(0, 2)));
+        self.e(I::I32Load(ma(self.tag_off(u), 2)));
         self.e(I::LocalSet(tag));
-        self.is_one_of(tag, kinds);
+        self.is_one_of(tag, &ids);
         self.stop_if_zero();
         self.e(I::LocalGet(p));
     }

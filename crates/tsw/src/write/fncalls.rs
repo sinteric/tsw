@@ -57,14 +57,14 @@ impl Out<'_> {
                     self.fns_in(f, out, seen);
                 }
             }
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
                 let key = Ty::Union(*u, Ro::Mut);
                 if seen.contains(&key) {
                     return;
                 }
                 seen.push(key);
                 for v in &self.t.unions[*u].variants {
-                    for (_, f) in &v.fields {
+                    for (_, f) in self.t.fields(*v) {
                         self.fns_in(f, out, seen);
                     }
                 }

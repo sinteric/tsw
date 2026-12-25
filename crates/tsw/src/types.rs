@@ -23,13 +23,13 @@ pub(crate) enum Ty {
     Never,
     Struct(usize, Ro),
     Union(usize, Ro),
-    Variant(usize, usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
     Array(Box<Ty>, bool, Option<Rc<Known>>),
     Null(Box<Ty>),
     Res(usize),
     Fn(usize),
     Lits(usize),
+    Is(bool),
     Places,
 }
 
@@ -84,7 +84,6 @@ impl Ty {
                 | Ty::Dec
                 | Ty::Struct(..)
                 | Ty::Union(..)
-                | Ty::Variant(..)
                 | Ty::Cases(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
@@ -95,7 +94,6 @@ impl Ty {
         match self {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Deep),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
-            Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Deep),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
             Ty::Array(el, _, k) => Ty::Array(Box::new(el.deep()), true, k.clone()),
             Ty::Null(t) => Ty::Null(Box::new(t.deep())),
@@ -107,7 +105,6 @@ impl Ty {
         match self {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
-            Ty::Variant(u, v, _) => Ty::Variant(*u, *v, Ro::Mut),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
             Ty::Array(el, ..) => Ty::arr(el.plain()),
             Ty::Null(t) => Ty::Null(Box::new(t.plain())),
@@ -117,9 +114,7 @@ impl Ty {
 
     pub(crate) fn readonly(&self) -> bool {
         match self {
-            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
-                *r == Ro::Deep
-            }
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Deep,
             Ty::Array(_, ro, _) => *ro,
             _ => false,
         }
@@ -127,16 +122,15 @@ impl Ty {
 
     pub(crate) fn parts_readonly(&self) -> bool {
         match self {
-            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Variant(_, _, r) | Ty::Cases(_, _, r) => {
-                *r != Ro::Mut
-            }
+            Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r != Ro::Mut,
             _ => false,
         }
     }
 
     pub(crate) fn value(self) -> Ty {
         match self {
-            Ty::Variant(u, _, r) | Ty::Cases(u, _, r) => Ty::Union(u, r),
+            Ty::Cases(u, _, r) => Ty::Union(u, r),
+            Ty::Is(_) => Ty::Bool,
             Ty::Null(t) => Ty::Null(Box::new(t.value())),
             t => t,
         }
@@ -144,7 +138,7 @@ impl Ty {
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {
         match self {
             Ty::Num(n) => Some(n.val()),
-            Ty::Bool | Ty::Res(_) | Ty::Lits(_) | Ty::Places => Some(ValType::I32),
+            Ty::Bool | Ty::Is(_) | Ty::Res(_) | Ty::Lits(_) | Ty::Places => Some(ValType::I32),
             _ => None,
         }
     }
@@ -181,14 +175,6 @@ impl Ty {
     }
 }
 
-pub(crate) fn slot_off(fields: &[(String, Ty)], p: usize) -> u32 {
-    8 * fields[..p].iter().map(|(_, t)| t.slots()).sum::<u32>()
-}
-
-pub(crate) fn slots_size(fields: &[(String, Ty)]) -> u32 {
-    slot_off(fields, fields.len())
-}
-
 #[derive(Clone)]
 pub(crate) struct StructDef {
     pub(crate) name: String,
@@ -197,7 +183,7 @@ pub(crate) struct StructDef {
     pub(crate) ro: Vec<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FnSig {
     pub(crate) params: Vec<Ty>,
     pub(crate) ret: Ty,
@@ -222,13 +208,6 @@ pub(crate) struct ClassDef {
 }
 
 #[derive(Clone)]
-pub(crate) struct Variant {
-    pub(crate) kind: String,
-    pub(crate) fields: Vec<(String, Ty)>,
-    pub(crate) ro: Vec<bool>,
-}
-
-#[derive(Clone)]
 pub(crate) struct LitSet {
     pub(crate) name: Option<String>,
     pub(crate) members: Vec<String>,
@@ -237,7 +216,8 @@ pub(crate) struct LitSet {
 #[derive(Clone)]
 pub(crate) struct UnionDef {
     pub(crate) name: String,
-    pub(crate) variants: Vec<Variant>,
+    pub(crate) tag: String,
+    pub(crate) variants: Vec<usize>,
 }
 
 #[derive(Clone)]

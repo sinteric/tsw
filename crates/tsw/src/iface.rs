@@ -1,9 +1,9 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::wit::{FuncType, Interface, Item, WIT_DEPTH, Wit};
+use crate::wit::{FuncType, Interface, Item, Tag, WIT_DEPTH, Wit};
 
-pub const INTERFACE_FORMAT: u32 = 2;
+pub const INTERFACE_FORMAT: u32 = 3;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -139,9 +139,11 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
         }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
-        Wit::Tagged(n, cs) => {
+        Wit::Tagged(n, tag, cs) => {
             out.push(14);
             n.as_str().encode(out);
+            tag.field.as_str().encode(out);
+            out.push(u8::from(tag.bools));
             count(cs.len(), out);
             for (k, fs) in cs {
                 k.as_str().encode(out);
@@ -255,6 +257,12 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         }
         14 => {
             let n = text(r)?;
+            let field = text(r)?;
+            let bools = match r.read_u8().ok()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
             let mut cs = Vec::new();
             for _ in 0..r.read_var_u32().ok()? {
                 let k = text(r)?;
@@ -265,7 +273,7 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
                 }
                 cs.push((k, fs));
             }
-            Wit::Tagged(n, cs)
+            Wit::Tagged(n, Tag { field, bools }, cs)
         }
         15 => Wit::Decimal,
         16 => Wit::Places,

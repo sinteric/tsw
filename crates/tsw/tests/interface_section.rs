@@ -64,12 +64,21 @@ fn every_wit() -> Interface {
                     ),
                     Wit::Tagged(
                         "Pick".to_owned(),
+                        tsw::Tag::default(),
                         vec![
                             ("none".to_owned(), vec![]),
                             (
                                 "row".to_owned(),
                                 vec![("id".to_owned(), Wit::S64), ("at".to_owned(), rec)],
                             ),
+                        ],
+                    ),
+                    Wit::Tagged(
+                        "Reply".to_owned(),
+                        tsw::Tag::flag("ok"),
+                        vec![
+                            ("true".to_owned(), vec![("n".to_owned(), Wit::S64)]),
+                            ("false".to_owned(), vec![]),
                         ],
                     ),
                     Wit::Decimal,

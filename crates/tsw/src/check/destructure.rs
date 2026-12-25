@@ -6,12 +6,13 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Lib, LocalId, Stmt, StmtKind};
+use crate::ir::{Expr, Kind, Lib, LocalId, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::Ty;
+use crate::types::{Ro, Ty};
 
 use super::assign::Rhs;
 use super::flow::{Fact, Path};
+use super::objlit::key_name;
 use super::stmt::NewVar;
 use super::{C, Check, fail};
 
@@ -207,9 +208,6 @@ impl<'s> Check<'s> {
         mutable: bool,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        if let Some(r) = &op.rest {
-            return no_rest(r.span);
-        }
         let src = self.source(from, out);
         for p in &op.properties {
             if let BindingPattern::AssignmentPattern(a) = &p.value {
@@ -217,6 +215,11 @@ impl<'s> Check<'s> {
             }
             let part = self.field_of(&src, &p.key, p.span)?;
             self.bind(&p.value, part, mutable, out)?;
+        }
+        if let Some(r) = &op.rest {
+            let named = op.properties.iter().filter_map(|p| key_name(&p.key));
+            let part = self.other_fields(&src, &named.collect::<Vec<_>>(), r.span)?;
+            self.bind(&r.argument, part, mutable, out)?;
         }
         Ok(())
     }
@@ -261,7 +264,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn field_of(&self, src: &Source<'s>, key: &'s PropertyKey<'s>, span: Span) -> C<From<'s>> {
+    fn field_of(&mut self, src: &Source<'s>, key: &'s PropertyKey<'s>, span: Span) -> C<From<'s>> {
         let PropertyKey::StaticIdentifier(k) = key else {
             return fail(key.span(), RULE, "name the field: `const { a } = p`");
         };
@@ -328,6 +331,30 @@ impl<'s> Check<'s> {
             path: None,
             frozen: src.frozen,
         }
+    }
+
+    fn other_fields(&mut self, src: &Source<'s>, named: &[&str], span: Span) -> C<From<'s>> {
+        let Ty::Struct(st, ro) = src.ty else {
+            return self.not_in_all(&src.ty, "...", span);
+        };
+        let mut fields = vec![];
+        let mut pairs = vec![];
+        for (i, (n, t)) in self.t.fields(st).iter().enumerate() {
+            if named.contains(&n.as_str()) || self.t.public_field(st, n).is_none() {
+                continue;
+            }
+            pairs.push((i, fields.len()));
+            let t = if ro == Ro::Mut { t.clone() } else { t.deep() };
+            fields.push((n.clone(), t));
+        }
+        let kept = vec![false; fields.len()];
+        let to = self.inline_struct(fields, kept);
+        let kind = Kind::Object(vec![Part::Some(src.whole(span), pairs)]);
+        Ok(From {
+            x: Expr::new(kind, Ty::Struct(to, Ro::Mut), span),
+            path: None,
+            frozen: false,
+        })
     }
 
     pub(crate) fn assign_parts(
@@ -399,10 +426,8 @@ impl<'s> Check<'s> {
         from: From<'s>,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        if let Some(r) = &t.rest {
-            return no_rest(r.span);
-        }
         let src = self.source(from, out);
+        let mut named = vec![];
         for p in &t.properties {
             match p {
                 AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
@@ -410,6 +435,7 @@ impl<'s> Check<'s> {
                         return no_default(or.span());
                     }
                     let name = p.binding.name.as_str();
+                    named.push(name);
                     let x = self.member(src.whole(p.span), name, p.span)?;
                     self.change_local(&p.binding, (None, Rhs::Made(x)), p.span, out)?;
                 }
@@ -421,9 +447,14 @@ impl<'s> Check<'s> {
                         to => to.to_assignment_target(),
                     };
                     let part = self.field_of(&src, &p.name, p.span)?;
+                    named.extend(key_name(&p.name));
                     self.assign_to(to, part, p.span, out)?;
                 }
             }
+        }
+        if let Some(r) = &t.rest {
+            let part = self.other_fields(&src, &named, r.span)?;
+            self.assign_to(&r.target, part, r.span, out)?;
         }
         Ok(())
     }
@@ -452,13 +483,5 @@ fn no_default<T>(span: Span) -> C<T> {
         span,
         RULE,
         "this value is always there, so the default is never used: drop it",
-    )
-}
-
-fn no_rest<T>(span: Span) -> C<T> {
-    fail(
-        span,
-        RULE,
-        "`...rest` in a pattern is not supported: name each field, `const { a, b } = p`",
     )
 }

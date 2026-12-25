@@ -147,7 +147,11 @@ impl<'s> Check<'s> {
             _ => Ty::Lits(set),
         };
         let single = match known.as_ref().map(|k| &k.vals[..]) {
-            Some([Value::Str(s)]) if x.ty != ty && plain_read(&x) => self.t.lit_index(set, s),
+            Some([Value::Str(s)])
+                if x.ty != ty && plain_read(&x) && !matches!(x.ty, Ty::Null(_)) =>
+            {
+                self.t.lit_index(set, s)
+            }
             _ => None,
         };
         let span = x.span;

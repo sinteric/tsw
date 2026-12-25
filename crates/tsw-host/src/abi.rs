@@ -82,7 +82,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             flat_each(x, out);
         }
         Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) => out(RawTy::I32),
-        Wit::Tagged(_, cs) => {
+        Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
             for t in joined(&payloads(cs)) {
                 out(t);
@@ -180,7 +180,7 @@ pub fn flat_len(w: &Wit) -> usize {
         Wit::String | Wit::List(_) | Wit::Decimal => 2,
         Wit::Record(fs) => fs.iter().map(|(_, f)| flat_len(f)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
-        Wit::Tagged(_, cs) => {
+        Wit::Tagged(_, _, cs) => {
             1 + cs
                 .iter()
                 .map(|(_, fs)| fs.iter().map(|(_, f)| flat_len(f)).sum::<usize>())
@@ -229,7 +229,7 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             (align_to(align_to(1, a).saturating_add(s), a), a)
         }
         Wit::Handle(_) | Wit::Func(_) => (4, 4),
-        Wit::Tagged(_, cs) => {
+        Wit::Tagged(_, _, cs) => {
             let (_, _, s, a) = cases_layout(&payloads(cs));
             (s, a)
         }
@@ -730,7 +730,7 @@ impl<'g, 's> Reader<'g, 's> {
         w: &Wit,
         f: impl FnOnce(&str, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
     ) -> Result<X, Error> {
-        let Wit::Tagged(_, cs) = w else {
+        let Wit::Tagged(_, _, cs) = w else {
             return Err(not_wit("tagged union", w));
         };
         self.case_in(&payloads(cs), |i, c, r| f(kind_of(cs, i)?, c, r))
@@ -1141,7 +1141,7 @@ impl<'a> Writer<'a> {
         kind: &str,
         f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Wit::Tagged(_, cs) = w else {
+        let Wit::Tagged(_, _, cs) = w else {
             return Err(not_wit("tagged union", w));
         };
         let i = cs

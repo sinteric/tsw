@@ -18,9 +18,7 @@ impl Check<'_> {
             Ty::Null(x) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
-            Ty::Union(u, _) | Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => {
-                self.crossing_union(*u, span, seen)
-            }
+            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(k) => {
                 let ft = &self.t.fns[*k];
                 for p in ft.params.iter().chain([&ft.ret]) {
@@ -28,6 +26,11 @@ impl Check<'_> {
                 }
                 Ok(())
             }
+            Ty::Is(b) => fail(
+                span,
+                "name-unions-across",
+                format!("`{b}` as a type cannot cross to the host: write `boolean`"),
+            ),
             Ty::NullLit | Ty::Never => fail(
                 span,
                 "null-with-a-type",
@@ -48,9 +51,20 @@ impl Check<'_> {
                 ),
             );
         }
+        let def = &self.t.unions[u];
+        if self.union_parts.iter().any(|(k, _)| *k == u) {
+            return fail(
+                span,
+                "name-unions-across",
+                format!(
+                    "a union crosses to the host as a variant, and a variant needs a name: `type Name = {}`",
+                    def.name
+                ),
+            );
+        }
         seen.push(key);
-        for v in &self.t.unions[u].variants {
-            for (_, f) in &v.fields {
+        for v in &def.variants {
+            for (_, f) in self.t.fields(*v).iter().filter(|(n, _)| *n != def.tag) {
                 self.crossing_in(f, span, seen)?;
             }
         }

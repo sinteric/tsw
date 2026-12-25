@@ -18,7 +18,7 @@ use crate::layout::{
 };
 use crate::runtime::{self, helpers};
 use crate::sites::{BUDGET_GLOBAL, DEPTH_GLOBAL, SITE_GLOBAL, STACK_GLOBAL};
-use crate::types::{Ty, slot_off};
+use crate::types::Ty;
 use crate::{R, casemap, decops, err_rule, numparse, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
@@ -334,29 +334,7 @@ impl Out<'_> {
         let mut c = vec![];
         let fs = &self.t.structs[i].fields;
         for (k, (_, t)) in fs.iter().enumerate() {
-            self.scan_field(&mut c, t, slot_off(fs, k), reloc);
-        }
-        c
-    }
-
-    fn union_case(&self, u: usize, reloc: bool) -> Vec<I<'static>> {
-        let mut c = vec![I::LocalGet(0), I::I32Load(ma(0, 2)), I::LocalSet(2)];
-        for (vi, v) in self.t.unions[u].variants.iter().enumerate() {
-            let mut inner = vec![];
-            for (k, (_, t)) in v.fields.iter().enumerate() {
-                self.scan_field(&mut inner, t, 8 + slot_off(&v.fields, k), reloc);
-            }
-            if inner.is_empty() {
-                continue;
-            }
-            c.extend([
-                I::LocalGet(2),
-                I::I32Const(vi as i32),
-                I::I32Eq,
-                I::If(BlockType::Empty),
-            ]);
-            c.extend(inner);
-            c.push(I::End);
+            self.scan_field(&mut c, t, self.field_off(i, k), reloc);
         }
         c
     }
@@ -436,7 +414,6 @@ impl Out<'_> {
         for t in &self.tids {
             cases.push(match t {
                 Ty::Struct(i, _) => self.struct_case(*i, reloc),
-                Ty::Union(u, _) => self.union_case(*u, reloc),
                 Ty::Array(el, ..) => self.array_case(el, reloc),
                 _ => unreachable!(),
             });

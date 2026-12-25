@@ -196,7 +196,7 @@ impl<T: 'static> Host<T> {
         for (n, t) in &self.types {
             let fits = match t {
                 Wit::Record(_) => true,
-                Wit::Enum(e, _) | Wit::Tagged(e, _) => {
+                Wit::Enum(e, _) | Wit::Tagged(e, ..) => {
                     e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
                 _ => false,
@@ -303,7 +303,7 @@ pub(crate) fn add_type(
     t: &Wit,
 ) -> Result<(), Error> {
     let (name, type_params) = match t {
-        Wit::Enum(e, _) | Wit::Tagged(e, _) => match type_args(e) {
+        Wit::Enum(e, _) | Wit::Tagged(e, ..) => match type_args(e) {
             Some((base, args)) if base == name || e == name => {
                 if !args.iter().all(|a| is_type_param(a)) {
                     uses.push(TypeUse {
@@ -378,7 +378,7 @@ fn handles_in(w: &Wit, out: &mut Vec<String>) {
         }
         Wit::List(t) | Wit::Option(t) => handles_in(t, out),
         Wit::Record(fs) => fs.iter().for_each(|(_, t)| handles_in(t, out)),
-        Wit::Tagged(_, cs) => cs
+        Wit::Tagged(_, _, cs) => cs
             .iter()
             .flat_map(|(_, fs)| fs)
             .for_each(|(_, t)| handles_in(t, out)),

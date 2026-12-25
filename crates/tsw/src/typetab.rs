@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::known::Value;
 use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, StructDef, Ty, UnionDef};
 
 #[derive(Clone, Default)]
@@ -10,6 +12,9 @@ pub(crate) struct Types {
     pub(crate) classes: Vec<Rc<ClassDef>>,
     pub(crate) resources: Vec<ResDef>,
     pub(crate) fns: Vec<Rc<FnSig>>,
+    held_by: HashMap<usize, Vec<usize>>,
+    lits_at: HashMap<Vec<String>, usize>,
+    fns_at: HashMap<Rc<FnSig>, usize>,
 }
 
 fn ro_name(name: &str, r: Ro) -> String {
@@ -40,19 +45,14 @@ impl Types {
             Ty::Never => "never".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
-            Ty::Variant(u, v, r) => {
-                format!(
-                    "{} (kind \"{}\")",
-                    ro_name(&self.unions[*u].name, *r),
-                    self.unions[*u].variants[*v].kind
-                )
-            }
             Ty::Cases(u, vs, r) => {
-                let kinds = vs.iter().map(|v| &self.unions[*u].variants[*v].kind);
+                let def = &self.unions[*u];
+                let kinds: Vec<String> = vs.iter().map(|v| self.kind_shown(*u, *v)).collect();
                 format!(
-                    "{} (kind {})",
-                    ro_name(&self.unions[*u].name, *r),
-                    quoted(kinds, " or ")
+                    "{} ({} {})",
+                    ro_name(&def.name, *r),
+                    def.tag,
+                    kinds.join(" or ")
                 )
             }
             Ty::Array(t, ro, known) => {
@@ -61,7 +61,8 @@ impl Types {
                     (Some(k), Ty::Null(_)) => format!("{} | null", k.shown(" | ")),
                     (Some(k), _) => k.shown(" | "),
                 };
-                let el = if el.contains(' ') {
+                let whole = el.starts_with('{') && matches!(**t, Ty::Struct(_, Ro::Mut));
+                let el = if el.contains(' ') && !whole {
                     format!("({el})")
                 } else {
                     el
@@ -76,6 +77,7 @@ impl Types {
             Ty::Null(t) => format!("{} | null", self.name(t)),
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Lits(i) => self.lits_name(*i),
+            Ty::Is(b) => b.to_string(),
             Ty::Fn(k) => {
                 let ps: Vec<String> = self.fns[*k].params.iter().map(|t| self.name(t)).collect();
                 let ret = self.name(&self.fns[*k].ret);
@@ -89,13 +91,33 @@ impl Types {
     }
 
     pub(crate) fn fn_index(&mut self, f: FnSig) -> usize {
-        match self.fns.iter().position(|x| **x == f) {
-            Some(k) => k,
-            None => {
-                self.fns.push(Rc::new(f));
-                self.fns.len() - 1
-            }
+        if let Some(k) = self.fns_at.get(&f) {
+            return *k;
         }
+        let f = Rc::new(f);
+        self.fns.push(Rc::clone(&f));
+        self.fns_at.insert(f, self.fns.len() - 1);
+        self.fns.len() - 1
+    }
+
+    pub(crate) fn union_holds(&mut self, u: usize, all: Vec<usize>) {
+        for i in &all {
+            let by = self.held_by.entry(*i).or_default();
+            by.retain(|v| *v != u);
+            by.push(u);
+        }
+        Rc::make_mut(&mut self.unions[u]).variants = all;
+    }
+
+    pub(crate) fn unions_with(&self, st: usize) -> Vec<usize> {
+        let by = self.held_by.get(&st).into_iter().flatten().copied();
+        let holds = |u: &usize| {
+            let def = self.unions.get(*u);
+            def.is_some_and(|d| d.variants.contains(&st))
+        };
+        let mut all: Vec<usize> = by.filter(holds).collect();
+        all.sort_unstable();
+        all
     }
 
     pub(crate) fn class_of(&self, t: &Ty) -> Option<usize> {
@@ -105,77 +127,46 @@ impl Types {
         }
     }
 
-    pub(crate) fn assignable(&self, from: &Ty, to: &Ty) -> bool {
-        if from == to || *from == Ty::Never {
-            return true;
-        }
-        match (from, to) {
-            (Ty::Struct(a, f), Ty::Struct(b, t)) => {
-                a == b && self.ro_fits(*f, *t, &self.structs[*a].fields)
-            }
-            (
-                Ty::Union(a, f) | Ty::Variant(a, _, f) | Ty::Cases(a, _, f),
-                Ty::Union(b, t) | Ty::Variant(b, _, t) | Ty::Cases(b, _, t),
-            ) => {
-                let to = self.cases_of(to);
-                a == b
-                    && self.cases_of(from).iter().all(|v| {
-                        to.contains(v) && self.ro_fits(*f, *t, &self.unions[*a].variants[*v].fields)
-                    })
-            }
-            (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
-                let holds = match (k, w) {
-                    (_, None) => true,
-                    (Some(k), Some(w)) => k.within(w),
-                    (None, Some(_)) => false,
-                };
-                holds
-                    && if *t {
-                        a.plain() == b.plain() && self.assignable(a, b)
-                    } else {
-                        !*f && a == b
-                    }
-            }
-            (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
-            (Ty::Lits(_), Ty::Str) => true,
-            (Ty::NullLit, Ty::Null(_)) => true,
-            (Ty::Null(a), Ty::Null(b)) => self.assignable(a, b),
-            (f, Ty::Null(t)) => self.assignable(f, t),
-            _ => false,
-        }
-    }
-
-    pub(crate) fn cases_of(&self, t: &Ty) -> Vec<usize> {
-        match t {
-            Ty::Union(u, _) => (0..self.unions[*u].variants.len()).collect(),
-            Ty::Variant(_, v, _) => vec![*v],
-            Ty::Cases(_, vs, _) => vs.to_vec(),
-            Ty::Null(t) => self.cases_of(t),
-            _ => vec![],
-        }
-    }
-
-    pub(crate) fn of_cases(&self, u: usize, vs: &[usize], r: Ro) -> Ty {
-        match vs {
-            [] => Ty::Never,
-            [v] => Ty::Variant(u, *v, r),
-            vs if vs.len() == self.unions[u].variants.len() => Ty::Union(u, r),
-            vs => Ty::Cases(u, vs.into(), r),
-        }
-    }
-
-    fn ro_fits(&self, from: Ro, to: Ro, fields: &[(String, Ty)]) -> bool {
-        from <= to || (from == Ro::Parts && to == Ro::Mut && self.flat(fields))
-    }
-
     pub(crate) fn flat(&self, fields: &[(String, Ty)]) -> bool {
         fields.iter().all(|(_, t)| t.deep() == *t)
     }
 
+    pub(crate) fn fields(&self, st: usize) -> &[(String, Ty)] {
+        &self.structs[st].fields
+    }
+
+    pub(crate) fn field_named(&self, st: usize, name: &str) -> Option<usize> {
+        self.fields(st).iter().position(|(n, _)| n == name)
+    }
+
+    pub(crate) fn kind_of(&self, u: usize, v: usize) -> Option<Value> {
+        let def = &self.unions[u];
+        let st = def.variants[v];
+        self.only_value(&self.fields(st)[self.field_named(st, &def.tag)?].1)
+    }
+
+    pub(crate) fn kind_shown(&self, u: usize, v: usize) -> String {
+        self.kind_of(u, v).map_or_else(String::new, |k| k.shown())
+    }
+
+    pub(crate) fn only_value(&self, t: &Ty) -> Option<Value> {
+        match t {
+            Ty::Is(b) => Some(Value::Bool(*b)),
+            Ty::Lits(i) => match &self.lits[*i].members[..] {
+                [one] => Some(Value::Str(one.as_str().into())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn lit_set(&mut self, members: Vec<String>) -> usize {
-        if let Some(i) = self.lits.iter().position(|s| s.members == members) {
+        let at = self.lits_at.get(&members).copied();
+        let held = |i: &usize| self.lits.get(*i).is_some_and(|s| s.members == members);
+        if let Some(i) = at.filter(held) {
             return i;
         }
+        self.lits_at.insert(members.clone(), self.lits.len());
         self.lits.push(LitSet {
             name: None,
             members,

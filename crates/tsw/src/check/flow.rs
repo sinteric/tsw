@@ -185,7 +185,64 @@ fn starts(a: &[String], b: &[&str]) -> bool {
     a.len() >= b.len() && a.iter().zip(b).all(|(x, y)| x == y)
 }
 
+#[derive(Clone)]
+pub(crate) struct Owner {
+    ty: Ty,
+    maybe: bool,
+}
+
+pub(crate) fn owner(x: &Expr) -> Option<Owner> {
+    match &x.kind {
+        Kind::Narrow(x, _) | Kind::Fit(x) | Kind::NotNull(x) => owner(x),
+        Kind::Field(on, _) if matches!(on.ty, Ty::Union(..) | Ty::Cases(..)) => Some(Owner {
+            ty: on.ty.clone(),
+            maybe: matches!(on.kind, Kind::NotNull(_)),
+        }),
+        _ => None,
+    }
+}
+
 impl Check<'_> {
+    fn with_part(&self, on: &Ty, name: &str, holds: &Known) -> Ty {
+        let (u, vs, r) = match on {
+            Ty::Union(u, r) => (*u, self.t.all_cases(*u), *r),
+            Ty::Cases(u, vs, r) => (*u, vs.to_vec(), *r),
+            _ => return on.clone(),
+        };
+        let can = |v: &usize| {
+            let st = self.t.unions[u].variants[*v];
+            let p = self.t.field_named(st, name);
+            let ty = p.map(|p| self.t.fields(st)[p].1.clone());
+            let own = ty.and_then(|t| self.values(&Fact::bare(t)));
+            own.is_none_or(|k| k.meets(holds))
+        };
+        let kept: Vec<usize> = vs.into_iter().filter(can).collect();
+        self.t.of_cases(u, &kept, r)
+    }
+
+    pub(crate) fn learn_part(&self, flow: &mut Flow, p: &Path<'_>, owner: Option<&Owner>, f: Fact) {
+        if let Some(o) = owner
+            && let Some((name, rest)) = p.names.split_last()
+            && let Some(holds) = self.values(&f)
+        {
+            let on = self.with_part(&o.ty, name, &holds);
+            if on != o.ty {
+                let one = matches!(on, Ty::Struct(..) | Ty::Never);
+                let on = if o.maybe { on.or_null() } else { on };
+                let whole = Path {
+                    root: p.root,
+                    names: rest.to_vec(),
+                };
+                flow.learn(&whole, Fact::bare(on));
+                flow.forget(p);
+                if one {
+                    return;
+                }
+            }
+        }
+        flow.learn(p, f);
+    }
+
     pub(crate) fn join(&self, a: Flow, b: Flow) -> Flow {
         if !a.live {
             return b;
@@ -245,17 +302,7 @@ impl Check<'_> {
             (Ty::NullLit, t) | (t, Ty::NullLit) => Some(t.clone().or_null()),
             (Ty::Null(a), Ty::Null(b)) => self.wider_ty(a, b).map(Ty::or_null),
             (Ty::Null(a), b) | (b, Ty::Null(a)) => self.wider_ty(a, b).map(Ty::or_null),
-            (
-                Ty::Variant(u, _, r) | Ty::Cases(u, _, r) | Ty::Union(u, r),
-                Ty::Variant(w, _, q) | Ty::Cases(w, _, q) | Ty::Union(w, q),
-            ) if u == w && r == q => {
-                let mut all = self.t.cases_of(a);
-                all.extend(self.t.cases_of(b));
-                all.sort_unstable();
-                all.dedup();
-                Some(self.t.of_cases(*u, &all, *r))
-            }
-            _ => None,
+            (a, b) => self.t.joined(a, b),
         }
     }
 
@@ -263,6 +310,7 @@ impl Check<'_> {
         match t {
             Ty::Null(t) => self.every_value(t, k),
             Ty::Bool => k.vals.len() == 2,
+            Ty::Is(_) => !k.is_empty(),
             Ty::Lits(set) => k.vals.len() == self.t.lits[*set].members.len(),
             _ => false,
         }
@@ -276,6 +324,7 @@ impl Check<'_> {
             Ty::Null(t) => return self.values(&Fact::bare((**t).clone())),
             Ty::Never | Ty::NullLit => vec![],
             Ty::Bool => vec![Value::Bool(true), Value::Bool(false)],
+            Ty::Is(b) => vec![Value::Bool(*b)],
             Ty::Lits(set) => {
                 let ms = &self.t.lits[*set].members;
                 ms.iter().map(|m| Value::Str(m.as_str().into())).collect()
@@ -310,10 +359,12 @@ impl Check<'_> {
     }
 
     fn exact_ty(&self, ty: &Ty, own: &Ty) -> Ty {
-        let cases = self.t.cases_of(own);
         match ty {
             Ty::Null(t) => self.exact_ty(t, own).or_null(),
-            Ty::Union(u, r) if !cases.is_empty() => self.t.of_cases(*u, &cases, *r),
+            Ty::Union(u, r) => match self.t.cases_in(*u, own) {
+                Some(cases) => self.t.of_cases(*u, &cases, *r),
+                None => ty.clone(),
+            },
             t => t.clone(),
         }
     }
@@ -350,10 +401,11 @@ impl Check<'_> {
                 (ty.or_null(), holds)
             }
             (Ty::Null(t), o) => self.reduced(t, o),
-            (Ty::Union(u, r), Ty::Variant(w, ..) | Ty::Cases(w, ..)) if u == w => {
-                (self.t.of_cases(*u, &self.t.cases_of(own), *r), false)
-            }
-            (t, _) => (t.clone(), matches!(t, Ty::Lits(_) | Ty::Bool)),
+            (Ty::Union(u, r), own) => match self.t.cases_in(*u, own) {
+                Some(cases) => (self.t.of_cases(*u, &cases, *r), false),
+                None => (declared.clone(), false),
+            },
+            (t, _) => (t.clone(), matches!(t, Ty::Lits(_) | Ty::Bool | Ty::Is(_))),
         }
     }
 

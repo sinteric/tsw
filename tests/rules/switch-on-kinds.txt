@@ -1,1 +1,1 @@
-3:11: switch works on `x.kind` of a union, on text, numbers and booleans, not on decimal [switch-on-kinds]
+3:11: switch works on text, numbers and booleans, such as the field that tells the members of a union apart, not on decimal [switch-on-kinds]

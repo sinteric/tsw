@@ -1,7 +1,7 @@
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
-use syn::{Attribute, Data, DeriveInput, Fields, LitStr, parse_macro_input};
+use syn::{Attribute, Data, DeriveInput, Fields, LitBool, LitStr, parse_macro_input};
 use tsw::camel;
 
 fn lower_first(name: &str) -> String {
@@ -194,6 +194,42 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     })
 }
 
+fn tag_and_name(attrs: &[Attribute]) -> syn::Result<(String, Option<String>)> {
+    let (mut tag, mut name) = ("kind".to_owned(), None);
+    for a in attrs.iter().filter(|a| a.path().is_ident("tsw")) {
+        a.parse_nested_meta(|m| {
+            if m.path.is_ident("name") {
+                name = Some(m.value()?.parse::<LitStr>()?.value());
+            } else if m.path.is_ident("tag") {
+                tag = m.value()?.parse::<LitStr>()?.value();
+            } else {
+                return Err(m.error("expected `name = \"...\"` or `tag = \"...\"`"));
+            }
+            Ok(())
+        })?;
+    }
+    Ok((tag, name))
+}
+
+fn kind_of(v: &syn::Variant) -> syn::Result<(String, bool)> {
+    let mut out = (lower_first(&v.ident.to_string()), false);
+    for a in v.attrs.iter().filter(|a| a.path().is_ident("tsw")) {
+        a.parse_nested_meta(|m| {
+            if !m.path.is_ident("name") {
+                return Err(m.error("expected `name = \"...\"`, `name = true` or `name = false`"));
+            }
+            let value = m.value()?;
+            out = if value.peek(LitBool) {
+                (value.parse::<LitBool>()?.value.to_string(), true)
+            } else {
+                (value.parse::<LitStr>()?.value(), false)
+            };
+            Ok(())
+        })?;
+    }
+    Ok(out)
+}
+
 #[proc_macro_derive(Tagged, attributes(tsw))]
 pub fn tagged(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -205,12 +241,13 @@ pub fn tagged(input: TokenStream) -> TokenStream {
 struct Case {
     ident: syn::Ident,
     kind: String,
+    flag: bool,
     named: bool,
     fields: Vec<(syn::Ident, String, syn::Type)>,
 }
 
-fn tagged_case(v: &syn::Variant) -> syn::Result<Case> {
-    let kind = renamed(&v.attrs)?.unwrap_or_else(|| lower_first(&v.ident.to_string()));
+fn tagged_case(v: &syn::Variant, tag: &str) -> syn::Result<Case> {
+    let (kind, flag) = kind_of(v)?;
     let mut fields = Vec::new();
     let named = match &v.fields {
         Fields::Unit => false,
@@ -220,10 +257,12 @@ fn tagged_case(v: &syn::Variant) -> syn::Result<Case> {
                     return Err(syn::Error::new_spanned(f, "a Tagged case names its fields"));
                 };
                 let name = renamed(&f.attrs)?.unwrap_or_else(|| camel(&id.to_string()));
-                if name == "kind" {
+                if name == tag {
                     return Err(syn::Error::new_spanned(
                         f,
-                        "`kind` names the case, so no field of a Tagged case is named `kind`",
+                        format!(
+                            "`{tag}` tells the cases apart, so no field of a case is named `{tag}`"
+                        ),
                     ));
                 }
                 fields.push((id.clone(), name, f.ty.clone()));
@@ -240,6 +279,7 @@ fn tagged_case(v: &syn::Variant) -> syn::Result<Case> {
     Ok(Case {
         ident: v.ident.clone(),
         kind,
+        flag,
         named,
         fields,
     })
@@ -306,13 +346,21 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         return Err(syn::Error::new_spanned(input, "Tagged needs an enum"));
     };
     let template = stand_ins(input)?;
+    let (tag, name) = tag_and_name(&input.attrs)?;
     let cases = e
         .variants
         .iter()
-        .map(tagged_case)
+        .map(|v| tagged_case(v, &tag))
         .collect::<syn::Result<Vec<_>>>()?;
+    let bools = cases.iter().any(|c| c.flag);
+    if bools && !cases.iter().all(|c| c.flag) {
+        return Err(syn::Error::new_spanned(
+            input,
+            "the kinds of a Tagged enum are all text or all `true` and `false`",
+        ));
+    }
     let ty = &input.ident;
-    let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
+    let tyname = name.unwrap_or_else(|| ty.to_string());
     let wits = cases.iter().map(|c| {
         let kind = &c.kind;
         let names = c.fields.iter().map(|(_, n, _)| n);
@@ -360,6 +408,10 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
             fn wit() -> ::tsw_host::Wit {
                 ::tsw_host::Wit::Tagged(
                     #name,
+                    ::tsw_host::Tag {
+                        field: ::std::string::String::from(#tag),
+                        bools: #bools,
+                    },
                     ::std::vec![#(#wits),*],
                 )
             }

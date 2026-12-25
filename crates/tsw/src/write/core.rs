@@ -2,24 +2,21 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
 use crate::sites::{STACK_SLOTS, TrapKind};
-use crate::types::{Ro, Ty};
+use crate::types::Ty;
 
 use super::Out;
 
 impl Out<'_> {
     pub(crate) fn tid_of(&mut self, t: &Ty) -> i32 {
         let key = match t.plain() {
-            Ty::Variant(u, _, _) | Ty::Cases(u, _, _) => Ty::Union(u, Ro::Mut),
-            k @ (Ty::Struct(..) | Ty::Union(..) | Ty::Array(..)) => k,
+            k @ (Ty::Struct(..) | Ty::Array(..)) => k,
             _ => return TID_RAW,
         };
-        let pos = match self.tids.iter().position(|x| *x == key) {
-            Some(p) => p,
-            None => {
-                self.tids.push(key);
-                self.tids.len() - 1
-            }
-        };
+        let next = self.tids.len();
+        let pos = *self.tid_at.entry(key.clone()).or_insert(next);
+        if pos == next {
+            self.tids.push(key);
+        }
         1 + pos as i32
     }
 

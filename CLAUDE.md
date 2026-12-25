@@ -307,13 +307,19 @@ call, so the budget covers the work between two awaits.
     more user of it. An async answer is written out when it is given, and
     copied to the program when it asks for it. A tagged union of the language,
     `{ kind: "edge"; edge: Edge } | { kind: "auto" }`, crosses both ways,
-    whole or inside records, lists and `| null`, as `Wit::Tagged(name,
-    cases)`, each case a kind and its fields: the tag is the case's place
-    in that list and the fields are laid out as a record; a tag past the last
-    case stops the program where it comes in. `#[derive(Tagged)]` on a Rust
+    whole or inside records, lists and `| null`, as `Wit::Tagged(name, tag,
+    cases)`, each case a kind and its fields: the discriminant is the case's
+    place in that list and the fields are laid out as a record; one past the
+    last case stops the program where it comes in. `tsw::Tag` names the field
+    that tells the cases apart, `Tag::default()` for `kind`,
+    `Tag::named("type")` for another, and `Tag::flag("ok")` for one whose
+    values are `true` and `false`, whose kinds are then `"true"` and
+    `"false"`. `#[derive(Tagged)]` on a Rust
     enum gives it, a case with no fields or with named fields, its kind the
     case's name with a lower first letter (or `#[tsw(name = "..")]`), its fields
-    in camelCase; `Val::Tagged(kind, fields)` is the run-time form, and
+    in camelCase; `#[tsw(tag = "type")]` on the enum names the field, and
+    `#[tsw(name = true)]` and `#[tsw(name = false)]` on its two cases make it a
+    boolean; `Val::Tagged(kind, fields)` is the run-time form, and
     `abi::Reader::tagged` and `abi::Writer::tagged` the layout. Two tagged
     unions fit when their kinds and each case's fields fit, in any order. A
     union that holds itself does not cross. A `decimal` crosses exactly, as
@@ -431,7 +437,10 @@ that `crates/harness/package-lock.json` pins.
   answered at once, once with every await suspended, its frame copied out,
   the heap overwritten and the frame copied back.
 - `crates/harness/tests/generated.rs`: the same comparison over random
-  programs, with parts in every integer type and in `f32`;
+  programs, with parts in every integer type and in `f32`, and one in four
+  made of object types (`crates/harness/src/generator/objects.rs`): fields in
+  any order, wider objects where fewer fields are asked, `readonly` fields,
+  unions with any tag, spreads and `...rest`;
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -439,12 +448,14 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
-  Three programs outside the tests differ on purpose: `tsc` calls a `const`,
+  Four programs outside the tests differ on purpose: `tsc` calls a `const`,
   or a local function without a written result, "implicitly any" when a loop's
   narrowing depends on it, it takes `a` for
-  `null` after `!(a ?? b)`, which is not so for an `a` of `0`, and it gives
+  `null` after `!(a ?? b)`, which is not so for an `a` of `0`, it gives
   `xs[i]` a type without `null`, so it refuses to compare
-  `xs[0] ?? "other"` with `"other"` when the elements cannot be that.
+  `xs[0] ?? "other"` with `"other"` when the elements cannot be that, and it
+  gives `{ ...s, note: "a" }` a `note` that takes no `null`, where tsw keeps
+  the type of `s`.
 - `crates/harness/tests/ordinary.rs`: 40 small App programs in
   `tests/ordinary/`, each written by an AI model from its request in
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
@@ -707,6 +718,11 @@ that `crates/harness/package-lock.json` pins.
   a host function and a host function type refuse, a readonly default
   refused where it is declared, a namespace name taken by a type, and a
   constructor that reads a field before setting it.
+- `crates/tsw-host/tests/object_types.rs`: on wasmi and on wasmtime, unions
+  told apart by `type` or by a boolean `ok` both ways, their declarations read
+  back, one with another tag not linking, an object with more fields given to
+  the host, and one used under two types by a kept function.
+  `tests/corpus/object_*.ts` run object types against Node.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps

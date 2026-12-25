@@ -283,7 +283,8 @@ impl<'s> Check<'s> {
         };
         on.ty = match on.ty {
             Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
-            Ty::Variant(u, v, _) => Ty::Variant(u, v, Ro::Mut),
+            Ty::Union(u, _) => Ty::Union(u, Ro::Mut),
+            Ty::Cases(u, vs, _) => Ty::Cases(u, vs, Ro::Mut),
             t => t,
         };
         if by.0.is_some() && on_this.is_some() && self.fr().flow.is_unset(name) {
@@ -298,6 +299,7 @@ impl<'s> Check<'s> {
         self.field_writable(m.object.span(), &on.ty, name, m.span)?;
         self.class_field_writable(&on.ty, name, m, on_this.is_some())?;
         let (i, ft) = self.field(&on.ty, name, m.span)?;
+        self.one_field(&on.ty, name, &ft, m.span)?;
         let own = self.change_place(Place::Field(on, i), &Fact::bare(ft), by, span, out)?;
         if on_this.is_some() {
             self.f().flow.set_field(name);
@@ -307,6 +309,17 @@ impl<'s> Check<'s> {
             self.f().flow.forget(&p);
             if let Some(f) = own {
                 self.f().flow.learn(&p, f);
+            }
+        }
+        Ok(())
+    }
+
+    fn one_field(&self, on: &Ty, name: &str, ty: &Ty, span: Span) -> C<()> {
+        for st in self.t.members(on) {
+            let p = self.t.field_named(st, name);
+            let own = p.is_some_and(|p| self.t.same(&self.t.fields(st)[p].1, ty));
+            if !own {
+                return self.not_in_all(on, name, span);
             }
         }
         Ok(())

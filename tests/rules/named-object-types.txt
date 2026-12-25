@@ -1,1 +1,0 @@
-2:15: object literal needs a known type: annotate the variable or parameter [named-object-types]

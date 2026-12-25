@@ -3,7 +3,7 @@ use std::rc::Rc;
 use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, Class, Declaration, Expression, FormalParameter, Function,
     Program, Statement, TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
-    TSNamespaceDeclarationKind, TSType, TSUnionType, VariableDeclaration, VariableDeclarationKind,
+    TSNamespaceDeclarationKind, TSType, VariableDeclaration, VariableDeclarationKind,
     VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
@@ -11,13 +11,14 @@ use oxc_span::{GetSpan, Span};
 use crate::files::EXPORT_FORM;
 use crate::ir::{Export, Expr, Func, FuncId, Host, HostId, Kind, LocalId, Shape, Stmt};
 use crate::syntax::{builtin, unparen};
-use crate::types::{FnSig, Ro, StructDef, Ty, UnionDef, Variant};
+use crate::types::{FnSig, Ro, Ty};
 
 use super::destructure::From;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::infer::Code;
-use super::resolve::{Alias, is_lit_union, is_object_union};
+use super::objects::{Body, bare};
+use super::resolve::{Alias, is_lit_union};
 use super::stmt::NewVar;
 use super::{C, Check, Frame, fail, fail_fix};
 
@@ -188,13 +189,6 @@ impl<'s> Check<'s> {
                 }
             }
             Declaration::TSInterfaceDeclaration(i) => {
-                if !i.extends.is_empty() {
-                    return fail(
-                        i.span,
-                        "no-extends",
-                        "interface extends is not supported: write the fields in one `interface` or `type`",
-                    );
-                }
                 if i.type_parameters.is_some() {
                     let ps = self.type_params(i.type_parameters.as_deref())?;
                     self.gen_type(i.id.name.as_str(), ps, GenKind::Iface(i), i.span)?;
@@ -296,43 +290,21 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    pub(crate) fn new_struct(&mut self, name: &str, cls: Option<usize>) -> usize {
-        self.t.structs.push(Rc::new(StructDef {
-            name: name.to_owned(),
-            fields: vec![],
-            cls,
-            ro: vec![],
-        }));
-        self.t.structs.len() - 1
-    }
-
-    pub(crate) fn new_union(&mut self, name: &str) -> usize {
-        self.t.unions.push(Rc::new(UnionDef {
-            name: name.to_owned(),
-            variants: vec![],
-        }));
-        self.t.unions.len() - 1
-    }
-
     fn register(&mut self, d: &Decls<'s>) {
         for (name, t, span) in &d.aliases {
             let r = self.fresh(name, *span);
             if self.told(r).is_none() {
                 continue;
             }
-            let a = match t {
-                TSType::TSTypeLiteral(_) => Alias::Struct(self.new_struct(name, None)),
-                TSType::TSUnionType(u) if is_object_union(u) => Alias::Union(self.new_union(name)),
-                _ => Alias::Plain(t),
-            };
-            self.aliases.insert(name, a);
+            self.aliases.insert(name, Alias::Plain(t));
         }
         for i in &d.ifaces {
             let n = i.id.name.as_str();
             let r = self.fresh(n, i.id.span);
             if self.told(r).is_some() {
                 let st = self.new_struct(n, None);
-                self.aliases.insert(n, Alias::Struct(st));
+                self.bodies.insert(st, Body::Iface(i));
+                self.made_type(n, Ty::Struct(st, Ro::Mut));
             }
         }
         for c in &d.classes {
@@ -341,7 +313,7 @@ impl<'s> Check<'s> {
             let r = self.fresh(n, id.span);
             if self.told(r).is_some() {
                 let ri = self.new_resource(n);
-                self.aliases.insert(n, Alias::Res(ri));
+                self.made_type(n, Ty::Res(ri));
             }
         }
         for c in &d.uclasses {
@@ -350,9 +322,24 @@ impl<'s> Check<'s> {
             let r = self.fresh(n, id.span);
             if self.told(r).is_some() {
                 let st = self.new_class(n);
-                self.aliases.insert(n, Alias::Struct(st));
+                self.made_type(n, Ty::Struct(st, Ro::Mut));
             }
         }
+        for (name, t, _) in &d.aliases {
+            if let Some(Alias::Plain(p)) = self.aliases.get(name)
+                && std::ptr::eq(*p, *t)
+                && let Some(ty) = self.object_type(name, t)
+            {
+                if let (Ty::Struct(i, _), TSType::TSTypeLiteral(l)) = (&ty, bare(t)) {
+                    self.bodies.insert(*i, Body::Literal(&l.members));
+                }
+                self.made_type(name, ty);
+            }
+        }
+    }
+
+    fn made_type(&mut self, name: &'s str, ty: Ty) {
+        self.aliases.insert(name, Alias::Made(ty));
     }
 
     fn name_alias_lits(&mut self, name: &str, t: &'s TSType<'s>, span: Span) -> C<()> {
@@ -381,18 +368,18 @@ impl<'s> Check<'s> {
             }
         }
         for (name, t, _) in &d.aliases {
-            let r = match (self.aliases.get(name).copied(), t) {
-                (Some(Alias::Struct(i)), TSType::TSTypeLiteral(l)) => {
-                    self.fill_struct(i, &l.members)
-                }
-                (Some(Alias::Union(i)), TSType::TSUnionType(u)) => self.fill_union(i, u),
-                (_, t) => self.resolve(t).map(|_| ()),
+            let r = match self.aliases.get(name).cloned() {
+                Some(Alias::Made(ty)) => self.fill_object(name, &ty, t),
+                _ => self.resolve(t).map(|_| ()),
             };
             self.told(r);
         }
         for i in &d.ifaces {
-            if let Some(Alias::Struct(x)) = self.aliases.get(i.id.name.as_str()).copied() {
-                let r = self.fill_struct(x, &i.body.body);
+            if let Some(Alias::Made(Ty::Struct(x, _))) = self.aliases.get(i.id.name.as_str())
+                && let Some(body) = self.bodies.get(x).copied()
+            {
+                let x = *x;
+                let r = self.fill_struct(x, body);
                 self.told(r);
             }
         }
@@ -404,46 +391,9 @@ impl<'s> Check<'s> {
             let r = self.res_methods(ri, c);
             self.told(r);
         }
-    }
-
-    pub(crate) fn fill_struct(
-        &mut self,
-        i: usize,
-        members: &'s [oxc_ast::ast::TSSignature<'s>],
-    ) -> C<()> {
-        let (fields, ro) = self.fields(members, None)?;
-        let st = Rc::make_mut(&mut self.t.structs[i]);
-        st.fields = fields;
-        st.ro = ro;
-        Ok(())
-    }
-
-    pub(crate) fn fill_union(&mut self, i: usize, u: &'s TSUnionType<'s>) -> C<()> {
-        let mut vs: Vec<Variant> = vec![];
-        for m in &u.types {
-            let TSType::TSTypeLiteral(l) = m else {
-                unreachable!("an object union holds object types");
-            };
-            let mut kind = None;
-            let (fields, ro) = self.fields(&l.members, Some(&mut kind))?;
-            let Some(kind) = kind else {
-                return fail(
-                    l.span,
-                    "kind-in-unions",
-                    "each union member needs `kind: \"...\"`",
-                );
-            };
-            if vs.iter().any(|v| v.kind == kind) {
-                return fail(
-                    l.span,
-                    "one-definition",
-                    format!("duplicate kind \"{kind}\""),
-                );
-            }
-            vs.push(Variant { kind, fields, ro });
-        }
-        Rc::make_mut(&mut self.t.unions[i]).variants = vs;
-        Ok(())
+        let r = self.settle();
+        self.told(r);
+        self.filled = true;
     }
 
     fn taken(&self, name: &str) -> bool {

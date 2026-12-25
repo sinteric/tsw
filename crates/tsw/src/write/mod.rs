@@ -9,7 +9,7 @@ use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stmt};
 use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::sites::{STACK_SLOTS, TrapSite};
 use crate::sitetable::SiteTable;
-use crate::types::{Ro, Ty, slots_size};
+use crate::types::{Ro, Ty};
 use crate::typetab::Types;
 use crate::wit::Interface;
 
@@ -27,6 +27,7 @@ mod lits;
 mod module;
 mod nums;
 mod object;
+mod places;
 mod plan;
 mod shape;
 mod sort;
@@ -36,6 +37,8 @@ mod values;
 
 use asyncs::AsyncOut;
 use budget::Made;
+use lits::{LitIds, lit_ids};
+use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
 use shape::Sig;
 
@@ -61,6 +64,9 @@ pub(crate) struct Out<'c> {
     pub(crate) uses_ftos: bool,
     pub(crate) uses_case: bool,
     pub(crate) uses_inbox: bool,
+    pub(crate) lit_ids: LitIds,
+    pub(crate) lit_texts: Option<u32>,
+    pub(crate) places: Places,
     pub(crate) sites: SiteTable,
     pub(crate) cur_span: Span,
     pub(crate) imports: Vec<Import>,
@@ -75,6 +81,7 @@ pub(crate) struct Out<'c> {
     pub(crate) n_lifts: u32,
     pub(crate) env_ptrs: Vec<Vec<(u32, Ty)>>,
     pub(crate) tids: Vec<Ty>,
+    pub(crate) tid_at: HashMap<Ty, usize>,
     pub(crate) code: Vec<I<'static>>,
     pub(crate) locals: Vec<ValType>,
     pub(crate) n_params: u32,
@@ -127,6 +134,9 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         uses_ftos: false,
         uses_case: false,
         uses_inbox: false,
+        lit_ids: lit_ids(&checked.types),
+        lit_texts: None,
+        places: Places::of(&checked.types, checked.funcs.iter().flatten()),
         sites: SiteTable::default(),
         cur_span: Span::default(),
         imports: vec![],
@@ -141,6 +151,7 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         n_lifts: 0,
         env_ptrs: vec![],
         tids: vec![],
+        tid_at: HashMap::new(),
         code: vec![],
         locals: vec![],
         n_params: 0,
@@ -329,7 +340,7 @@ impl<'c> Out<'c> {
         let Ty::Struct(st, _) = ty else {
             unreachable!("a class is an object")
         };
-        let size = slots_size(&self.t.structs[*st].fields).max(8) as i32;
+        let size = self.struct_size(*st) as i32;
         let tid = self.tid_of(&Ty::Struct(*st, Ro::Mut));
         self.e(I::I32Const(size));
         self.e(I::I32Const(tid));

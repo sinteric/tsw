@@ -284,7 +284,7 @@ impl<'s> Check<'s> {
         }
         let on = self.object_of(m)?;
         match on.ty.clone() {
-            Ty::Struct(..) | Ty::Variant(..) if !self.has_method(&on.ty, method) => {
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
                 if self.field(&on.ty, method, m.span).is_err() {
                     return self.no_method(&on.ty, method, m.span);
                 }

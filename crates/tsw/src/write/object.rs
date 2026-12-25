@@ -1,8 +1,8 @@
 use wasm_encoder::{Instruction as I, ValType};
 
-use crate::ir::{Expr, Piece};
+use crate::ir::{Expr, Part as ObjPart, Piece};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ma};
-use crate::types::Ty;
+use crate::types::{Ro, Ty};
 
 use super::Out;
 
@@ -17,44 +17,51 @@ enum Part {
 }
 
 impl<'c> Out<'c> {
-    pub(crate) fn object(
-        &mut self,
-        ty: &Ty,
-        tag: Option<usize>,
-        from: Option<&'c Expr>,
-        fields: &'c [(usize, Expr)],
-    ) {
-        let size = self.object_size(ty);
-        let source = from.map(|x| {
-            self.expr(x);
-            let at = self.tmp(ValType::I32);
-            self.e(I::LocalSet(at));
-            at
-        });
-        let tid = self.tid_of(&ty.plain());
-        self.e(I::I32Const(size.max(8) as i32));
+    pub(crate) fn object(&mut self, ty: &Ty, parts: &'c [ObjPart]) {
+        let st = self.t.members(ty)[0];
+        let size = self.struct_size(st) as i32;
+        let p = self.new_struct(st);
+        for part in parts {
+            match part {
+                ObjPart::Field(i, x) => {
+                    self.e(I::LocalGet(p));
+                    self.expr(x);
+                    let (off, ty) = self.field_at(ty, *i);
+                    self.store(&ty, off);
+                }
+                ObjPart::All(x) => {
+                    self.e(I::LocalGet(p));
+                    self.expr(x);
+                    self.e(I::I32Const(size));
+                    self.e(COPY);
+                }
+                ObjPart::Some(x, pairs) => {
+                    self.expr(x);
+                    let from = self.tmp(ValType::I32);
+                    self.e(I::LocalSet(from));
+                    for (a, b) in pairs {
+                        let (at, own) = self.field_at(&x.ty, *a);
+                        let (to, want) = self.field_at(ty, *b);
+                        self.e(I::LocalGet(p));
+                        self.e(I::LocalGet(from));
+                        self.load(&own, at);
+                        self.coerce(&own, &want);
+                        self.store(&want, to);
+                    }
+                }
+            }
+        }
+        self.e(I::LocalGet(p));
+    }
+
+    pub(crate) fn new_struct(&mut self, st: usize) -> u32 {
+        let tid = self.tid_of(&Ty::Struct(st, Ro::Mut));
+        self.e(I::I32Const(self.struct_size(st) as i32));
         self.e(I::I32Const(tid));
         self.e(I::Call(self.fb + F_ALLOC));
         let p = self.tmp(ValType::I32);
         self.e(I::LocalSet(p));
-        if let Some(source) = source {
-            self.e(I::LocalGet(p));
-            self.e(I::LocalGet(source));
-            self.e(I::I32Const(size as i32));
-            self.e(COPY);
-        }
-        if let Some(tag) = tag {
-            self.e(I::LocalGet(p));
-            self.e(I::I32Const(tag as i32));
-            self.e(I::I32Store(ma(0, 2)));
-        }
-        for (i, x) in fields {
-            self.e(I::LocalGet(p));
-            self.expr(x);
-            let (off, ty) = self.field_at(ty, *i);
-            self.store(&ty, off);
-        }
-        self.e(I::LocalGet(p));
+        p
     }
 
     pub(crate) fn new_array(&mut self, el: &Ty, len: u32, cap: u32) -> u32 {

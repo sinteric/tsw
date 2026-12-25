@@ -158,6 +158,7 @@ fn a_tagged_union_crosses_in_memory_and_flat() {
     let case = |k: &str, w: Wit| (k.to_owned(), vec![(k.to_owned(), w)]);
     let w = Wit::Tagged(
         "Pick".to_owned(),
+        tsw::Tag::default(),
         vec![
             case("t", Wit::String),
             case("n", Wit::S64),

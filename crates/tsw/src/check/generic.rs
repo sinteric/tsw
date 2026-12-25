@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, MethodDefinitionKind, TSInterfaceDeclaration, TSType,
-    TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
-    TSTypeReference,
+    Class, ClassElement, Expression, MethodDefinitionKind, PropertyKey, TSInterfaceDeclaration,
+    TSSignature, TSType, TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration,
+    TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
 use std::rc::Rc;
@@ -12,11 +12,12 @@ use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
 use super::flow::Fact;
 use super::infer::Code;
-use super::resolve::is_object_union;
+use super::objects::{Body, parts_of};
 use super::undo::Made;
 use super::{C, Check, Fail, fail, fail_fix};
 
 pub(crate) const MAX_DEPTH: usize = 64;
+const MAX_TRIALS: usize = 4;
 
 pub(crate) type Early = Vec<Option<Expr>>;
 
@@ -60,12 +61,18 @@ pub(crate) struct GenFn<'s> {
     pub(crate) host: bool,
 }
 
+fn is_object(e: &Expression<'_>) -> bool {
+    match e {
+        Expression::ParenthesizedExpression(p) => is_object(&p.expression),
+        e => matches!(e, Expression::ObjectExpression(_)),
+    }
+}
+
 fn skip_arg(e: &Expression<'_>) -> bool {
     match e {
         Expression::ParenthesizedExpression(p) => skip_arg(&p.expression),
         Expression::ArrowFunctionExpression(_)
         | Expression::FunctionExpression(_)
-        | Expression::ObjectExpression(_)
         | Expression::NullLiteral(_) => true,
         Expression::ArrayExpression(a) => a.elements.is_empty(),
         _ => false,
@@ -107,6 +114,13 @@ fn mentions(t: &TSType<'_>, params: &[&str]) -> bool {
                     .is_some_and(|ta| mentions(&ta.type_annotation, params))
             }) || mentions(&f.return_type.type_annotation, params)
         }
+        TSType::TSTypeLiteral(l) => l.members.iter().any(|m| match m {
+            TSSignature::TSPropertySignature(p) => {
+                let ta = p.type_annotation.as_ref();
+                ta.is_some_and(|ta| mentions(&ta.type_annotation, params))
+            }
+            _ => false,
+        }),
         TSType::TSTypeReference(r) => {
             let named = match &r.type_name {
                 TSTypeName::IdentifierReference(id) => params.contains(&id.name.as_str()),
@@ -255,22 +269,20 @@ impl<'s> Check<'s> {
         let iname = self.inst_name(n, &key.1);
         let g = self.child_gen(n, &iname, &params, &key.1, "used", span)?;
         let made = match kind {
-            GenKind::Alias(TSType::TSTypeLiteral(_)) | GenKind::Iface(_) => {
-                Ty::Struct(self.new_struct(&iname, None), Ro::Mut)
-            }
-            GenKind::Alias(TSType::TSUnionType(u)) if is_object_union(u) => {
-                Ty::Union(self.new_union(&iname), Ro::Mut)
-            }
-            GenKind::Alias(t) => {
-                let r = self.in_gen(g, |s| s.resolve(t))?;
-                self.note_type(key, &r);
-                return Ok(r);
-            }
+            GenKind::Iface(_) => Ty::Struct(self.new_struct(&iname, None), Ro::Mut),
+            GenKind::Alias(t) => match self.in_gen(g.clone(), |s| Ok(s.object_type(&iname, t)))? {
+                Some(made) => made,
+                None => {
+                    let r = self.in_gen(g, |s| s.resolve(t))?;
+                    self.note_type(key, &r);
+                    return Ok(r);
+                }
+            },
             GenKind::Class(c) => return self.inst_class(c, &iname, key, g),
             GenKind::Res(_) => Ty::Res(self.new_resource(&iname)),
         };
         self.note_type(key, &made);
-        self.in_gen(g, |s| s.fill_type(&made, kind))?;
+        self.in_gen(g, |s| s.fill_type(&iname, &made, kind))?;
         Ok(made)
     }
 
@@ -305,13 +317,10 @@ impl<'s> Check<'s> {
         st
     }
 
-    fn fill_type(&mut self, made: &Ty, kind: GenKind<'s>) -> C<()> {
+    fn fill_type(&mut self, name: &str, made: &Ty, kind: GenKind<'s>) -> C<()> {
         match (made, kind) {
-            (Ty::Struct(i, _), GenKind::Alias(TSType::TSTypeLiteral(l))) => {
-                self.fill_struct(*i, &l.members)
-            }
-            (Ty::Struct(i, _), GenKind::Iface(d)) => self.fill_struct(*i, &d.body.body),
-            (Ty::Union(i, _), GenKind::Alias(TSType::TSUnionType(u))) => self.fill_union(*i, u),
+            (_, GenKind::Alias(t)) => self.fill_object(name, made, t),
+            (Ty::Struct(i, _), GenKind::Iface(d)) => self.fill_struct(*i, Body::Iface(d)),
             (Ty::Res(i), GenKind::Res(c)) => self.res_methods(*i, c),
             _ => unreachable!("inst_type makes the type its kind names"),
         }
@@ -356,6 +365,19 @@ impl<'s> Check<'s> {
         Ok(t)
     }
 
+    fn alone(&mut self, a: &'s Expression<'s>) -> C<Option<Expr>> {
+        if !is_object(a) {
+            return self.expr(a, None).map(Some);
+        }
+        if self.trials == MAX_TRIALS {
+            return Ok(None);
+        }
+        self.trials += 1;
+        let got = self.tried(|s| s.expr(a, None));
+        self.trials -= 1;
+        Ok(got)
+    }
+
     pub(crate) fn type_args(
         &mut self,
         takes: &Takes<'_, 's>,
@@ -393,7 +415,9 @@ impl<'s> Check<'s> {
             if !mentions(pat, params) || skip_arg(a) {
                 continue;
             }
-            let got = self.expr(a, None)?;
+            let Some(got) = self.alone(a)? else {
+                continue;
+            };
             let fact = self.exact(&got.ty.clone().value(), &got);
             self.unify(pat, &fact, params, &mut binds, a.span())?;
             early[k] = Some(got);
@@ -479,6 +503,7 @@ impl<'s> Check<'s> {
                 }
             }
             TSType::TSTypeReference(r) => self.unify_ref(r, got, params, binds, span),
+            TSType::TSTypeLiteral(l) => self.unify_fields(&l.members, &got.ty, params, binds, span),
             _ => Ok(()),
         }
     }
@@ -516,37 +541,85 @@ impl<'s> Check<'s> {
                 };
                 let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
                 self.unify(body, got, &aps, &mut inner, span)?;
-                for (p, a) in ta.params.iter().zip(inner) {
-                    let Some(a) = a else {
-                        continue;
-                    };
-                    let a = a.near.unwrap_or(Fact::bare(a.ty));
-                    self.unify(p, &a, params, binds, span)?;
-                }
-                Ok(())
+                self.unify_args(&ta.params, inner, params, binds, span)
             }
             Some(ta) => {
-                let got = got.ty.plain().value();
-                let Some((gn, gargs)) = self.inst_args.get(&got) else {
+                let whole = got.ty.plain().value();
+                let made = |t: &Ty| self.inst_args.get(t).filter(|(g, _)| *g == n);
+                let within = |st: usize| {
+                    let mut unions = self.t.unions_with(st).into_iter();
+                    unions.find_map(|u| made(&Ty::Union(u, Ro::Mut)))
+                };
+                let found = made(&whole).or_else(|| match whole {
+                    Ty::Struct(st, _) => within(st),
+                    _ => None,
+                });
+                if let Some((_, gargs)) = found {
+                    for (p, a) in ta.params.iter().zip(gargs) {
+                        self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
+                    }
+                    return Ok(());
+                }
+                let Some(GenDecl { params: aps, kind }) = self.gtypes.get(n) else {
                     return Ok(());
                 };
-                if *gn != n {
-                    return Ok(());
-                }
-                for (p, a) in ta.params.iter().zip(gargs) {
-                    self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
-                }
-                Ok(())
+                let members = match kind {
+                    GenKind::Iface(d) => &d.body.body,
+                    GenKind::Alias(TSType::TSTypeLiteral(l)) => &l.members,
+                    _ => return Ok(()),
+                };
+                let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
+                self.unify_fields(members, &got.ty, aps, &mut inner, span)?;
+                self.unify_args(&ta.params, inner, params, binds, span)
             }
         }
+    }
+
+    fn unify_args(
+        &self,
+        pats: &'s [TSType<'s>],
+        inner: Vec<Option<Bound>>,
+        params: &[&'s str],
+        binds: &mut [Option<Bound>],
+        span: Span,
+    ) -> C<()> {
+        for (p, a) in pats.iter().zip(inner) {
+            if let Some(a) = a {
+                let a = a.near.unwrap_or(Fact::bare(a.ty));
+                self.unify(p, &a, params, binds, span)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn unify_fields(
+        &self,
+        members: &'s [TSSignature<'s>],
+        got: &Ty,
+        params: &[&'s str],
+        binds: &mut [Option<Bound>],
+        span: Span,
+    ) -> C<()> {
+        let Ty::Struct(st, _) = got else {
+            return Ok(());
+        };
+        for m in members {
+            if let TSSignature::TSPropertySignature(p) = m
+                && let PropertyKey::StaticIdentifier(k) = &p.key
+                && let Some(ta) = &p.type_annotation
+                && let Some(i) = self.t.field_named(*st, k.name.as_str())
+            {
+                let field = Fact::bare(self.t.fields(*st)[i].1.clone());
+                self.unify(&ta.type_annotation, &field, params, binds, span)?;
+            }
+        }
+        Ok(())
     }
 
     fn plain_alias(&self, n: &str) -> Option<(&'s TSType<'s>, Vec<&'s str>)> {
         let GenDecl { params, kind } = self.gtypes.get(n)?;
         match kind {
-            GenKind::Alias(TSType::TSTypeLiteral(_)) => None,
-            GenKind::Alias(TSType::TSUnionType(u)) if is_object_union(u) => None,
-            GenKind::Alias(t) => Some((*t, params.clone())),
+            GenKind::Alias(t) if !self.all_objects(&parts_of(t).0) => Some((*t, params.clone())),
             _ => None,
         }
     }

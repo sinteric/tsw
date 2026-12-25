@@ -85,7 +85,8 @@ below the code's `###` heading, and their errors carry the code above.
 - `for (const x of xs)` visits the elements of an array in order, as
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
-- Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`.
+- Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`, see
+  [Object types](#object-types).
 - A union of string literals, `type Size = "small" | "large"`, see
   [String unions](#string-unions).
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
@@ -470,27 +471,6 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `named-object-types`
-
-An object type has a name, so that two parts of a program mean the same
-one, and an object literal takes the type of its place.
-
-```ts reject named-object-types
-export function area(w: i64, h: i64): i64 {
-  const box = { w: w, h: h };
-  return box.w * box.h;
-}
-```
-
-```ts fix named-object-types
-type Box = { w: i64; h: i64 };
-
-export function area(w: i64, h: i64): i64 {
-  const box: Box = { w: w, h: h };
-  return box.w * box.h;
-}
-```
-
 ### `no-any`
 
 `any` and `unknown` switch the checks off, so a value has a type of its own.
@@ -684,12 +664,13 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `kind-in-unions`
+### `tag-in-unions`
 
-Each member of a union of object types has a `kind` with its own string, and
-a literal of the union says which one it is.
+The members of a union of object types share one field that tells them apart,
+and a literal of the union says which one it is. The field has any name, and
+in each member a string literal, `true` or `false` of its own.
 
-```ts reject kind-in-unions
+```ts reject tag-in-unions
 type Shape = { kind: "dot" } | { side: i64 };
 
 export function run(n: i64): i64 {
@@ -697,7 +678,7 @@ export function run(n: i64): i64 {
 }
 ```
 
-```ts fix kind-in-unions
+```ts fix tag-in-unions
 type Shape = { kind: "dot" } | { kind: "box"; side: i64 };
 
 export function run(n: i64): i64 {
@@ -1090,8 +1071,9 @@ export function get(n: i64 | null): i64 {
 
 ### `object-spread`
 
-A spread stands once, first in an object literal, and copies an object of the
-same type.
+A spread copies the fields of an object. Fields written after it take the
+place of the ones it gives, so a field written before a spread that has the
+same one would never be used.
 
 ```ts reject object-spread
 type Row = { a: i64; b: i64 };
@@ -1421,9 +1403,10 @@ export function run(n: i64): i64 {
 
 ### `switch-on-kinds`
 
-`switch` works on the `kind` of a union, on a union of strings, on numbers, on
-a `string`, on a `boolean`, and on any of these that may be `null`. Objects,
-arrays and decimals are not compared by it: test them with `if`.
+`switch` works on the field that tells the members of a union apart, on a
+union of strings, on numbers, on a `string`, on a `boolean`, and on any of
+these that may be `null`. Objects, arrays and decimals are not compared by it:
+test them with `if`.
 
 ```ts reject switch-on-kinds
 export function run(n: i64): i64 {
@@ -1903,13 +1886,95 @@ export function count(k: i64): i64 {
 }
 ```
 
+## Object types
+
+- An object type is `type P = { x: i64; y: i64 }` or an `interface`, or it is
+  written in place: `function area(s: { w: f64; h: f64 }): f64`. An object
+  literal with no type in its place has the type of its fields:
+  `const box = { w, h };`. A field that holds `null` or an empty array needs a
+  written type.
+- `interface Note extends Titled, Dated { body: string }` has the fields of
+  the types it extends too. A field written again keeps its type.
+- Two object types with the same fields are the same type, whatever their
+  names and the order of the fields. An object with more fields goes where
+  fewer are asked, and it stays the same object: a change made there is seen
+  here. A literal written in place has the fields of its type and no others.
+- A field that can be set there has the same type on both sides. TypeScript
+  lets `{ note: string }` go to `{ note: string | null }`, where `null` could
+  be put into it. tsw takes it only where the field, or the whole object, is
+  `readonly`: `function show(x: { readonly note: string | null })`. In the
+  same way a `{ id: i64; name: string }[]` goes to `readonly { id: i64 }[]`
+  and not to `{ id: i64 }[]`.
+- A class instance goes where an object type asks for its public fields.
+- A union of object types, `type Item = File | Folder`, holds one of its
+  members. One field tells them apart, with a string literal, `true` or
+  `false` of its own in each member: `kind`, `type`, `ok` or any other name.
+  Members are written in place, named, or unions themselves.
+- A test of that field says which member it is, in `if`, `? :`, `&&` and
+  `switch`, as in TypeScript. Before a test, a field that every member has can
+  be read. It can be set when it has the same type in all of them.
+- A member goes where the union is asked, and so does a union with fewer
+  members.
+- `{ ...a, x: 1 }` is a new object with the fields of `a` and `x`, and
+  `{ ...a, ...b }` takes the fields of `b` over those of `a`. A copy is
+  shallow. A union is copied after a test says which member it is.
+
+```ts example
+interface Entry {
+  readonly name: string;
+}
+
+interface File extends Entry {
+  type: "file";
+  size: i64;
+}
+
+interface Folder extends Entry {
+  type: "folder";
+  items: Item[];
+}
+
+type Item = File | Folder;
+type Saved = { ok: true; count: i64 } | { ok: false; reason: string };
+
+function size(item: Item): i64 {
+  if (item.type === "file") {
+    return item.size;
+  }
+  return item.items.reduce((sum, x) => sum + size(x), 0);
+}
+
+function names(all: readonly { readonly name: string }[]): string {
+  return all.map((x) => x.name).join(", ");
+}
+
+function save(all: Item[], limit: i64): Saved {
+  if (all.length > limit) {
+    return { ok: false, reason: `${names(all)} is too much` };
+  }
+  return { ok: true, count: all.length };
+}
+
+export function run(n: i64): string {
+  const note: File = { type: "file", name: "note", size: n };
+  const { type, ...rest } = note;
+  const all: Item[] = [
+    note,
+    { ...note, name: `copy of ${rest.name}` },
+    { type: "folder", name: "old", items: [note] },
+  ];
+  const saved = save(all, n);
+  return saved.ok ? `${saved.count} saved` : saved.reason;
+}
+```
+
 ## String unions
 
 - `type Size = "small" | "medium" | "large"` is a type whose values are
   those strings and no others. A field or parameter may write the union in
   place: `state: "todo" | "done"`. A union of string literals takes only
-  string literals; other unions are `T | null` or tagged by `kind`, see
-  [Result unions](#result-unions).
+  string literals; other unions are `T | null` or made of object types, see
+  [Object types](#object-types).
 - A string literal where a union is wanted must be one of its members, and
   the compiler names the nearest member when it is not.
 - `const next = "done"` with no type is a `string`, and it is a union member
@@ -1936,8 +2001,8 @@ export function count(k: i64): i64 {
   variable.
 - `Size | null` is read with `??` and narrowed with `!== null`, like any
   `T | null`, and can be a field or an array element.
-- Inside the program a union value is the position of its member, so `===`
-  and `switch` do not read text. To the host a named union is a WIT `enum`,
+- Inside the program a union value is a number that stands for its text, so
+  `===` and `switch` do not read text. To the host a named union is a WIT `enum`,
   see [Values that cross to the host](#values-that-cross-to-the-host).
 
 ```ts example
@@ -1999,7 +2064,7 @@ export function f(n: i64): i64 {
 ### `literals-only-union`
 
 A union of string literals takes only string literals. A value that is one
-of several shapes is a union tagged by `kind`.
+of several shapes is a union of object types.
 
 ```ts reject literals-only-union
 type Id = "none" | i64;
@@ -2024,8 +2089,9 @@ export function f(n: i64): i64 {
 
 ### `name-unions-across`
 
-A string union crosses to the host as a WIT `enum`, and an `enum` has a
-name, so a union that crosses has a `type` name.
+A string union crosses to the host as a WIT `enum` and a union of object
+types as a WIT `variant`, and both have a name, so a union that crosses has a
+`type` name.
 
 ```ts reject name-unions-across
 export function weight(s: "small" | "large"): i64 {
@@ -2214,8 +2280,9 @@ export function widen(n: i64): i64 {
   goes, so a readonly constant is a default only for a readonly parameter:
   copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
 - `const { x, y } = p` and `const { x: left } = p` read fields of a record,
-  a class or a union narrowed to one kind into their own variables, as
-  `const x = p.x` would. `let { x } = p` gives copies the code may
+  a class or a union narrowed to one member into their own variables, as
+  `const x = p.x` would. `const { x, ...rest } = p` copies the fields that are
+  not named into a new object. `let { x } = p` gives copies the code may
   change. `const { x, y } = await load();` waits as `const p = await load();`
   does.
 - `const [a, b] = xs` reads elements from the start of an array. An array can
@@ -2304,16 +2371,15 @@ export function run(n: i64): i64 {
 ### `destructure-names`
 
 A pattern names fields of an object, or elements of an array from its start.
-`...rest` takes the rest of an array; for an object, name each field. A field
-is always there, so it takes no default.
+A field is always there, so it takes no default.
 
 ```ts reject destructure-names
 type P = { x: i64; y: i64 };
 
 export function sum(n: i64): i64 {
   const p: P = { x: n, y: 1 };
-  const { x, ...rest } = p;
-  return x + rest.y;
+  const { x, y = 2 } = p;
+  return x + y;
 }
 ```
 
@@ -3843,12 +3909,14 @@ Promise.
   (`f32` is an `f32`) and a 64-bit one an `i64`. A small integer that comes
   in is cut to its type, as the canonical ABI does: a `u8` keeps its low 8
   bits and an `s8` takes them with their sign.
-- A tagged union, `{ kind: "a"; ... } | { kind: "b"; ... }`, crosses like a
-  record does, as a parameter or result, inside a record or list and as
-  `T | null`, both ways: a WIT `variant` with one case per kind, in the order
-  written, each case's payload a record of that kind's other fields (no
-  payload for a kind with none). `Output::interface` gives it as
-  `Wit::Tagged`, its name and each kind with its fields. Flat, it is an `i32`
+- A union of object types, `{ kind: "a"; ... } | { kind: "b"; ... }`,
+  crosses like a record does, as a parameter or result, inside a record or list and as
+  `T | null`, both ways: a WIT `variant` with one case per member, in the order
+  written, each case's payload a record of that member's other fields (no
+  payload for a member with none). `Output::interface` gives it as
+  `Wit::Tagged`: its name, its `Tag` (the name of the field that tells the
+  members apart, and whether its values are `true` and `false`) and each case
+  with its fields. Flat, it is an `i32`
   case position followed by the places of the case's fields, each place the
   widest of what the cases put there (`i32` with `f32` is `i32`, any other two
   different types are `i64`) and the places a case does not fill are zero; in
@@ -3987,8 +4055,9 @@ export function f(n: i64): i64 {
 
 ### `no-unions-across`
 
-A union of types that are not tagged by `kind`, like `string | i64`, does
-not exist, in the program or at the host: tag it, one kind for each type.
+A union of types that are not object types, like `string | i64`, does not
+exist, in the program or at the host: make an object type for each, with a
+field that tells them apart.
 
 ```ts reject no-unions-across
 declare function total(rs: (string | i64)[]): i64;
@@ -4016,9 +4085,9 @@ export function total(rs: Pick[]): i64 {
 
 ## Result unions
 
-- An operation that can fail returns a union tagged by `kind`:
+- An operation that can fail returns a union whose members say which it is:
   `type Res = { kind: "ok"; value: i64 } | { kind: "err"; code: i64 }`.
-- Look at `kind` before reading other fields: a `switch` with a case for
+- Test `kind` before reading the fields of one member: a `switch` with a case for
   every kind, each ending in `break`, `return` or `continue`, or
   `if (r.kind === "err") { return ...; }`, after which `r` is the other kind.
 - A call whose result can be an error is stored and checked, never dropped.
@@ -4082,7 +4151,9 @@ export function safe(n: i64): i64 {
 
 ### `check-kind-first`
 
-Fields other than `kind` are read only after `kind` is known.
+A field that not every member of a union has, or that differs in type between
+them in a way one type does not hold, is read only after a test says which
+member it is.
 
 ```ts reject check-kind-first
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
@@ -4121,8 +4192,8 @@ export function value(n: i64): i64 {
 
 ### `every-case`
 
-A `switch` on `kind` has a case for every kind. A `switch` on a string union
-has a case for every member, or a `default`.
+A `switch` on the field that tells the members of a union apart has a case for
+every member, or a `default`, and so has a `switch` on a string union.
 
 ```ts reject every-case
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
@@ -4199,74 +4270,24 @@ export function weight(big: boolean): i64 {
 
 ### `known-kind`
 
-A `kind` that the union does not have is a typo.
+An object literal of a union names one of its members. A value that no member
+has is a typo.
 
 ```ts reject known-kind
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
 
-function get(n: i64): R {
-  if (n > 0) {
-    return { kind: "ok", v: n };
-  }
-  return { kind: "err", code: 2 };
-}
-
-export function failed(n: i64): boolean {
-  const r = get(n);
-  return r.kind === "error";
+export function get(n: i64): i64 {
+  const r: R = n > 0 ? { kind: "ok", v: n } : { kind: "error", code: 2 };
+  return r.kind === "ok" ? r.v : -r.code;
 }
 ```
 
 ```ts fix known-kind
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
 
-function get(n: i64): R {
-  if (n > 0) {
-    return { kind: "ok", v: n };
-  }
-  return { kind: "err", code: 2 };
-}
-
-export function failed(n: i64): boolean {
-  const r = get(n);
-  return r.kind === "err";
-}
-```
-
-### `kind-is-not-a-value`
-
-`kind` is only compared or switched on, never stored.
-
-```ts reject kind-is-not-a-value
-type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
-
-function get(n: i64): R {
-  if (n > 0) {
-    return { kind: "ok", v: n };
-  }
-  return { kind: "err", code: 2 };
-}
-
-export function failed(n: i64): boolean {
-  const r = get(n);
-  const k = r.kind;
-  return k === "err";
-}
-```
-
-```ts fix kind-is-not-a-value
-type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };
-
-function get(n: i64): R {
-  if (n > 0) {
-    return { kind: "ok", v: n };
-  }
-  return { kind: "err", code: 2 };
-}
-
-export function failed(n: i64): boolean {
-  const r = get(n);
-  return r.kind === "err";
+export function get(n: i64): i64 {
+  const r: R = n > 0 ? { kind: "ok", v: n } : { kind: "err", code: 2 };
+  return r.kind === "ok" ? r.v : -r.code;
 }
 ```
 
@@ -4325,7 +4346,8 @@ export function run(n: i64): i64 {
 
 ### `no-extends`
 
-Classes do not inherit. Share code through a field or a function.
+Classes do not inherit. Share code through a field or a function. An
+`interface` does extend others, see [Object types](#object-types).
 
 ```ts reject no-extends
 class Base {

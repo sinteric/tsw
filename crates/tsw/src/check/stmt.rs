@@ -325,12 +325,23 @@ impl<'s> Check<'s> {
             ro_init: (written.is_none() && ty.readonly()).then(|| init.span()),
             frozen: self.alias_frozen(init, &ty)?,
         };
+        let parts = match written {
+            Some(_) => vec![],
+            None => self.given_parts(&x),
+        };
         let id = self.let_value(x, &ty, b, &new, d.span, out);
         let path = Path {
             root: id,
             names: vec![],
         };
         if let Some(f) = assigned {
+            self.f().flow.learn(&path, f);
+        }
+        for (name, f) in parts {
+            let path = Path {
+                root: id,
+                names: vec![&name],
+            };
             self.f().flow.learn(&path, f);
         }
         Ok(())
@@ -429,18 +440,20 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn not_ignored(&self, t: &Ty, span: Span) -> C<()> {
-        let (Ty::Union(u, _) | Ty::Variant(u, ..) | Ty::Cases(u, ..)) = t else {
+        let (Ty::Union(u, _) | Ty::Cases(u, ..)) = t else {
             return Ok(());
         };
         let def = &self.t.unions[*u];
-        if !def.variants.iter().any(|v| v.kind == "err") {
+        let err = Some(Value::Str("err".into()));
+        if !(0..def.variants.len()).any(|v| self.t.kind_of(*u, v) == err) {
             return Ok(());
         }
+        let tag = &def.tag;
         fail(
             span,
             "no-ignored-result",
             format!(
-                "this {} may be an error and is ignored: handle it (`switch (r.kind)` or `if (r.kind === \"err\")`)",
+                "this {} may be an error and is ignored: handle it (`switch (r.{tag})` or `if (r.{tag} === \"err\")`)",
                 def.name
             ),
         )
