@@ -26,6 +26,8 @@ mod errors;
 mod expr;
 mod fixed;
 mod fncalls;
+mod groups;
+mod iface;
 mod ints;
 mod lits;
 mod module;
@@ -33,6 +35,7 @@ mod nums;
 mod object;
 mod places;
 mod plan;
+mod reach;
 mod shape;
 mod sort;
 mod stmt;
@@ -74,7 +77,7 @@ pub(crate) struct Out<'c> {
     pub(crate) sites: SiteTable,
     pub(crate) cur_span: Span,
     pub(crate) imports: Vec<Import>,
-    pub(crate) wit_imports: Vec<(String, Vec<Ty>, Ty)>,
+    pub(crate) wit_imports: Vec<Host>,
     pub(crate) boundary: BTreeMap<String, (Vec<Ty>, Ty)>,
     pub(crate) host_at: Vec<HostAt>,
     pub(crate) call_hosts: HashMap<usize, HostAt>,
@@ -192,7 +195,7 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
     let wasm = out.program(checked)?;
     Ok(Written {
         wasm,
-        interface: out.interface(),
+        interface: out.interface(checked),
         sites: out.sites.resolve(src),
         widenings,
     })

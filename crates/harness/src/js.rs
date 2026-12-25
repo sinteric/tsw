@@ -86,11 +86,10 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
 pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
     let mut out = vec![];
     for item in &iface.exports {
-        let result = iface.export(&format!("{}$result", item.name));
-        let given = result.map_or(&item.result, |r| &r.result);
-        let params: Option<Vec<Scalar>> = item.params.iter().map(scalar).collect();
-        let ret = given.as_ref().map_or(Some(Scalar::Void), scalar);
-        if item.name.contains(['$', '[']) || item.name.starts_with("__") {
+        let func = &item.func;
+        let params: Option<Vec<Scalar>> = func.params.iter().map(|(_, w)| scalar(w)).collect();
+        let ret = func.result.as_ref().map_or(Some(Scalar::Void), scalar);
+        if item.name.starts_with('[') {
             continue;
         }
         if let (Some(params), Some(ret)) = (params, ret) {
@@ -98,7 +97,7 @@ pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
                 name: item.name.clone(),
                 params,
                 ret,
-                is_async: result.is_some(),
+                is_async: func.is_async,
             });
         }
     }

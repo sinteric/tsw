@@ -2,6 +2,7 @@ use oxc_span::Span;
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use super::Out;
+use super::groups::groups;
 use crate::layout::{G_BUDGET, G_SITE};
 use crate::sites::TrapKind;
 
@@ -118,63 +119,12 @@ impl Out<'_> {
 }
 
 fn cyclic(adj: &[Vec<usize>]) -> Vec<bool> {
-    let n = adj.len();
-    let mut index = vec![usize::MAX; n];
-    let mut low = vec![0usize; n];
-    let mut on_stack = vec![false; n];
-    let mut stack = vec![];
-    let mut out = vec![false; n];
-    let mut next = 0usize;
-    for root in 0..n {
-        if index[root] != usize::MAX {
-            continue;
-        }
-        let mut work = vec![(root, 0usize)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(top) = work.last_mut() {
-            let v = top.0;
-            if let Some(&w) = adj[v].get(top.1) {
-                top.1 += 1;
-                if index[w] == usize::MAX {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    work.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            work.pop();
-            if let Some(&(u, _)) = work.last() {
-                low[u] = low[u].min(low[v]);
-            }
-            if low[v] == index[v] {
-                let scc = pop_component(&mut stack, &mut on_stack, v);
-                let looped = scc.len() > 1 || adj[v].contains(&v);
-                for w in scc {
-                    out[w] = looped;
-                }
-            }
+    let mut out = vec![false; adj.len()];
+    for group in groups(adj) {
+        let looped = group.len() > 1 || group.iter().any(|v| adj[*v].contains(v));
+        for v in group {
+            out[v] = looped;
         }
     }
     out
-}
-
-fn pop_component(stack: &mut Vec<usize>, on_stack: &mut [bool], root: usize) -> Vec<usize> {
-    let mut scc = vec![];
-    while let Some(w) = stack.pop() {
-        on_stack[w] = false;
-        scc.push(w);
-        if w == root {
-            break;
-        }
-    }
-    scc
 }

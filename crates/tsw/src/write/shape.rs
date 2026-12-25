@@ -1,8 +1,6 @@
 use wasm_encoder::ValType;
 
-use crate::known::Value;
 use crate::types::Ty;
-use crate::wit::{FuncType, Interface, Item, Tag, Wit};
 
 use super::Out;
 
@@ -30,92 +28,6 @@ pub(crate) fn tag_width(n: usize) -> u32 {
 }
 
 impl Out<'_> {
-    pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
-        Some(match t {
-            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) | Ty::Unknown => return None,
-            Ty::Num(n) => n.wit(),
-            Ty::Bool => Wit::Bool,
-            Ty::Str => Wit::String,
-            Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
-            Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
-            Ty::Struct(i, _) => Wit::Record(
-                self.t.structs[*i]
-                    .fields
-                    .iter()
-                    .map(|(n, f)| Some((n.clone(), self.wit(f)?)))
-                    .collect::<Option<_>>()?,
-            ),
-            Ty::Res(i) => Wit::Handle(self.t.resources[*i].name.clone()),
-            Ty::Lits(i) => Wit::Enum(self.t.lits_name(*i), self.t.lits[*i].members.clone()),
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.wit_union(*u)?,
-            Ty::Dec => Wit::Decimal,
-            Ty::Places => Wit::Places,
-            Ty::Fn(k) => {
-                let f = &self.t.fns[*k];
-                Wit::Func(Box::new(FuncType::new(
-                    f.params
-                        .iter()
-                        .map(|t| self.wit(t))
-                        .collect::<Option<_>>()?,
-                    self.wit(&f.ret),
-                    f.asy,
-                )))
-            }
-        })
-    }
-
-    fn wit_union(&self, u: usize) -> Option<Wit> {
-        let def = &self.t.unions[u];
-        let mut bools = false;
-        let mut cases = vec![];
-        for (v, st) in def.variants.iter().enumerate() {
-            let kind = match self.t.kind_of(u, v)? {
-                Value::Str(s) => s.to_string(),
-                Value::Bool(b) => {
-                    bools = true;
-                    b.to_string()
-                }
-                Value::Num(_) => return None,
-            };
-            let own = self.t.fields(*st).iter().filter(|(n, _)| *n != def.tag);
-            let fields = own.map(|(n, f)| Some((n.clone(), self.wit(f)?)));
-            cases.push((kind, fields.collect::<Option<_>>()?));
-        }
-        let tag = Tag {
-            field: def.tag.clone(),
-            bools,
-        };
-        Some(Wit::Tagged(def.name.clone(), tag, cases))
-    }
-
-    fn item(&self, name: &str, params: &[Ty], ret: &Ty) -> Item {
-        Item {
-            name: name.to_owned(),
-            params: params.iter().filter_map(|t| self.wit(t)).collect(),
-            result: self.wit(ret),
-        }
-    }
-
-    pub(crate) fn interface(&self) -> Interface {
-        let mut imports: Vec<Item> = self
-            .wit_imports
-            .iter()
-            .map(|(n, p, r)| self.item(n, p, r))
-            .collect();
-        imports.sort_by(|a, b| a.name.cmp(&b.name));
-        imports.dedup_by(|a, b| a.name == b.name);
-        let mut exports: Vec<Item> = self
-            .boundary
-            .iter()
-            .map(|(n, (p, r))| self.item(n, p, r))
-            .collect();
-        for (n, p, r) in self.call_items() {
-            exports.push(self.item(&n, &p, &r));
-        }
-        exports.sort_by(|a, b| a.name.cmp(&b.name));
-        Interface { imports, exports }
-    }
-
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {
         match t {
             Ty::Void | Ty::NullLit | Ty::Never => vec![],

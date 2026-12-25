@@ -1,6 +1,11 @@
 use tsw_host::abi::{Reader, Writer};
 use tsw_host::{Cx, Engine, Enum, Error, GuestFn, Host, Kept, Record, Resource, Value, Wit};
 
+fn named(ws: Vec<Wit>) -> Vec<(String, Wit)> {
+    let name = |(i, w)| (tsw::param_name(i), w);
+    ws.into_iter().enumerate().map(name).collect()
+}
+
 fn build(src: &str) -> tsw::Output {
     tsw::compile(src).unwrap_or_else(|e| panic!("compile: {e:?}"))
 }
@@ -120,7 +125,7 @@ export function go(d: i64, x: i64): i64 { return opt(toU32(d), x); }
 fn an_option_discriminant_past_one_is_an_error() {
     let out = build(RAW_OPT);
     let mut iface = out.interface.clone();
-    import_mut(&mut iface, "opt").params = vec![Wit::Option(Box::new(Wit::S64))];
+    import_mut(&mut iface, "opt").func.params = named(vec![Wit::Option(Box::new(Wit::S64))]);
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);
         h.func(
@@ -167,7 +172,8 @@ export function put(p: i64): i64 { sink(toU32(p)); return 0; }
 fn a_list_of_empty_records_stays_inside_memory() {
     let out = build(RAW_PN);
     let mut iface = out.interface.clone();
-    import_mut(&mut iface, "take").params = vec![Wit::List(Box::new(Wit::Record(vec![])))];
+    import_mut(&mut iface, "take").func.params =
+        named(vec![Wit::List(Box::new(Wit::Record(vec![])))]);
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);
         h.func(
@@ -242,15 +248,15 @@ fn addresses_near_4_gib_do_not_wrap() {
     let out = build(RAW_PN);
     let wasm = with_full_memory(&out.wasm);
     let mut iface = out.interface;
-    import_mut(&mut iface, "take").params = vec![Wit::List(Box::new(Wit::String))];
+    import_mut(&mut iface, "take").func.params = named(vec![Wit::List(Box::new(Wit::String))]);
     let sink = import_mut(&mut iface, "sink");
-    sink.params = vec![];
-    sink.result = Some(Wit::String);
+    sink.func.params = vec![];
+    sink.func.result = Some(Wit::String);
     iface.imports.retain(|i| i.name != "sink");
     iface.imports.push(tsw::Item {
         name: "sink".to_owned(),
-        params: vec![],
-        result: Some(Wit::String),
+        func: tsw::FuncType::new(vec![], Some(Wit::String), false),
+        hosts: vec![],
     });
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);
@@ -406,9 +412,9 @@ export function f(x: i64): i64 { return g(x) + 1; }
 fn an_interface_that_does_not_fit_the_wasm_fails_to_link() {
     let out = build(MISMATCH);
     let mut wrong_export = out.interface.clone();
-    export_mut(&mut wrong_export, "f").params = vec![Wit::F64];
+    export_mut(&mut wrong_export, "f").func.params = named(vec![Wit::F64]);
     let mut wrong_import = out.interface.clone();
-    import_mut(&mut wrong_import, "g").params = vec![Wit::String];
+    import_mut(&mut wrong_import, "g").func.params = named(vec![Wit::String]);
     for e in Engine::ALL {
         let mut h = Host::<()>::new(*e);
         h.func("g", |_: &mut Cx<'_, ()>, s: String| -> Result<i64, Error> {

@@ -92,7 +92,7 @@ impl Wasm {
             store: &mut self.store,
             inst: self.inst,
         };
-        let flat = canon::lower_args(&mut g, &item.params, args).expect("lower");
+        let flat = canon::lower_args(&mut g, &item.func.param_types(), args).expect("lower");
         let r = self.raw(name, &flat);
         let [W::I32(fp)] = r.as_slice() else {
             panic!("{name} returns {r:?}, not a frame");
@@ -106,17 +106,12 @@ impl Wasm {
         done.read(&self.store, fp as usize, &mut state)
             .expect("frame");
         assert_eq!(i64::from_le_bytes(state), -1, "{name} finished at once");
-        let res = self
-            .iface
-            .export(&format!("{name}$result"))
-            .expect("result in the interface")
-            .clone();
         let r = self.raw(&format!("{name}$result"), &[W::I32(fp)]);
         let mut g = InStore {
             store: &mut self.store,
             inst: self.inst,
         };
-        canon::take_result(&mut g, res.result.as_ref(), &r)
+        canon::take_result(&mut g, item.func.result.as_ref(), &r)
             .expect("take")
             .expect("a value")
     }

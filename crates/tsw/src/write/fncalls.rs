@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
+use crate::ir::Host;
 use crate::layout::{F_ALLOC, ma};
 use crate::types::{Num, Ro, StructDef, Ty};
-use crate::wit::{Wit, call_export_name, call_host_name};
+use crate::wit::{Wit, call_export_name, call_host_name, param_name};
 
 use super::shape::Sig;
 use super::{Import, Out};
@@ -17,20 +18,25 @@ const WRAP_SUB: u32 = 16;
 
 impl Out<'_> {
     pub(crate) fn crossing_fns(&self) -> Vec<usize> {
-        let mut out = vec![];
-        let mut seen = vec![];
         let imported = self
             .wit_imports
             .iter()
-            .flat_map(|(_, ps, r)| ps.iter().chain([r]));
+            .flat_map(|h| h.params.iter().chain([&h.ret]));
         let exported = self
             .boundary
             .values()
             .flat_map(|(ps, r)| ps.iter().chain([r]));
-        for t in imported.chain(exported) {
+        let mut out = self.fns_among(imported.chain(exported));
+        out.sort_unstable();
+        out
+    }
+
+    pub(crate) fn fns_among<'t>(&self, ts: impl IntoIterator<Item = &'t Ty>) -> Vec<usize> {
+        let mut out = vec![];
+        let mut seen = vec![];
+        for t in ts {
             self.fns_in(t, &mut out, &mut seen);
         }
-        out.sort_unstable();
         out
     }
 
@@ -74,7 +80,7 @@ impl Out<'_> {
     }
 
     fn func_type(&self, k: usize) -> crate::wit::FuncType {
-        match self.wit(&Ty::Fn(k)) {
+        match self.t.wit(&Ty::Fn(k)) {
             Some(Wit::Func(f)) => *f,
             _ => unreachable!(),
         }
@@ -84,13 +90,22 @@ impl Out<'_> {
         call_export_name(&self.func_type(k))
     }
 
+    pub(crate) fn value_import(&self, k: usize) -> String {
+        call_host_name(&self.func_type(k))
+    }
+
     pub(crate) fn host_fns_for(&mut self, ks: &[usize]) {
         for &k in ks {
-            let name = call_host_name(&self.func_type(k));
             let ft = Rc::clone(&self.t.fns[k]);
             let mut params = vec![Ty::Fn(k)];
             params.extend(ft.params.iter().cloned());
-            let at = self.import_fn(&name, params, &ft.ret, ft.asy);
+            let at = self.import_fn(Host {
+                name: self.value_import(k),
+                names: (0..params.len()).map(param_name).collect(),
+                params,
+                ret: ft.ret.clone(),
+                asy: ft.asy,
+            });
             self.call_hosts.insert(k, at);
         }
     }
@@ -182,23 +197,6 @@ impl Out<'_> {
             } else {
                 let (s, f) = self.call_sync(k);
                 out.push((name, s, f));
-            }
-        }
-        out
-    }
-
-    pub(crate) fn call_items(&self) -> Vec<(String, Vec<Ty>, Ty)> {
-        let mut out = vec![];
-        for k in self.crossing_fns() {
-            let name = self.call_export(k);
-            let ft = &self.t.fns[k];
-            let mut params = vec![Ty::Fn(k)];
-            params.extend(ft.params.iter().cloned());
-            if ft.asy {
-                out.push((name.clone(), params, Ty::Void));
-                out.push((format!("{name}$result"), vec![], ft.ret.clone()));
-            } else {
-                out.push((name, params, ft.ret.clone()));
             }
         }
         out

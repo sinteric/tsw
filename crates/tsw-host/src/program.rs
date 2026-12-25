@@ -306,11 +306,7 @@ fn set_budget<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
 }
 
 fn result_wit<T>(g: &mut dyn Guest<T>, export: &str) -> Result<Option<tsw::Wit>, Error> {
-    Ok(g.state()
-        .shape
-        .export(&format!("{export}$result"))?
-        .result
-        .clone())
+    Ok(g.state().shape.export(export)?.result.clone())
 }
 
 fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<Run<R>, Error> {
@@ -522,12 +518,7 @@ impl<T: 'static> Program<T> {
     pub fn complete<R: Ret, V: Ret>(&mut self, task: Task<R>, value: V) -> Result<Run<R>, Error> {
         let g = self.g();
         g.state().shape.own(task.prog, "this task")?;
-        let want = g
-            .state()
-            .shape
-            .import(&format!("[result]{}", task.import))?
-            .result
-            .clone();
+        let want = g.state().shape.import(&task.import)?.result.clone();
         if !V::AT_RUN_TIME && !fit_all(&[], V::wit().as_ref(), &[], want.as_ref(), &[]) {
             return Err(Error::ty(format!(
                 "`{}` answers with {want:?}, not {:?}",

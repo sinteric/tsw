@@ -89,8 +89,12 @@ fn a_section_that_names_another_type_than_the_host_gives_is_refused() {
         .iter_mut()
         .find(|i| i.name == "len")
         .expect("len");
-    assert_eq!(len.params, vec![Wit::String], "len takes a string");
-    len.params = vec![Wit::List(Box::new(Wit::S64))];
+    assert_eq!(
+        len.func.param_types(),
+        vec![Wit::String],
+        "len takes a string"
+    );
+    len.func.params[0].1 = Wit::List(Box::new(Wit::S64));
     let wasm = tsw::write_interface(&out.wasm, &iface);
     for e in Engine::ALL {
         let m = link_error(host(*e).instantiate_wasm(&wasm, ()));

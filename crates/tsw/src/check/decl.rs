@@ -19,6 +19,7 @@ use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::infer::Code;
 use super::inherit::ERROR;
+use super::named::param_names;
 use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
 use super::stmt::NewVar;
@@ -477,6 +478,7 @@ impl<'s> Check<'s> {
         self.crossing_sig(Code::Fn(f), &sig)?;
         Ok(self.new_host(Host {
             name: name.to_owned(),
+            names: param_names(&f.params),
             params: sig.params,
             ret: sig.ret,
             asy: sig.asy,
@@ -537,6 +539,7 @@ impl<'s> Check<'s> {
         if exported {
             exports.push(Export {
                 name: name.to_owned(),
+                names: param_names(code.params()),
                 func,
             });
         }

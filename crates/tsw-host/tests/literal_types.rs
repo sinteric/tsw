@@ -60,7 +60,7 @@ fn an_inline_union_with_a_named_union_s_literals_is_that_type() {
     for src in [late, early] {
         let o = build(src);
         assert_eq!(
-            o.interface.export("weight").expect("export").params[0],
+            o.interface.export("weight").expect("export").func.params[0].1,
             size
         );
     }

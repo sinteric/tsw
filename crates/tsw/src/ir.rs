@@ -10,8 +10,10 @@ pub(crate) type LocalId = usize;
 pub(crate) type FuncId = usize;
 pub(crate) type HostId = usize;
 
+#[derive(Clone)]
 pub(crate) struct Host {
     pub(crate) name: String,
+    pub(crate) names: Vec<String>,
     pub(crate) params: Vec<Ty>,
     pub(crate) ret: Ty,
     pub(crate) asy: bool,
@@ -19,6 +21,7 @@ pub(crate) struct Host {
 
 pub(crate) struct Export {
     pub(crate) name: String,
+    pub(crate) names: Vec<String>,
     pub(crate) func: FuncId,
 }
 

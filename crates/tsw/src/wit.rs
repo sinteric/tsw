@@ -1,3 +1,5 @@
+use crate::world::WorldType;
+
 pub(crate) const WIT_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +83,10 @@ impl FuncType {
             is_async,
         }
     }
+
+    pub fn param_types(&self) -> Vec<Wit> {
+        self.params.iter().map(|(_, w)| w.clone()).collect()
+    }
 }
 
 pub fn call_export_name(f: &FuncType) -> String {
@@ -92,11 +98,7 @@ pub fn call_host_name(f: &FuncType) -> String {
 }
 
 fn plain(f: &FuncType) -> String {
-    let f = FuncType::new(
-        f.params.iter().map(|(_, w)| w.clone()).collect(),
-        f.result.clone(),
-        f.is_async,
-    );
+    let f = FuncType::new(f.param_types(), f.result.clone(), f.is_async);
     crate::world::func_type_ts(&f, &[])
 }
 
@@ -112,17 +114,22 @@ pub fn param_name(i: usize) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub name: String,
-    pub params: Vec<Wit>,
-    pub result: Option<Wit>,
+    pub func: FuncType,
+    pub hosts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Interface {
     pub imports: Vec<Item>,
     pub exports: Vec<Item>,
+    pub types: Vec<WorldType>,
 }
 
 impl Interface {
+    pub fn ts_type(&self, w: &Wit) -> String {
+        crate::world::wit_ts(w, &self.types)
+    }
+
     pub fn import(&self, name: &str) -> Option<&Item> {
         self.imports.iter().find(|i| i.name == name)
     }

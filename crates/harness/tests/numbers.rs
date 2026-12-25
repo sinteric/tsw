@@ -294,19 +294,23 @@ fn the_interface_names_the_wit_types() {
     let out = tsw::compile(SRC).expect("compiles");
     let mix = out.interface.import("mix").expect("mix");
     assert_eq!(
-        mix.params,
+        mix.func.param_types(),
         [Wit::String, Wit::F32, Wit::S64, Wit::U32, Wit::S8]
     );
-    assert_eq!(mix.result, Some(Wit::F64));
+    assert_eq!(mix.func.result, Some(Wit::F64));
     let i = out.interface.import("echoI").expect("echoI");
-    assert_eq!(i.params, [Wit::S32]);
-    assert_eq!(i.result, Some(Wit::S32));
+    assert_eq!(i.func.param_types(), [Wit::S32]);
+    assert_eq!(i.func.result, Some(Wit::S32));
     assert_eq!(
-        out.interface.import("low16").expect("low16").result,
+        out.interface.import("low16").expect("low16").func.result,
         Some(Wit::S16)
     );
     assert_eq!(
-        out.interface.import("wide").expect("wide").params,
+        out.interface
+            .import("wide")
+            .expect("wide")
+            .func
+            .param_types(),
         [Wit::U64]
     );
 }
