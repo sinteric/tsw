@@ -265,13 +265,6 @@ impl<'s> Check<'s> {
                 "a constructor cannot be async: wait in an async function first, `const v = await f(...);`, then pass `v` to `new`",
             );
         }
-        if let Some(r) = &m.value.params.rest {
-            return fail(
-                r.span,
-                "plain-parameters",
-                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
-            );
-        }
         let mut out = vec![];
         let mut ds = vec![];
         for prm in &m.value.params.items {
@@ -285,6 +278,10 @@ impl<'s> Check<'s> {
             let t = self.param_type(prm)?;
             ds.push(self.param_default(prm, &t)?);
             out.push(t);
+        }
+        if let Some(r) = &m.value.params.rest {
+            out.push(self.rest_type(r)?);
+            ds.push(Fill::Rest);
         }
         Ok((out, ds))
     }

@@ -201,3 +201,51 @@ fn a_switch_on_every_boolean_ends_the_function() {
     let missing = src.replace("    case false:\n      return 2;\n", "");
     assert_eq!(errors(&missing), ["1:8 every-path-returns"]);
 }
+
+#[test]
+fn a_rest_parameter_takes_what_fits_its_list() {
+    let sum = "function sum(first: i64, ...more: i64[]): i64 {
+  return first + more.length;
+}
+";
+    for (call, want) in [
+        ("sum()", "argument-count"),
+        ("sum(...[1])", "rest-parameters"),
+        ("sum(1, \"a\")", "type-mismatch"),
+        ("sum(1, ...[\"a\"])", "type-mismatch"),
+        ("sum(1, ...5)", "type-mismatch"),
+        ("Math.max(...[1, 2])", "rest-parameters"),
+    ] {
+        let src = format!("{sum}export function run(): i64 {{\n  return {call};\n}}\n");
+        let got = errors(&src);
+        assert!(got[0].ends_with(want), "{call}: {got:?}");
+    }
+    let src = format!("{sum}export function run(): i64 {{\n  return sum();\n}}\n");
+    assert_eq!(message(&src), "`sum` takes at least 1 argument(s)");
+}
+
+#[test]
+fn a_function_with_a_rest_parameter_is_not_a_value() {
+    for src in [
+        "function f(...xs: i64[]): i64 {\n  return xs.length;\n}\nexport function run(): i64 {\n  return [1].map(f).length;\n}\n",
+        "function f(...xs: i64[]): i64 {\n  return xs.length;\n}\nexport function run(): i64 {\n  const g: (x: i64) => i64 = f;\n  return g(1);\n}\n",
+        "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  return [1].map(f).length;\n}\n",
+        "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  const g = f;\n  return g(1);\n}\n",
+        "export function run(): i64 {\n  const f: (x: i64) => i64 = (...xs) => 1;\n  return f(1);\n}\n",
+        "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  const g = (k: i64): i64 => (k <= 0 ? [1].map(f).length : g(k - 1));\n  return g(1);\n}\n",
+    ] {
+        let got = errors(src);
+        assert!(got[0].ends_with("rest-parameters"), "{src}: {got:?}");
+    }
+}
+
+#[test]
+fn a_rest_parameter_is_written_as_a_list() {
+    for (params, want) in [("...xs: i64", "rest-parameters"), ("...xs", "write-types")] {
+        let src = format!("function f({params}): i64 {{\n  return 1;\n}}\n");
+        let got = errors(&src);
+        assert!(got[0].ends_with(want), "{params}: {got:?}");
+    }
+    let export = "export function f(...xs: i64[]): i64 {\n  return 1;\n}\n";
+    assert_eq!(errors(export), ["1:19 plain-parameters"]);
+}

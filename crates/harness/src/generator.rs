@@ -39,6 +39,7 @@ struct Func {
     least: usize,
     rec: bool,
     local: bool,
+    rest: bool,
 }
 
 struct Gen<'b> {
@@ -352,6 +353,10 @@ impl Gen<'_> {
                 mutable: false,
             });
         }
+        let rest = !export && self.chance(25);
+        if rest {
+            self.rest_param(params.is_empty());
+        }
         if asy {
             let tn = self.tname(ret);
             let _ = writeln!(self.out, "): Promise<{tn}> {{");
@@ -379,6 +384,7 @@ impl Gen<'_> {
                 ret,
                 rec: false,
                 local: false,
+                rest,
             });
         }
     }
@@ -764,6 +770,9 @@ impl Gen<'_> {
             self.w(if start { "(" } else { "" });
             self.expr(*p, d + 1);
             self.w(if start { ") % 6" } else { "" });
+        }
+        if self.funcs[f].rest && given == params.len() {
+            self.more_args(given == 0, d);
         }
         self.w(")");
         true

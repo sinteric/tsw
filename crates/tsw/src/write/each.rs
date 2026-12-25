@@ -7,7 +7,15 @@ use crate::layout::ma;
 use crate::types::Ty;
 
 use super::Out;
+use super::calm::back_may_change_lists;
 use super::stmt::element;
+
+#[derive(Clone, Copy)]
+struct List {
+    at: u32,
+    n: u32,
+    shrinks: bool,
+}
 
 struct Walk {
     i: u32,
@@ -70,7 +78,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn walk_open(&mut self, (arr, n): (u32, u32), el: &Ty) -> Walk {
+    fn walk_open(&mut self, list: List, el: &Ty) -> Walk {
         let i = self.tmp(ValType::I32);
         let x = self.new_local(el);
         let at = self.tmp(ValType::I64);
@@ -80,13 +88,20 @@ impl<'c> Out<'c> {
             I::Block(BlockType::Empty),
             I::Loop(BlockType::Empty),
             I::LocalGet(i),
-            I::LocalGet(n),
+            I::LocalGet(list.n),
             I::I32GeU,
             I::BrIf(1),
         ] {
             self.e(op);
         }
-        self.slot_addr(arr, i, el);
+        if list.shrinks {
+            self.e(I::LocalGet(i));
+            self.e(I::LocalGet(list.at));
+            self.e(I::I32Load(ma(0, 2)));
+            self.e(I::I32GeU);
+            self.e(I::BrIf(1));
+        }
+        self.slot_addr(list.at, i, el);
         self.load(el, 0);
         self.set_vals(x, el);
         self.e(I::LocalGet(i));
@@ -108,9 +123,20 @@ impl<'c> Out<'c> {
             self.sort(each, el);
             return;
         }
-        let list = self.held_array(&each.list);
+        let at = self.held_list(&each.list);
         let held = self.hold(&each.back);
-        let acc = self.start_each(each, list, el, ty);
+        let first = each.start.as_ref().map(|x| {
+            self.expr(x);
+            let acc = self.new_local(ty);
+            self.set_vals(acc, ty);
+            acc
+        });
+        let list = List {
+            at,
+            n: self.count_of(at),
+            shrinks: back_may_change_lists(each),
+        };
+        let acc = first.unwrap_or_else(|| self.start_each(each.op, list.n, el, ty));
         let w = self.walk_open(list, el);
         self.spend();
         let i64 = Ty::I64;
@@ -143,11 +169,16 @@ impl<'c> Out<'c> {
             }
         }
         self.walk_close(&w);
+        if list.shrinks && each.op == EachOp::Map {
+            self.e(I::LocalGet(acc));
+            self.e(I::LocalGet(w.i));
+            self.e(I::I32Store(ma(0, 2)));
+        }
         self.get_vals(acc, ty);
     }
 
-    fn start_each(&mut self, each: &'c Each, (_, n): (u32, u32), el: &Ty, ty: &Ty) -> u32 {
-        let made = match each.op {
+    fn start_each(&mut self, op: EachOp, n: u32, el: &Ty, ty: &Ty) -> u32 {
+        let made = match op {
             EachOp::Map => Some(self.new_array(element(ty), n, n)),
             EachOp::Filter => {
                 let zero = self.tmp(ValType::I32);
@@ -160,16 +191,12 @@ impl<'c> Out<'c> {
         if let Some(made) = made {
             return made;
         }
-        if let Some(start) = &each.start {
-            self.expr(start);
-        } else {
-            match each.op {
-                EachOp::Every => self.e(I::I32Const(1)),
-                EachOp::FindIndex => self.e(I::I64Const(-1)),
-                _ => {
-                    for v in ty.vals() {
-                        self.zero(v);
-                    }
+        match op {
+            EachOp::Every => self.e(I::I32Const(1)),
+            EachOp::FindIndex => self.e(I::I64Const(-1)),
+            _ => {
+                for v in ty.vals() {
+                    self.zero(v);
                 }
             }
         }

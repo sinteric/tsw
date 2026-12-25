@@ -1,0 +1,1 @@
+7:15: a list is spread only into a `...rest` parameter, since how many values it holds is known only when the program runs: pass each value, `f(xs[0]!, xs[1]!)`, or the list itself [rest-parameters]

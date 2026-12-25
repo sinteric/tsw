@@ -1,6 +1,6 @@
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, FormalParameter, MethodDefinitionKind, PropertyKey,
-    TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
+    Class, ClassElement, Expression, FormalParameter, FormalParameters, MethodDefinitionKind,
+    PropertyKey, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
     TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
@@ -14,6 +14,7 @@ use super::equal::MISSING;
 use super::flow::Fact;
 use super::infer::Code;
 use super::objects::{Body, parts_of};
+use super::rest::{Args, element_type};
 use super::undo::Made;
 use super::{C, Check, Fail, fail, fail_fix};
 
@@ -86,6 +87,7 @@ struct Bound {
     near: Option<Fact>,
 }
 
+#[derive(Clone, Copy)]
 struct Pat<'s> {
     ty: Option<&'s TSType<'s>>,
     left_out: bool,
@@ -98,18 +100,58 @@ impl<'s> Pat<'s> {
             left_out: p.optional,
         }
     }
+
+    fn typed(ty: Option<&'s TSType<'s>>) -> Pat<'s> {
+        Pat {
+            ty,
+            left_out: false,
+        }
+    }
+}
+
+struct Pats<'s> {
+    each: Vec<Pat<'s>>,
+    rest: Option<&'s TSType<'s>>,
+}
+
+impl<'s> Pats<'s> {
+    fn none() -> Pats<'s> {
+        Pats {
+            each: vec![],
+            rest: None,
+        }
+    }
+
+    fn of(ps: &'s FormalParameters<'s>) -> Pats<'s> {
+        let rest = ps.rest.as_ref().and_then(|r| r.type_annotation.as_ref());
+        Pats {
+            each: ps.items.iter().map(Pat::of).collect(),
+            rest: rest.map(|t| &t.type_annotation),
+        }
+    }
+
+    fn at(&self, i: usize, spread: bool) -> Option<Pat<'s>> {
+        self.each.get(i).copied().or_else(|| {
+            let whole = self.rest?;
+            Some(Pat::typed(if spread {
+                Some(whole)
+            } else {
+                element_type(whole)
+            }))
+        })
+    }
 }
 
 pub(crate) struct Takes<'a, 's> {
     name: &'a str,
     params: &'a [&'s str],
-    pats: Vec<Pat<'s>>,
+    pats: Pats<'s>,
     gives: Option<&'s TSType<'s>>,
 }
 
 impl Takes<'_, '_> {
     fn shows(&self, p: &str) -> bool {
-        let called = self.pats.iter().filter_map(|p| p.ty);
+        let called = self.pats.each.iter().filter_map(|p| p.ty);
         let called = called.filter(|t| matches!(t, TSType::TSFunctionType(_)));
         self.gives.is_none_or(|t| mentions(t, &[p]))
             || called.into_iter().any(|t| mentions(t, &[p]))
@@ -427,13 +469,13 @@ impl<'s> Check<'s> {
         &mut self,
         takes: &Takes<'_, 's>,
         explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
-        args: &[&'s Expression<'s>],
+        args: &Args<'s>,
         span: Span,
     ) -> C<(Vec<Ty>, Early)> {
         let Takes {
             name: n, params, ..
         } = *takes;
-        let mut early: Early = args.iter().map(|_| None).collect();
+        let mut early: Early = args.after(0).map(|_| None).collect();
         if let Some(ta) = explicit {
             if ta.params.len() != params.len() {
                 return fail(
@@ -453,7 +495,10 @@ impl<'s> Check<'s> {
             return Ok((out, early));
         }
         let mut binds: Vec<Option<Bound>> = vec![None; params.len()];
-        for (k, (pat, a)) in takes.pats.iter().zip(args).enumerate() {
+        for (k, (a, spread)) in args.after(0).enumerate() {
+            let Some(pat) = takes.pats.at(k, spread) else {
+                break;
+            };
             let left_out = pat.left_out;
             let Some(pat) = pat.ty else {
                 continue;
@@ -716,14 +761,14 @@ impl<'s> Check<'s> {
         &mut self,
         n: &'s str,
         explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
-        args: &[&'s Expression<'s>],
+        args: &Args<'s>,
         span: Span,
     ) -> C<(Target, Early)> {
         let (code, params) = {
             let g = &self.gfns[n];
             (g.code, g.params.clone())
         };
-        let pats = code.params().items.iter().map(Pat::of).collect();
+        let pats = Pats::of(code.params());
         let takes = Takes {
             name: n,
             params: &params,
@@ -738,7 +783,7 @@ impl<'s> Check<'s> {
         &mut self,
         n: &'s str,
         explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
-        args: &[&'s Expression<'s>],
+        args: &Args<'s>,
         span: Span,
     ) -> C<Option<(Ty, Early)>> {
         let (c, params) = match self.gtypes.get(n) {
@@ -754,8 +799,7 @@ impl<'s> Check<'s> {
             }
             _ => None,
         });
-        let ps = ctor.map(|m| m.value.params.items.iter().map(Pat::of));
-        let pats = ps.map_or_else(Vec::new, Iterator::collect);
+        let pats = ctor.map_or_else(Pats::none, |m| Pats::of(&m.value.params));
         let shown = format!("new {n}");
         let takes = Takes {
             name: &shown,

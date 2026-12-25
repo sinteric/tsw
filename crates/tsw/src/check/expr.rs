@@ -221,6 +221,7 @@ impl<'s> Check<'s> {
             };
             return fail(id.span, "no-undefined", msg);
         }
+        self.no_local_rest(id)?;
         match self.lookup(id)? {
             Some(Name::Bad) => return Err(Fail::Told),
             Some(Name::Lam(k)) => return self.local_fn_value(k, id.span),

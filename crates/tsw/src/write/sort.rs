@@ -24,16 +24,14 @@ struct Run<'c> {
 
 impl<'c> Out<'c> {
     pub(crate) fn sort(&mut self, each: &'c Each, el: &'c Ty) {
-        let (list, n) = self.held_array(&each.list);
+        let list = self.held_list(&each.list);
         let held = self.hold(&each.back);
         let arr = if each.op == EachOp::ToSorted {
-            let zero = self.tmp(ValType::I32);
-            self.e(I::I32Const(0));
-            self.e(I::LocalSet(zero));
-            self.copy_of(list, zero, n, el)
+            self.whole_copy(list, el)
         } else {
             list
         };
+        let n = self.count_of(arr);
         let r = Run {
             src: self.tmp(ValType::I32),
             dst: self.tmp(ValType::I32),
@@ -113,7 +111,9 @@ impl<'c> Out<'c> {
         self.e(I::End);
         self.e(I::End);
         self.e(I::LocalGet(r.src));
-        self.e(I::LocalGet(data));
+        self.e(I::LocalGet(arr));
+        self.e(I::I32Load(ma(8, 2)));
+        self.e(I::LocalTee(data));
         self.e(I::I32Ne);
         self.e(I::If(BlockType::Empty));
         self.e(I::LocalGet(data));

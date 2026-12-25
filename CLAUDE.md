@@ -151,10 +151,12 @@ call, so the budget covers the work between two awaits.
     missing (`?.`, `?:`) has a type of its own there, `Nil::Missing` beside
     `Nil::Null` (`types.rs`), because `tsc` calls it `undefined`; in the wasm and
     at the host both are the same nothing. `check/optional.rs` follows a `?.`
-    chain, whose cuts are `Kind::Safe` in the IR. `check/tries.rs` checks
-    `throw` and `try`, and joins what is known on every way into a `catch`, a
-    `finally` and the code after it; `check/inherit.rs` checks classes that
-    extend `Error`. `write/throws.rs` finds the functions that may throw,
+    chain, whose cuts are `Kind::Safe` in the IR. `check/rest.rs` checks a
+    call's arguments and gathers those of a `...rest` parameter into a list.
+    `check/tries.rs` checks `throw` and `try`, and joins what is known on
+    every way into a `catch`, a `finally` and the code after it;
+    `check/inherit.rs` checks classes that extend `Error`. `write/throws.rs`
+    finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
     after each call of one, and the jumps through `finally`.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
@@ -551,10 +553,12 @@ that `crates/harness/package-lock.json` pins.
   of each of the others. `UNUSED_GENERIC_CLASS` names those that compile only
   because nothing uses their generic class, whose body is checked per use.
 - `crates/tsw/tests/function_forms.rs`: the errors of functions without a
-  written result, nested functions, patterns and a `switch` on values.
-  `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,
-  `tests/corpus/patterns.ts` and `tests/corpus/switch_values.ts` run them
-  against Node.
+  written result, nested functions, patterns, rest parameters and a `switch`
+  on values. `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,
+  `tests/corpus/patterns.ts`, `tests/corpus/rest_parameters.ts` and
+  `tests/corpus/switch_values.ts` run them against Node, and
+  `tests/corpus/changed_lists.ts` lists that change while an argument, a
+  callback or a list literal is still being worked out.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

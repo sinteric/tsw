@@ -9,6 +9,7 @@ use crate::types::{Ro, Ty};
 use super::flow::Fact;
 use super::generic::Early;
 use super::inherit::{ERROR, JS_ERRORS};
+use super::rest::Args;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) fn not_null(t: &Ty) -> &'static str {
@@ -289,7 +290,7 @@ impl<'s> Check<'s> {
             return fail(x.span, "no-new-resource", "`new` needs a class name");
         };
         let name = id.name.as_str();
-        let args = self.plain_args(&x.arguments, x.span)?;
+        let args = Args::of(&x.arguments);
         let types = x.type_arguments.as_deref();
         let (st, early): (Option<usize>, Early) =
             match self.generic_new(name, types, &args, x.span)? {

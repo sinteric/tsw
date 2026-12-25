@@ -796,26 +796,60 @@ export function same(n: i64): i64 {
 
 ### `plain-parameters`
 
-A parameter is a name or a pattern, with a type. A function takes a list as an
-array, not as `...rest`, and declares fields apart from its parameters.
+A parameter is a name or a pattern, with a type. A class declares its fields
+apart from the parameters of its constructor.
 
 ```ts reject plain-parameters
+class Seat {
+  constructor(readonly row: i64) {}
+}
+
+export function run(n: i64): i64 {
+  return new Seat(n).row;
+}
+```
+
+```ts fix plain-parameters
+class Seat {
+  readonly row: i64;
+  constructor(row: i64) {
+    this.row = row;
+  }
+}
+
+export function run(n: i64): i64 {
+  return new Seat(n).row;
+}
+```
+
+### `rest-parameters`
+
+The last parameter of a function, a method or a constructor can take any
+number of values, `...xs: i64[]`. The function gets them as a new list. A call
+passes values one by one, spreads a list, or mixes both, `sum(1, ...xs, 2)`.
+Only a rest parameter takes a spread list, since how many values a list holds
+is known only when the program runs. The host passes and takes a fixed number
+of values, and so does a function value.
+
+```ts reject rest-parameters
+function area(w: i64, h: i64): i64 {
+  return w * h;
+}
+
+export function run(n: i64): i64 {
+  const size = [n, 2];
+  return area(...size);
+}
+```
+
+```ts fix rest-parameters
 function sum(...xs: i64[]): i64 {
   return xs.reduce((s, x) => s + x, 0);
 }
 
 export function run(n: i64): i64 {
-  return sum(n, 1);
-}
-```
-
-```ts fix plain-parameters
-function sum(xs: i64[]): i64 {
-  return xs.reduce((s, x) => s + x, 0);
-}
-
-export function run(n: i64): i64 {
-  return sum([n, 1]);
+  const size = [n, 2];
+  return sum(...size) + sum(1, ...size, 3);
 }
 ```
 
@@ -2490,6 +2524,9 @@ export function widen(n: i64): i64 {
   copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
 - A parameter written `max?: i64` may be left out without a default, and is
   then missing, see [Missing values](#missing-values).
+- The last parameter can take any number of values, `...tags: string[]`, and a
+  call can spread a list into it, `label("a", ...tags)`, see
+  [`rest-parameters`](#rest-parameters).
 - `const { x, y } = p` and `const { x: left } = p` read fields of a record,
   a class or a union narrowed to one member into their own variables, as
   `const x = p.x` would. `const { x, ...rest } = p` copies the fields that are
@@ -4813,7 +4850,7 @@ export function run(n: i64): i64 {
   constructor body. The constructor reads a field only after it has its
   value, see [`field-set-before-read`](#field-set-before-read).
 - A class has at most one constructor, and it has a body. Its parameters take
-  defaults as a function's do, and no `?` or `...rest`.
+  defaults, `?` and `...rest` as a function's do.
 - Objects are made with `new Name(...)`, and methods are called as
   `x.m(...)`.
 - Functions are exported, classes are not.

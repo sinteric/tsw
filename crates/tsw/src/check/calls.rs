@@ -1,65 +1,22 @@
 use std::rc::Rc;
 
-use oxc_ast::ast::{Argument, CallExpression, Expression, StaticMemberExpression};
+use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Target};
-use crate::syntax::unparen;
+use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
-use super::generic::Early;
 use super::members::not_null;
-use super::sigs::enough;
+use super::rest::Args;
 use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
 
-pub(crate) type Args<'a, 's> = &'a [&'s Expression<'s>];
+pub(crate) type Counted<'a, 's> = &'a [&'s Expression<'s>];
 
 pub(crate) type CalledMethod<'s> = (Target, Rc<FnSig>, Option<Defaults<'s>>);
 
 impl<'s> Check<'s> {
-    pub(crate) fn plain_args(
-        &self,
-        list: &'s [Argument<'s>],
-        span: Span,
-    ) -> C<Vec<&'s Expression<'s>>> {
-        match list.iter().map(Argument::as_expression).collect() {
-            Some(out) => Ok(out),
-            None => fail(span, "known-syntax", "spread arguments are not supported"),
-        }
-    }
-
-    pub(crate) fn arguments(
-        &mut self,
-        shown: &str,
-        fills: Option<&Defaults<'s>>,
-        ps: &[Ty],
-        args: Args<'_, 's>,
-        early: Early,
-        span: Span,
-    ) -> C<Vec<Expr>> {
-        if !enough(fills, args.len(), ps.len()) {
-            return takes(span, shown, ps.len());
-        }
-        let mut early = early.into_iter();
-        let mut out = vec![];
-        for (a, p) in args.iter().zip(ps) {
-            out.push(match early.next().flatten() {
-                Some(x) if self.t.assignable(&x.ty, p) => self.convert(x, p),
-                _ => self.expr_as(a, p)?,
-            });
-        }
-        for (d, p) in fills
-            .into_iter()
-            .flat_map(|ds| ds.iter())
-            .zip(ps)
-            .skip(out.len())
-        {
-            out.push(self.filled(*d, p, span)?);
-        }
-        Ok(out)
-    }
-
     pub(crate) fn space_fn(&mut self, e: &'s Expression<'s>) -> C<Option<&'s str>> {
         let Expression::StaticMemberExpression(m) = e else {
             return Ok(None);
@@ -96,7 +53,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn call(&mut self, c: &'s CallExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
-        let args = self.plain_args(&c.arguments, c.span)?;
+        let args = Args::of(&c.arguments);
         let callee = unparen(&c.callee);
         if let Some(name) = self.space_fn(callee)? {
             self.surely_called(c)?;
@@ -115,7 +72,7 @@ impl<'s> Check<'s> {
                 }
                 Some(Name::Lam(k)) => {
                     self.surely_called(c)?;
-                    self.call_local(k, &args, c.span)
+                    self.call_local(k, &id.name, &args, c.span)
                 }
                 Some(Name::Var(v)) => {
                     let f = self.var_value(&v, id.span);
@@ -171,7 +128,7 @@ impl<'s> Check<'s> {
         &mut self,
         f: Expr,
         callee: &'s Expression<'s>,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
         span: Span,
     ) -> C<Expr> {
         let k = self.callable(&f, callee)?;
@@ -190,7 +147,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         name: &'s str,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let (target, early) = if self.gfns.contains_key(name) {
@@ -199,7 +156,9 @@ impl<'s> Check<'s> {
             if c.type_arguments.is_some() {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
-            if let Some(x) = self.builtin_call(c, name, args, exp)? {
+            if builtin(name)
+                && let Some(x) = self.builtin_call(c, name, args.counted()?, exp)?
+            {
                 return Ok(x);
             }
             match self.named_target(name) {
@@ -235,7 +194,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         name: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Option<Expr>> {
         if let Some(to) = Num::ALL.into_iter().find(|k| k.conv() == name) {
@@ -262,7 +221,7 @@ impl<'s> Check<'s> {
         }))
     }
 
-    fn drop_call(&mut self, c: &'s CallExpression<'s>, args: Args<'_, 's>) -> C<Expr> {
+    fn drop_call(&mut self, c: &'s CallExpression<'s>, args: Counted<'_, 's>) -> C<Expr> {
         let [a] = args else {
             return takes(c.span, "`drop`", 1);
         };
@@ -282,7 +241,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
@@ -297,7 +256,7 @@ impl<'s> Check<'s> {
             && self.lookup(id)?.is_none()
         {
             self.surely_called(c)?;
-            return self.math_call(c, method, m.span, args, exp);
+            return self.math_call(c, method, m.span, args.counted()?, exp);
         }
         let on = self.object_of(m)?;
         let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
@@ -315,14 +274,14 @@ impl<'s> Check<'s> {
             }
             Ty::Struct(..) => self.class_method(c, m, on, args),
             Ty::Num(_) | Ty::Dec if method == "toFixed" => {
-                self.fixed_call(&m.object, on, args, c.span)
+                self.fixed_call(&m.object, on, args.counted()?, c.span)
             }
-            Ty::Dec => self.dec_method(on, method, args, c.span),
+            Ty::Dec => self.dec_method(on, method, args.counted()?, c.span),
             Ty::Str | Ty::Lits(_) => {
                 let on = self.convert(on, &Ty::Str);
-                self.string_method(on, method, args, c.span)
+                self.string_method(on, method, args.counted()?, c.span)
             }
-            Ty::Array(..) => self.array_method(on, m, args, exp, c.span),
+            Ty::Array(..) => self.array_method(on, m, args.counted()?, exp, c.span),
             Ty::Res(_) => self.res_method(c, m, on, args),
             Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
             Ty::Unknown => self.unknown_member(method, m.span),
@@ -381,7 +340,7 @@ impl<'s> Check<'s> {
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
         on: Expr,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
         let (Target::Func(func), sig, fills) = self.method_sig(m, &on.ty)? else {
@@ -408,7 +367,7 @@ impl<'s> Check<'s> {
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
         on: Expr,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
         let (Target::Host(h), sig, fills) = self.method_sig(m, &on.ty)? else {

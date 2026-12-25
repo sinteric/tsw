@@ -50,6 +50,7 @@ mod objlit;
 mod optional;
 mod readonly;
 mod resolve;
+mod rest;
 mod sigs;
 mod stmt;
 mod strings;
@@ -137,6 +138,7 @@ pub(crate) enum Fill<'s> {
     Must,
     Value(&'s Expression<'s>),
     Missing,
+    Rest,
 }
 
 impl<'s> Fill<'s> {

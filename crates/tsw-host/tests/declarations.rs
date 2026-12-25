@@ -95,15 +95,15 @@ fn a_constructor_fills_in_its_defaults() {
 }
 
 #[test]
-fn a_constructor_takes_an_optional_parameter_and_no_rest() {
+fn a_constructor_takes_an_optional_parameter_and_a_rest() {
     int(
         "class C {\n  n: i64;\n  constructor(x?: i64) {\n    this.n = x ?? 1;\n  }\n}\nexport function run(): i64 {\n  return new C(3).n * 10 + new C().n;\n}\n",
         31,
     );
-    let e = refused(
-        "class C {\n  n: i64;\n  constructor(...xs: i64[]) {\n    this.n = 1;\n  }\n}\nexport function run(): i64 {\n  return new C().n;\n}\n",
+    int(
+        "class C {\n  n: i64;\n  constructor(...xs: i64[]) {\n    this.n = xs.length;\n  }\n}\nexport function run(): i64 {\n  return new C().n * 10 + new C(5, ...[6, 7]).n;\n}\n",
+        3,
     );
-    assert!(e.msg.contains("`...rest` parameters"), "{e}");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_host_function_has_plain_parameters() {
         ("declare function h(x: i64 = 3): i64;\n", "write `?`"),
         (
             "declare function h(...xs: i64[]): i64;\n",
-            "`...rest` parameters",
+            "a fixed number of values",
         ),
         (
             "declare function h(this: i64, x: i64): i64;\n",

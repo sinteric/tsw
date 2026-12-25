@@ -1,1 +1,1 @@
-1:1: `...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])` [plain-parameters]
+2:15: parameter properties are not supported: declare the field and assign it [plain-parameters]
