@@ -188,3 +188,14 @@ export function chosen(x: number): string {
       return "other";
   }
 }
+
+const shared = { a: 3 };
+const list = [1, 2];
+
+function shifted(shared: { a: i64 }, list: i64[]): i64 {
+  return (shared.a << 1) + ((list[0] ?? 0) << 2);
+}
+
+export function sameNameAsAConstant(n: i64): i64 {
+  return shifted({ a: n % 1000 }, [n % 7]) + shared.a + list.length;
+}

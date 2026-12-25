@@ -209,12 +209,6 @@ impl<'s> Check<'s> {
         );
     }
 
-    pub(crate) fn note_origin(&mut self, b: &BindingIdentifier<'s>, from: Option<Origin<'s>>) {
-        if let (Some(sym), Some(from)) = (b.symbol_id.get(), from) {
-            self.origins.insert(sym, from);
-        }
-    }
-
     pub(crate) fn no_names(&mut self, p: &'s BindingPattern<'s>) {
         for b in p.get_binding_identifiers() {
             self.no_name(b);

@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use crate::ir::{Expr, Func, Kind, Part};
+use crate::ir::{Expr, Kind, Part};
 use crate::types::Ty;
 use crate::typetab::Types;
-use crate::visit::{each_expr, each_part};
+use crate::visit::each_part;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Widening {
@@ -36,7 +36,7 @@ fn copied(t: &Types, from: &Ty, to: &Ty, pairs: &[(usize, usize)]) -> Vec<String
     wider.map(|(i, _)| a[*i].0.clone()).collect()
 }
 
-fn note(t: &Types, x: &Expr, out: &mut Widenings) {
+pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
     let mut add = |from: &Expr, fields: Vec<String>| {
         out.insert(Widening {
             start: from.span.start,
@@ -57,10 +57,6 @@ fn note(t: &Types, x: &Expr, out: &mut Widenings) {
         }
         _ => {}
     }
-}
-
-pub(crate) fn in_func(t: &Types, f: &Func, out: &mut Widenings) {
-    each_expr(f, &mut |x| note(t, x, out));
 }
 
 pub(crate) fn in_expr(t: &Types, x: &Expr, out: &mut Widenings) {

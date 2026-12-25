@@ -12,7 +12,7 @@ use crate::known::{Known, Value};
 use crate::leaves::Sharing;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
-use crate::widenings::{self, Widenings};
+use crate::widenings::Widenings;
 
 mod arrays;
 mod arrows;
@@ -253,7 +253,7 @@ pub(crate) struct Check<'s> {
     pub(crate) later_consts: Vec<&'s str>,
     pub(crate) in_const: bool,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
-    pub(crate) origins: HashMap<SymbolId, Origin<'s>>,
+    pub(crate) origins: Vec<Option<Origin<'s>>>,
     pub(crate) wide: HashSet<Span>,
     pub(crate) widened: Vec<Span>,
     pub(crate) again: bool,
@@ -345,7 +345,7 @@ impl<'s> Check<'s> {
             later_consts: vec![],
             in_const: false,
             numbers: vec![],
-            origins: HashMap::new(),
+            origins: vec![None; input.scoping.symbols_len()],
             wide,
             widened: vec![],
             again: false,
@@ -360,9 +360,6 @@ impl<'s> Check<'s> {
         if !self.diags.is_empty() {
             self.diags.sort_by_key(|e| e.col);
             return Err(self.diags);
-        }
-        for f in self.done.iter().flatten() {
-            widenings::in_func(&self.t, f, &mut self.widenings);
         }
         Ok(Checked {
             types: self.t,

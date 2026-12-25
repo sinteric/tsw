@@ -16,6 +16,7 @@ use crate::widenings;
 use super::decl::{const_fn, taken_name};
 use super::frozen::const_inner;
 use super::resolve::Alias;
+use super::widen::Origin;
 use super::{C, Check, Fail, Frame, fail};
 
 #[derive(Clone)]
@@ -79,6 +80,9 @@ impl<'s> Check<'s> {
             Ok(def) => (Some(def), Ok(())),
             Err(e) => (None, Err(e)),
         };
+        if let Some(def) = def.as_ref().filter(|def| !def.written) {
+            self.note_origin(b, Some(Origin::of(def.init)));
+        }
         self.const_names.insert(name, self.consts.len());
         self.consts.push(def);
         r

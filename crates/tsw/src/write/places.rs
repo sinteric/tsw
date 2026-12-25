@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ir::{Expr, Func, Kind, Part, Piece};
+use crate::check::Checked;
+use crate::ir::{Expr, Kind, Part, Piece};
 use crate::types::Ty;
 use crate::typetab::Types;
 use crate::visit::each_expr;
+use crate::widenings::{self, Widenings};
 
 use super::Out;
 
@@ -119,23 +121,28 @@ impl Links<'_> {
 }
 
 impl Places {
-    pub(crate) fn of<'a>(t: &Types, funcs: impl Iterator<Item = &'a Func>) -> Places {
+    pub(crate) fn of(checked: &Checked) -> (Places, Widenings) {
+        let t = &checked.types;
+        let mut widenings = checked.widenings.clone();
         let mut links = Links {
             t,
             up: HashMap::new(),
             seen: HashSet::new(),
             unions: HashSet::new(),
         };
-        for f in funcs {
+        for f in checked.funcs.iter().flatten() {
             for l in &f.locals {
                 links.unions_in(&l.ty);
             }
-            each_expr(f, &mut |x| links.seen_in(x));
+            each_expr(f, &mut |x| {
+                links.seen_in(x);
+                widenings::note(t, x, &mut widenings);
+            });
         }
         for u in 0..t.unions.len() {
             links.unions_in(&Ty::Union(u, crate::types::Ro::Mut));
         }
-        Places::placed(&links)
+        (Places::placed(&links), widenings)
     }
 
     fn placed(links: &Links<'_>) -> Places {

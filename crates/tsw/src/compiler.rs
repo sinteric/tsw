@@ -396,20 +396,20 @@ fn compile_here(
             wit: n.wit(),
         })
         .collect();
-    let widened: Vec<WidenAt> = checked
-        .widenings
-        .iter()
-        .map(|w| WidenAt {
-            start: w.start,
-            end: w.end,
-            fields: w.fields.clone(),
-        })
-        .collect();
     let Written {
         wasm,
         interface,
         sites,
+        widenings,
     } = write::write(&checked, src, opts.call_stack).map_err(at)?;
+    let widened: Vec<WidenAt> = widenings
+        .into_iter()
+        .map(|w| WidenAt {
+            start: w.start,
+            end: w.end,
+            fields: w.fields,
+        })
+        .collect();
     wasmparser::Validator::new()
         .validate_all(&wasm)
         .map_err(|e| CompileError {

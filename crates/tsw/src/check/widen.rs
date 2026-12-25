@@ -1,4 +1,6 @@
-use oxc_ast::ast::{ArrayExpressionElement, CallExpression, Expression, ObjectPropertyKind};
+use oxc_ast::ast::{
+    ArrayExpressionElement, BindingIdentifier, CallExpression, Expression, ObjectPropertyKind,
+};
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
 
@@ -138,11 +140,7 @@ impl<'s> Check<'s> {
                 go(&c.object, with(Step::Element, path, &mut buf))
             }
             (Expression::Identifier(id), _) => {
-                let sym = self.symbol(id)?;
-                let from = match self.origins.get(&sym) {
-                    Some(from) => from.clone(),
-                    None => self.const_origin(id.name.as_str())?,
-                };
+                let from = self.origin(self.symbol(id)?)?;
                 go(from.at, &[from.path.as_slice(), path].concat())
             }
             (Expression::CallExpression(c), _) => {
@@ -182,9 +180,34 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn const_origin(&self, name: &str) -> Option<Origin<'s>> {
-        let def = self.consts[*self.const_names.get(name)?].as_ref()?;
-        (!def.written).then(|| Origin::of(def.init))
+    fn origin(&self, sym: SymbolId) -> Option<&Origin<'s>> {
+        self.origins[sym.index()].as_ref()
+    }
+
+    fn traced(&self, e: &'s Expression<'s>) -> bool {
+        let mut e = unparen(e);
+        loop {
+            e = match e {
+                Expression::StaticMemberExpression(m) => unparen(&m.object),
+                Expression::ComputedMemberExpression(c) => unparen(&c.object),
+                Expression::TSNonNullExpression(x) => unparen(&x.expression),
+                Expression::Identifier(id) => {
+                    return self
+                        .symbol(id)
+                        .is_some_and(|sym| self.origin(sym).is_some());
+                }
+                _ => return true,
+            };
+        }
+    }
+
+    pub(crate) fn note_origin(&mut self, b: &BindingIdentifier<'s>, from: Option<Origin<'s>>) {
+        let (Some(sym), Some(from)) = (b.symbol_id.get(), from) else {
+            return;
+        };
+        if from.path.is_empty() || self.traced(from.at) {
+            self.origins[sym.index()] = Some(from);
+        }
     }
 
     fn numbers_wanted(&self, have: &Ty, need: &Ty, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
@@ -244,8 +267,7 @@ impl<'s> Check<'s> {
         let Expression::Identifier(id) = unparen(e) else {
             return None;
         };
-        let own = self.origin_of(self.symbol(id));
-        own.or_else(|| self.const_origin(id.name.as_str()))
+        self.origin_of(self.symbol(id))
     }
 
     pub(crate) fn declared_at(&self, from: &Origin<'s>) -> Option<(u32, &'s str)> {
@@ -261,7 +283,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn origin_of(&self, sym: Option<SymbolId>) -> Option<Origin<'s>> {
-        self.origins.get(&sym?).cloned()
+        self.origin(sym?).cloned()
     }
 
     pub(crate) fn assumed(&self, ty: &Ty, span: Span) -> Expr {
@@ -284,13 +306,13 @@ impl<'s> Check<'s> {
         matches!(
             e,
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
-        ) && self.loose_origin(&Origin {
-            at: e,
-            path: vec![],
-        })
+        ) && self.loose_origin(&Origin::of(e))
     }
 
     pub(crate) fn loose_origin(&self, from: &Origin<'s>) -> bool {
+        if !self.traced(from.at) {
+            return false;
+        }
         let mut path = from.path.clone();
         let mut at = unparen(from.at);
         loop {
