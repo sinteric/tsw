@@ -3,7 +3,7 @@ use oxc_span::Span;
 use crate::ir::{Expr, Kind, Lib, StrOp};
 use crate::types::Ty;
 
-use super::calls::Args;
+use super::calls::Counted;
 use super::{C, Check, fail};
 
 const STRING_METHODS: &str = "includes, startsWith, endsWith, indexOf, slice, trim, trimStart, trimEnd, split, padStart, padEnd, repeat, toLowerCase, toUpperCase";
@@ -61,7 +61,7 @@ impl<'s> Check<'s> {
     pub(crate) fn counted_args(
         &mut self,
         method: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         want: &[Ty],
         least: usize,
         span: Span,
@@ -89,7 +89,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         method: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let Some((op, want, least, ret)) = method_of(method) else {

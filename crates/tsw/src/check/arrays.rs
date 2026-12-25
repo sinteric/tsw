@@ -8,7 +8,7 @@ use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
 use super::arrows::Given;
-use super::calls::Args;
+use super::calls::Counted;
 use super::flow::Fact;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, fail};
@@ -38,7 +38,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         m: &'s StaticMemberExpression<'s>,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
         span: Span,
     ) -> C<Expr> {
@@ -62,7 +62,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         obj: &'s Expression<'s>,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         self.change_ok(obj)?;
@@ -75,7 +75,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::Void, span))
     }
 
-    fn join_array(&mut self, on: Expr, args: Args<'_, 's>, span: Span) -> C<Expr> {
+    fn join_array(&mut self, on: Expr, args: Counted<'_, 's>, span: Span) -> C<Expr> {
         let on = self.as_texts(on);
         let el = Fact::element(&on.ty).ty;
         if el != Ty::Str {
@@ -126,7 +126,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         m: &'s StaticMemberExpression<'s>,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
@@ -163,7 +163,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(lib, vec![on, x]), ty, span))
     }
 
-    fn array_slice(&mut self, on: Expr, args: Args<'_, 's>, span: Span) -> C<Expr> {
+    fn array_slice(&mut self, on: Expr, args: Counted<'_, 's>, span: Span) -> C<Expr> {
         if args.len() > 2 {
             return fail(
                 span,
@@ -183,7 +183,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         m: &'s StaticMemberExpression<'s>,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
@@ -218,7 +218,7 @@ impl<'s> Check<'s> {
         &mut self,
         (list, code): (Expr, &'s Expression<'s>),
         (op, method): (EachOp, &str),
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
         span: Span,
     ) -> C<Expr> {
@@ -289,7 +289,7 @@ impl<'s> Check<'s> {
         list: Expr,
         m: &'s StaticMemberExpression<'s>,
         op: EachOp,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
@@ -345,7 +345,7 @@ impl<'s> Check<'s> {
     fn reduce(
         &mut self,
         (list, code): (Expr, &'s Expression<'s>),
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
         span: Span,
     ) -> C<Expr> {

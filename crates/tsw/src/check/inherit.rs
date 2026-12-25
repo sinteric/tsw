@@ -15,6 +15,7 @@ use super::arrows::Given;
 use super::class::{CtorParams, Members, constructor};
 use super::decl::{Job, Work};
 use super::resolve::Alias;
+use super::rest::Args;
 use super::{C, Check, Defaults, Fill, Frame, fail};
 
 pub(crate) const ERROR: &str = "Error";
@@ -322,7 +323,7 @@ impl<'s> Check<'s> {
             );
         };
         let ci = self.fr().class.expect("a constructor has a class");
-        let args = self.plain_args(&c.arguments, c.span)?;
+        let args = Args::of(&c.arguments);
         let (params, fills) = self.base_fills(ci);
         let args = self.arguments("`super`", fills.as_ref(), &params, &args, vec![], c.span);
         self.f().before = None;

@@ -240,6 +240,13 @@ impl Printer<'_> {
                 self.expr(d)?;
             }
         }
+        if let Some(r) = &ps.rest {
+            if !ps.items.is_empty() {
+                self.w(", ");
+            }
+            self.w("...");
+            self.pattern(&r.rest.argument)?;
+        }
         self.w(")");
         Ok(())
     }
@@ -691,16 +698,21 @@ impl Printer<'_> {
         self.args_then(args, "")
     }
 
+    fn arg(&mut self, a: &Argument) -> R {
+        if let Argument::SpreadElement(s) = a {
+            self.w("...");
+            return self.expr(&s.argument);
+        }
+        self.expr(a.to_expression())
+    }
+
     fn args_then(&mut self, args: &[Argument], tail: &str) -> R {
         self.w("(");
         for (k, a) in args.iter().enumerate() {
             if k > 0 {
                 self.w(", ");
             }
-            let Some(e) = a.as_expression() else {
-                return Err("spread argument is not printed".into());
-            };
-            self.expr(e)?;
+            self.arg(a)?;
         }
         self.w(tail);
         self.w(")");
@@ -924,10 +936,7 @@ impl Printer<'_> {
                 if k > 0 {
                     self.w(", ");
                 }
-                let Some(e) = a.as_expression() else {
-                    return Err("spread argument is not printed".into());
-                };
-                self.expr(e)?;
+                self.arg(a)?;
             }
             self.w("])");
             return Ok(());

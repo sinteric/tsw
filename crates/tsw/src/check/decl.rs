@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, Class, Declaration, Expression, FormalParameter, Function,
-    Program, Statement, TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
+    BindingIdentifier, BindingPattern, Class, Declaration, Expression, Function, Program,
+    Statement, TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
     TSNamespaceDeclarationKind, TSType, VariableDeclaration, VariableDeclarationKind,
     VariableDeclarator,
 };
@@ -22,8 +22,9 @@ use super::inherit::ERROR;
 use super::named::param_names;
 use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
+use super::sigs::host_rest;
 use super::stmt::NewVar;
-use super::{C, Check, Fill, Frame, fail, fail_fix};
+use super::{C, Check, Frame, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -525,6 +526,9 @@ impl<'s> Check<'s> {
         }
         let (sig, open) = self.fn_sig(code)?;
         if exported {
+            if let Some(r) = &code.params().rest {
+                return host_rest(r.span);
+            }
             self.crossing_sig(code, &sig)?;
         }
         let func = self.push_fn(code, name, sig, open, None);
@@ -554,8 +558,7 @@ impl<'s> Check<'s> {
         this: Option<usize>,
     ) -> FuncId {
         let func = self.reserve(Rc::new(sig));
-        let ps = code.params().items.iter();
-        self.note_defaults(func, ps.map(Fill::of).collect());
+        self.note_defaults(func, self.fills_in(code));
         if open {
             self.open.insert(func, self.jobs.len());
         }
@@ -596,7 +599,8 @@ impl<'s> Check<'s> {
 
     pub(crate) fn bind_param(
         &mut self,
-        prm: &'s FormalParameter<'s>,
+        pattern: &'s BindingPattern<'s>,
+        typed: bool,
         given: &Given<'s>,
         first: &mut Vec<Stmt>,
     ) -> LocalId {
@@ -605,20 +609,20 @@ impl<'s> Check<'s> {
         let new = NewVar {
             known: t.known.clone(),
             loose: t.ty == Ty::I64
-                && prm.type_annotation.is_none()
+                && !typed
                 && given.from.as_ref().is_some_and(|o| self.loose_origin(o)),
             ..NewVar::constant()
         };
-        if let BindingPattern::BindingIdentifier(b) = &prm.pattern {
+        if let BindingPattern::BindingIdentifier(b) = pattern {
             self.declare(b, id, &new);
             self.note_origin(b, given.from.clone());
             return id;
         }
-        let x = Expr::new(Kind::Local(id), t.ty.clone(), prm.pattern.span()).with(t.known.clone());
+        let x = Expr::new(Kind::Local(id), t.ty.clone(), pattern.span()).with(t.known.clone());
         let from = From::value(x, given.from.clone());
-        let r = self.bind(&prm.pattern, from, false, first);
+        let r = self.bind(pattern, from, false, first);
         self.told(r);
-        self.no_names(&prm.pattern);
+        self.no_names(pattern);
         id
     }
 

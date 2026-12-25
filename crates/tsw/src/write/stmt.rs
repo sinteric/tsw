@@ -6,6 +6,7 @@ use crate::layout::{F_ALLOC, F_CONCAT, ma};
 use crate::types::Ty;
 
 use super::asyncs::waits;
+use super::calm::may_change_lists;
 use super::{Label, Out};
 
 impl<'c> Out<'c> {
@@ -185,6 +186,8 @@ impl<'c> Out<'c> {
         } else {
             self.expr(x);
             self.set_vals(val, &el);
+        }
+        if op.is_none() || may_change_lists(x) {
             self.check_index(arr, ix);
         }
         self.index_addr(arr, ix, &el);

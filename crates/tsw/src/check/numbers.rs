@@ -6,7 +6,7 @@ use crate::ir::{DecOp, Expr, Kind, Lib, MathOp};
 use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Num, Ty};
 
-use super::calls::{Args, takes};
+use super::calls::{Counted, takes};
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
@@ -30,7 +30,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         name: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
     ) -> C<Expr> {
         let [a] = args else {
             return takes(c.span, &format!("`{name}`"), 1);
@@ -65,7 +65,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         name: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
     ) -> C<T> {
         let to = if name == "parseInt" {
             "parseI64"
@@ -105,7 +105,7 @@ impl<'s> Check<'s> {
         &mut self,
         obj: &'s Expression<'s>,
         on: Expr,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let lib = match on.ty {
@@ -137,7 +137,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(lib, vec![on, digits]), Ty::Str, span))
     }
 
-    fn fixed_digits(&mut self, args: Args<'_, 's>, span: Span) -> C<Expr> {
+    fn fixed_digits(&mut self, args: Counted<'_, 's>, span: Span) -> C<Expr> {
         let [a] = args else {
             return fail(
                 span,
@@ -172,7 +172,11 @@ impl<'s> Check<'s> {
         fail(a.span(), "to-fixed-literal", msg)
     }
 
-    pub(crate) fn places_call(&mut self, c: &'s CallExpression<'s>, args: Args<'_, 's>) -> C<Expr> {
+    pub(crate) fn places_call(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        args: Counted<'_, 's>,
+    ) -> C<Expr> {
         let [a] = args else {
             return fail(
                 c.span,
@@ -189,7 +193,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         to: Num,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
     ) -> C<Expr> {
         let name = to.conv();
         let [a] = args else {
@@ -206,7 +210,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::ToNum(Box::new(x)), Ty::Num(to), c.span))
     }
 
-    fn deciding(&mut self, args: Args<'_, 's>) -> C<Option<(usize, Expr)>> {
+    fn deciding(&mut self, args: Counted<'_, 's>) -> C<Option<(usize, Expr)>> {
         let at = args
             .iter()
             .position(|a| !flexible(self.src, a) && !float_lit(self.src, a));
@@ -218,7 +222,7 @@ impl<'s> Check<'s> {
 
     fn with_decided(
         &mut self,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         ty: &Ty,
         decided: Option<(usize, Expr)>,
     ) -> C<Vec<Expr>> {
@@ -239,7 +243,7 @@ impl<'s> Check<'s> {
     pub(crate) fn idiv_call(
         &mut self,
         c: &'s CallExpression<'s>,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
         if args.len() != 2 {
@@ -270,7 +274,7 @@ impl<'s> Check<'s> {
         c: &'s CallExpression<'s>,
         method: &str,
         span: Span,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let op = match method {
@@ -315,7 +319,7 @@ impl<'s> Check<'s> {
     fn math_args(
         &mut self,
         method: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         exp: Option<&Ty>,
         span: Span,
     ) -> C<(Vec<Expr>, Ty)> {

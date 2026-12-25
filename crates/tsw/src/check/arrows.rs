@@ -9,10 +9,9 @@ use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
-use super::calls::Args;
 use super::flow::{Fact, Flow};
 use super::infer::{Body, Code};
-use super::sigs::enough;
+use super::rest::{Args, takes_rest};
 use super::stmt::NewVar;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, LocalFn, Name, Returns, Var, fail};
@@ -42,6 +41,13 @@ impl<'s> Given<'s> {
 impl<'s> Check<'s> {
     pub(crate) fn arrow_form(&self, code: Code<'s>) -> C<()> {
         self.plain_form(code)?;
+        if let Some(r) = &code.params().rest {
+            return fail(
+                r.span,
+                "rest-parameters",
+                "a function value takes a fixed number of values, so it has no `...rest`: name each parameter, or take a list",
+            );
+        }
         for p in &code.params().items {
             if p.optional || p.initializer.is_some() {
                 return fail(
@@ -62,13 +68,6 @@ impl<'s> Check<'s> {
                 "a function inside a function is not generic: write a top-level generic function, `function f<T>(x: T): T { ... }`",
             );
         }
-        if code.params().rest.is_some() {
-            return fail(
-                code.span(),
-                "plain-parameters",
-                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
-            );
-        }
         code.plain()
     }
 
@@ -77,12 +76,17 @@ impl<'s> Check<'s> {
         ps: &'s FormalParameters<'s>,
         given: &[Given<'s>],
     ) -> (Vec<LocalId>, Vec<Stmt>) {
-        let named = ps.items.iter().map(Some);
+        let named = ps
+            .items
+            .iter()
+            .map(|p| (&p.pattern, p.type_annotation.is_some()));
+        let rest = ps.rest.iter().map(|r| (&r.rest.argument, true));
+        let named = named.chain(rest).map(Some);
         let mut out = vec![];
         let mut first = vec![];
         for (t, p) in given.iter().zip(named.chain(std::iter::repeat(None))) {
             out.push(match p {
-                Some(p) => self.bind_param(p, t, &mut first),
+                Some((p, typed)) => self.bind_param(p, typed, t, &mut first),
                 None => self.new_local(t.fact.ty.clone()),
             });
         }
@@ -209,6 +213,9 @@ impl<'s> Check<'s> {
                 _ => self.param_type(p)?,
             });
         }
+        if let Some(r) = &code.params().rest {
+            params.push(self.rest_type(r)?);
+        }
         if let Some(ft) = ft {
             params.extend(ft.params[params.len()..].iter().cloned());
         }
@@ -312,23 +319,17 @@ impl<'s> Check<'s> {
         self.changed(root);
     }
 
-    pub(crate) fn call_local(&mut self, k: usize, args: Args<'_, 's>, span: Span) -> C<Expr> {
+    pub(crate) fn call_local(
+        &mut self,
+        k: usize,
+        name: &str,
+        args: &Args<'s>,
+        span: Span,
+    ) -> C<Expr> {
         let def = &self.fr().fns[k];
         let (params, defaults) = (def.params.clone(), Rc::clone(&def.defaults));
-        if !enough(Some(&defaults), args.len(), params.len()) {
-            return fail(
-                span,
-                "argument-count",
-                format!("takes {} argument(s)", params.len()),
-            );
-        }
-        let mut out = vec![];
-        for (a, t) in args.iter().zip(&params) {
-            out.push(self.expr_as(a, t)?);
-        }
-        for (d, t) in defaults.iter().zip(&params).skip(args.len()) {
-            out.push(self.filled(*d, t, span)?);
-        }
+        let shown = format!("`{name}`");
+        let out = self.arguments(&shown, Some(&defaults), &params, args, vec![], span)?;
         let def = self.ready_local(k);
         let Fact { ty, known } = def.ret;
         Ok(Expr::new(Kind::Inline(def.lam, out), ty, span).with(known))
@@ -368,7 +369,7 @@ impl<'s> Check<'s> {
                 }
                 return Ok((Back::Inline(lam), ret));
             }
-            Expression::Identifier(id) => match self.lookup(id)? {
+            Expression::Identifier(id) => match self.no_local_rest(id).and(self.lookup(id))? {
                 Some(Name::Bad) => return Err(Fail::Told),
                 Some(Name::Lam(k)) => {
                     let def = self.ready_local(k);
@@ -464,6 +465,9 @@ impl<'s> Check<'s> {
                     "`{n}` is async: an array callback runs to the end without waiting; loop with `for (const x of xs)` and write `const v = await {n}(x);` inside"
                 ),
             );
+        }
+        if takes_rest(self.fills_of(target).as_ref()) {
+            return self.no_rest_value(n, at);
         }
         let gives = self.result_of(target)?;
         let shown = format!("`{n}`");

@@ -5,13 +5,13 @@ use crate::ir::{Expr, FuncId, Kind, ParamName, Target};
 use crate::types::{FnSig, Ty};
 
 use super::infer::Code;
+use super::rest::takes_rest;
 use super::{C, Check, Defaults, Fill, fail, fail_fix};
 
 const PROMISE_RULE: &str = "async-returns-promise";
 
 impl<'s> Check<'s> {
     pub(crate) fn fn_sig(&mut self, code: Code<'s>) -> C<(FnSig, bool)> {
-        let span = code.span();
         code.plain()?;
         if let Code::Arrow(_, Some(t)) = code {
             return Ok((self.typed_arrow(code, t)?, false));
@@ -23,12 +23,8 @@ impl<'s> Check<'s> {
             self.param_default(prm, &t)?;
             params.push(t);
         }
-        if code.params().rest.is_some() {
-            return fail(
-                span,
-                "plain-parameters",
-                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
-            );
+        if let Some(r) = &code.params().rest {
+            params.push(self.rest_type(r)?);
         }
         let Some(rt) = code.ret() else {
             let ret = Ty::Void;
@@ -171,11 +167,7 @@ impl<'s> Check<'s> {
             );
         }
         if let Some(r) = &f.params.rest {
-            return fail(
-                r.span,
-                "plain-parameters",
-                "`...rest` parameters are not supported: take an array, `xs: T[]`, and pass a list, `f([a, b])`",
-            );
+            return host_rest(r.span);
         }
         for prm in &f.params.items {
             if let Some(d) = &prm.initializer {
@@ -200,6 +192,7 @@ impl<'s> Check<'s> {
         for (p, t) in code.params().items.iter().zip(ps) {
             out.push(self.param_default(p, t)?);
         }
+        out.extend(code.params().rest.iter().map(|_| Fill::Rest));
         Ok(out.into())
     }
 
@@ -234,7 +227,7 @@ impl<'s> Check<'s> {
         match d {
             Fill::Value(e) => self.expr_as(e, t),
             Fill::Missing => Ok(Expr::new(Kind::Null, t.clone(), span)),
-            Fill::Must => unreachable!("every other argument is given"),
+            Fill::Must | Fill::Rest => unreachable!("every other argument is given"),
         }
     }
 }
@@ -244,5 +237,14 @@ pub(crate) fn enough(fills: Option<&Defaults<'_>>, given: usize, want: usize) ->
         let left = ds.get(given..want);
         left.is_some_and(|ds| !ds.iter().any(|d| matches!(d, Fill::Must)))
     };
-    given == want || given < want && fills.is_some_and(left)
+    let more = given >= want && takes_rest(fills);
+    given == want || more || given < want && fills.is_some_and(left)
+}
+
+pub(crate) fn host_rest<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "plain-parameters",
+        "the host passes and takes a fixed number of values: take a list, `xs: T[]`",
+    )
 }

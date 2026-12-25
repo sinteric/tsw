@@ -25,20 +25,40 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn held_array(&mut self, x: &'c Expr) -> (u32, u32) {
+        let arr = self.held_list(x);
+        (arr, self.count_of(arr))
+    }
+
+    pub(crate) fn held_list(&mut self, x: &'c Expr) -> u32 {
         self.expr(x);
-        let (arr, n) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
-        self.e(I::LocalTee(arr));
+        let arr = self.tmp(ValType::I32);
+        self.e(I::LocalSet(arr));
+        arr
+    }
+
+    pub(crate) fn count_of(&mut self, arr: u32) -> u32 {
+        let n = self.tmp(ValType::I32);
+        self.e(I::LocalGet(arr));
         self.e(I::I32Load(ma(0, 2)));
         self.e(I::LocalSet(n));
-        (arr, n)
+        n
+    }
+
+    pub(crate) fn whole_copy(&mut self, arr: u32, el: &Ty) -> u32 {
+        let n = self.count_of(arr);
+        let zero = self.tmp(ValType::I32);
+        self.e(I::I32Const(0));
+        self.e(I::LocalSet(zero));
+        self.copy_of(arr, zero, n, el)
     }
 
     pub(crate) fn array_search(&mut self, on: &'c Expr, x: &'c Expr, includes: bool) {
         let el = element(&on.ty);
-        let (arr, n) = self.held_array(on);
+        let arr = self.held_list(on);
         self.expr(x);
         let needle = self.new_local(el);
         self.e(I::LocalSet(needle));
+        let n = self.count_of(arr);
         let (found, i) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
         let at = self.new_local(el);
         for i in [
@@ -101,20 +121,27 @@ impl<'c> Out<'c> {
 
     pub(crate) fn array_slice(&mut self, args: &'c [Expr]) {
         let el = element(&args[0].ty);
-        self.expr(&args[0]);
-        let (arr, n) = (self.tmp(ValType::I32), self.tmp(ValType::I64));
-        self.e(I::LocalTee(arr));
+        let arr = self.held_list(&args[0]);
+        let mut bounds = vec![];
+        for x in &args[1..] {
+            self.expr(x);
+            let at = self.tmp(ValType::I64);
+            self.e(I::LocalSet(at));
+            bounds.push(at);
+        }
+        let n = self.tmp(ValType::I64);
+        self.e(I::LocalGet(arr));
         self.e(I::I64Load32U(ma(0, 2)));
         self.e(I::LocalSet(n));
-        let start = if let Some(x) = args.get(1) {
-            self.slice_bound(x, n)
+        let start = if let Some(at) = bounds.first() {
+            self.slice_bound(*at, n)
         } else {
             let zero = self.tmp(ValType::I64);
             self.e(I::I64Const(0));
             self.e(I::LocalSet(zero));
             zero
         };
-        let end = args.get(2).map_or(n, |x| self.slice_bound(x, n));
+        let end = bounds.get(1).map_or(n, |at| self.slice_bound(*at, n));
         let count = self.tmp(ValType::I32);
         for i in [
             I::LocalGet(end),
@@ -153,11 +180,9 @@ impl<'c> Out<'c> {
         h
     }
 
-    fn slice_bound(&mut self, x: &'c Expr, n: u32) -> u32 {
-        self.expr(x);
-        let (v, out) = (self.tmp(ValType::I64), self.tmp(ValType::I64));
+    fn slice_bound(&mut self, v: u32, n: u32) -> u32 {
+        let out = self.tmp(ValType::I64);
         for i in [
-            I::LocalSet(v),
             I::LocalGet(n),
             I::LocalGet(v),
             I::I64Add,

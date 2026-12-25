@@ -13,6 +13,7 @@ use super::arrows::Given;
 use super::expr::root_ident;
 use super::flow::Path;
 use super::infer::Code;
+use super::rest::takes_rest;
 use super::undo::Made;
 use super::{C, Check, Closure, Frame, Name, Var, fail, fail_fix};
 
@@ -256,6 +257,7 @@ impl<'s> Check<'s> {
 
     fn name_as_fn(&mut self, id: &'s IdentifierReference<'s>, k: usize) -> C<Option<Expr>> {
         let n = id.name.as_str();
+        self.no_local_rest(id)?;
         match self.lookup(id)? {
             Some(Name::Lam(j)) => {
                 let k = self.lam_fn_ty(j, Some(k), id.span)?;
@@ -291,6 +293,9 @@ impl<'s> Check<'s> {
                 );
             };
             params.push(self.resolve(&ta.type_annotation)?);
+        }
+        if let Some(r) = &code.params().rest {
+            params.push(self.rest_type(r)?);
         }
         let ret = match code.ret() {
             Some(rt) if code.asy() => match self.promise_of(&rt.type_annotation)? {
@@ -340,6 +345,9 @@ impl<'s> Check<'s> {
             return fail(at, "known-name", format!("unknown `{n}`"));
         };
         self.settled(target)?;
+        if takes_rest(self.fills_of(target).as_ref()) {
+            return self.no_rest_value(n, at);
+        }
         let sig = self.target_sig(target);
         let want = self.name(&Ty::Fn(k));
         let (host, asy) = (matches!(target, Target::Host(_)), sig.asy);

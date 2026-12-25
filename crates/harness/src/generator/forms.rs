@@ -151,6 +151,10 @@ impl Gen<'_> {
             let _ = write!(self.out, "function {name}(");
         }
         let least = self.local_params(&params);
+        let rest = self.chance(25);
+        if rest {
+            self.rest_param(params.is_empty());
+        }
         self.w(")");
         if rec || ret == Ty::F64 || self.chance(50) {
             let tn = self.tname(ret);
@@ -192,7 +196,28 @@ impl Gen<'_> {
             least,
             rec,
             local: true,
+            rest,
         });
+    }
+
+    pub(super) fn rest_param(&mut self, first: bool) {
+        let name = self.name("a");
+        self.w(if first { "..." } else { ", ..." });
+        let _ = write!(self.out, "{name}: i64[]");
+        self.arrays.push(name);
+    }
+
+    pub(super) fn more_args(&mut self, mut first: bool, d: u32) {
+        for _ in 0..self.pick(4) {
+            self.w(if first { "" } else { ", " });
+            first = false;
+            if self.readable() > 0 && self.chance(50) {
+                let a = self.some_array();
+                let _ = write!(self.out, "...{a}");
+            } else {
+                self.expr(Ty::I64, d + 1);
+            }
+        }
     }
 
     fn local_params(&mut self, params: &[Ty]) -> usize {

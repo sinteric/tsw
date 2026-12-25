@@ -5,8 +5,9 @@ use crate::ir::{Expr, Kind, Stmt, StmtKind, Target, Wait};
 use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 
-use super::calls::{Args, is_fn, no_type_args};
+use super::calls::{is_fn, no_type_args};
 use super::flow::Fact;
+use super::rest::Args;
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
 const AWAIT_IN_ASYNC: &str = "await-in-async";
@@ -132,7 +133,7 @@ impl<'s> Check<'s> {
             }
             _ => return direct_call(a.span),
         };
-        let args = self.plain_args(&c.arguments, c.span)?;
+        let args = Args::of(&c.arguments);
         let (wait, Fact { ty: ret, known }) = self.waited(a, c, &args)?;
         self.note_num(a.span, &ret);
         let id = (ret != Ty::Void).then(|| self.new_local(ret.clone()));
@@ -148,7 +149,7 @@ impl<'s> Check<'s> {
         &mut self,
         a: &'s AwaitExpression<'s>,
         c: &'s CallExpression<'s>,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Waited> {
         let callee = unparen(&c.callee);
         if let Some(n) = self.space_fn(callee)? {
@@ -193,7 +194,7 @@ impl<'s> Check<'s> {
         a: &'s AwaitExpression<'s>,
         c: &'s CallExpression<'s>,
         n: &'s str,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Waited> {
         let (target, early) = if self.gfns.contains_key(n) {
             self.generic_call(n, c.type_arguments.as_deref(), args, c.span)?
@@ -225,7 +226,7 @@ impl<'s> Check<'s> {
         a: &'s AwaitExpression<'s>,
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Waited> {
         let method = m.property.name.as_str();
         if c.type_arguments.is_some() {
@@ -265,7 +266,7 @@ impl<'s> Check<'s> {
         f: Expr,
         callee: &'s Expression<'s>,
         c: &'s CallExpression<'s>,
-        args: Args<'_, 's>,
+        args: &Args<'s>,
     ) -> C<Waited> {
         let k = self.callable(&f, callee)?;
         let sig = std::rc::Rc::clone(&self.t.fns[k]);

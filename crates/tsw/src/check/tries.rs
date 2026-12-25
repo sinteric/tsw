@@ -9,7 +9,7 @@ use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 use crate::typetab::ERROR_MESSAGE;
 
-use super::calls::{Args, takes};
+use super::calls::{Counted, takes};
 use super::cond::Test;
 use super::decl::Work;
 use super::flow::{Fact, Flow, owner};
@@ -288,7 +288,11 @@ impl<'s> Check<'s> {
         })
     }
 
-    pub(crate) fn string_call(&mut self, c: &'s CallExpression<'s>, args: Args<'_, 's>) -> C<Expr> {
+    pub(crate) fn string_call(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        args: Counted<'_, 's>,
+    ) -> C<Expr> {
         let [a] = args else {
             return takes(c.span, "`String`", 1);
         };

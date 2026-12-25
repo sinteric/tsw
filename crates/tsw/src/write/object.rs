@@ -5,6 +5,7 @@ use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ma};
 use crate::types::{Ro, Ty};
 
 use super::Out;
+use super::calm::last_change;
 
 const COPY: I<'static> = I::MemoryCopy {
     src_mem: 0,
@@ -162,7 +163,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(h));
     }
 
-    fn part(&mut self, el: &Ty, p: &'c Piece) -> Part {
+    fn part(&mut self, el: &Ty, p: &'c Piece, changed_later: bool) -> Part {
         match p {
             Piece::One(x) => {
                 self.expr(x);
@@ -174,13 +175,21 @@ impl<'c> Out<'c> {
                 self.expr(x);
                 let at = self.tmp(ValType::I32);
                 self.e(I::LocalSet(at));
-                Part::Spread(at)
+                Part::Spread(if changed_later {
+                    self.whole_copy(at, el)
+                } else {
+                    at
+                })
             }
         }
     }
 
     fn spread_array(&mut self, el: &Ty, pieces: &'c [Piece]) {
-        let parts: Vec<Part> = pieces.iter().map(|p| self.part(el, p)).collect();
+        let last = last_change(pieces);
+        let mut parts = vec![];
+        for (k, p) in pieces.iter().enumerate() {
+            parts.push(self.part(el, p, k < last));
+        }
         let ones = parts.iter().filter(|p| matches!(p, Part::One(_))).count();
         let shift = el.elem_shift() as i32;
         let bytes = self.tmp(ValType::I32);

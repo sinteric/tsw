@@ -6,7 +6,7 @@ use crate::ir::{DecOp, Expr, Kind, Lib};
 use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 
-use super::calls::Args;
+use super::calls::Counted;
 use super::{C, Check, fail, fail_fix};
 
 const METHODS: &str =
@@ -130,7 +130,7 @@ impl<'s> Check<'s> {
         &mut self,
         c: &'s CallExpression<'s>,
         name: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
     ) -> C<Expr> {
         let [a] = args else {
             return fail(
@@ -151,7 +151,7 @@ impl<'s> Check<'s> {
         &mut self,
         on: Expr,
         method: &str,
-        args: Args<'_, 's>,
+        args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
         let Some((op, arg, ret)) = method_of(method) else {
