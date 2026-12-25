@@ -1,0 +1,1 @@
+13:5: leaving a `finally` here would drop the error that is on its way out: end the `finally`, and do this after the `try` [finally-goes-on]

@@ -146,7 +146,11 @@ fn a_case_of_switch_true_is_a_boolean_that_can_be_true() {
 ";
     assert_eq!(
         errors(src),
-        ["3:10 comparable-values", "7:10 known-literal"]
+        [
+            "3:10 comparable-values",
+            "5:10 zero-is-not-missing",
+            "7:10 known-literal",
+        ]
     );
 }
 

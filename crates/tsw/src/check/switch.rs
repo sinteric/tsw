@@ -264,7 +264,7 @@ impl<'s> Check<'s> {
         if let Expression::BooleanLiteral(b) = unparen(&sw.discriminant)
             && b.value
         {
-            let test = self.cond(t)?;
+            let test = self.cond_ask(t, None)?;
             self.can_be_true(&test.x)?;
             return Ok(test);
         }

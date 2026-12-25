@@ -30,14 +30,29 @@ export function over(n: i64): i64 {
     if (n > 1) throw new Error("lost");
     return 1;
   } finally {
-    if (n > 3) return 9;
+    if (n > 3) throw new Error("last");
   }
 }
-export function swallow(n: i64): i64 {
-  while (true) {
-    try { throw new Error("x"); } finally { break; }
+export function loops(n: i64): i64 {
+  let k = 0;
+  while (k < 9) {
+    try {
+      if (k > n) { break; }
+      k += 1;
+    } finally {
+      for (const x of [1, 2, 3]) {
+        if (x === n) { continue; }
+        if (x > n + 1) { break; }
+        k += x;
+      }
+      switch (n) {
+        case 1:
+          k += [k].map((x) => { return x + 1; }).length;
+          break;
+      }
+    }
   }
-  return n;
+  return k;
 }
 export function nested(n: i64): string {
   let s = "";

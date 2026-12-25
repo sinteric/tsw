@@ -56,6 +56,7 @@ mod stmt;
 mod strings;
 mod switch;
 mod tries;
+mod unclear;
 mod undo;
 mod values;
 mod why;
@@ -180,6 +181,7 @@ pub(crate) struct Returns<'s> {
     pub(crate) arrow: bool,
     pub(crate) goal: Goal,
     pub(crate) from: Vec<Origin<'s>>,
+    pub(crate) last: Option<usize>,
 }
 
 #[derive(Default)]

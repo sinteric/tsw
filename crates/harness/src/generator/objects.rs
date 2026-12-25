@@ -229,7 +229,7 @@ fn change(x: &str, f: &Field) -> Option<String> {
         Ty::MaybeText => format!("{at} = {at} === null ? \"v\" : null;"),
         Ty::MaybeInt => format!("{at} = {at} === null ? 5 : null;"),
         Ty::OptText => format!("{at} ??= \"v\"; {at} += \"u\";"),
-        Ty::OptInt => format!("{at} &&= {at} - 4; {at} ||= 6;"),
+        Ty::OptInt => format!("if ({at} != null) {{ {at} -= 4; }} {at} ??= 6; {at} ||= 7;"),
         Ty::Three => format!("{at} = \"z\";"),
         Ty::Two => format!("{at} = {at} === \"y\" ? \"x\" : \"y\";"),
         _ => format!("{at} = [4, 5];"),

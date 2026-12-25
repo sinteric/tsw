@@ -232,3 +232,78 @@ fn an_assignment_with_a_test_can_do_something() {
         ),
     ]);
 }
+
+#[test]
+fn a_condition_does_not_take_zero_as_missing() {
+    let rule = "zero-is-not-missing";
+    check(&[
+        fixed(
+            "export function f(n: i64 | null): i64 { return n ? n : 1; }",
+            rule,
+            "write `n !== null`, or `(n ?? 0) !== 0` if you mean that",
+            "export function f(n: i64 | null): i64 { return n !== null ? n : 1; }",
+        ),
+        fixed(
+            "function f(p: P): i64 { if (!p.due) { return 1; } return p.due.length; }",
+            rule,
+            "write `p.due == null`",
+            "function f(p: P): i64 { if (p.due == null) { return 1; } return p.due.length; }",
+        ),
+        fixed(
+            "export function f(s: string | null): boolean { return !!s; }",
+            rule,
+            "write `s === null`",
+            "export function f(s: string | null): boolean { return !(s === null); }",
+        ),
+        fixed(
+            "export function f(xs: i64[] | null): boolean { return !xs?.length; }",
+            rule,
+            "write `(xs?.length ?? 0) === 0`",
+            "export function f(xs: i64[] | null): boolean { return (xs?.length ?? 0) === 0; }",
+        ),
+        fixed(
+            "export function f(s: string | null, n: i64): string { return s || (n > 1 && n < 5 ? \"a\" : \"b\"); }",
+            rule,
+            "and `||` would replace empty text too",
+            "export function f(s: string | null, n: i64): string { return (s ?? (n > 1 && n < 5 ? \"a\" : \"b\")); }",
+        ),
+        fixed(
+            "export function f(a: string | null, b: string): string { return a || b || \"none\"; }",
+            rule,
+            "write `a ?? b`",
+            "export function f(a: string | null, b: string): string { return (a ?? b) || \"none\"; }",
+        ),
+        fixed(
+            "export function f(n: i64 | null): i64 | null { let k = n; k ||= 3; return k; }",
+            rule,
+            "write `k ??= 3`",
+            "export function f(n: i64 | null): i64 | null { let k = n; k ??= 3; return k; }",
+        ),
+        fixed(
+            "export function f(n: i64 | null): i64 | null { let k = n; k &&= 3; return k; }",
+            rule,
+            "write `if (k !== null) k = 3`",
+            "export function f(n: i64 | null): i64 | null { let k = n; if (k !== null) k = 3; return k; }",
+        ),
+        fixed(
+            "export function f(s: \"a\" | \"\" | null): i64 { return s ? 1 : 0; }",
+            rule,
+            "an empty value",
+            "export function f(s: \"a\" | \"\" | null): i64 { return s !== null ? 1 : 0; }",
+        ),
+    ]);
+}
+
+#[test]
+fn a_condition_takes_what_is_never_empty_as_it_is() {
+    for code in [
+        "export function f(s: \"a\" | \"b\" | null): i64 { return s ? 1 : 0; }",
+        "export function f(b: boolean | null): i64 { return b ? 1 : 0; }",
+        "function f(p: P): i64 { return p.q ? p.q.n : 0; }",
+        "export function f(s: string, n: i64): string { return n ? s || \"none\" : \"zero\"; }",
+        "export function f(n: i64 | null): i64 { return n !== null && n ? n : 1; }",
+    ] {
+        let r = tsw::compile(&format!("{TYPES}{code}\n"));
+        assert!(r.is_ok(), "{code}: {:?}", r.err().map(|e| e.msg));
+    }
+}

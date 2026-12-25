@@ -198,6 +198,41 @@ fn super_is_called_once_before_this() {
 }
 
 #[test]
+fn a_finally_goes_on_to_its_end() {
+    let body = |code: &str| {
+        format!(
+            "function go(n: i64): void {{ if (n > 1) throw new Error(); }}\n{}",
+            body(code)
+        )
+    };
+    let says = "would drop the error";
+    refused(
+        "finally-goes-on",
+        &[
+            (&body("try { go(n); } finally { return \"a\"; }"), says),
+            (
+                &body("while (n > 0) { try { go(n); } finally { break; } } return \"a\";"),
+                says,
+            ),
+            (
+                &body(
+                    "for (const x of [n]) { try { go(n); } finally { if (x > 1) continue; } } return \"a\";",
+                ),
+                says,
+            ),
+            (
+                &body("try { go(n); } finally { try { go(n); } finally { go(n); } return \"a\"; }"),
+                says,
+            ),
+        ],
+    );
+    let made = tsw::compile(&body(
+        "let k = 0; try { k = n; } finally { for (const x of [1, 2]) { if (x > n) break; if (x === n) continue; k += x; } switch (n) { case 1: k = 4; break; } k += [k].map((x) => { return x + 1; }).length; } return `${k}`;",
+    ));
+    assert!(made.is_ok(), "{:?}", made.err().map(|e| e.msg));
+}
+
+#[test]
 fn never_is_what_a_function_returns() {
     refused(
         "never-in-functions",
@@ -219,10 +254,6 @@ fn never_is_what_a_function_returns() {
             (
                 "function g(n: i64): never { if (n > 1) throw new Error(); }\nexport function f(n: i64): void { g(n); }",
                 "does not reach its end",
-            ),
-            (
-                &body("while (true) { try { break; } finally { return \"a\"; } }"),
-                "not every path returns",
             ),
             (
                 &body("try { return \"a\"; } catch {}"),

@@ -1,5 +1,5 @@
 use oxc_ast::ast::{
-    BinaryExpression, BindingPattern, CallExpression, CatchClause, Expression, TSType,
+    BinaryExpression, BindingPattern, CallExpression, CatchClause, Expression, Statement, TSType,
     ThrowStatement, TryStatement,
 };
 use oxc_span::{GetSpan, Span};
@@ -115,7 +115,7 @@ impl<'s> Check<'s> {
         let how = self.new_local(Ty::Num(crate::types::Num::I32));
         let err = self.new_local(Ty::Unknown);
         let from = self.fr().touched.len();
-        let last = self.stmts(&last.body);
+        let last = self.last_part(&last.body);
         let touched = self.fr().touched[from..].to_vec();
         let after = self.take_flow();
         for (k, l) in left.into_iter().enumerate() {
@@ -133,6 +133,31 @@ impl<'s> Check<'s> {
             err,
             last,
         })))
+    }
+
+    fn last_part(&mut self, ss: &'s [Statement<'s>]) -> Vec<Stmt> {
+        let at = self.fr().loops.len();
+        let was = self.finally_from(Some(at));
+        let made = self.stmts(ss);
+        self.finally_from(was);
+        made
+    }
+
+    fn finally_from(&mut self, at: Option<usize>) -> Option<usize> {
+        let body = self.f().returns.last_mut();
+        let body = body.expect("a body is being checked");
+        std::mem::replace(&mut body.last, at)
+    }
+
+    pub(crate) fn finally_at(&self) -> Option<usize> {
+        self.fr().returns.last()?.last
+    }
+
+    pub(crate) fn stays_in_finally(&self, span: Span) -> C<()> {
+        match self.finally_at() {
+            Some(_) => leaves_finally(span),
+            None => Ok(()),
+        }
     }
 
     fn jumped(&self, from: Flow, after: &Flow, touched: &[LocalId]) -> Flow {
@@ -317,6 +342,14 @@ impl<'s> Check<'s> {
             format!("`unknown` has no `{name}`: test it with `instanceof` first{hint}"),
         )
     }
+}
+
+pub(crate) fn leaves_finally<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "finally-goes-on",
+        "leaving a `finally` here would drop the error that is on its way out: end the `finally`, and do this after the `try`",
+    )
 }
 
 impl Flow {

@@ -201,6 +201,7 @@ impl<'s> Check<'s> {
             arrow: matches!(code, Code::Arrow(..)),
             goal,
             from: vec![],
+            last: None,
         };
         self.body_of(body, returns, code.span())
     }

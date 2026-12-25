@@ -59,6 +59,7 @@ impl<'s> Check<'s> {
             arrow,
             goal: Goal::Value,
             from: vec![],
+            last: None,
         }
     }
 
@@ -157,7 +158,9 @@ impl<'s> Check<'s> {
     }
 
     fn return_stmt(&mut self, r: &'s ReturnStatement<'s>, out: &mut Vec<Stmt>) -> C<()> {
-        let done = self.returned(r, out);
+        let done = self
+            .stays_in_finally(r.span)
+            .and_then(|()| self.returned(r, out));
         self.stop_here();
         let kind = StmtKind::Return(done?);
         out.push(Stmt { kind, span: r.span });

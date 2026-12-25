@@ -44,27 +44,27 @@ export function truth(n: i64): string {
   if (!it.count) {
     out += "b";
   }
-  if (it.note) {
+  if (it.note !== null) {
     out += it.note;
   }
-  if (!it.next) {
+  if (it.next === null) {
     out += "c";
   }
   while (it.count) {
     it.count -= it.count > 0 ? 1 : -1;
     out += "d";
   }
-  return out + (it.name && it.note ? it.note : "-");
+  return out + (it.name && it.note !== null ? it.note : "-");
 }
 
 export function sides(n: i64): string {
   const it = item(near(n));
   const name = it.name || "none";
-  const note = it.note || it.name || "nothing";
-  const next = it.next || it.count || 9;
+  const note = (it.note ?? it.name) || "nothing";
+  const next = (it.next ?? it.count) || 9;
   const both = it.name && it.note;
   const last = (it.next ?? it.count) || near(n);
-  return `${name} ${note} ${next} ${both ?? "null"} ${last} ${!it.note} ${!!it.count}`;
+  return `${name} ${note} ${next} ${both ?? "null"} ${last} ${it.note === null} ${!!it.count}`;
 }
 
 export function floats(x: f64): string {
@@ -140,7 +140,7 @@ export function spots(n: i64): string {
   out += xs[0];
   for (let i = 0; i < 3; i++) {
     const at = i;
-    if (xs[at]) {
+    if (xs[at] !== null) {
       out += xs[at];
     }
   }
@@ -155,7 +155,7 @@ export function rounds(n: i64): string {
       out += last;
     }
     const note: string | null = item(near(n) + i).note;
-    if (!note) {
+    if (note === null) {
       continue;
     }
     last = note;

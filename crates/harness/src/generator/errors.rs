@@ -107,7 +107,10 @@ impl Gen<'_> {
         }
         if last {
             self.w(" finally ");
+            let was = self.enter();
+            self.in_finally = true;
             self.block(ret);
+            self.leave(was);
         }
         self.w("\n");
     }
