@@ -6,7 +6,10 @@ pub struct World {
     pub imports: Vec<WorldFunc>,
     pub resources: Vec<WorldResource>,
     pub types: Vec<WorldType>,
+    pub open_exports: bool,
 }
+
+pub(crate) const OPEN_EXPORTS: &str = "export * from \"app\";";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldType {
@@ -107,6 +110,10 @@ impl World {
         let mut out = self.prelude();
         for e in &self.exports {
             out.push_str(&declare_export(e, &self.types));
+            out.push('\n');
+        }
+        if self.open_exports {
+            out.push_str(OPEN_EXPORTS);
             out.push('\n');
         }
         out
@@ -375,6 +382,10 @@ impl WitText {
         let mut w = World::default();
         while !self.eat("}") {
             match self.next()?.as_str() {
+                "export" if self.eat("*") => {
+                    self.expect(";")?;
+                    w.open_exports = true;
+                }
                 "export" => w.exports.push(self.export()?),
                 "import" => w.add_imports(self.import()?)?,
                 "record" => self.record()?,

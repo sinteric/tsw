@@ -215,6 +215,22 @@ fn a_script_that_strays_from_the_world_is_refused() {
     assert_eq!(err.rule, Some("export-matches-world"), "{err:?}");
 }
 
+#[test]
+fn a_host_with_open_exports_calls_what_the_script_chose() {
+    for e in Engine::ALL {
+        let mut h = host(*e);
+        h.open_exports();
+        let w = h.world().expect("world");
+        assert_eq!(w.declarations(), format!("{DECLS}export * from \"app\";\n"));
+        let src = format!("{APP}\nexport function own(n: i64): i64 {{\n  return n + 1;\n}}\n");
+        let out = tsw::compile_for(&src, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
+        let mut p = h
+            .instantiate(&out, St::default())
+            .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+        assert_eq!(p.call::<(i64,), i64>("own", (5,)).expect("own"), 6, "{e:?}");
+    }
+}
+
 fn refused(src: &str, w: &tsw::World) -> tsw::CompileError {
     match tsw::compile_for(src, w) {
         Ok(_) => panic!("compiled, but should be refused:\n{src}"),

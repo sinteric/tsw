@@ -3933,10 +3933,14 @@ union: each case is a kind, and a case with a payload has one field, named
 after the case, so `variant source { text(string), none }` is
 `{ kind: "text"; text: string } | { kind: "none" }`. A resource lists its
 methods, `resource Item { price: func() -> s64; }`. WIT has no function types and no
-generics, so tsw reads two additions: a parameter of an import can be
+generics, so tsw reads three additions: a parameter of an import can be
 `func(...) -> T` or `async func(...) -> T`, a function the host takes, and an
 import or a resource can have type parameters, `resource Cell<T> { get:
-func() -> T; }` and `import cell<T>: func(v: T) -> Cell<T>;`.
+func() -> T; }` and `import cell<T>: func(v: T) -> Cell<T>;`, and
+`export *;` lets the program export other functions than the ones the world
+names. Those have the types the program gives them, and the host reads them
+from the module's interface; the exports the world does name must still be
+there and fit.
 An interface import, `import app: interface { scale: func(k: s64) -> s64; }`,
 gives its functions to the namespace `app`, and the program declares them in
 `declare namespace app { ... }`.
@@ -3945,7 +3949,8 @@ first as a `type` under its world name, `type row = { id: i64; name: string };`
 and `type tone = "quiet" | "loud";`, then each resource as a `declare class`,
 each import as a `declare function` (one `declare namespace` block for each
 interface), and last each export as `export declare function`, the function
-the host calls and the app defines. The lines after a type use its name, as in
+the host calls and the app defines. A world with `export *;` ends with
+`export * from "app";`. The lines after a type use its name, as in
 `Cell<row>` for the world's `Cell<row>`. A world built by a host can also
 hold generic records and tagged unions, written once with their type
 parameters, `type Sides<T> = { top: T; end: T; bottom: T; start: T };`, and

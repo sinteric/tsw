@@ -60,10 +60,14 @@ world already has is an error whose fix drops it, and a host function or
 resource the world lacks is an error too. Error lines, columns and fixes, trap
 sites and float literal offsets count from the program's own text; an error
 inside the world's declarations has line 0 and no file.
+A world with `open_exports` (`export *;` in WIT text, `Host::open_exports()`)
+lets the program export functions the world does not name, with the types the
+program gives them; the exports it does name must still be there and fit.
 `World::declarations()` writes the world as text: types, `declare class`
 resources, `declare function` imports (`declare namespace` blocks for
 namespaces), then one `export declare function` line for each export the host
-calls. `World::from_declarations(&text)` reads that text back, with the line
+calls, and `export * from "app";` last when the exports are open.
+`World::from_declarations(&text)` reads that text back, with the line
 in each error, so `World::from_declarations(&w.declarations())?.declarations()`
 is the same text.
 
@@ -544,7 +548,7 @@ that `crates/harness/package-lock.json` pins.
   both shapes, records and lists by shape, only the entry file checked; the
   world's declarations as the program's prelude, with lines and trap sites
   counted from the program; a declaration the world has, dropped by its fix;
-  the declarations read back as the world, every cut of them read without a
+  open exports; the declarations read back as the world, every cut of them read without a
   panic, and reading errors with their line.
 - `crates/tsw/tests/parser_limits.rs`: nested angle brackets and parentheses
   rejected quickly, the fuzz input of issue 57 and more than 16 open `<(`
