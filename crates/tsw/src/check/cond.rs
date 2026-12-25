@@ -6,10 +6,11 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Held, Kind, Short};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
-use crate::types::Ty;
+use crate::types::{Nil, Ty};
 
 use super::chain::is_eq;
-use super::flow::{Fact, Flow, owner};
+use super::flow::{Fact, Flow, Path, owner};
+use super::members::not_null;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) struct Test {
@@ -90,9 +91,15 @@ impl<'s> Check<'s> {
         self.truth(e, x)
     }
 
-    fn can_test(&self, t: &Ty, span: Span) -> C<()> {
+    pub(crate) fn tested(&mut self, e: &'s Expression<'s>) -> C<Expr> {
+        let Test { x, yes, no } = self.cond(e)?;
+        self.f().flow = self.join(yes, no);
+        Ok(x)
+    }
+
+    pub(crate) fn can_test(&self, t: &Ty, span: Span) -> C<()> {
         let inner = match t {
-            Ty::Null(t) => &**t,
+            Ty::Null(t, _) => &**t,
             t => t,
         };
         let name = self.name(t);
@@ -102,7 +109,8 @@ impl<'s> Check<'s> {
                 span,
                 "boolean-conditions",
                 format!(
-                    "{name} is not a condition, because a decimal is true even when it is 0: compare it, `x.eq(decimal(\"0\"))`, or test it with `!== null`"
+                    "{name} is not a condition, because a decimal is true even when it is 0: compare it, `x.eq(decimal(\"0\"))`, or test it with `{}`",
+                    not_null(t)
                 ),
             ),
             Ty::Void => fail(
@@ -110,7 +118,7 @@ impl<'s> Check<'s> {
                 "boolean-conditions",
                 "condition must be a value, and this is void",
             ),
-            _ if matches!(t, Ty::Null(_)) => Ok(()),
+            _ if matches!(t, Ty::Null(..)) => Ok(()),
             _ => fail(
                 span,
                 "never-null",
@@ -120,16 +128,29 @@ impl<'s> Check<'s> {
     }
 
     fn truth(&mut self, e: &'s Expression<'s>, x: Expr) -> C<Test> {
+        let path = self.path_of(e)?;
+        Ok(self.truth_at(path.as_ref(), Some(e), x))
+    }
+
+    pub(crate) fn truth_at(
+        &self,
+        path: Option<&Path<'s>>,
+        e: Option<&'s Expression<'s>>,
+        x: Expr,
+    ) -> Test {
         let whole = Fact::there(&x);
         let (is, not) = (self.when(&whole, true), self.when(&whole, false));
         let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
-        if let Some(p) = self.path_of(e)? {
+        if let Some(e) = e {
+            self.learn_chain(&mut yes, e);
+        }
+        if let Some(p) = path {
             let on = owner(&x);
             if is != whole {
-                self.learn_part(&mut yes, &p, on.as_ref(), is);
+                self.learn_part(&mut yes, p, on.as_ref(), is);
             }
-            if not != whole {
-                self.learn_part(&mut no, &p, on.as_ref(), not);
+            if not != whole && e.and_then(|e| self.cut_chain(e)).is_none() {
+                self.learn_part(&mut no, p, on.as_ref(), not);
             }
         }
         let x = match x.ty {
@@ -139,12 +160,15 @@ impl<'s> Check<'s> {
                 Expr::new(Kind::Truthy(Box::new(x)), Ty::Bool, span)
             }
         };
-        Ok(Test { x, yes, no })
+        Test { x, yes, no }
     }
 
     pub(crate) fn when(&self, f: &Fact, truthy: bool) -> Fact {
-        let maybe = matches!(f.ty, Ty::Null(_) | Ty::NullLit);
-        let rest = Fact::bare(if maybe { Ty::NullLit } else { Ty::Never });
+        let rest = Fact::bare(match f.ty.nil() {
+            Some(Nil::Null) => Ty::NullLit,
+            Some(_) => f.ty.clone(),
+            None => Ty::Never,
+        });
         let plain = f.clone().not_null();
         let known = self
             .values(&plain)
@@ -212,7 +236,7 @@ impl<'s> Check<'s> {
             let hint = match (exp, &parts[0].ty) {
                 (Some(t), _) => Some(t.clone()),
                 (None, _) if and => None,
-                (None, Ty::Null(t)) => Some((**t).clone()),
+                (None, Ty::Null(t, _)) => Some((**t).clone()),
                 (None, t) => Some(t.clone()),
             };
             let hint = hint.as_ref();
@@ -289,7 +313,7 @@ impl<'s> Check<'s> {
         let f = self.when(&Fact::of(x), and == on);
         let empty = match &f.ty {
             _ if and == on || f.known.is_some() => None,
-            Ty::Null(t) => falsy(t),
+            Ty::Null(t, _) => falsy(t),
             t => falsy(t),
         };
         Fact {

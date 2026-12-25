@@ -11,7 +11,7 @@ impl<'s> Check<'s> {
     pub(crate) fn ro_mismatch<T>(&self, got: &Ty, want: &Ty, span: Span, fixable: bool) -> C<T> {
         let text = self.text(span);
         let g = match got {
-            Ty::Null(t) => &**t,
+            Ty::Null(t, _) => &**t,
             t => t,
         };
         let fix = if fixable {
@@ -80,7 +80,7 @@ impl<'s> Check<'s> {
             return Some(x.to_owned());
         }
         let to = match to {
-            Ty::Null(t) => &**t,
+            Ty::Null(t, _) => &**t,
             t => t,
         };
         match (from, to) {
@@ -284,7 +284,7 @@ fn has_ro(t: &Ty) -> bool {
     match t {
         Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r != Ro::Mut,
         Ty::Array(el, ro, _) => *ro || has_ro(el),
-        Ty::Null(t) => has_ro(t),
+        Ty::Null(t, _) => has_ro(t),
         _ => false,
     }
 }
@@ -293,7 +293,7 @@ fn has_parts(t: &Ty) -> bool {
     match t {
         Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Parts,
         Ty::Array(el, ..) => has_parts(el),
-        Ty::Null(t) => has_parts(t),
+        Ty::Null(t, _) => has_parts(t),
         _ => false,
     }
 }

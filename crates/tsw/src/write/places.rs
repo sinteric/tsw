@@ -27,7 +27,7 @@ struct Links<'a> {
 fn holds_objects(t: &Ty) -> bool {
     match t {
         Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => true,
-        Ty::Array(t, ..) | Ty::Null(t) => holds_objects(t),
+        Ty::Array(t, ..) | Ty::Null(t, _) => holds_objects(t),
         _ => false,
     }
 }
@@ -52,8 +52,8 @@ impl Links<'_> {
 
     fn types(&mut self, a: &Ty, b: &Ty) {
         match (a, b) {
-            (Ty::Null(a), b) => self.types(a, b),
-            (a, Ty::Null(b)) => self.types(a, b),
+            (Ty::Null(a, _), b) => self.types(a, b),
+            (a, Ty::Null(b, _)) => self.types(a, b),
             (Ty::Array(a, ..), Ty::Array(b, ..)) => self.types(a, b),
             (a, b) if holds_objects(a) && holds_objects(b) => {
                 let to = self.t.members(b);
@@ -90,7 +90,7 @@ impl Links<'_> {
                     }
                 }
             }
-            Ty::Array(t, ..) | Ty::Null(t) => self.unions_in(t),
+            Ty::Array(t, ..) | Ty::Null(t, _) => self.unions_in(t),
             _ => {}
         }
     }
@@ -103,8 +103,8 @@ impl Links<'_> {
                 for p in parts {
                     let Part::Some(from, pairs) = p else { continue };
                     let (a, b) = (self.t.members(&from.ty)[0], self.t.members(&x.ty)[0]);
-                    for (i, j) in pairs {
-                        self.types(&self.t.fields(a)[*i].1, &self.t.fields(b)[*j].1);
+                    for m in pairs {
+                        self.types(&self.t.fields(a)[m.from].1, &self.t.fields(b)[m.to].1);
                     }
                 }
             }

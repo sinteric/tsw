@@ -29,7 +29,7 @@ pub(crate) struct ConstDef<'s> {
 
 fn holds_object(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => holds_object(t),
+        Ty::Null(t, _) => holds_object(t),
         t => matches!(
             t,
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Array(..)

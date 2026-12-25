@@ -12,6 +12,31 @@ pub(crate) enum Ro {
     Deep,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Nil {
+    Null,
+    Missing,
+    Either,
+}
+
+impl Nil {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Nil::Null => "null",
+            Nil::Missing => "undefined",
+            Nil::Either => "null | undefined",
+        }
+    }
+
+    pub(crate) fn or(self, other: Nil) -> Nil {
+        if self == other { self } else { Nil::Either }
+    }
+
+    pub(crate) fn fits(self, to: Nil) -> bool {
+        self == to || to == Nil::Either
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
     Num(Num),
@@ -25,7 +50,7 @@ pub(crate) enum Ty {
     Union(usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
     Array(Box<Ty>, bool, Option<Rc<Elems>>),
-    Null(Box<Ty>),
+    Null(Box<Ty>, Nil),
     Res(usize),
     Fn(usize),
     Lits(usize),
@@ -66,7 +91,7 @@ impl Ty {
         let mut t = self;
         for _ in 0..=MAX_TYPE_DEPTH {
             match t {
-                Ty::Array(el, ..) | Ty::Null(el) => t = el,
+                Ty::Array(el, ..) | Ty::Null(el, _) => t = el,
                 _ => return false,
             }
         }
@@ -74,10 +99,34 @@ impl Ty {
     }
 
     pub(crate) fn or_null(self) -> Ty {
+        self.or(Some(Nil::Null))
+    }
+
+    pub(crate) fn or(self, nil: Option<Nil>) -> Ty {
+        match (self, nil) {
+            (t, None) => t,
+            (Ty::Null(t, own), Some(n)) => Ty::Null(t, own.or(n)),
+            (Ty::NullLit | Ty::Never, _) => Ty::NullLit,
+            (t, Some(n)) => Ty::Null(Box::new(t), n),
+        }
+    }
+
+    pub(crate) fn nil(&self) -> Option<Nil> {
         match self {
-            Ty::Null(_) | Ty::NullLit => self,
-            Ty::Never => Ty::NullLit,
-            t => Ty::Null(Box::new(t)),
+            Ty::Null(_, n) => Some(*n),
+            Ty::NullLit => Some(Nil::Null),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn may_be_missing(&self) -> bool {
+        self.nil().is_some_and(|n| n != Nil::Null)
+    }
+
+    pub(crate) fn there(&self) -> &Ty {
+        match self {
+            Ty::Null(t, _) => t,
+            t => t,
         }
     }
 
@@ -134,7 +183,7 @@ impl Ty {
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
             Ty::Array(el, _, k) => Ty::Array(Box::new(el.deep()), true, k.clone()),
-            Ty::Null(t) => Ty::Null(Box::new(t.deep())),
+            Ty::Null(t, n) => Ty::Null(Box::new(t.deep()), *n),
             t => t.clone(),
         }
     }
@@ -145,7 +194,7 @@ impl Ty {
             Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
             Ty::Array(el, ..) => Ty::arr(el.plain()),
-            Ty::Null(t) => Ty::Null(Box::new(t.plain())),
+            Ty::Null(t, n) => Ty::Null(Box::new(t.plain()), *n),
             t => t.clone(),
         }
     }
@@ -169,7 +218,7 @@ impl Ty {
         match self {
             Ty::Cases(u, _, r) => Ty::Union(u, r),
             Ty::Is(_) => Ty::Bool,
-            Ty::Null(t) => Ty::Null(Box::new(t.value())),
+            Ty::Null(t, n) => Ty::Null(Box::new(t.value()), n),
             t => t,
         }
     }
@@ -183,8 +232,8 @@ impl Ty {
     pub(crate) fn vals(&self) -> Vec<ValType> {
         match self {
             Ty::Void | Ty::NullLit | Ty::Never => vec![],
-            Ty::Null(t) if t.is_ptr() => vec![ValType::I32],
-            Ty::Null(t) => vec![t.scalar_vt().unwrap(), ValType::I32],
+            Ty::Null(t, _) if t.is_ptr() => vec![ValType::I32],
+            Ty::Null(t, _) => vec![t.scalar_vt().unwrap(), ValType::I32],
             t if t.is_ptr() => vec![ValType::I32],
             t => vec![t.scalar_vt().unwrap()],
         }
@@ -192,14 +241,14 @@ impl Ty {
     pub(crate) fn plain_lits(&self) -> Option<usize> {
         match self {
             Ty::Lits(i) => Some(*i),
-            Ty::Null(t) => t.plain_lits(),
+            Ty::Null(t, _) => t.plain_lits(),
             _ => None,
         }
     }
 
     pub(crate) fn elem_shift(&self) -> u32 {
         match self {
-            Ty::Null(t) if !t.is_ptr() => 4,
+            Ty::Null(t, _) if !t.is_ptr() => 4,
             Ty::Num(n) => n.shift(),
             _ => 2,
         }
@@ -207,19 +256,61 @@ impl Ty {
 
     pub(crate) fn slots(&self) -> u32 {
         match self {
-            Ty::Null(t) if !t.is_ptr() => 2,
+            Ty::Null(t, _) if !t.is_ptr() => 2,
             _ => 1,
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct StructDef {
     pub(crate) name: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
     pub(crate) ro: Vec<bool>,
+    pub(crate) opt: Vec<bool>,
     pub(crate) known: Vec<Option<Known>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Fields {
+    pub(crate) all: Vec<(String, Ty)>,
+    pub(crate) ro: Vec<bool>,
+    pub(crate) opt: Vec<bool>,
+    pub(crate) known: Vec<Option<Known>>,
+}
+
+impl Fields {
+    pub(crate) fn push(&mut self, name: String, ty: Ty, ro: bool, opt: bool) {
+        self.all.push((name, ty));
+        self.ro.push(ro);
+        self.opt.push(opt);
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Option<usize> {
+        self.all.iter().position(|(n, _)| n == name)
+    }
+}
+
+impl StructDef {
+    pub(crate) fn of(name: String, fields: Vec<(String, Ty)>) -> StructDef {
+        StructDef {
+            name,
+            fields,
+            ..StructDef::default()
+        }
+    }
+
+    pub(crate) fn fill(&mut self, f: Fields) {
+        self.fields = f.all;
+        self.ro = f.ro;
+        self.opt = f.opt;
+        self.known = f.known;
+    }
+
+    pub(crate) fn is(&self, f: &Fields) -> bool {
+        self.fields == f.all && self.ro == f.ro && self.opt == f.opt && self.known == f.known
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

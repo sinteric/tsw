@@ -15,7 +15,7 @@ impl Check<'_> {
                 Ok(())
             }
             Ty::Array(el, ..) => self.crossing_in(el, span, seen),
-            Ty::Null(x) => self.crossing_in(x, span, seen),
+            Ty::Null(x, _) => self.crossing_in(x, span, seen),
             Ty::Lits(i) => self.lits_crossing(*i, span),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.crossing_union(*u, span, seen),

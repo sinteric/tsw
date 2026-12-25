@@ -8,11 +8,10 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::known::Known;
-use crate::types::{Ro, StructDef, Ty, UnionDef};
+use crate::types::{Fields, Ro, StructDef, Ty, UnionDef};
 
 use super::generic::GenKind;
-use super::resolve::{Alias, Fields};
+use super::resolve::Alias;
 use super::{C, Check, fail};
 
 pub(crate) const TAG_RULE: &str = "tag-in-unions";
@@ -157,7 +156,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn fill_object(&mut self, name: &str, ty: &Ty, t: &'s TSType<'s>) -> C<()> {
         let ty = match ty {
-            Ty::Null(t) => &**t,
+            Ty::Null(t, _) => &**t,
             t => t,
         };
         let (all, _) = parts_of(t);
@@ -172,11 +171,8 @@ impl<'s> Check<'s> {
 
     pub(crate) fn new_struct(&mut self, name: &str, cls: Option<usize>) -> usize {
         self.t.structs.push(Rc::new(StructDef {
-            name: name.to_owned(),
-            fields: vec![],
             cls,
-            ro: vec![],
-            known: vec![],
+            ..StructDef::of(name.to_owned(), vec![])
         }));
         self.t.structs.len() - 1
     }
@@ -192,7 +188,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn fill_struct(&mut self, i: usize, body: Body<'s>) -> C<()> {
         self.bodies.remove(&i);
-        let (fields, ro) = match body {
+        let fields = match body {
             Body::Literal(members) => self.fields(members)?,
             Body::Iface(d) => {
                 let own = self.fields(&d.body.body)?;
@@ -202,21 +198,18 @@ impl<'s> Check<'s> {
                 r?
             }
         };
-        let st = Rc::make_mut(&mut self.t.structs[i]);
-        st.fields = fields;
-        st.ro = ro;
+        Rc::make_mut(&mut self.t.structs[i]).fill(fields);
         Ok(())
     }
 
     fn with_parents(&mut self, d: &'s TSInterfaceDeclaration<'s>, own: Fields) -> C<Fields> {
-        let (mut fields, mut ro) = (vec![], vec![]);
+        let mut out = Fields::default();
         for h in &d.extends {
             let from = self.parent(h)?;
             let def = Rc::clone(&self.t.structs[from]);
-            for ((name, t), r) in def.fields.iter().zip(&def.ro) {
-                let known = fields.iter().find(|(n, _): &&(String, Ty)| n == name);
-                match known {
-                    Some((_, k)) if k == t => {}
+            for (i, (name, t)) in def.fields.iter().enumerate() {
+                match out.find(name) {
+                    Some(k) if out.all[k].1 == *t => {}
                     Some(_) => {
                         return fail(
                             h.span,
@@ -224,34 +217,33 @@ impl<'s> Check<'s> {
                             format!("two of the extended types have `{name}`, with other types"),
                         );
                     }
-                    None => {
-                        fields.push((name.clone(), t.clone()));
-                        ro.push(*r);
-                    }
+                    None => out.push(name.clone(), t.clone(), def.ro[i], def.opt[i]),
                 }
             }
         }
-        for ((name, t), r) in own.0.into_iter().zip(own.1) {
-            let Some(p) = fields.iter().position(|(n, _)| *n == name) else {
-                fields.push((name, t));
-                ro.push(r);
+        for (i, (name, t)) in own.all.into_iter().enumerate() {
+            let (r, opt) = (own.ro[i], own.opt[i]);
+            let Some(p) = out.find(&name) else {
+                out.push(name, t, r, opt);
                 continue;
             };
-            if !self.t.same(&t, &fields[p].1) && !(r && self.t.stored_alike(&t, &fields[p].1)) {
+            let was = &out.all[p].1;
+            if !self.t.same(&t, was) && !(r && self.t.stored_alike(&t, was)) {
                 return fail(
                     d.span,
                     "type-mismatch",
                     format!(
                         "`{name}` is {} here and {} in the type it extends: a field keeps its type",
                         self.name(&t),
-                        self.name(&fields[p].1)
+                        self.name(was)
                     ),
                 );
             }
-            fields[p].1 = t;
-            ro[p] = r;
+            out.all[p].1 = t;
+            out.ro[p] = r;
+            out.opt[p] = opt;
         }
-        Ok((fields, ro))
+        Ok(out)
     }
 
     fn parent(&mut self, h: &'s TSInterfaceHeritage<'s>) -> C<usize> {
@@ -294,49 +286,35 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn literal_type(&mut self, members: &'s [TSSignature<'s>]) -> C<Ty> {
-        let (fields, ro) = self.fields(members)?;
-        Ok(Ty::Struct(self.inline_struct(fields, ro, vec![]), Ro::Mut))
+        let fields = self.fields(members)?;
+        Ok(Ty::Struct(self.inline_struct(fields), Ro::Mut))
     }
 
-    pub(crate) fn inline_struct(
-        &mut self,
-        fields: Vec<(String, Ty)>,
-        ro: Vec<bool>,
-        mut known: Vec<Option<Known>>,
-    ) -> usize {
-        if known.iter().all(Option::is_none) {
-            known.clear();
+    pub(crate) fn inline_struct(&mut self, mut f: Fields) -> usize {
+        if f.known.iter().all(Option::is_none) {
+            f.known.clear();
         }
-        let shown = self.shown_fields(&fields, &ro, &known);
+        let shown = self.shown_fields(&f);
         for name in names_from(&shown) {
             let Some(i) = self.inline_structs.get(&name) else {
                 let i = self.new_struct(&name, None);
-                let st = Rc::make_mut(&mut self.t.structs[i]);
-                st.fields = fields;
-                st.ro = ro;
-                st.known = known;
+                Rc::make_mut(&mut self.t.structs[i]).fill(f);
                 self.inline_structs.add(name, i);
                 return i;
             };
-            let st = &self.t.structs[i];
-            if st.fields == fields && st.ro == ro && st.known == known {
+            if self.t.structs[i].is(&f) {
                 return i;
             }
         }
         unreachable!("one of the names is free")
     }
 
-    fn shown_fields(
-        &self,
-        fields: &[(String, Ty)],
-        ro: &[bool],
-        known: &[Option<Known>],
-    ) -> String {
-        if fields.is_empty() {
+    fn shown_fields(&self, f: &Fields) -> String {
+        if f.all.is_empty() {
             return "{}".to_owned();
         }
         let mut out = String::from("{ ");
-        for (k, ((n, t), r)) in fields.iter().zip(ro).enumerate() {
+        for (k, (n, t)) in f.all.iter().enumerate() {
             if k > 0 {
                 out.push_str("; ");
             }
@@ -344,15 +322,17 @@ impl<'s> Check<'s> {
                 out.push_str("...");
                 break;
             }
-            if *r {
+            if f.ro[k] {
                 out.push_str("readonly ");
             }
-            let ty = match known.get(k) {
+            let mark = if f.opt[k] { "?" } else { "" };
+            let ty = match f.known.get(k) {
                 Some(Some(k)) => k.shown(" | "),
+                _ if f.opt[k] => self.name(t.there()),
                 _ => self.name(t),
             };
             let ty = if ty.len() > LONG_NAME { "..." } else { &ty };
-            let _ = write!(out, "{n}: {ty}");
+            let _ = write!(out, "{n}{mark}: {ty}");
         }
         out.push_str(" }");
         out

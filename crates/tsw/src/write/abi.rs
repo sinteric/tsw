@@ -372,7 +372,7 @@ impl<'c> Out<'c> {
             Ty::Array(el, ..) => self.lower_list(el, v, addr, off),
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lower_tagged(*u, v, addr, off),
-            Ty::Null(x) => self.lower_option(x, v, addr, off),
+            Ty::Null(x, _) => self.lower_option(x, v, addr, off),
             _ => {
                 self.get(addr);
                 self.get(v);
@@ -507,7 +507,7 @@ impl<'c> Out<'c> {
             }
             Ty::Struct(i, _) => self.lift_record(*i, addr, off),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lift_tagged(*u, addr, off),
-            Ty::Null(x) => self.lift_option(t, x, addr, off),
+            Ty::Null(x, _) => self.lift_option(t, x, addr, off),
             Ty::Fn(_) => {
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
@@ -655,7 +655,7 @@ impl<'c> Out<'c> {
                 }
             }
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_from_mem(*u, addr, off),
-            Ty::Null(x) => {
+            Ty::Null(x, _) => {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
                 let po = self.payload_off(x);
@@ -678,7 +678,7 @@ impl<'c> Out<'c> {
                 }
             }
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_to_mem(*u, flat, addr, off),
-            Ty::Null(x) => {
+            Ty::Null(x, _) => {
                 let l = flat.next().expect("one flat value per word");
                 self.get(addr);
                 self.get(l);

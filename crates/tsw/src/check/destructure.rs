@@ -6,11 +6,12 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Lib, LocalId, Part, Stmt, StmtKind};
+use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::{Ro, Ty};
+use crate::types::{Fields, Nil, Ro, Ty};
 
 use super::assign::Rhs;
+use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
 use super::stmt::NewVar;
@@ -180,7 +181,10 @@ impl<'s> Check<'s> {
             BindingPattern::BindingIdentifier(b) => b,
             BindingPattern::ObjectPattern(op) => return self.bind_fields(op, from, mutable, out),
             BindingPattern::ArrayPattern(ap) => return self.bind_elements(ap, from, mutable, out),
-            BindingPattern::AssignmentPattern(a) => return no_default(a.right.span()),
+            BindingPattern::AssignmentPattern(a) => {
+                let from = self.or_default(from, &a.right)?;
+                return self.bind(&a.left, from, mutable, out);
+            }
         };
         let From {
             x, frozen, origin, ..
@@ -202,6 +206,29 @@ impl<'s> Check<'s> {
         self.note_origin(b, origin);
         self.let_value(x, &ty, b, &new, b.span, out);
         Ok(())
+    }
+
+    fn or_default(&mut self, from: From<'s>, or: &'s Expression<'s>) -> C<From<'s>> {
+        let x = peel(from.x);
+        let ty = match x.ty.clone() {
+            Ty::Null(t, Nil::Missing) => *t,
+            Ty::Null(..) | Ty::NullLit => {
+                return fail(
+                    or.span(),
+                    RULE,
+                    "a default fills in for a value that is missing, and this one may also be `null`: name it without a default and use `??`",
+                );
+            }
+            _ => return no_default(or.span()),
+        };
+        let or = self.expr_as(or, &ty)?;
+        let span = x.span;
+        let kind = Kind::OrElse(Box::new([x, or]));
+        Ok(From {
+            x: Expr::new(kind, ty, span),
+            path: None,
+            ..from
+        })
     }
 
     fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> Source<'s> {
@@ -233,9 +260,6 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let src = self.source(from, out);
         for p in &op.properties {
-            if let BindingPattern::AssignmentPattern(a) = &p.value {
-                return no_default(a.right.span());
-            }
             let part = self.field_of(&src, &p.key, p.span)?;
             self.bind(&p.value, part, mutable, out)?;
         }
@@ -275,7 +299,7 @@ impl<'s> Check<'s> {
     fn is_list(&self, t: &Ty, span: Span) -> C<()> {
         match t {
             Ty::Array(..) => Ok(()),
-            Ty::Null(_) => self.maybe_null(t, span),
+            Ty::Null(..) => self.maybe_null(t, span),
             t => fail(
                 span,
                 RULE,
@@ -330,17 +354,18 @@ impl<'s> Check<'s> {
         let maybe = el.clone().or_null();
         let x = Expr::new(kind, maybe.ty, span).with(maybe.known);
         if let Some(or) = or {
-            if matches!(el.ty, Ty::Null(_)) {
+            if el.ty.nil() == Some(Nil::Null) {
                 return fail(
                     or.span(),
                     RULE,
                     "a default fills in for a missing element, and here an element may also be `null`: name it without a default and use `??`",
                 );
             }
-            let or = self.expr_as(or, &el.ty)?;
+            let ty = el.ty.there().clone();
+            let or = self.expr_as(or, &ty)?;
             let kind = Kind::OrElse(Box::new([x, or]));
             return Ok(From {
-                x: Expr::new(kind, el.ty, span),
+                x: Expr::new(kind, ty, span),
                 path: None,
                 origin,
                 frozen: src.frozen,
@@ -383,20 +408,18 @@ impl<'s> Check<'s> {
         let Ty::Struct(st, ro) = src.ty else {
             return self.not_in_all(&src.ty, "...", span);
         };
-        let mut fields = vec![];
+        let mut out = Fields::default();
         let mut pairs = vec![];
-        let mut known = vec![];
         for (i, (n, t)) in self.t.fields(st).iter().enumerate() {
             if named.contains(&n.as_str()) || self.t.public_field(st, n).is_none() {
                 continue;
             }
-            pairs.push((i, fields.len()));
+            pairs.push(Moved::new(i, out.all.len()));
             let t = if ro == Ro::Mut { t.clone() } else { t.deep() };
-            known.push(self.t.field_known(st, i).cloned());
-            fields.push((n.clone(), t));
+            out.known.push(self.t.field_known(st, i).cloned());
+            out.push(n.clone(), t, false, self.t.left_out(st, i));
         }
-        let kept = vec![false; fields.len()];
-        let to = self.inline_struct(fields, kept, known);
+        let to = self.inline_struct(out);
         let kind = Kind::Object(vec![Part::Some(src.whole(span), pairs)]);
         Ok(From {
             x: Expr::new(kind, Ty::Struct(to, Ro::Mut), span),
@@ -417,11 +440,15 @@ impl<'s> Check<'s> {
         {
             let parts = self.each_apart(&vals, t.elements.len(), t.span, out)?;
             for (el, x) in t.elements.iter().zip(parts) {
-                match target_of(el) {
-                    Some((to, None)) => self.assign_to(to, From::value(x, None), a.span, out)?,
-                    Some((_, Some(or))) => return no_default(or.span()),
-                    None => {}
-                }
+                let Some((to, or)) = target_of(el) else {
+                    continue;
+                };
+                let from = From::value(x, None);
+                let from = match or {
+                    Some(or) => self.or_default(from, or)?,
+                    None => from,
+                };
+                self.assign_to(to, from, a.span, out)?;
             }
             return Ok(());
         }
@@ -480,22 +507,23 @@ impl<'s> Check<'s> {
         for p in &t.properties {
             match p {
                 AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
-                    if let Some(or) = &p.init {
-                        return no_default(or.span());
-                    }
                     let name = p.binding.name.as_str();
                     named.push(name);
-                    let x = self.member(src.whole(p.span), name, p.span)?;
+                    let mut x = self.member(src.whole(p.span), name, p.span)?;
+                    if let Some(or) = &p.init {
+                        x = self.or_default(From::value(x, None), or)?.x;
+                    }
                     self.change_local(&p.binding, (None, Rhs::Made(x)), p.span, out)?;
                 }
                 AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
+                    let mut part = self.field_of(&src, &p.name, p.span)?;
                     let to = match &p.binding {
                         AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
-                            return no_default(d.init.span());
+                            part = self.or_default(part, &d.init)?;
+                            &d.binding
                         }
                         to => to.to_assignment_target(),
                     };
-                    let part = self.field_of(&src, &p.name, p.span)?;
                     named.extend(key_name(&p.name));
                     self.assign_to(to, part, p.span, out)?;
                 }

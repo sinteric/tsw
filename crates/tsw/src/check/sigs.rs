@@ -1,12 +1,11 @@
-use oxc_ast::ast::{Expression, FormalParameter, Function, IdentifierReference, TSType};
+use oxc_ast::ast::{Expression, FormalParameter, Function, TSType};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, FuncId};
+use crate::ir::{Expr, FuncId, Kind, Target};
 use crate::types::{FnSig, Ty};
 
-use super::calls::Args;
 use super::infer::Code;
-use super::{C, Check, Defaults, fail, fail_fix};
+use super::{C, Check, Defaults, Fill, fail, fail_fix};
 
 const PROMISE_RULE: &str = "async-returns-promise";
 
@@ -65,7 +64,11 @@ impl<'s> Check<'s> {
 
     pub(crate) fn param_type(&mut self, prm: &'s FormalParameter<'s>) -> C<Ty> {
         if let Some(ta) = &prm.type_annotation {
-            return self.resolve(&ta.type_annotation);
+            let t = self.resolve(&ta.type_annotation)?;
+            if prm.optional {
+                return self.left_out(t, self.text(prm.pattern.span()), prm.span);
+            }
+            return Ok(t);
         }
         if let Some(d) = &prm.initializer
             && self.const_shape(d, "").is_ok()
@@ -139,16 +142,9 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn param_default(
-        &mut self,
-        prm: &'s FormalParameter<'s>,
-        t: &Ty,
-    ) -> C<Option<&'s Expression<'s>>> {
-        if prm.optional {
-            return self.optional_param(prm);
-        }
-        let Some(d) = &prm.initializer else {
-            return Ok(None);
+    pub(crate) fn param_default(&mut self, prm: &'s FormalParameter<'s>, t: &Ty) -> C<Fill<'s>> {
+        let Fill::Value(d) = Fill::of(prm) else {
+            return Ok(Fill::of(prm));
         };
         if self.const_shape(d, "").is_err() {
             return fail(
@@ -158,7 +154,7 @@ impl<'s> Check<'s> {
             );
         }
         self.apart(d, Some(t), false)?;
-        Ok(Some(d))
+        Ok(Fill::Value(d))
     }
 
     pub(crate) fn host_params(&self, f: &'s Function<'s>) -> C<()> {
@@ -195,29 +191,8 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn optional_param<T>(&self, prm: &'s FormalParameter<'s>) -> C<T> {
-        let fix = prm.type_annotation.as_ref().and_then(|ta| {
-            let name = prm.pattern.get_identifier_name()?;
-            let span = ta.type_annotation.span();
-            let ty = self.src.get(span.start as usize..span.end as usize)?;
-            let nullable = ty.split('|').any(|p| p.trim() == "null");
-            let ty = if nullable {
-                ty.to_owned()
-            } else {
-                format!("{ty} | null")
-            };
-            Some((prm.span, format!("{name}: {ty} = null")))
-        });
-        fail_fix(
-            prm.span,
-            "optional-parameter",
-            "`?` leaves a parameter `undefined`, which tsw does not have: give it a default, `x: T | null = null`",
-            fix,
-        )
-    }
-
-    pub(crate) fn note_defaults(&mut self, func: FuncId, ds: Vec<Option<&'s Expression<'s>>>) {
-        if ds.iter().any(Option::is_some) {
+    pub(crate) fn note_defaults(&mut self, func: FuncId, ds: Vec<Fill<'s>>) {
+        if !ds.iter().all(|d| matches!(d, Fill::Must)) {
             self.defaults.insert(func, ds.into());
         }
     }
@@ -230,40 +205,33 @@ impl<'s> Check<'s> {
         Ok(out.into())
     }
 
-    pub(crate) fn with_defaults(
-        &self,
-        id: &IdentifierReference<'s>,
-        args: Args<'_, 's>,
-    ) -> Vec<&'s Expression<'s>> {
-        let kept = self.symbol(id).and_then(|s| self.local_defaults.get(&s));
-        let left = kept.and_then(|ds| ds.get(args.len()..));
-        let filled = left.into_iter().flatten().flatten();
-        args.iter().chain(filled).copied().collect()
-    }
-
-    pub(crate) fn args_fit(&self, func: Option<FuncId>, given: usize, want: usize) -> bool {
-        given == want
-            || (given < want
-                && func
-                    .and_then(|k| self.defaults.get(&k))
-                    .is_some_and(|ds| ds[given..].iter().all(Option::is_some)))
-    }
-
-    pub(crate) fn fill_defaults(
-        &mut self,
-        func: Option<FuncId>,
-        out: &mut Vec<Expr>,
-        ps: &[Ty],
-    ) -> C<()> {
-        let Some(ds) = func.and_then(|k| self.defaults.get(&k)).cloned() else {
-            return Ok(());
-        };
-        let given = out.len();
-        for (d, p) in ds.iter().zip(ps).skip(given) {
-            if let Some(d) = d {
-                out.push(self.expr_as(d, p)?);
-            }
+    pub(crate) fn fills_of(&self, target: Target) -> Option<Defaults<'s>> {
+        match target {
+            Target::Func(f) => self.defaults.get(&f).cloned(),
+            Target::Host(_) => None,
         }
-        Ok(())
     }
+
+    pub(crate) fn fills_named(&self, callee: &Expression<'s>) -> Option<Defaults<'s>> {
+        let Expression::Identifier(id) = callee else {
+            return None;
+        };
+        self.local_defaults.get(&self.symbol(id)?).cloned()
+    }
+
+    pub(crate) fn filled(&mut self, d: Fill<'s>, t: &Ty, span: Span) -> C<Expr> {
+        match d {
+            Fill::Value(e) => self.expr_as(e, t),
+            Fill::Missing => Ok(Expr::new(Kind::Null, t.clone(), span)),
+            Fill::Must => unreachable!("every other argument is given"),
+        }
+    }
+}
+
+pub(crate) fn enough(fills: Option<&Defaults<'_>>, given: usize, want: usize) -> bool {
+    let left = |ds: &Defaults<'_>| {
+        let left = ds.get(given..want);
+        left.is_some_and(|ds| !ds.iter().any(|d| matches!(d, Fill::Must)))
+    };
+    given == want || given < want && fills.is_some_and(left)
 }

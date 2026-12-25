@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ir::{Expr, Kind, Part};
+use crate::ir::{Expr, Kind, Moved, Part};
 use crate::types::Ty;
 use crate::typetab::Types;
 use crate::visit::each_part;
@@ -16,24 +16,24 @@ pub(crate) type Widenings = BTreeSet<Widening>;
 
 fn whole(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => whole(t),
+        Ty::Null(t, _) => whole(t),
         t => t.int().is_some(),
     }
 }
 
 fn number(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => number(t),
+        Ty::Null(t, _) => number(t),
         t => *t == Ty::F64,
     }
 }
 
-fn copied(t: &Types, from: &Ty, to: &Ty, pairs: &[(usize, usize)]) -> Vec<String> {
+fn copied(t: &Types, from: &Ty, to: &Ty, pairs: &[Moved]) -> Vec<String> {
     let (a, b) = (t.fields(t.members(from)[0]), t.fields(t.members(to)[0]));
     let wider = pairs
         .iter()
-        .filter(|(i, j)| whole(&a[*i].1) && number(&b[*j].1));
-    wider.map(|(i, _)| a[*i].0.clone()).collect()
+        .filter(|m| whole(&a[m.from].1) && number(&b[m.to].1));
+    wider.map(|m| a[m.from].0.clone()).collect()
 }
 
 pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {

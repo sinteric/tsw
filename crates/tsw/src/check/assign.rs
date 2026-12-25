@@ -9,6 +9,7 @@ use crate::ir::{Expr, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Num, Ro, Ty};
 
+use super::assign_when::When;
 use super::flow::{Fact, Path};
 use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
@@ -20,6 +21,15 @@ pub(crate) enum Rhs<'s> {
 }
 
 type Change<'s> = (Option<B>, Rhs<'s>);
+
+pub(crate) struct Spot<'s> {
+    pub(crate) place: Place,
+    pub(crate) to: Fact,
+    pub(crate) from: Option<Origin<'s>>,
+    pub(crate) path: Option<Path<'s>>,
+    pub(crate) of_this: Option<&'s str>,
+    pub(crate) element: bool,
+}
 
 fn operator(op: AssignmentOperator) -> Option<Option<B>> {
     use AssignmentOperator as A;
@@ -41,6 +51,9 @@ fn operator(op: AssignmentOperator) -> Option<Option<B>> {
 
 impl<'s> Check<'s> {
     pub(crate) fn assign(&mut self, a: &'s AssignmentExpression<'s>, out: &mut Vec<Stmt>) -> C<()> {
+        if let Some(when) = When::of(a.operator) {
+            return self.assign_when(a, when, out);
+        }
         let Some(op) = operator(a.operator) else {
             return fail(
                 a.span,
@@ -112,7 +125,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn changeable(&mut self, id: &'s IdentifierReference<'s>) -> C<Var> {
+    pub(crate) fn changeable(&mut self, id: &'s IdentifierReference<'s>) -> C<Var> {
         let n = id.name.as_str();
         match self.lookup(id)? {
             Some(Name::Bad) => Err(Fail::Told),
@@ -128,7 +141,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn set_local(&mut self, v: &Var, x: Expr, span: Span, out: &mut Vec<Stmt>) -> C<()> {
+    pub(crate) fn set_local(&mut self, v: &Var, x: Expr, span: Span, out: &mut Vec<Stmt>) -> C<()> {
         let root = v.id;
         if let Some(k) = &v.known
             && !self.values(&self.own(&x)).is_some_and(|x| x.within(k))
@@ -144,7 +157,7 @@ impl<'s> Check<'s> {
             );
         }
         if let Some(at) = v.read
-            && matches!(x.ty, Ty::Null(_) | Ty::NullLit)
+            && matches!(self.own(&x).ty, Ty::Null(..) | Ty::NullLit)
             && !matches!(x.kind, Kind::Index(..))
         {
             let ty = self.name(self.local_ty(root));
@@ -200,18 +213,19 @@ impl<'s> Check<'s> {
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
                     return Ok(());
                 };
-                let kind = if ty == Ty::Str {
-                    Kind::Join(vec![now, right])
-                } else {
-                    Kind::Chain(Box::new(now), vec![Step { op, right, span }])
-                };
-                self.convert(Expr::new(kind, ty, span), &declared)
+                self.convert(stepped(now, op, right, span), &declared)
             }
         };
         self.set_local(&v, x, span, out)
     }
 
-    fn put(&mut self, from: Option<Origin<'s>>, x: Expr, want: &Ty, at: Span) -> C<Expr> {
+    pub(crate) fn put(
+        &mut self,
+        from: Option<Origin<'s>>,
+        x: Expr,
+        want: &Ty,
+        at: Span,
+    ) -> C<Expr> {
         let ty = x.ty.clone();
         let done = self.fit(x, want, at);
         match from {
@@ -359,6 +373,61 @@ impl<'s> Check<'s> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
+        let spot = self.field_spot(m, by.0.is_some())?;
+        self.change_spot(spot, by, span, out)
+    }
+
+    fn change_index(
+        &mut self,
+        c: &'s ComputedMemberExpression<'s>,
+        by: Change<'s>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let spot = self.index_spot(c)?;
+        self.change_spot(spot, by, span, out)
+    }
+
+    pub(crate) fn change_spot(
+        &mut self,
+        spot: Spot<'s>,
+        by: Change<'s>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let there = spot.path.as_ref().and_then(|p| self.fr().flow.get(p));
+        let there = there.is_some_and(|f| f.ty.nil().is_none());
+        let (spot, by) = match by {
+            (Some(op), rhs) if there && spot.to.ty.nil().is_some() => {
+                let (spot, now) = self.kept_spot(spot, span, out);
+                let ty = now.ty.clone();
+                let from = spot.from.clone();
+                let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
+                    return Ok(());
+                };
+                (spot, (None, Rhs::Made(stepped(now, op, right, span))))
+            }
+            by => (spot, by),
+        };
+        let own = self.change_place((spot.place, spot.from), &spot.to, by, span, out)?;
+        let flow = &mut self.f().flow;
+        if let Some(name) = spot.of_this {
+            flow.set_field(name);
+        }
+        if let Some(p) = spot.path {
+            flow.forget(&p);
+            if let Some(f) = own.or(spot.element.then_some(spot.to)) {
+                flow.learn(&p, f);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn field_spot(
+        &mut self,
+        m: &'s StaticMemberExpression<'s>,
+        read: bool,
+    ) -> C<Spot<'s>> {
         self.change_ok(&m.object)?;
         let name = m.property.name.as_str();
         let on_this = match unparen(&m.object) {
@@ -379,7 +448,7 @@ impl<'s> Check<'s> {
             Ty::Cases(u, vs, _) => Ty::Cases(u, vs, Ro::Mut),
             t => t,
         };
-        if by.0.is_some() && on_this.is_some() && self.fr().flow.is_unset(name) {
+        if read && on_this.is_some() && self.fr().flow.is_unset(name) {
             return fail(
                 m.span,
                 "field-set-before-read",
@@ -396,19 +465,30 @@ impl<'s> Check<'s> {
             ty: ft,
             known: self.known_field(&on.ty, name),
         };
-        let from = Origin::of(&m.object).field(name);
-        let own = self.change_place((Place::Field(on, i), Some(from)), &to, by, span, out)?;
-        if on_this.is_some() {
-            self.f().flow.set_field(name);
-        }
-        if let Some(mut p) = self.path_of(&m.object)? {
-            p.names.push(name);
-            self.f().flow.forget(&p);
-            if let Some(f) = own {
-                self.f().flow.learn(&p, f);
-            }
-        }
-        Ok(())
+        Ok(Spot {
+            place: Place::Field(on, i),
+            to,
+            from: Some(Origin::of(&m.object).field(name)),
+            path: self.path_of_member(m)?,
+            of_this: on_this.map(|_| name),
+            element: false,
+        })
+    }
+
+    pub(crate) fn index_spot(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Spot<'s>> {
+        self.change_ok(&c.object)?;
+        let on = self.expr(&c.object, None)?;
+        self.writable(&c.object, &on.ty)?;
+        let to = self.indexed(&on.ty, c.span)?;
+        let at = self.expr_as(&c.expression, &Ty::I64)?;
+        Ok(Spot {
+            place: Place::Index(on, at),
+            to,
+            from: Some(Origin::of(&c.object).element()),
+            path: self.path_of_index(c)?,
+            of_this: None,
+            element: true,
+        })
     }
 
     fn one_field(&self, on: &Ty, name: &str, ty: &Ty, span: Span) -> C<()> {
@@ -447,31 +527,19 @@ impl<'s> Check<'s> {
         }
         self.private_ok(ot, name, m.span)
     }
-
-    fn change_index(
-        &mut self,
-        c: &'s ComputedMemberExpression<'s>,
-        by: Change<'s>,
-        span: Span,
-        out: &mut Vec<Stmt>,
-    ) -> C<()> {
-        self.change_ok(&c.object)?;
-        let on = self.expr(&c.object, None)?;
-        self.writable(&c.object, &on.ty)?;
-        let el = self.indexed(&on.ty, c.span)?;
-        let at = self.expr_as(&c.expression, &Ty::I64)?;
-        let from = Origin::of(&c.object).element();
-        let own = self.change_place((Place::Index(on, at), Some(from)), &el, by, span, out)?;
-        if let Some(p) = self.path_of_index(c)? {
-            self.f().flow.forget(&p);
-            let f = own.unwrap_or(el);
-            self.f().flow.learn(&p, f);
-        }
-        Ok(())
-    }
 }
 
-fn into_locals(span: Span) -> C<()> {
+fn stepped(now: Expr, op: B, right: Expr, span: Span) -> Expr {
+    let ty = now.ty.clone();
+    let kind = if ty == Ty::Str {
+        Kind::Join(vec![now, right])
+    } else {
+        Kind::Chain(Box::new(now), vec![Step { op, right, span }])
+    };
+    Expr::new(kind, ty, span)
+}
+
+pub(crate) fn into_locals(span: Span) -> C<()> {
     fail(
         span,
         "await-into-locals",

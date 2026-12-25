@@ -12,9 +12,10 @@ use crate::types::{FnSig, Ty};
 use super::calls::Args;
 use super::flow::{Fact, Flow};
 use super::infer::{Body, Code};
+use super::sigs::enough;
 use super::stmt::NewVar;
 use super::widen::Origin;
-use super::{C, Check, Fail, LocalFn, Name, Returns, Var, fail};
+use super::{C, Check, Fail, Goal, LocalFn, Name, Returns, Var, fail};
 
 #[derive(Clone)]
 pub(crate) struct Given<'s> {
@@ -93,7 +94,7 @@ impl<'s> Check<'s> {
         code: Code<'s>,
         given: &[Given<'s>],
         want: Option<Ty>,
-        each: bool,
+        goal: Goal,
     ) -> C<(Rc<Lam>, Fact)> {
         let from = self.fr().sets.len();
         let arrow = matches!(code, Code::Arrow(..));
@@ -110,7 +111,7 @@ impl<'s> Check<'s> {
         fr.bare = bare || !arrow;
         fr.inline += 1;
         let (params, first) = self.bind_given(code.params(), given);
-        let made = self.inline_body(code, first, want, each);
+        let made = self.inline_body(code, first, want, goal);
         let fr = self.f();
         fr.flow = flow;
         fr.loops = loops;
@@ -130,21 +131,24 @@ impl<'s> Check<'s> {
         code: Code<'s>,
         mut first: Vec<Stmt>,
         want: Option<Ty>,
-        each: bool,
+        goal: Goal,
     ) -> C<(LamBody, Ty, Fact)> {
         let e = match code.body() {
             Body::Block(ss) => {
-                let (body, ret, gives) = self.inline_block(code, ss, want, each)?;
+                let (body, ret, gives) = self.inline_block(code, ss, want, goal)?;
                 first.extend(body);
                 return Ok((LamBody::Block(first), ret, gives));
             }
             Body::Value(e) => e,
         };
-        if each {
+        if goal == Goal::Nothing {
             first.extend(self.expr_stmt(e)?);
             return Ok((LamBody::Block(first), Ty::Void, Fact::bare(Ty::Void)));
         }
-        let (x, ty, gives) = self.arrow_value(e, want)?;
+        let (x, ty, gives) = match goal {
+            Goal::Test => (self.tested(e)?, Ty::Bool, Fact::bare(Ty::Bool)),
+            _ => self.arrow_value(e, want)?,
+        };
         let body = if first.is_empty() {
             LamBody::Value(x)
         } else {
@@ -177,14 +181,18 @@ impl<'s> Check<'s> {
         code: Code<'s>,
         body: &'s [Statement<'s>],
         want: Option<Ty>,
-        each: bool,
+        goal: Goal,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
         let returns = Returns {
-            want: if each { Some(Ty::Void) } else { want },
+            want: if goal == Goal::Nothing {
+                Some(Ty::Void)
+            } else {
+                want
+            },
             found: None,
             gives: None,
             lam: true,
-            each,
+            goal,
             from: vec![],
         };
         self.body_of(body, returns, code.span())
@@ -249,9 +257,12 @@ impl<'s> Check<'s> {
             sets: vec![],
             flow,
         });
-        let dropped = want == Some(Ty::Void) && code.ret().is_none();
+        let goal = match want {
+            Some(Ty::Void) if code.ret().is_none() => Goal::Nothing,
+            _ => Goal::Value,
+        };
         let given: Vec<Given<'s>> = params.into_iter().map(Given::bare).collect();
-        let (lam, gives) = self.inline(code, &given, want, dropped)?;
+        let (lam, gives) = self.inline(code, &given, want, goal)?;
         let fr = self.f();
         let sets = fr.sets[from..].to_vec();
         let at = fr.lams.len();
@@ -294,9 +305,7 @@ impl<'s> Check<'s> {
     pub(crate) fn call_local(&mut self, k: usize, args: Args<'_, 's>, span: Span) -> C<Expr> {
         let def = &self.fr().fns[k];
         let (params, defaults) = (def.params.clone(), Rc::clone(&def.defaults));
-        let left = defaults.get(args.len()..).unwrap_or_default();
-        let filled = left.iter().flatten().count();
-        if args.len() + filled != params.len() {
+        if !enough(Some(&defaults), args.len(), params.len()) {
             return fail(
                 span,
                 "argument-count",
@@ -304,13 +313,11 @@ impl<'s> Check<'s> {
             );
         }
         let mut out = vec![];
-        for (a, t) in args
-            .iter()
-            .copied()
-            .chain(left.iter().copied().flatten())
-            .zip(&params)
-        {
+        for (a, t) in args.iter().zip(&params) {
             out.push(self.expr_as(a, t)?);
+        }
+        for (d, t) in defaults.iter().zip(&params).skip(args.len()) {
+            out.push(self.filled(*d, t, span)?);
         }
         let def = self.ready_local(k);
         let Fact { ty, known } = def.ret;
@@ -322,7 +329,7 @@ impl<'s> Check<'s> {
         e: &'s Expression<'s>,
         given: &[Given<'s>],
         want: Option<&Ty>,
-        each: bool,
+        goal: Goal,
         span: Span,
     ) -> C<(Back, Fact)> {
         let (back, ret) = match unparen(e) {
@@ -337,7 +344,11 @@ impl<'s> Check<'s> {
                     Some(rt) => Some(self.resolve(&rt.type_annotation)?),
                     None => want.cloned(),
                 };
-                let (lam, ret) = self.inline(code, &ps, rt, each)?;
+                let goal = match (&rt, goal) {
+                    (Some(t), Goal::Test) if *t != Ty::Bool => Goal::Value,
+                    _ => goal,
+                };
+                let (lam, ret) = self.inline(code, &ps, rt, goal)?;
                 return Ok((Back::Inline(lam), ret));
             }
             Expression::Identifier(id) => match self.lookup(id)? {
@@ -373,7 +384,7 @@ impl<'s> Check<'s> {
                 self.value_back(x, e, given, span)?
             }
         };
-        if each {
+        if goal == Goal::Nothing {
             self.not_ignored(&ret.ty, span)?;
             return Ok((back, Fact::bare(Ty::Void)));
         }

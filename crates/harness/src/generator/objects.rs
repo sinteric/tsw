@@ -14,6 +14,9 @@ enum Ty {
     ReadInts,
     Pair,
     One,
+    OptText,
+    OptInt,
+    OptPair,
 }
 
 const NAMES: [&str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "k"];
@@ -32,6 +35,23 @@ struct Record {
     class: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Gives {
+    Always,
+    Maybe,
+    Never,
+    Other,
+}
+
+impl Var {
+    fn gives(&self, to: &Field) -> Gives {
+        match self.of.gives(to) {
+            Gives::Never if !self.exact => Gives::Other,
+            g => g,
+        }
+    }
+}
+
 struct Union {
     name: String,
     part: Option<String>,
@@ -44,6 +64,7 @@ struct Union {
 struct Var {
     name: String,
     of: Record,
+    exact: bool,
 }
 
 struct Gen<'b> {
@@ -73,8 +94,8 @@ pub fn generate_objects(bytes: &[u8]) -> String {
 impl Ty {
     fn shown(self) -> &'static str {
         match self {
-            Ty::Int => "i64",
-            Ty::Text => "string",
+            Ty::Int | Ty::OptInt => "i64",
+            Ty::Text | Ty::OptText => "string",
             Ty::Flag => "boolean",
             Ty::Float => "f64",
             Ty::MaybeText => "string | null",
@@ -83,7 +104,7 @@ impl Ty {
             Ty::Two => "\"y\" | \"x\"",
             Ty::Ints => "i64[]",
             Ty::ReadInts => "readonly i64[]",
-            Ty::Pair => "{ b: string; a: i64 }",
+            Ty::Pair | Ty::OptPair => "{ b: string; a: i64 }",
             Ty::One => "{ a: i64 }",
         }
     }
@@ -94,11 +115,11 @@ impl Ty {
             "b" => &[Ty::Text],
             "c" => &[Ty::Flag],
             "d" => &[Ty::Float],
-            "e" => &[Ty::MaybeText, Ty::Text],
+            "e" => &[Ty::MaybeText, Ty::Text, Ty::OptText],
             "f" => &[Ty::Three, Ty::Two, Ty::Text],
             "g" => &[Ty::Ints, Ty::ReadInts],
-            "h" => &[Ty::Pair, Ty::One],
-            _ => &[Ty::MaybeInt],
+            "h" => &[Ty::Pair, Ty::One, Ty::OptPair],
+            _ => &[Ty::OptInt, Ty::MaybeInt],
         }
     }
 
@@ -106,11 +127,24 @@ impl Ty {
         self == to
             || matches!(
                 (self, to),
-                (Ty::Text, Ty::MaybeText)
+                (Ty::Text, Ty::MaybeText | Ty::OptText)
                     | (Ty::Two, Ty::Three)
                     | (Ty::Ints, Ty::ReadInts)
-                    | (Ty::Pair, Ty::One)
+                    | (Ty::Pair, Ty::One | Ty::OptPair)
             )
+    }
+
+    fn always(self) -> Option<Ty> {
+        match self {
+            Ty::OptText => Some(Ty::Text),
+            Ty::OptInt => Some(Ty::Int),
+            Ty::OptPair => Some(Ty::Pair),
+            _ => None,
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        if self.always().is_some() { "?" } else { "" }
     }
 
     fn plain(self) -> bool {
@@ -135,6 +169,16 @@ impl Record {
         })
     }
 
+    fn gives(&self, to: &Field) -> Gives {
+        match self.field(to.name).map(|f| f.ty) {
+            None => Gives::Never,
+            Some(ty) if ty.always().is_some() && ty == to.ty => Gives::Maybe,
+            Some(ty) if ty.read_as(to.ty) => Gives::Always,
+            Some(ty) if ty.always().is_some_and(|ty| ty.read_as(to.ty)) => Gives::Maybe,
+            Some(_) => Gives::Other,
+        }
+    }
+
     fn copies(&self) -> bool {
         !self.class && self.fields.iter().all(|f| !f.kept)
     }
@@ -143,12 +187,28 @@ impl Record {
 fn read(x: &str, f: &Field) -> String {
     let at = format!("{x}.{}", f.name);
     match f.ty {
-        Ty::MaybeText => format!("${{{at} ?? \"-\"}}"),
-        Ty::MaybeInt => format!("${{{at} ?? -1}}"),
+        Ty::MaybeText | Ty::OptText => format!("${{{at} ?? \"-\"}}"),
+        Ty::MaybeInt | Ty::OptInt => format!("${{{at} ?? -1}}"),
+        Ty::OptPair => format!("${{{at}?.a ?? -2}}${{{at}?.b ?? \"~\"}}"),
         Ty::Ints | Ty::ReadInts => format!("${{{at}.length}}:${{{at}[0] ?? 0}}"),
         Ty::Pair => format!("${{{at}.a}}${{{at}.b}}"),
         Ty::One => format!("${{{at}.a}}"),
         _ => format!("${{{at}}}"),
+    }
+}
+
+fn read_maybe(x: &str, f: &Field) -> String {
+    let at = format!("{x}?.{}", f.name);
+    match f.ty {
+        Ty::Text | Ty::Three | Ty::Two | Ty::MaybeText | Ty::OptText => {
+            format!("${{{at} ?? \"-\"}}")
+        }
+        Ty::Int | Ty::Float | Ty::MaybeInt | Ty::OptInt => format!("${{{at} ?? -1}}"),
+        Ty::Flag => format!("${{{at} ?? false}}"),
+        Ty::Ints | Ty::ReadInts => format!("${{{at}[0] ?? 0}}${{{at}.length ?? -1}}"),
+        Ty::Pair => format!("${{{at}.a ?? -2}}${{{at}.b.length ?? -3}}"),
+        Ty::One => format!("${{{at}.a ?? -2}}"),
+        Ty::OptPair => format!("${{{at}?.a ?? -2}}${{{at}?.b.length ?? -3}}"),
     }
 }
 
@@ -157,6 +217,7 @@ fn change(x: &str, f: &Field) -> Option<String> {
     match f.ty {
         Ty::Ints => return Some(format!("{at}.push(7);")),
         Ty::Pair | Ty::One => return Some(format!("{at}.a += 1;")),
+        Ty::OptPair => return Some(format!("if ({at}) {{ {at}.a += 1; }}")),
         _ if f.kept => return None,
         _ => {}
     }
@@ -167,6 +228,8 @@ fn change(x: &str, f: &Field) -> Option<String> {
         Ty::Float => format!("{at} = {at} * 2;"),
         Ty::MaybeText => format!("{at} = {at} === null ? \"v\" : null;"),
         Ty::MaybeInt => format!("{at} = {at} === null ? 5 : null;"),
+        Ty::OptText => format!("{at} ??= \"v\"; {at} += \"u\";"),
+        Ty::OptInt => format!("{at} &&= {at} - 4; {at} ||= 6;"),
         Ty::Three => format!("{at} = \"z\";"),
         Ty::Two => format!("{at} = {at} === \"y\" ? \"x\" : \"y\";"),
         _ => format!("{at} = [4, 5];"),
@@ -178,7 +241,7 @@ fn type_of(fields: &[Field], tag: Option<(&str, &str)>, at: usize) -> String {
         .iter()
         .map(|f| {
             let kept = if f.kept { "readonly " } else { "" };
-            format!("{kept}{}: {}", f.name, f.ty.shown())
+            format!("{kept}{}{}: {}", f.name, f.ty.mark(), f.ty.shown())
         })
         .collect();
     if let Some((tag, kind)) = tag {
@@ -378,8 +441,14 @@ impl Gen<'_> {
         self.line("class K {");
         for f in &fields {
             let value = self.value(f.ty, "4");
+            let value = if f.ty.always().is_some() && self.chance(50) {
+                String::new()
+            } else {
+                format!(" = {value}")
+            };
             let kept = if f.kept { "readonly " } else { "" };
-            self.line(&format!("{kept}{}: {} = {value};", f.name, f.ty.shown()));
+            let (name, mark, ty) = (f.name, f.ty.mark(), f.ty.shown());
+            self.line(&format!("{kept}{name}{mark}: {ty}{value};"));
         }
         self.line("}");
         self.records.push(Record {
@@ -392,16 +461,16 @@ impl Gen<'_> {
     fn value(&mut self, t: Ty, n: &str) -> String {
         let k = self.pick(9);
         match t {
-            Ty::Int => format!("{n} + {k}"),
+            Ty::Int | Ty::OptInt => format!("{n} + {k}"),
             Ty::MaybeInt | Ty::MaybeText if k < 4 => "null".to_owned(),
             Ty::MaybeInt => format!("{n} * {k}"),
-            Ty::Text | Ty::MaybeText => format!("\"s{k}\""),
+            Ty::Text | Ty::MaybeText | Ty::OptText => format!("\"s{k}\""),
             Ty::Flag => format!("{n} > {k}"),
             Ty::Float => format!("{k}.5"),
             Ty::Three => ["\"x\"", "\"y\"", "\"z\""][k % 3].to_owned(),
             Ty::Two => ["\"x\"", "\"y\""][k % 2].to_owned(),
             Ty::Ints | Ty::ReadInts => format!("[{n}, {k}]"),
-            Ty::Pair => format!("{{ a: {n}, b: \"h{k}\" }}"),
+            Ty::Pair | Ty::OptPair => format!("{{ a: {n}, b: \"h{k}\" }}"),
             Ty::One => format!("{{ a: {n} }}"),
         }
     }
@@ -409,6 +478,9 @@ impl Gen<'_> {
     fn literal(&mut self, of: &Record, tag: Option<(&str, &str)>) -> String {
         let mut parts = vec![];
         for f in &of.fields {
+            if f.ty.always().is_some() && self.chance(50) {
+                continue;
+            }
             let value = self.value(f.ty, "n");
             let at = self.pick(parts.len() + 1);
             parts.insert(at, format!("{}: {value}", f.name));
@@ -420,7 +492,7 @@ impl Gen<'_> {
         format!("{{ {} }}", parts.join(", "))
     }
 
-    fn declare(&mut self, value: &str, of: &Record, typed: bool) {
+    fn declare(&mut self, value: &str, of: &Record, typed: bool, exact: bool) {
         let name = self.name("v");
         let ty = if typed {
             format!(": {}", of.shown)
@@ -431,6 +503,7 @@ impl Gen<'_> {
         self.vars.push(Var {
             name,
             of: of.clone(),
+            exact,
         });
     }
 
@@ -462,11 +535,11 @@ impl Gen<'_> {
         match self.pick(12) {
             0 => {
                 let value = self.literal(&r, None);
-                self.declare(&value, &r, true);
+                self.declare(&value, &r, true, true);
             }
             1 => {
                 let k = self.records.last().expect("the class is last").clone();
-                self.declare("new K()", &k, false);
+                self.declare("new K()", &k, false, true);
             }
             2 => {
                 let value = self.made(&r);
@@ -479,20 +552,27 @@ impl Gen<'_> {
             }
             4 => {
                 let value = self.made(&r);
-                self.declare(&value, &r, true);
+                self.declare(&value, &r, true, false);
             }
             5 => {
                 let (a, b) = (self.made(&r), self.made(&r));
                 let k = self.pick(9);
-                self.declare(&format!("n > {k} ? {a} : {b}"), &r, true);
+                self.declare(&format!("n > {k} ? {a} : {b}"), &r, true, false);
             }
             6 => self.list(i, &r),
             7 => {
                 let value = self.made(&r);
                 let (k, m) = (self.pick(9), self.name("m"));
                 let t = &r.shown;
+                let shown: String = r.fields.iter().map(|f| read_maybe(&m, f)).collect();
+                let test = match r.fields.first() {
+                    Some(f) if self.chance(50) && f.ty != Ty::One && f.ty != Ty::Pair => {
+                        format!("{m}?.{} != null", f.name)
+                    }
+                    _ => format!("{m} !== null"),
+                };
                 self.line(&format!(
-                    "const {m}: {t} | null = n > {k} ? {value} : null;\nif ({m} !== null) {{ poke{i}({m}); out.push(show{i}({m})); }}"
+                    "const {m}: {t} | null = n > {k} ? {value} : null;\nout.push(`{shown}`);\nif ({test}) {{ poke{i}({m}); out.push(show{i}({m})); }}"
                 ));
             }
             8 => self.spread(&r),
@@ -529,14 +609,31 @@ impl Gen<'_> {
             return;
         };
         let mut parts = vec![format!("...{}", from.name)];
+        let over = self.some_var().filter(|_| self.chance(50));
+        if let Some(v) = &over {
+            parts.push(format!("...{}", v.name));
+        }
         for f in &r.fields {
-            let given = from.of.field(f.name).is_some_and(|g| g.ty.read_as(f.ty));
-            if !given || self.chance(20) {
-                let value = self.value(f.ty, "n");
+            let first = from.gives(f);
+            let given = match over.as_ref().map(|v| v.gives(f)) {
+                None | Some(Gives::Never) => first,
+                Some(Gives::Maybe) if first != Gives::Never => first,
+                Some(g) => g,
+            };
+            let optional = f.ty.always().is_some();
+            let value = self.value(f.ty, "n");
+            let set = match given {
+                Gives::Always => false,
+                Gives::Other => true,
+                Gives::Maybe | Gives::Never => !optional,
+            };
+            if given == Gives::Maybe && !optional {
+                parts.insert(0, format!("{}: {value}", f.name));
+            } else if set || self.chance(20) {
                 parts.push(format!("{}: {value}", f.name));
             }
         }
-        self.declare(&format!("{{ {} }}", parts.join(", ")), r, true);
+        self.declare(&format!("{{ {} }}", parts.join(", ")), r, true, false);
     }
 
     fn wider(&mut self) {
@@ -565,7 +662,12 @@ impl Gen<'_> {
             fields,
             class: false,
         };
-        self.declare(&format!("{{ {} }}", parts.join(", ")), &of, false);
+        self.declare(
+            &format!("{{ {} }}", parts.join(", ")),
+            &of,
+            false,
+            from.exact,
+        );
     }
 
     fn rest(&mut self) {
@@ -578,9 +680,17 @@ impl Gen<'_> {
         }
         let one = fields.remove(self.pick(fields.len()));
         let (x, r) = (self.name("o"), self.name("v"));
-        let line = format!("const {{ {}: {x}, ...{r} }} = {};", one.name, from.name);
+        let filled = one.ty.always().filter(|_| self.chance(50));
+        let value = match filled {
+            Some(ty) => format!(" = {}", self.value(ty, "n")),
+            None => String::new(),
+        };
+        let line = format!(
+            "const {{ {}: {x}{value}, ...{r} }} = {};",
+            one.name, from.name
+        );
         self.line(&line);
-        if one.ty.plain() {
+        if filled.unwrap_or(one.ty).plain() {
             self.line(&format!("out.push(`${{{x}}}`);"));
         }
         self.vars.push(Var {
@@ -590,6 +700,7 @@ impl Gen<'_> {
                 fields,
                 class: false,
             },
+            exact: from.exact,
         });
     }
 

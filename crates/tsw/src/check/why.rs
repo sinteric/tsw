@@ -5,8 +5,8 @@ use super::Check;
 impl Check<'_> {
     pub(crate) fn why_not(&self, from: &Ty, to: &Ty) -> Option<String> {
         match (from, to) {
-            (Ty::Null(a), Ty::Null(b)) => self.why_not(a, b),
-            (a, Ty::Null(b)) => self.why_not(a, b),
+            (Ty::Null(a, _), Ty::Null(b, _)) => self.why_not(a, b),
+            (a, Ty::Null(b, _)) => self.why_not(a, b),
             (Ty::Array(a, _, k), Ty::Array(b, false, w)) => {
                 let read = Ty::Array(b.clone(), true, w.clone());
                 let fits = self
@@ -43,7 +43,12 @@ impl Check<'_> {
         let (name, want) = &self.t.fields(to.0)[j];
         let shown = |(st, r): (usize, Ro)| self.name(&Ty::Struct(st, r));
         let Some(i) = self.t.public_field(from.0, name) else {
-            return Some(format!(" (it has no field `{name}`)"));
+            let copy = if self.t.left_out(to.0, j) {
+                ", and an object is made with room for it: copy it, `{ ...x }`"
+            } else {
+                ""
+            };
+            return Some(format!(" (it has no field `{name}`{copy})"));
         };
         let own = &self.t.fields(from.0)[i].1;
         let read = to.1 == Ro::Deep || self.t.field_kept(to.0, j);

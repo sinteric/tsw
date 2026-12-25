@@ -1,4 +1,4 @@
-use wasm_encoder::{Instruction as I, ValType};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::ir::{Expr, Part as ObjPart, Piece};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ma};
@@ -10,6 +10,8 @@ const COPY: I<'static> = I::MemoryCopy {
     src_mem: 0,
     dst_mem: 0,
 };
+
+type Slot<'t> = (u32, u32, &'t Ty);
 
 enum Part {
     One(u32),
@@ -39,19 +41,50 @@ impl<'c> Out<'c> {
                     self.expr(x);
                     let from = self.tmp(ValType::I32);
                     self.e(I::LocalSet(from));
-                    for (a, b) in pairs {
-                        let (at, own) = self.field_at(&x.ty, *a);
-                        let (to, want) = self.field_at(ty, *b);
-                        self.e(I::LocalGet(p));
-                        self.e(I::LocalGet(from));
-                        self.load(&own, at);
-                        self.coerce(&own, &want);
-                        self.store(&want, to);
+                    for m in pairs {
+                        let (at, own) = self.field_at(&x.ty, m.from);
+                        let (to, want) = self.field_at(ty, m.to);
+                        let (own, want) = ((from, at, &own), (p, to, &want));
+                        match m.if_there {
+                            true => self.move_there(own, want),
+                            false => self.move_field(own, want),
+                        }
                     }
                 }
             }
         }
         self.e(I::LocalGet(p));
+    }
+
+    fn move_field(&mut self, (from, at, own): Slot<'_>, (p, to, want): Slot<'_>) {
+        self.e(I::LocalGet(p));
+        self.e(I::LocalGet(from));
+        self.load(own, at);
+        self.coerce(own, want);
+        self.store(want, to);
+    }
+
+    fn move_there(&mut self, (from, at, own): Slot<'_>, (p, to, want): Slot<'_>) {
+        let Ty::Null(there, _) = own else {
+            unreachable!("only a field that may be missing is tested")
+        };
+        self.e(I::LocalGet(from));
+        self.load(own, at);
+        let v = self.new_local(there);
+        if there.is_ptr() {
+            self.e(I::LocalTee(v));
+        } else {
+            let tag = self.tmp(ValType::I32);
+            self.e(I::LocalSet(tag));
+            self.e(I::LocalSet(v));
+            self.e(I::LocalGet(tag));
+        }
+        self.e(I::If(BlockType::Empty));
+        self.e(I::LocalGet(p));
+        self.e(I::LocalGet(v));
+        self.coerce(there, want);
+        self.store(want, to);
+        self.e(I::End);
     }
 
     pub(crate) fn new_struct(&mut self, st: usize) -> u32 {

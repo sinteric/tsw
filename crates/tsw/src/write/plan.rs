@@ -147,13 +147,8 @@ impl<'c> Out<'c> {
     }
 
     fn new_frame(&mut self, name: &str, ret: &Ty) -> usize {
-        self.t.structs.push(Rc::new(StructDef {
-            name: format!("{name}$frame"),
-            fields: frame_head(ret),
-            cls: None,
-            ro: vec![],
-            known: vec![],
-        }));
+        let def = StructDef::of(format!("{name}$frame"), frame_head(ret));
+        self.t.structs.push(Rc::new(def));
         self.t.structs.len() - 1
     }
 
@@ -250,13 +245,7 @@ impl<'c> Out<'c> {
     pub(crate) fn own_struct(&mut self, name: String, fields: Vec<(String, Ty)>) -> usize {
         let known = self.t.structs.iter().position(|s| s.name == name);
         known.unwrap_or_else(|| {
-            self.t.structs.push(Rc::new(StructDef {
-                name,
-                fields,
-                cls: None,
-                ro: vec![],
-                known: vec![],
-            }));
+            self.t.structs.push(Rc::new(StructDef::of(name, fields)));
             self.t.structs.len() - 1
         })
     }

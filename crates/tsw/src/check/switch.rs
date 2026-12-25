@@ -7,7 +7,7 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::cond::Test;
-use super::equal::Pair;
+use super::equal::{MISSING, Pair};
 use super::flow::{Fact, Flow, Owner, Path, owner};
 use super::{C, Check, LoopFlow, fail};
 
@@ -41,7 +41,7 @@ impl<'s> Check<'s> {
                 Ok((value, on))
             }
             Ty::Str | Ty::Bool | Ty::Num(_) => Ok((value, On::Values)),
-            Ty::Null(ref t) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
+            Ty::Null(ref t, _) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
                 Ok((value, On::Values))
             }
             _ => fail(
@@ -280,6 +280,16 @@ impl<'s> Check<'s> {
             Kind::Narrow(Box::new(held), false)
         };
         if let Expression::NullLiteral(_) = unparen(t) {
+            if now.ty.may_be_missing() {
+                return fail(
+                    t.span(),
+                    MISSING,
+                    format!(
+                        "{} is `undefined` when it is missing, not `null`: leave it to `default`, or test it with `!= null` before the `switch`",
+                        self.name(&now.ty)
+                    ),
+                );
+            }
             return self.is_null_test(&sw.discriminant, now, true, t.span());
         }
         let hint = now.ty.clone();
@@ -304,7 +314,7 @@ impl<'s> Check<'s> {
         }
         let ty = match &x.kind {
             Kind::Truthy(on) => match &on.ty {
-                Ty::Null(t) => &**t,
+                Ty::Null(t, _) => &**t,
                 t => t,
             },
             _ => &Ty::Bool,

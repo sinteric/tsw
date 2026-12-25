@@ -49,7 +49,7 @@ impl<'s> Origin<'s> {
 pub(crate) fn number_of(t: &Ty) -> Option<Ty> {
     match t {
         Ty::Num(n) if !n.is_float() => Some(Ty::F64),
-        Ty::Null(t) => number_of(t).map(Ty::or_null),
+        Ty::Null(t, n) => number_of(t).map(|t| t.or(Some(*n))),
         _ => None,
     }
 }
@@ -216,9 +216,9 @@ impl<'s> Check<'s> {
         }
         match (have, need) {
             (Ty::Num(a), Ty::Num(Num::F64)) if !a.is_float() => out.push(path.clone()),
-            (Ty::Null(a), Ty::Null(b)) => self.numbers_wanted(a, b, path, out),
-            (Ty::Null(a), b) => self.numbers_wanted(a, b, path, out),
-            (a, Ty::Null(b)) => self.numbers_wanted(a, b, path, out),
+            (Ty::Null(a, _), Ty::Null(b, _)) => self.numbers_wanted(a, b, path, out),
+            (Ty::Null(a, _), b) => self.numbers_wanted(a, b, path, out),
+            (a, Ty::Null(b, _)) => self.numbers_wanted(a, b, path, out),
             (Ty::Array(a, ..), Ty::Array(b, ..)) => {
                 path.push(Step::Element);
                 self.numbers_wanted(a, b, path, out);

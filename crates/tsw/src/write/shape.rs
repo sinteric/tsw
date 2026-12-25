@@ -17,7 +17,7 @@ pub(crate) fn align_to(n: u32, a: u32) -> u32 {
 pub(crate) fn is_compound(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Struct(..) | Ty::Array(..) | Ty::Null(_) | Ty::Union(..) | Ty::Cases(..) | Ty::Dec
+        Ty::Struct(..) | Ty::Array(..) | Ty::Null(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Dec
     )
 }
 
@@ -37,7 +37,7 @@ impl Out<'_> {
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
-            Ty::Null(x) => Wit::Option(Box::new(self.wit(x)?)),
+            Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
             Ty::Struct(i, _) => Wit::Record(
                 self.t.structs[*i]
                     .fields
@@ -127,7 +127,7 @@ impl Out<'_> {
                 .iter()
                 .flat_map(|(_, f)| self.cflat(f))
                 .collect(),
-            Ty::Null(x) => {
+            Ty::Null(x, _) => {
                 let mut v = vec![ValType::I32];
                 v.extend(self.cflat(x));
                 v
@@ -230,7 +230,7 @@ impl Out<'_> {
                 let (_, _, s, a) = self.tagged_layout(*u);
                 (s, a)
             }
-            Ty::Null(x) => {
+            Ty::Null(x, _) => {
                 let (s, a) = self.size_align(x);
                 (align_to(align_to(1, a) + s, a), a)
             }

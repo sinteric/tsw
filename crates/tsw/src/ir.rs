@@ -171,6 +171,29 @@ pub(crate) struct Short {
     pub(crate) last: Expr,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Moved {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) if_there: bool,
+}
+
+impl Moved {
+    pub(crate) fn new(from: usize, to: usize) -> Moved {
+        Moved {
+            from,
+            to,
+            if_there: false,
+        }
+    }
+}
+
+pub(crate) struct Safe {
+    pub(crate) on: Expr,
+    pub(crate) at: LocalId,
+    pub(crate) rest: Expr,
+}
+
 pub(crate) struct Step {
     pub(crate) op: BinaryOperator,
     pub(crate) right: Expr,
@@ -185,7 +208,7 @@ pub(crate) enum Piece {
 pub(crate) enum Part {
     Field(usize, Expr),
     All(Expr),
-    Some(Expr, Vec<(usize, usize)>),
+    Some(Expr, Vec<Moved>),
 }
 
 pub(crate) enum Kind {
@@ -211,6 +234,7 @@ pub(crate) enum Kind {
     NotNull(Box<Expr>),
     Truthy(Box<Expr>),
     Short(Box<Short>),
+    Safe(Box<Safe>),
     All(Vec<Expr>),
     Any(Vec<Expr>),
     Pick(Box<[Expr; 3]>),

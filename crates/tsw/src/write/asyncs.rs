@@ -23,7 +23,7 @@ pub(crate) fn frame_head(ret: &Ty) -> Vec<(String, Ty)> {
     let mut head = vec![("$state".into(), Ty::I64)];
     match ret {
         Ty::Void => head.push(("$ret".into(), Ty::I64)),
-        Ty::Null(x) if !x.is_ptr() => {
+        Ty::Null(x, _) if !x.is_ptr() => {
             head.push(("$ret".into(), (**x).clone()));
             head.push(("$rett".into(), Ty::Bool));
         }
@@ -67,7 +67,7 @@ impl<'c> Out<'c> {
         let at = fields.len() as u32;
         a.slots.insert(id, at);
         match &ty {
-            Ty::Null(t) if !t.is_ptr() => {
+            Ty::Null(t, _) if !t.is_ptr() => {
                 fields.push((format!("$v{id}"), (**t).clone()));
                 fields.push((format!("$v{id}t"), Ty::Bool));
             }
@@ -373,7 +373,7 @@ impl<'c> Out<'c> {
         let at = self.fn_at[f];
         let ret = &self.func(f).ret;
         let fp = self.fp();
-        let sub_ty = Ty::Null(Box::new(Ty::Struct(at.frame, Ro::Mut)));
+        let sub_ty = Ty::Struct(at.frame, Ro::Mut).or_null();
         let sub_off = self.frame_field(format!("$sub{k}"), sub_ty);
         self.first_time();
         self.args(args);

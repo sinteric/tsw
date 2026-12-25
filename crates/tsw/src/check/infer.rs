@@ -356,7 +356,7 @@ impl<'s> Check<'s> {
                     let mut got = std::mem::replace(x, Expr::new(Kind::Null, Ty::NullLit, span));
                     if no_element(&got.ty) {
                         got.ty = match ret {
-                            Ty::Null(t) => (**t).clone(),
+                            Ty::Null(t, _) => (**t).clone(),
                             t => t.clone(),
                         };
                     }
@@ -463,20 +463,20 @@ impl<'s> Check<'s> {
 
 fn no_element(t: &Ty) -> bool {
     match t {
-        Ty::Null(t) => no_element(t),
+        Ty::Null(t, _) => no_element(t),
         Ty::Array(el, ..) => **el == Ty::Never,
         _ => false,
     }
 }
 
 fn one_list(a: Ty, b: &Ty) -> Ty {
-    let null = matches!(a, Ty::Null(_)) || matches!(b, Ty::Null(_) | Ty::NullLit);
+    let (one, other) = (a.nil(), b.nil());
     let t = if no_element(&a) && *b != Ty::NullLit {
         b.clone().value()
     } else {
         a
     };
-    if null { t.or_null() } else { t }
+    t.or(one).or(other)
 }
 
 fn only_null<T>(span: Span) -> C<T> {

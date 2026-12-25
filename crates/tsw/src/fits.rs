@@ -1,5 +1,5 @@
 use crate::known::Known;
-use crate::types::{Elems, Num, Ro, Ty};
+use crate::types::{Elems, Nil, Num, Ro, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,9 +74,9 @@ impl Types {
             (Ty::Lits(_), Ty::Str) => value,
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
             (Ty::Is(_), Ty::Bool) => true,
-            (Ty::NullLit, Ty::Null(_)) => value,
-            (Ty::Null(a), Ty::Null(b)) => self.fits(a, b, value, by),
-            (f, Ty::Null(t)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
+            (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
+            (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.fits(a, b, value, by),
+            (f, Ty::Null(t, _)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
             _ => false,
         }
     }
@@ -106,7 +106,7 @@ impl Types {
                 let all = &self.unions[*u].variants;
                 vs.iter().map(|v| all[*v]).collect()
             }
-            Ty::Null(t) => self.members(t),
+            Ty::Null(t, _) => self.members(t),
             _ => vec![],
         }
     }
@@ -144,6 +144,9 @@ impl Types {
         if !holds(self.field_known(a.st, i), self.field_known(b.st, j)) {
             return false;
         }
+        if self.left_out(a.st, i) && !self.left_out(b.st, j) {
+            return false;
+        }
         let from = part(&self.fields(a.st)[i].1, a.ro);
         let to = part(to, b.ro);
         let only_read = b.ro == Ro::Deep || self.structs[b.st].ro.get(j) == Some(&true);
@@ -175,7 +178,7 @@ impl Types {
         match t {
             Ty::Lits(_) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
             Ty::Array(el, _, elems) => elems.is_some() || self.literals_in(el, seen),
-            Ty::Null(t) => self.literals_in(t, seen),
+            Ty::Null(t, _) => self.literals_in(t, seen),
             Ty::Struct(i, _) if !seen.contains(i) => {
                 seen.push(*i);
                 self.structs[*i].known.iter().any(Option::is_some)

@@ -11,7 +11,7 @@ use super::arrows::Given;
 use super::calls::Args;
 use super::flow::Fact;
 use super::widen::Origin;
-use super::{C, Check, Fail, fail};
+use super::{C, Check, Fail, Goal, fail};
 
 fn each_op(method: &str) -> Option<EachOp> {
     Some(match method {
@@ -235,9 +235,14 @@ impl<'s> Check<'s> {
             (EachOp::Map | EachOp::ForEach, _) => None,
             _ => Some(Ty::Bool),
         };
+        let goal = match op {
+            EachOp::ForEach => Goal::Nothing,
+            EachOp::Map => Goal::Value,
+            _ => Goal::Test,
+        };
         let from = Origin::of(code).element();
         let given = [Given::new(el.clone(), from), Given::bare(Ty::I64)];
-        let (back, got) = self.back(f, &given, want.as_ref(), op == EachOp::ForEach, span)?;
+        let (back, got) = self.back(f, &given, want.as_ref(), goal, span)?;
         let mut known = None;
         let ty = match op {
             EachOp::ForEach => Ty::Void,
@@ -313,7 +318,7 @@ impl<'s> Check<'s> {
             }
         }
         let one = Given::new(el.clone(), Origin::of(&m.object).element());
-        let (back, got) = self.back(f, &[one.clone(), one], None, false, span)?;
+        let (back, got) = self.back(f, &[one.clone(), one], None, Goal::Value, span)?;
         if got.ty.num().is_none() {
             return fail(
                 f.span(),
@@ -352,7 +357,7 @@ impl<'s> Check<'s> {
             );
         };
         let exp = match exp {
-            Some(Ty::Null(t)) if !matches!(unparen(start), Expression::NullLiteral(_)) => {
+            Some(Ty::Null(t, _)) if !matches!(unparen(start), Expression::NullLiteral(_)) => {
                 Some(&**t)
             }
             e => e,
@@ -428,7 +433,7 @@ impl<'s> Check<'s> {
         span: Span,
     ) -> Option<Back> {
         let given = Self::reduce_given((x, start), el);
-        let (back, got) = self.tried(|s| s.back(f, &given, None, false, span))?;
+        let (back, got) = self.tried(|s| s.back(f, &given, None, Goal::Value, span))?;
         self.widen(&Origin::of(start), &x.ty, &got.ty)
             .then_some(back)
     }
@@ -445,7 +450,7 @@ impl<'s> Check<'s> {
             return fail(x.span, "null-with-a-type", "the start value needs a type");
         }
         let given = Self::reduce_given((x, start), el);
-        let (back, got) = self.back(f, &given, Some(ty), false, span)?;
+        let (back, got) = self.back(f, &given, Some(ty), Goal::Value, span)?;
         if !self.t.stored_alike(&got.ty, ty) {
             return fail(
                 span,

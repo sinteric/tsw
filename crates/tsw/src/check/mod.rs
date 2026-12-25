@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Expression, IdentifierReference, Program};
+use oxc_ast::ast::{Expression, FormalParameter, IdentifierReference, Program};
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
@@ -17,6 +17,7 @@ use crate::widenings::Widenings;
 mod arrays;
 mod arrows;
 mod assign;
+mod assign_when;
 mod awaits;
 mod calls;
 mod chain;
@@ -43,6 +44,7 @@ mod nested;
 mod numbers;
 mod objects;
 mod objlit;
+mod optional;
 mod readonly;
 mod resolve;
 mod sigs;
@@ -60,6 +62,7 @@ pub(crate) use values::kept_in_env;
 use consts::ConstDef;
 use flow::{Fact, Flow};
 use generic::{GenCx, GenDecl, GenFn};
+use optional::{Cut, Learned};
 use resolve::Alias;
 use widen::Origin;
 
@@ -125,7 +128,24 @@ pub(crate) enum Name {
     Bad,
 }
 
-pub(crate) type Defaults<'s> = Rc<[Option<&'s Expression<'s>>]>;
+#[derive(Clone, Copy)]
+pub(crate) enum Fill<'s> {
+    Must,
+    Value(&'s Expression<'s>),
+    Missing,
+}
+
+impl<'s> Fill<'s> {
+    pub(crate) fn of(p: &'s FormalParameter<'s>) -> Fill<'s> {
+        match &p.initializer {
+            Some(d) => Fill::Value(d),
+            None if p.optional => Fill::Missing,
+            None => Fill::Must,
+        }
+    }
+}
+
+pub(crate) type Defaults<'s> = Rc<[Fill<'s>]>;
 
 #[derive(Clone)]
 pub(crate) struct LocalFn<'s> {
@@ -139,12 +159,19 @@ pub(crate) struct LocalFn<'s> {
     pub(crate) flow: Flow,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Goal {
+    Value,
+    Nothing,
+    Test,
+}
+
 pub(crate) struct Returns<'s> {
     pub(crate) want: Option<Ty>,
     pub(crate) found: Option<Ty>,
     pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,
-    pub(crate) each: bool,
+    pub(crate) goal: Goal,
     pub(crate) from: Vec<Origin<'s>>,
 }
 
@@ -181,6 +208,8 @@ pub(crate) struct Frame<'s> {
     pub(crate) closure: Option<Closure>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) lets: Vec<(LocalId, u32)>,
+    pub(crate) cuts: Vec<Cut<'s>>,
+    pub(crate) chains: HashMap<Span, Learned<'s>>,
 }
 
 impl Frame<'_> {
@@ -202,6 +231,8 @@ impl Frame<'_> {
             closure: None,
             sets: vec![],
             lets: vec![],
+            cuts: vec![],
+            chains: HashMap::new(),
         }
     }
 }
@@ -227,7 +258,7 @@ pub(crate) struct Check<'s> {
     pub(crate) union_parts: Vec<(usize, Vec<Ty>)>,
     pub(crate) fns: HashMap<&'s str, FuncId>,
     pub(crate) sigs: Vec<Rc<FnSig>>,
-    pub(crate) defaults: HashMap<FuncId, Rc<[Option<&'s Expression<'s>>]>>,
+    pub(crate) defaults: HashMap<FuncId, Defaults<'s>>,
     pub(crate) host_fns: HashMap<&'s str, HostId>,
     pub(crate) hosts: Vec<ir::Host>,
     pub(crate) gcx: GenCx<'s>,

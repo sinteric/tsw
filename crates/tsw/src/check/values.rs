@@ -18,7 +18,7 @@ use super::{C, Check, Closure, Frame, Name, Var, fail, fail_fix};
 pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
     match t {
-        Ty::Null(x) => res(x),
+        Ty::Null(x, _) => res(x),
         t => res(t),
     }
 }

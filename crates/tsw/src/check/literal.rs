@@ -27,21 +27,21 @@ fn distance(a: &str, b: &str) -> usize {
 
 fn wants_dec(exp: Option<&Ty>) -> bool {
     match exp {
-        Some(Ty::Null(t)) => **t == Ty::Dec,
+        Some(Ty::Null(t, _)) => **t == Ty::Dec,
         t => t == Some(&Ty::Dec),
     }
 }
 
 fn place(exp: Option<&Ty>) -> Option<Num> {
     match exp {
-        Some(Ty::Null(t)) => t.num(),
+        Some(Ty::Null(t, _)) => t.num(),
         t => t.and_then(Ty::num),
     }
 }
 
 fn plain_read(x: &Expr) -> bool {
     match &x.kind {
-        Kind::Local(_) | Kind::Str(_) | Kind::Lit(_) => !matches!(x.ty, Ty::Null(_)),
+        Kind::Local(_) | Kind::Str(_) | Kind::Lit(_) => !matches!(x.ty, Ty::Null(..)),
         Kind::Narrow(from, false) => matches!(from.kind, Kind::Local(_)),
         _ => false,
     }
@@ -125,7 +125,7 @@ impl<'s> Check<'s> {
     pub(crate) fn fits_lits(&self, f: &Fact, want: &Ty) -> Option<usize> {
         let set = want.plain_lits()?;
         let from = match &f.ty {
-            Ty::Null(t) if matches!(want, Ty::Null(_)) => t,
+            Ty::Null(t, n) if want.nil().is_some_and(|m| n.fits(m)) => t,
             t => t,
         };
         if !matches!(from, Ty::Str | Ty::Lits(_)) {
@@ -144,12 +144,12 @@ impl<'s> Check<'s> {
         };
         let known = self.values(&Fact::of(&x));
         let ty = match x.ty {
-            Ty::Null(_) => Ty::Lits(set).or_null(),
+            Ty::Null(_, n) => Ty::Lits(set).or(Some(n)),
             _ => Ty::Lits(set),
         };
         let single = match known.as_ref().map(|k| &k.vals[..]) {
             Some([Value::Str(s)])
-                if x.ty != ty && plain_read(&x) && !matches!(x.ty, Ty::Null(_)) =>
+                if x.ty != ty && plain_read(&x) && !matches!(x.ty, Ty::Null(..)) =>
             {
                 self.t.lit_index(set, s)
             }

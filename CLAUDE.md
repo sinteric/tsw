@@ -110,7 +110,11 @@ call, so the budget covers the work between two awaits.
     follows what each place is known to hold along the paths through a body,
     by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and every
-    refusal is a `fail` or `fail_fix` with its rule's id. `check/widen.rs`
+    refusal is a `fail` or `fail_fix` with its rule's id. A value that may be
+    missing (`?.`, `?:`) has a type of its own there, `Nil::Missing` beside
+    `Nil::Null` (`types.rs`), because `tsc` calls it `undefined`; in the wasm and
+    at the host both are the same nothing. `check/optional.rs` follows a `?.`
+    chain, whose cuts are `Kind::Safe` in the IR. `check/widen.rs`
     makes a number that nobody gave a type a `number` when one is put into
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
@@ -451,7 +455,8 @@ that `crates/harness/package-lock.json` pins.
   programs, with parts in every integer type and in `f32`, and one in four
   made of object types (`crates/harness/src/generator/objects.rs`): fields in
   any order, wider objects where fewer fields are asked, `readonly` fields,
-  unions with any tag, spreads and `...rest`;
+  unions with any tag, optional fields read with `?.` and set with `??=`,
+  spreads that leave fields out and `...rest`;
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -737,6 +742,14 @@ that `crates/harness/package-lock.json` pins.
   back, one with another tag not linking, an object with more fields given to
   the host, and one used under two types by a kept function.
   `tests/corpus/object_*.ts` run object types against Node.
+- `crates/tsw/tests/missing_values.rs`: the errors for values that may be
+  missing, each with its rule and what its fix gives: `=== null` and
+  `undefined` on one, one meeting `null`, a `?` where nothing is missing, a
+  spread that may leave a field out and an assignment that never sets.
+  `crates/tsw-host/tests/optional.rs`: on wasmi and on wasmtime, records with
+  `?:` fields and a parameter with `?` crossing both ways as `option<T>`,
+  after an `await` and in a kept function. `tests/corpus/optional_*.ts` and
+  `tests/corpus/assign_when.ts` run them, `??=`, `||=` and `&&=` against Node.
 - `crates/tsw-host/tests/constants.rs`: on wasmi and on wasmtime, module
   constants given to the host, read by a kept function after compactions, and
   read a million times within a small memory limit.

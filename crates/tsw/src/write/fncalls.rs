@@ -46,7 +46,7 @@ impl Out<'_> {
                     self.fns_in(p, out, seen);
                 }
             }
-            Ty::Array(x, ..) | Ty::Null(x) => self.fns_in(x, out, seen),
+            Ty::Array(x, ..) | Ty::Null(x, _) => self.fns_in(x, out, seen),
             Ty::Struct(i, _) => {
                 let key = Ty::Struct(*i, Ro::Mut);
                 if seen.contains(&key) {
@@ -217,20 +217,12 @@ impl Out<'_> {
         if let Some(i) = self.t.structs.iter().position(|s| s.name == name) {
             return i;
         }
-        self.t.structs.push(Rc::new(StructDef {
-            name,
-            fields: vec![
-                ("$state".into(), Ty::I64),
-                ("$resume".into(), Ty::I64),
-                (
-                    "$sub".into(),
-                    Ty::Null(Box::new(Ty::Struct(frame, Ro::Mut))),
-                ),
-            ],
-            cls: None,
-            ro: vec![],
-            known: vec![],
-        }));
+        let fields = vec![
+            ("$state".into(), Ty::I64),
+            ("$resume".into(), Ty::I64),
+            ("$sub".into(), Ty::Struct(frame, Ro::Mut).or_null()),
+        ];
+        self.t.structs.push(Rc::new(StructDef::of(name, fields)));
         self.t.structs.len() - 1
     }
 

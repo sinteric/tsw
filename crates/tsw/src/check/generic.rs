@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, MethodDefinitionKind, PropertyKey, TSInterfaceDeclaration,
-    TSSignature, TSType, TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration,
-    TSTypeParameterInstantiation, TSTypeReference,
+    Class, ClassElement, Expression, FormalParameter, MethodDefinitionKind, PropertyKey,
+    TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
+    TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
 use std::rc::Rc;
@@ -10,6 +10,7 @@ use crate::CompileError;
 use crate::ir::{Expr, Target};
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
+use super::equal::MISSING;
 use super::flow::Fact;
 use super::infer::Code;
 use super::objects::{Body, parts_of};
@@ -85,16 +86,30 @@ struct Bound {
     near: Option<Fact>,
 }
 
+struct Pat<'s> {
+    ty: Option<&'s TSType<'s>>,
+    left_out: bool,
+}
+
+impl<'s> Pat<'s> {
+    fn of(p: &'s FormalParameter<'s>) -> Pat<'s> {
+        Pat {
+            ty: p.type_annotation.as_ref().map(|t| &t.type_annotation),
+            left_out: p.optional,
+        }
+    }
+}
+
 pub(crate) struct Takes<'a, 's> {
     name: &'a str,
     params: &'a [&'s str],
-    pats: Vec<Option<&'s TSType<'s>>>,
+    pats: Vec<Pat<'s>>,
     gives: Option<&'s TSType<'s>>,
 }
 
 impl Takes<'_, '_> {
     fn shows(&self, p: &str) -> bool {
-        let called = self.pats.iter().flatten();
+        let called = self.pats.iter().filter_map(|p| p.ty);
         let called = called.filter(|t| matches!(t, TSType::TSFunctionType(_)));
         self.gives.is_none_or(|t| mentions(t, &[p]))
             || called.into_iter().any(|t| mentions(t, &[p]))
@@ -268,6 +283,9 @@ impl<'s> Check<'s> {
         }
         let iname = self.inst_name(n, &key.1);
         let g = self.child_gen(n, &iname, &params, &key.1, "used", span)?;
+        if matches!(kind, GenKind::Res(_)) {
+            self.never_missing(&iname, &key.1, span)?;
+        }
         let made = match kind {
             GenKind::Iface(_) => Ty::Struct(self.new_struct(&iname, None), Ro::Mut),
             GenKind::Alias(t) => match self.in_gen(g.clone(), |s| Ok(s.object_type(&iname, t)))? {
@@ -284,6 +302,19 @@ impl<'s> Check<'s> {
         self.note_type(key, &made);
         self.in_gen(g, |s| s.fill_type(&iname, &made, kind))?;
         Ok(made)
+    }
+
+    fn never_missing(&self, iname: &str, args: &[Ty], span: Span) -> C<()> {
+        if !args.iter().any(|t| self.t.names_missing(t)) {
+            return Ok(());
+        }
+        fail(
+            span,
+            MISSING,
+            format!(
+                "`{iname}` belongs to the host, which knows only `null`: make the value one that may be `null` first, `x ?? null`"
+            ),
+        )
     }
 
     fn note_type(&mut self, key: (&'s str, Vec<Ty>), made: &Ty) {
@@ -355,6 +386,7 @@ impl<'s> Check<'s> {
         let g = self.child_gen(n, &iname, &params, &key.1, "called", span)?;
         let t = self.in_gen(g, |s| {
             if let (true, Code::Fn(f)) = (host, code) {
+                s.never_missing(&iname, &key.1, span)?;
                 return Ok(Target::Host(s.host_decl(f, &iname)?));
             }
             let (sig, open) = s.fn_sig(code)?;
@@ -409,7 +441,8 @@ impl<'s> Check<'s> {
         }
         let mut binds: Vec<Option<Bound>> = vec![None; params.len()];
         for (k, (pat, a)) in takes.pats.iter().zip(args).enumerate() {
-            let Some(pat) = pat else {
+            let left_out = pat.left_out;
+            let Some(pat) = pat.ty else {
                 continue;
             };
             if !mentions(pat, params) || skip_arg(a) {
@@ -419,6 +452,7 @@ impl<'s> Check<'s> {
                 continue;
             };
             let fact = self.exact(&got.ty.clone().value(), &got);
+            let fact = if left_out { fact.not_null() } else { fact };
             self.unify(pat, &fact, params, &mut binds, a.span())?;
             early[k] = Some(got);
         }
@@ -676,12 +710,7 @@ impl<'s> Check<'s> {
             let g = &self.gfns[n];
             (g.code, g.params.clone())
         };
-        let pats: Vec<Option<&'s TSType<'s>>> = code
-            .params()
-            .items
-            .iter()
-            .map(|p| p.type_annotation.as_ref().map(|t| &t.type_annotation))
-            .collect();
+        let pats = code.params().items.iter().map(Pat::of).collect();
         let takes = Takes {
             name: n,
             params: &params,
@@ -712,14 +741,8 @@ impl<'s> Check<'s> {
             }
             _ => None,
         });
-        let pats: Vec<Option<&'s TSType<'s>>> = ctor.map_or_else(Vec::new, |m| {
-            m.value
-                .params
-                .items
-                .iter()
-                .map(|p| p.type_annotation.as_ref().map(|t| &t.type_annotation))
-                .collect()
-        });
+        let ps = ctor.map(|m| m.value.params.items.iter().map(Pat::of));
+        let pats = ps.map_or_else(Vec::new, Iterator::collect);
         let shown = format!("new {n}");
         let takes = Takes {
             name: &shown,

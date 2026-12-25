@@ -110,16 +110,22 @@ below the code's `###` heading, and their errors carry the code above.
   [String unions](#string-unions).
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
-- `null` only, no `undefined`. `T | null` is narrowed by `if (x !== null)`,
+- `null` stands for "no value", and `undefined` is not written. `T | null` is narrowed by `if (x !== null)`,
   `if (x)` or `x === y` with a `y` that is not `null`, or read with
   `x ?? fallback`. `p !== null ? p.n : null` is narrowed too, and
-  gives `T | null` when one side is `null`. `?.` is not part of tsw, see
-  [`no-optional-chaining`](#no-optional-chaining).
+  gives `T | null` when one side is `null`. What `?.` gives and what `?:`
+  leaves out is read with `??`, `!= null` or `if (x)`, see
+  [Missing values](#missing-values).
 - `x!` says that a `T | null` is not `null`. The program checks it, and stops
   there when it is `null`.
 - A condition is a boolean, a number, a string or a value that may be `null`,
   with JavaScript's meaning: `0`, `""`, `false`, `NaN` and `null` are false.
-  `a || b` and `a && b` give one of their sides, `!a` a boolean.
+  `a || b` and `a && b` give one of their sides, `!a` a boolean. What the
+  function of `filter`, `some`, `every`, `find` or `findIndex` returns is a
+  condition too: `rows.filter((r) => r.name && r.note)`.
+- `x ??= 1` sets `x` when it holds nothing, `x ||= 1` when it is false as a
+  condition and `x &&= f(x)` when it is true. The right side runs only then,
+  and `rows[next()].n ??= 1` calls `next` once.
 - What a test says holds where TypeScript says it does: in the branch, after
   an `if` that leaves, round a loop, and inside an arrow function for a `let`
   that is not set again after it. It holds for variables, fields
@@ -569,28 +575,6 @@ export function show(x: any): string {
 ```ts fix no-any
 export function show(x: i64): string {
   return `${x}`;
-}
-```
-
-### `no-optional-fields`
-
-A field is always there. One that may hold nothing is `T | null`.
-
-```ts reject no-optional-fields
-type Person = { name: string; age?: i64 };
-
-export function age(n: i64): i64 {
-  const p: Person = { name: "a", age: n };
-  return p.age ?? 0;
-}
-```
-
-```ts fix no-optional-fields
-type Person = { name: string; age: i64 | null };
-
-export function age(n: i64): i64 {
-  const p: Person = { name: "a", age: n };
-  return p.age ?? 0;
 }
 ```
 
@@ -1140,7 +1124,8 @@ export function open(n: i64, ok: boolean): boolean {
 
 ### `never-null`
 
-A test for `null` stands only where the value may be `null`.
+A test for `null` stands only where the value may be `null`, and so do `??`,
+`??=` and `?.`.
 
 ```ts reject never-null
 export function get(n: i64): i64 {
@@ -1204,7 +1189,9 @@ export function run(n: i64): i64 {
 
 ### `every-field`
 
-An object literal gives every field of its type.
+An object literal gives every field of its type but those written with `?`.
+A spread that may leave a field out does not give it: write the field before
+the spread.
 
 ```ts reject every-field
 type Row = { count: i64; name: string };
@@ -1893,7 +1880,8 @@ export function show(x: i64): string {
 
 ### `template-not-null`
 
-A template does not print `null`. Say what to print instead with `??`.
+A template does not print `null` or a missing value. Say what to print
+instead with `??`.
 
 ```ts reject template-not-null
 export function first(n: i64): string {
@@ -1911,7 +1899,8 @@ export function first(n: i64): string {
 
 ### `no-undefined`
 
-Only `null` stands for "no value".
+A program never writes `undefined`: `null` stands for "no value", and
+`== null` finds a value that is missing too.
 
 ```ts reject no-undefined
 export function first(n: i64): i64 {
@@ -1927,7 +1916,11 @@ export function first(n: i64): i64 {
 ```ts fix no-undefined
 export function first(n: i64): i64 {
   const xs: i64[] = [n];
-  return xs[0] ?? 0;
+  const v = xs[0];
+  if (v == null) {
+    return 0;
+  }
+  return v;
 }
 ```
 
@@ -1994,29 +1987,6 @@ export function has(n: i64): boolean {
 }
 ```
 
-### `no-optional-chaining`
-
-`?.` gives `undefined`, which tsw does not have. Check for `null` and say
-what comes instead. The compiler writes the check when the value has a name.
-
-```ts reject no-optional-chaining
-type P = { n: i64 };
-
-export function count(k: i64): i64 {
-  const p: P | null = k > 0 ? { n: k } : null;
-  return p?.n ?? 0;
-}
-```
-
-```ts fix no-optional-chaining
-type P = { n: i64 };
-
-export function count(k: i64): i64 {
-  const p: P | null = k > 0 ? { n: k } : null;
-  return (p !== null ? p.n : null) ?? 0;
-}
-```
-
 ## Object types
 
 - An object type is `type P = { x: i64; y: i64 }` or an `interface`, or it is
@@ -2049,6 +2019,8 @@ export function count(k: i64): i64 {
 - `{ ...a, x: 1 }` is a new object with the fields of `a` and `x`, and
   `{ ...a, ...b }` takes the fields of `b` over those of `a`. A copy is
   shallow. A union is copied after a test says which member it is.
+- A field may be left out when it is written `due?: string`, see
+  [Missing values](#missing-values).
 
 ```ts example
 interface Entry {
@@ -2096,6 +2068,123 @@ export function run(n: i64): string {
   ];
   const saved = save(all, n);
   return saved.ok ? `${saved.count} saved` : saved.reason;
+}
+```
+
+## Missing values
+
+- `due?: string` in an object type or a class is a field that may be left
+  out, and `max?: i64` a parameter that a call may leave out. A value that is
+  left out is missing.
+- `p?.name`, `xs?.[0]`, `p?.size()` and `onDone?.(n)` read or call only when
+  the value before the `?` is there. When it is `null` or missing, the whole chain
+  stops there and gives a missing value: in `p?.next.name`, `next` is not read
+  either, and in `p?.add(cost())`, `cost` is not called.
+- A missing value is read with `??`, `!= null` or a plain condition:
+  `p?.name ?? "none"`, `if (t.due != null)`, `if (t.due)`. TypeScript gives it
+  the type `undefined`, so error messages call it `string | undefined`, and
+  `!== null` does not find it, see [`missing-is-not-null`](#missing-is-not-null).
+- A test on a chain says that all of it is there: after
+  `if (p?.next?.kind === "file")` the code reads `p.next.size`, and
+  `switch (p?.kind)` does the same in each `case`.
+- Where a `T | null` is wanted, write `p?.name ?? null`. The other way round,
+  `null` does not go into a field written with `?`: leave the field out. A
+  field that the program empties again later is `T | null`.
+- In `{ ...base, ...patch }`, a field that `patch` leaves out keeps the value
+  of `base`, so `patch: { title?: string; due?: string }` changes some of the
+  fields. The field is always there when `base` always has it. A field that
+  was given a missing value, as in `{ due: p?.due }`, is a field left out: JavaScript
+  would put its `undefined` over the value of `base`, against the type that
+  TypeScript gives the result.
+- A spread copies the fields that the type of the value names. An object may
+  have more, when a wider one was given to a place that asks for fewer fields:
+  JavaScript would copy those as well, and tsw does not.
+- An object is made with room for the fields that may be left out, so
+  `{ title: string }` does not go where `{ title: string; due?: string }` is
+  wanted. A literal and a copy do: `show({ ...row })`.
+- A host function takes every argument, so `?` is only for the program's own
+  functions, and an awaited call does not go through `?.`.
+
+```ts example
+type Place = { city: string; zip?: string };
+type Person = { name: string; age?: i64; home?: Place; tags: string[] | null };
+type Change = { name?: string; age?: i64 };
+
+function find(all: Person[], name: string): Person | null {
+  return all.find((p) => p.name === name);
+}
+
+function changed(p: Person, change: Change): Person {
+  return { ...p, ...change };
+}
+
+function label(p: Person | null, short?: boolean): string {
+  if (p == null || short) {
+    return p?.name ?? "nobody";
+  }
+  const { name, age = 0, home } = p;
+  return `${name} ${age} ${home?.zip ?? "no zip"} ${p.tags?.[0]?.toUpperCase() ?? "-"}`;
+}
+
+export function run(n: i64): string {
+  const all: Person[] = [
+    { name: "Ann", age: n, home: { city: "Oslo", zip: "0150" }, tags: ["new"] },
+    { name: "Bo", tags: null },
+  ];
+  const bo = changed(all[1]!, n > 1 ? { age: n } : {});
+  bo.age ??= 30;
+  const ann = find(all, "Ann");
+  if (ann?.home?.city === "Oslo") {
+    ann.home.zip = "0151";
+  }
+  return `${label(ann)}, ${label(bo)}, ${label(find(all, "Cy"), true)}`;
+}
+```
+
+### `missing-is-not-null`
+
+A value that is missing is `undefined` to TypeScript, not `null`. Test it with
+`!= null` or `== null`, which find both, and write `?? null` where a
+`T | null` is wanted.
+
+```ts reject missing-is-not-null
+type Task = { title: string; due?: string };
+
+export function late(n: i64): boolean {
+  const t: Task = n > 0 ? { title: "a", due: "mon" } : { title: "b" };
+  return t.due !== null;
+}
+```
+
+```ts fix missing-is-not-null
+type Task = { title: string; due?: string };
+
+export function late(n: i64): boolean {
+  const t: Task = n > 0 ? { title: "a", due: "mon" } : { title: "b" };
+  return t.due != null;
+}
+```
+
+### `one-missing-value`
+
+A field or parameter that may be left out and may also be `null` would have two
+kinds of nothing. Choose one: `due?: string`, or `due: string | null`.
+
+```ts reject one-missing-value
+type Task = { title: string; due?: string | null };
+
+export function due(n: i64): string {
+  const t: Task = { title: `${n}` };
+  return t.due ?? "never";
+}
+```
+
+```ts fix one-missing-value
+type Task = { title: string; due?: string };
+
+export function due(n: i64): string {
+  const t: Task = { title: `${n}` };
+  return t.due ?? "never";
 }
 ```
 
@@ -2414,10 +2503,13 @@ export function widen(n: i64): i64 {
   is called with every argument. A default goes where its parameter
   goes, so a readonly constant is a default only for a readonly parameter:
   copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
+- A parameter written `max?: i64` may be left out without a default, and is
+  then missing, see [Missing values](#missing-values).
 - `const { x, y } = p` and `const { x: left } = p` read fields of a record,
   a class or a union narrowed to one member into their own variables, as
   `const x = p.x` would. `const { x, ...rest } = p` copies the fields that are
-  not named into a new object. `let { x } = p` gives copies the code may
+  not named into a new object. `const { limit = 10 } = options` gives a field
+  that is left out a value. `let { x } = p` gives copies the code may
   change. `const { x, y } = await load();` waits as `const p = await load();`
   does.
 - `const [a, b] = xs` reads elements from the start of an array. An array can
@@ -2461,23 +2553,6 @@ export function top(a: f64, b: f64): f64 {
 }
 ```
 
-### `optional-parameter`
-
-`x?: T` leaves the parameter `undefined` when the call leaves it out, and
-tsw has no `undefined`. Give it a default instead.
-
-```ts reject optional-parameter
-export function greet(name?: string): string {
-  return `hi ${name ?? "there"}`;
-}
-```
-
-```ts fix optional-parameter
-export function greet(name: string | null = null): string {
-  return `hi ${name ?? "there"}`;
-}
-```
-
 ### `default-from-literals`
 
 A default is filled in where the function is called, so it is built from
@@ -2506,7 +2581,9 @@ export function run(n: i64): i64 {
 ### `destructure-names`
 
 A pattern names fields of an object, or elements of an array from its start.
-A field is always there, so it takes no default.
+A field takes a default when it may be left out, `limit?: i64`. A field that
+is always there takes none, and one that may be `null` is read with `??`,
+because a default does not stand in for `null`.
 
 ```ts reject destructure-names
 type P = { x: i64; y: i64 };
@@ -4030,7 +4107,7 @@ Promise.
 - Each type is one WIT type: `i64` is `s64`, `f64` is `f64`, `boolean` is
   `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
   object type is a `record` with the same fields in the same order, `T | null`
-  is `option<T>`, a named string union is an `enum` whose cases are its
+  is `option<T>`, and so is a field or parameter written with `?`, a named string union is an `enum` whose cases are its
   members in order, and a resource is its handle. `Output::interface` lists
   every import and export of the module with these types, and the module
   carries the same list in its `tsw.interface` section.
