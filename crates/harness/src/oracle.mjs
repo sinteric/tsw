@@ -810,6 +810,36 @@ function __meant(x, all) {
     });
   });
 }
+function __is(x, how) {
+  const [kind, a, b] = __shape(how);
+  const nothing = x === null || x === undefined;
+  const plain = !nothing && typeof x === "object" && !Array.isArray(x) && !(x instanceof __Dec);
+  const number = typeof x === "number" || typeof x === "bigint";
+  switch (kind) {
+    case "null": return nothing;
+    case "text": return typeof x === "string";
+    case "flag": return typeof x === "boolean";
+    case "is": return a === x;
+    case "among": return number && a.some((v) => v == x);
+    case "whole": return typeof x === "bigint";
+    case "f64": case "f32": return number;
+    case "decimal": return x instanceof __Dec;
+    case "fn": return typeof x === "function";
+    case "list": case "tuple": return Array.isArray(x);
+    case "class": case "date": return x instanceof a;
+    case "either": return a.some((s) => __is(x, s));
+    case "object": return plain && a.every(([name, optional, part]) =>
+      __shape(part)[0] === "is" ? __is(x[name], part) : optional || name in x);
+    default: return plain;
+  }
+}
+function __as(x, how) {
+  if (!__is(x, how)) __trap("a value is not of the type that it was said to be");
+  const kinds = __shape(how)[0] === "either" ? __shape(how)[1].map(__shape) : [__shape(how)];
+  const whole = kinds.some(([kind, a, b]) => kind === "whole" || (kind === "among" && b[0] === "whole"));
+  const float = kinds.some(([kind]) => kind === "f64" || kind === "f32");
+  return typeof x === "bigint" && float && !whole ? __wide(x) : x;
+}
 function __json_text(x, how, space = "") {
   const gap = typeof space === "bigint" ? " ".repeat(Number(space < 0n ? 0n : space > 10n ? 10n : space)) : space.slice(0, 10);
   return __written(x, how, gap, "", 0);

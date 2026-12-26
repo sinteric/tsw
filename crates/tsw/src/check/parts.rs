@@ -61,16 +61,16 @@ impl<'s> Check<'s> {
         self.convert(got, &want)
     }
 
-    pub(crate) fn fit_part(&self, got: Expr, want: &Ty, span: Span) -> C<Expr> {
+    pub(crate) fn goes_in_part(&self, got: &Expr, want: &Ty, span: Span) -> C<()> {
         let t = &got.ty;
         if self.t.assignable(t, want) {
-            return Ok(self.convert(got, want));
+            return Ok(());
         }
         let nil = t
             .nil()
             .is_none_or(|n| want.nil().is_some_and(|m| n.fits(m)));
-        if nil && self.part_taking(&got, want.there()).is_some() {
-            return Ok(self.convert(got, want));
+        if nil && self.part_taking(got, want.there()).is_some() {
+            return Ok(());
         }
         if !nil && matches!(want.nil(), Some(Nil::Null | Nil::Missing)) {
             let what = if want.nil() == Some(Nil::Null) {
@@ -84,14 +84,14 @@ impl<'s> Check<'s> {
                 format!("expected {}, got {}: {what}", self.name(want), self.name(t)),
             );
         }
-        if !nil && self.part_taking(&got, want).is_some() {
+        if !nil && self.part_taking(got, want).is_some() {
             return self.maybe_null(t, span);
         }
         if self.t.assignable(&t.plain(), &want.plain()) {
             return self.ro_mismatch(t, want, span, false);
         }
         if let Some(part) = self.t.part_with(want.there(), t.there()) {
-            self.fit(got, &part.or(want.nil()), span)?;
+            self.goes_in(got, &part.or(want.nil()), span, false)?;
             unreachable!("a value that fits a part fits the union");
         }
         fail(

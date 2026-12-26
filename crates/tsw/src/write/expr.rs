@@ -62,6 +62,10 @@ impl<'c> Out<'c> {
                 self.expr(from);
                 self.narrow(&from.ty, &x.ty, *check);
             }
+            Kind::Cast(from, to) => {
+                self.expr(from);
+                self.cast(&from.ty, to);
+            }
             Kind::Field(on, i) => {
                 self.expr(on);
                 let (off, ty) = self.field_at(&on.ty, *i);

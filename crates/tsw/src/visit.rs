@@ -167,6 +167,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Closure(_) => {}
         Kind::Fit(a)
         | Kind::Narrow(a, _)
+        | Kind::Cast(a, _)
         | Kind::Field(a, _)
         | Kind::Not(a)
         | Kind::Neg(a)

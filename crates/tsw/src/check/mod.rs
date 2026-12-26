@@ -27,6 +27,7 @@ mod assign_when;
 mod awaits;
 mod bytes;
 mod calls;
+mod casts;
 mod chain;
 mod class;
 mod collections;

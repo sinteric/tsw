@@ -14,7 +14,6 @@ use crate::types::{FnSig, Num, Ty};
 use crate::widenings;
 
 use super::decl::{const_fn, taken_name};
-use super::frozen::const_inner;
 use super::resolve::Alias;
 use super::widen::Origin;
 use super::{C, Check, Fail, Frame, fail};
@@ -283,10 +282,8 @@ impl<'s> Check<'s> {
                 Ok(())
             }
             Expression::Identifier(id) => self.const_above(id, me),
-            Expression::TSAsExpression(a) => match const_inner(a) {
-                Some(e) => self.const_shape(e, me),
-                None => not_constant(a.span),
-            },
+            Expression::TSAsExpression(a) => self.const_shape(&a.expression, me),
+            Expression::TSSatisfiesExpression(s) => self.const_shape(&s.expression, me),
             Expression::CallExpression(c) if decimal_text(c) => Ok(()),
             Expression::NewExpression(n)
                 if ident_of(&n.callee).is_some_and(|n| Some(n) == me.and_then(name_of)) =>
@@ -356,6 +353,11 @@ impl<'s> Check<'s> {
             e.known = None;
         }
         e.loose = !def.written && self.loose(def.init, &e);
+        if let Kind::Cast(..) = e.kind {
+            let (ty, known, loose) = (e.ty.clone(), e.known.clone(), e.loose);
+            let whole = Expr::new(Kind::Fit(Box::new(e)), ty, span).with(known);
+            e = Expr { loose, ..whole };
+        }
         e.span = span;
         Ok(self.as_lits(e, exp))
     }

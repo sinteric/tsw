@@ -204,6 +204,11 @@ impl Out<'_> {
         if from == to || same {
             return;
         }
+        self.where_there(from, &to.clone().or_null(), |s| s.coerce(from, to));
+    }
+
+    pub(crate) fn where_there(&mut self, from: &Ty, whole: &Ty, make: impl FnOnce(&mut Self)) {
+        let to = whole.there();
         let there = self.tmp(ValType::I32);
         let val = if from.is_ptr() {
             there
@@ -215,10 +220,10 @@ impl Out<'_> {
             self.e(I::LocalSet(val));
         }
         self.e(I::LocalGet(there));
-        let bt = self.block_type(&to.clone().or_null());
+        let bt = self.block_type(whole);
         self.e(I::If(bt));
         self.e(I::LocalGet(val));
-        self.coerce(from, to);
+        make(self);
         if !to.is_ptr() {
             self.e(I::I32Const(1));
         }

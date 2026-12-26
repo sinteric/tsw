@@ -60,7 +60,12 @@ impl<'c> Out<'c> {
         self.boxed(&part);
     }
 
-    fn by_part(&mut self, from: &Ty, bt: BlockType, mut each: impl FnMut(&mut Self, &Ty, u32)) {
+    pub(crate) fn by_part(
+        &mut self,
+        from: &Ty,
+        bt: BlockType,
+        mut each: impl FnMut(&mut Self, &Ty, u32),
+    ) {
         let p = self.held_ptr();
         let tid = self.own_tid(p);
         let parts = self.t.parts(from);

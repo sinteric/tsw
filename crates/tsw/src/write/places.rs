@@ -115,6 +115,7 @@ impl Links<'_> {
         self.unions_in(&x.ty);
         match &x.kind {
             Kind::Fit(from) => self.types(&from.ty, &x.ty),
+            Kind::Cast(from, to) => self.types(&from.ty, to),
             Kind::Object(parts) => {
                 for p in parts {
                     let Part::Some(from, pairs) = p else { continue };

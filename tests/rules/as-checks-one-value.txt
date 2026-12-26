@@ -1,0 +1,1 @@
+5:17: `as` looks at the value itself and not at what is inside it, so it cannot tell that string[] is Size[]: check each part where it is used [as-checks-one-value]

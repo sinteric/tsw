@@ -100,18 +100,28 @@ impl<'s> Check<'s> {
     }
 
     fn fit_at(&self, got: Expr, want: &Ty, span: Span, fixable: bool) -> C<Expr> {
+        self.goes_in(&got, want, span, fixable)?;
+        let mix = matches!(want.there(), Ty::Mix(..));
+        let whole = mix || self.t.assignable(&got.ty, want);
+        let got = if whole {
+            got
+        } else {
+            self.as_lits(got, Some(want))
+        };
+        Ok(self.convert(got, want))
+    }
+
+    pub(crate) fn goes_in(&self, got: &Expr, want: &Ty, span: Span, fixable: bool) -> C<()> {
         if matches!(want.there(), Ty::Mix(..)) {
-            return self.fit_part(got, want, span);
+            return self.goes_in_part(got, want, span);
         }
-        if self.t.assignable(&got.ty, want) {
-            return Ok(self.convert(got, want));
-        }
-        if self.fits_lits(&Fact::of(&got), want).is_some() {
-            let lits = self.as_lits(got, Some(want));
-            return Ok(self.convert(lits, want));
-        }
-        if self.fits_nums(&Fact::of(&got), want) || self.fits_flag(&self.own_flag(&got), want) {
-            return Ok(self.convert(got, want));
+        let fact = Fact::of(got);
+        if self.t.assignable(&got.ty, want)
+            || self.fits_lits(&fact, want).is_some()
+            || self.fits_nums(&fact, want)
+            || self.fits_flag(&self.own_flag(got), want)
+        {
+            return Ok(());
         }
         let t = &got.ty;
         self.list_mismatch(t, want, span)?;

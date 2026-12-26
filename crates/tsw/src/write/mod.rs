@@ -22,6 +22,7 @@ mod arrays;
 mod asyncs;
 mod budget;
 mod calm;
+mod casts;
 mod chain;
 mod core;
 mod crossing;

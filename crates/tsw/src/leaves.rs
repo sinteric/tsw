@@ -427,6 +427,8 @@ impl<'s> Walk<'_, 's> {
             match p.kind() {
                 AstKind::ParenthesizedExpression(e) => span = e.span,
                 AstKind::TSNonNullExpression(e) => span = e.span,
+                AstKind::TSAsExpression(e) => span = e.span,
+                AstKind::TSSatisfiesExpression(e) => span = e.span,
                 _ => return (id, span),
             }
             id = p.id();

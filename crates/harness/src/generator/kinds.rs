@@ -439,7 +439,7 @@ impl Gen<'_> {
     }
 
     fn stmt(&mut self, k: usize, n: &str, d: usize) {
-        match self.pick(if d < 3 { 10 } else { 6 }) {
+        match self.pick(if d < 3 { 11 } else { 6 }) {
             0 | 1 => {
                 let v = self.either(n);
                 self.line(d, &format!("v = {v};"));
@@ -453,6 +453,7 @@ impl Gen<'_> {
             5 => self.same(n, d),
             6 => self.inside(k, n, d),
             7 => self.gathered(k, d),
+            8 => self.said(k, n, d),
             _ => {
                 let i = self.name("i");
                 self.line(d, &format!("for (let {i} = 0; {i} < 4; {i}++) {{"));
@@ -492,6 +493,29 @@ impl Gen<'_> {
             d,
             &format!("out += {test} ? {} : \"-\";", kind.shown.replace('@', "v")),
         );
+    }
+
+    fn said(&mut self, k: usize, n: &str, d: usize) {
+        self.any(n, d);
+        let kind = self.one();
+        if kind.sort == Sort::Nothing {
+            return;
+        }
+        let (whole, part) = (self.name("w"), self.name("p"));
+        self.line(d, &format!("const {whole}: V{k} = v;"));
+        let tested = !matches!(kind.sort, Sort::Plain | Sort::Money) && self.pick(8) != 0;
+        if tested {
+            self.line(d, &format!("if ({}) {{", kind.test.replace('@', "v")));
+        }
+        let within = d + usize::from(tested);
+        self.line(within, &format!("const {part} = {whole} as {};", kind.ty));
+        self.line(
+            within,
+            &format!("out += {};", kind.shown.replace('@', &part)),
+        );
+        if tested {
+            self.line(d, "}");
+        }
     }
 
     fn inside(&mut self, k: usize, n: &str, d: usize) {

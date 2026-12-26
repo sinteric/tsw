@@ -276,6 +276,11 @@ impl Printer<'_> {
         let Some(id) = &c.id else {
             return Err("class without a name".into());
         };
+        let _ = writeln!(
+            self.out,
+            "function __j_{0}() {{ return [\"class\", {0}]; }}",
+            id.name
+        );
         let _ = write!(self.out, "class {} ", id.name);
         if let Some(h) = &c.heritage {
             self.w("extends ");
@@ -881,7 +886,8 @@ impl Printer<'_> {
                 self.expr(&x.expression)?;
                 self.w(")");
             }
-            Expression::TSAsExpression(x) => self.paren(&x.expression)?,
+            Expression::TSAsExpression(x) => self.cast(x)?,
+            Expression::TSSatisfiesExpression(x) => self.paren(&x.expression)?,
             Expression::ObjectExpression(o) => self.object(o)?,
             Expression::ArrowFunctionExpression(f) => self.arrow(f)?,
             Expression::ArrayExpression(a) => self.array(a)?,
@@ -1082,16 +1088,7 @@ impl Printer<'_> {
         if let Expression::StaticMemberExpression(m) = &c.callee
             && NUMBER_TEXT.contains(&m.property.name.as_str())
         {
-            self.w("__number_text(");
-            self.on(&m.object, m.optional)?;
-            let _ = write!(self.out, ", \"{}\", [", m.property.name);
-            for a in &c.arguments {
-                self.arg(a)?;
-                self.w(", ");
-            }
-            let t = self.typed(m.object.span());
-            let _ = write!(self.out, "]{t})");
-            return Ok(());
+            return self.number_text(m, &c.arguments);
         }
         if c.optional {
             self.on(&c.callee, true)?;
@@ -1144,9 +1141,25 @@ impl Printer<'_> {
                 self.w(&m.property.name);
             }
             Expression::PrivateFieldExpression(p) => self.private_member(p)?,
+            f @ (Expression::ParenthesizedExpression(_) | Expression::TSNonNullExpression(_)) => {
+                self.expr(f)?;
+            }
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)
+    }
+
+    fn number_text(&mut self, m: &StaticMemberExpression, args: &[Argument]) -> R {
+        self.w("__number_text(");
+        self.on(&m.object, m.optional)?;
+        let _ = write!(self.out, ", \"{}\", [", m.property.name);
+        for a in args {
+            self.arg(a)?;
+            self.w(", ");
+        }
+        let t = self.typed(m.object.span());
+        let _ = write!(self.out, "]{t})");
+        Ok(())
     }
 
     fn math(&mut self, name: &str, c: &CallExpression) -> R {
