@@ -1,6 +1,7 @@
 use oxc_ast::ast::{ComputedMemberExpression, Expression, NewExpression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
+use crate::files::unsealed;
 use crate::ir::{Expr, Kind, Lib, StrOp, Target};
 use crate::known::{Known, Value};
 use crate::library::shown;
@@ -499,10 +500,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_named(&self, name: &str) -> Option<usize> {
-        self.t
-            .structs
-            .iter()
-            .position(|s| s.name == name && s.cls.is_some())
+        let name = unsealed(name);
+        let mut structs = self.t.structs.iter();
+        structs.position(|s| s.name == name && s.cls.is_some())
     }
 }
 

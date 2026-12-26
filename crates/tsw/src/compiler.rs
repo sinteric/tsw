@@ -5,10 +5,12 @@ use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{SourceType, Span};
 
+use crate::files::Spelling;
 use crate::lower::Statics;
 use crate::sites::TrapSite;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
+use crate::worldcheck::Given;
 use crate::write::{self, Written};
 use crate::{
     check, files, iface, layout, leaves, library, limits, lower, sitetable, version, waits,
@@ -141,7 +143,7 @@ pub fn compile_for(src: &str, world: &World) -> Result<Output, CompileError> {
 pub fn compile_with(src: &str, opts: &Options<'_>) -> Result<Output, CompileError> {
     let pre = Prelude::of(opts);
     let text = format!("{}{src}", pre.text);
-    let mut out = compile_text(&text, pre.text.len(), pre.text.len(), opts)
+    let mut out = compile_text(&text, &[pre.text.len(); 2], &Spelling::default(), opts)
         .map_err(|e| e.each(|e| pre.error(e)))?;
     pre.shift(&mut out);
     Ok(with_sites(out))
@@ -250,8 +252,8 @@ pub fn compile_files_with(
     let pre = Prelude::of(opts);
     let b = files::bundle(entry, read, &pre.text)?;
     let from = b.units.last().map_or(0, |u| u.start);
-    let mut out =
-        compile_text(&b.text, pre.text.len(), from, opts).map_err(|e| e.each(|e| b.relocate(e)))?;
+    let mut out = compile_text(&b.text, &[pre.text.len(), from], &b.spelling, opts)
+        .map_err(|e| e.each(|e| b.relocate(e)))?;
     let mut modules: Vec<Module> = b
         .units
         .iter()
@@ -291,8 +293,8 @@ pub fn compile_files_with(
 
 fn compile_text(
     src: &str,
-    prelude: usize,
-    from: usize,
+    &[prelude, from]: &[usize; 2],
+    spelling: &Spelling,
     opts: &Options<'_>,
 ) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
@@ -302,19 +304,25 @@ fn compile_text(
         own: src.len(),
         prelude,
         from,
+        spelling,
     };
     deep_stack(small, &|| compile_here(&text, opts))
 }
 
-struct Text {
+struct Text<'n> {
     whole: String,
     own: usize,
     prelude: usize,
     from: usize,
+    spelling: &'n Spelling,
 }
 
-impl Text {
-    fn at(&self, e: CompileError) -> CompileError {
+impl Text<'_> {
+    fn at(&self, mut e: CompileError) -> CompileError {
+        e.msg = files::unsealed(&e.msg);
+        if let Some(f) = &mut e.fix {
+            f.text = files::unsealed(&f.text);
+        }
         let placed = e.line == 0 && e.col > 0;
         if placed && e.col > self.own {
             return CompileError {
@@ -393,7 +401,7 @@ fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>
     }
 }
 
-fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError> {
+fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileError> {
     let src = text.whole.as_str();
     let at = |e| text.at(e);
     let alloc = Allocator::default();
@@ -401,14 +409,17 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
     if let Some(d) = ret.diagnostics.first() {
         return Err(text.syntax_error(d));
     }
-    if lower::needed(&src[..text.own]) {
-        let statics = as_written(src)?;
-        lower::lower(&mut ret.program, &statics, &alloc).map_err(at)?;
-    }
-    lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
     if let Some(w) = opts.world {
         worldcheck::hosts_fit(&ret.program, text.prelude as u32, w).map_err(at)?;
     }
+    if lower::needed(&src[..text.own]) {
+        let statics = as_written(text)?;
+        lower::spelled(&mut ret.program, text.spelling, &alloc);
+        lower::lower(&mut ret.program, &statics, &alloc).map_err(at)?;
+    } else {
+        lower::spelled(&mut ret.program, text.spelling, &alloc);
+    }
+    lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_build_nodes(true)
@@ -422,6 +433,7 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         scoping: sem.semantic.scoping(),
         sharing: &sharing,
         entry_from: text.from as u32,
+        also: &text.spelling.main,
         library_from: text.own as u32,
         world: opts.world,
     };
@@ -460,7 +472,11 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
             ..CompileError::default()
         })?;
     if let Some(w) = opts.world {
-        worldcheck::check(&ret.program, text.from as u32, &interface, w).map_err(at)?;
+        let given = Given {
+            from: text.from as u32,
+            also: &text.spelling.main,
+        };
+        worldcheck::check(&ret.program, &given, &interface, w).map_err(at)?;
     }
     let modules = vec![Module {
         path: String::new(),
@@ -488,9 +504,11 @@ fn semantics_fit(src: &str, found: &[OxcDiagnostic]) -> Result<(), CompileError>
     Err(CompileError::first_of(all.collect()))
 }
 
-fn as_written(src: &str) -> Result<Statics, CompileError> {
+fn as_written(text: &Text<'_>) -> Result<Statics, CompileError> {
+    let src = text.whole.as_str();
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+    let mut ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+    lower::spelled(&mut ret.program, text.spelling, &alloc);
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_build_nodes(true)

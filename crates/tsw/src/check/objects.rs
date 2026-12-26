@@ -8,6 +8,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::files::unsealed;
 use crate::types::{Fields, Ro, Shape, StructDef, Ty, UnionDef};
 
 use super::generic::{GenCx, GenKind};
@@ -182,14 +183,14 @@ impl<'s> Check<'s> {
     pub(crate) fn new_struct(&mut self, name: &str, cls: Option<usize>) -> usize {
         self.t.structs.push(Rc::new(StructDef {
             cls,
-            ..StructDef::of(name.to_owned(), vec![])
+            ..StructDef::of(unsealed(name), vec![])
         }));
         self.t.structs.len() - 1
     }
 
     pub(crate) fn new_union(&mut self, name: &str) -> usize {
         self.t.unions.push(Rc::new(UnionDef {
-            name: name.to_owned(),
+            name: unsealed(name),
             tag: String::new(),
             in_place: false,
             variants: vec![],

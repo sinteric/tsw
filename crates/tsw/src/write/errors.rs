@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
-use crate::ir::{Catch, Expr, Finally};
+use crate::ir::{Catch, Expr, Finally, PartId};
 use crate::layout::{
     F_ALLOC, F_CONCAT, F_LIFT_STR, F_NOTE, F_RAISE, F_THROW, G_DEPTH, G_ERROR, G_SITE, G_THROWN,
     G_THROWN_DEPTH, ma,
@@ -18,12 +18,7 @@ pub(crate) enum Label {
     Ret,
     Break,
     Continue,
-}
-
-impl Label {
-    fn code(self) -> i32 {
-        self as i32
-    }
+    Part(PartId),
 }
 
 #[derive(Clone, Copy)]
@@ -38,7 +33,20 @@ pub(crate) struct OpenFinally {
     used: Vec<Label>,
 }
 
+impl OpenFinally {
+    fn code_of(&mut self, to: Label) -> i32 {
+        let at = self.used.iter().position(|l| *l == to);
+        let at = at.unwrap_or_else(|| {
+            self.used.push(to);
+            self.used.len() - 1
+        });
+        JUMPED + at as i32
+    }
+}
+
 const DONE: i32 = 0;
+const THROWN: i32 = 1;
+const JUMPED: i32 = 2;
 pub(crate) const HEAD: i32 = 8;
 
 impl<'c> Out<'c> {
@@ -62,12 +70,10 @@ impl<'c> Out<'c> {
         let at = self.place(to).expect("a jump has a place to go");
         if at.label == Label::Finally {
             let open = self.finals.last_mut().expect("the finally is open");
-            if !open.used.contains(&to) {
-                open.used.push(to);
-            }
+            let code = open.code_of(to);
             if to != Label::Throw {
                 let how = open.how;
-                self.e(I::I32Const(to.code()));
+                self.e(I::I32Const(code));
                 self.e(I::LocalSet(how));
             }
         }
@@ -221,7 +227,7 @@ impl<'c> Out<'c> {
         let (how, err) = (self.var(f.how), self.var(f.err));
         let base = self.shown.len();
         self.guarded_if(n > 0, |s| {
-            s.e(I::I32Const(Label::Throw.code()));
+            s.e(I::I32Const(THROWN));
             s.e(I::LocalSet(how));
         });
         self.shown.push(f.how);
@@ -251,9 +257,10 @@ impl<'c> Out<'c> {
     }
 
     fn go_on(&mut self, open: &OpenFinally, err: u32) {
-        for to in &open.used {
+        for (code, to) in (JUMPED..).zip(&open.used) {
+            let code = if *to == Label::Throw { THROWN } else { code };
             self.e(I::LocalGet(open.how));
-            self.e(I::I32Const(to.code()));
+            self.e(I::I32Const(code));
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
             match to {

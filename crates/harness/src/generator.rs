@@ -74,6 +74,7 @@ struct Gen<'b> {
     in_loop: bool,
     in_switch: bool,
     in_finally: bool,
+    labels: Vec<(String, bool)>,
     in_async: bool,
     hands: bool,
     inside: u32,
@@ -172,6 +173,7 @@ pub fn generate(bytes: &[u8]) -> String {
         in_loop: false,
         in_switch: false,
         in_finally: false,
+        labels: vec![],
         in_async: false,
         hands: false,
         inside: 0,
@@ -424,9 +426,38 @@ impl Gen<'_> {
         let was = (self.in_loop, self.in_switch);
         (self.in_loop, self.in_switch) = (true, false);
         self.loops += 1;
-        self.block(ret);
+        let jumps = self.chance(40);
+        self.block_then(ret, |g| {
+            if jumps {
+                g.jump_out();
+            }
+        });
         self.loops -= 1;
         (self.in_loop, self.in_switch) = was;
+    }
+
+    fn for_count(&mut self, ret: Ty) {
+        let i = self.name("i");
+        let bound = 1 + self.pick(6);
+        let _ = write!(self.out, "for (let {i} = 0; {i} < {bound}; {i}++) ");
+        self.vars.push(Var {
+            name: i,
+            ty: Ty::I64,
+            mutable: false,
+        });
+        self.looped(ret);
+        self.vars.pop();
+        self.w("\n");
+    }
+
+    fn labelled(&mut self, make: impl FnOnce(&mut Self)) {
+        let at = self.out.len();
+        let name = self.name("way");
+        self.labels.push((name, false));
+        make(self);
+        if let Some((name, true)) = self.labels.pop() {
+            self.out.insert_str(at, &format!("{name}: "));
+        }
     }
 
     fn block_then(&mut self, ret: Ty, last: impl FnOnce(&mut Self)) {
@@ -520,19 +551,12 @@ impl Gen<'_> {
                 }
                 self.w("\n");
             }
-            6 if nested && self.loops < 2 && self.chance(40) => self.for_of(ret),
             6 if nested && self.loops < 2 => {
-                let i = self.name("i");
-                let bound = 1 + self.pick(6);
-                let _ = write!(self.out, "for (let {i} = 0; {i} < {bound}; {i}++) ");
-                self.vars.push(Var {
-                    name: i,
-                    ty: Ty::I64,
-                    mutable: false,
-                });
-                self.looped(ret);
-                self.vars.pop();
-                self.w("\n");
+                if self.chance(40) {
+                    self.labelled(|g| g.for_of(ret));
+                } else {
+                    self.labelled(|g| g.for_count(ret));
+                }
             }
             7 if self.chance(30) => self.list_made(),
             7 => self.array_decl(),

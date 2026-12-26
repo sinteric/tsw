@@ -1,6 +1,11 @@
-use oxc_ast::ast::{Declaration, Function, Program, Statement, TSNamespaceDeclarationBody};
+use std::collections::HashSet;
+
+use oxc_ast::ast::{
+    BindingIdentifier, Declaration, Function, Program, Statement, TSNamespaceDeclarationBody,
+};
 use oxc_span::{GetSpan, Span};
 
+use crate::files::unsealed;
 use crate::wit::{Field, FuncType, Interface, Wit};
 use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
@@ -68,14 +73,21 @@ fn one_shape(a: &Wit, b: &Wit) -> bool {
     }
 }
 
-fn exported<'a, 's>(program: &'a Program<'s>, from: u32) -> Vec<(Span, &'a Function<'s>)> {
+pub(crate) struct Given<'g> {
+    pub(crate) from: u32,
+    pub(crate) also: &'g HashSet<String>,
+}
+
+fn exported<'a, 's>(program: &'a Program<'s>, given: &Given<'_>) -> Vec<(Span, &'a Function<'s>)> {
     program
         .body
         .iter()
         .filter_map(|s| match s {
-            Statement::ExportDeclaration(e) if e.span.start >= from => match &e.declaration {
+            Statement::ExportDeclaration(e) => match &e.declaration {
                 Declaration::FunctionDeclaration(f) if !f.declare && f.body.is_some() => {
-                    Some((e.span, &**f))
+                    let also = |id: &BindingIdentifier| given.also.contains(id.name.as_str());
+                    let own = e.span.start >= given.from;
+                    (own || f.id.as_ref().is_some_and(also)).then_some((e.span, &**f))
                 }
                 _ => None,
             },
@@ -225,17 +237,26 @@ pub(crate) fn hosts_fit(program: &Program<'_>, prelude: u32, world: &World) -> R
 
 pub(crate) fn check(
     program: &Program<'_>,
-    from: u32,
+    given: &Given<'_>,
     interface: &Interface,
     world: &World,
 ) -> R<()> {
-    let decls = exported(program, from);
+    let decls = exported(program, given);
     for (at, f) in &decls {
         let Some(id) = &f.id else { continue };
-        let name = id.name.as_str();
-        let Some(want) = world.exports.iter().find(|w| w.name == name) else {
+        let name = &unsealed(id.name.as_str());
+        let Some(want) = world.exports.iter().find(|w| w.name == *name) else {
             if world.open_exports {
                 continue;
+            }
+            if at.start < given.from {
+                return err_rule(
+                    id.span,
+                    RULE,
+                    format!(
+                        "the host does not call `{name}`: its world has no export by that name, so the main file does not export it again"
+                    ),
+                );
             }
             return err_rule_fix(
                 id.span,
@@ -282,7 +303,7 @@ pub(crate) fn check(
     for want in &world.exports {
         let found = decls.iter().any(|(_, f)| {
             f.id.as_ref()
-                .is_some_and(|id| id.name == want.name.as_str())
+                .is_some_and(|id| unsealed(id.name.as_str()) == want.name)
         });
         if !found {
             let wanted = shape(&want.params, want.result.as_ref(), want.is_async, world);
@@ -292,7 +313,7 @@ pub(crate) fn check(
                 "export function"
             };
             return err_rule(
-                Span::new(from, from),
+                Span::new(given.from, given.from),
                 RULE,
                 format!(
                     "the host calls `{}` as {wanted}: add `{head} {}(...)`",

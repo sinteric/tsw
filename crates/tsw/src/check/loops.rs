@@ -14,9 +14,8 @@ use super::cond::Test;
 use super::destructure::From;
 use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
-use super::tries::leaves_finally;
 use super::widen::Origin;
-use super::{C, Check, LoopFlow, fail, fail_fix};
+use super::{Body, C, Check, LoopFlow, fail, fail_fix};
 
 impl<'s> Check<'s> {
     pub(crate) fn run_loop<T>(
@@ -33,7 +32,7 @@ impl<'s> Check<'s> {
         loop {
             self.f().flow = head.clone();
             let m = self.mark();
-            self.f().loops.push(LoopFlow::default());
+            self.f().loops.push(LoopFlow::new(Body::Loop, at.start));
             let (made, exit) = body(self);
             let own = self.f().loops.pop().expect("the loop pushed above");
             let back = self.take_flow();
@@ -87,38 +86,11 @@ impl<'s> Check<'s> {
         self.join_flow(continues);
     }
 
-    pub(crate) fn leave_loop(&mut self, out: bool, span: Span) -> C<()> {
-        let at = self.fr().loops.iter().rposition(|l| out || !l.switch);
-        let Some(at) = at else {
-            return fail(span, "known-statement", "break/continue outside a loop");
-        };
-        if self.finally_at().is_some_and(|k| at < k) {
-            self.stop_here();
-            return leaves_finally(span);
-        }
-        let flow = self.take_flow();
-        let own = &mut self.f().loops[at];
-        let slot = if out {
-            &mut own.breaks
-        } else {
-            &mut own.continues
-        };
-        let before = std::mem::take(slot);
-        let joined = self.join(before, flow);
-        let own = &mut self.f().loops[at];
-        if out {
-            own.breaks = joined;
-        } else {
-            own.continues = joined;
-        }
-        Ok(())
-    }
-
     pub(crate) fn while_stmt(&mut self, w: &'s WhileStatement<'s>) -> StmtKind {
         let made = self.run_loop(w.span, |s| {
             let Test { x: test, yes, no } = s.test(&w.test);
             s.f().flow = yes;
-            let body = s.block(&w.body);
+            let body = s.round(&w.body);
             s.join_continues();
             let made = Loop {
                 test: Some(test),
@@ -133,7 +105,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn do_while(&mut self, w: &'s DoWhileStatement<'s>) -> StmtKind {
         let made = self.run_loop(w.span, |s| {
-            let body = s.block(&w.body);
+            let body = s.round(&w.body);
             s.join_continues();
             let Test { x: test, yes, no } = s.test(&w.test);
             s.f().flow = yes;
@@ -167,7 +139,7 @@ impl<'s> Check<'s> {
                 }
                 None => (None, Flow::dead()),
             };
-            let body = s.block(&f.body);
+            let body = s.round(&f.body);
             s.join_continues();
             let step = f.update.as_ref().and_then(|u| {
                 let r = s.expr_stmt(u);
@@ -254,7 +226,7 @@ impl<'s> Check<'s> {
         let items = self.for_of_items(&f.right);
         let Some((list, el)) = self.told(items) else {
             self.no_names(p);
-            let item = |s: &mut Self| (s.block(&f.body), Flow::dead());
+            let item = |s: &mut Self| (s.round(&f.body), Flow::dead());
             self.run_loop(f.span, item);
             return Ok(StmtKind::Block(vec![]));
         };
@@ -288,7 +260,7 @@ impl<'s> Check<'s> {
                 s.told(r);
                 s.no_names(p);
             }
-            body.extend(s.block(&f.body));
+            body.extend(s.round(&f.body));
             s.join_continues();
             ((item, body), done)
         });

@@ -1,4 +1,4 @@
-use harness::Checker;
+use harness::{Checker, folders};
 
 type Files = &'static [(&'static str, &'static str)];
 
@@ -123,6 +123,22 @@ fn programs_in_files_match_node() {
     }
 }
 
+#[test]
+fn programs_in_folders_match_node() {
+    let mut c = Checker::new().expect("node and wasmtime start");
+    for p in folders() {
+        let files: Vec<(&str, &str)> = p
+            .files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        match c.check_files(&files) {
+            Ok(r) => assert!(r.calls > r.traps * 2, "{}: most calls stop", p.name),
+            Err(m) => panic!("{}: {m}", p.name),
+        }
+    }
+}
+
 fn reject(files: &[(&str, &str)]) -> tsw::CompileError {
     let read = |p: &str| {
         files
@@ -188,7 +204,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
             ),
             ("a.ts", ""),
         ],
-        "main.ts:1:8: import each name by itself, as in `import { f } from \"./f.ts\"`: default and `* as` imports are not supported [named-imports]",
+        "main.ts:1:8: a file has no default export here: import its names, as in `import { f } from \"./f.ts\"`, or all of them, `import * as f from \"./f.ts\"` [named-imports]",
     ),
     (
         "renamed import",
@@ -199,7 +215,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
             ),
             ("a.ts", "export function a(): i64 {\n  return 1;\n}\n"),
         ],
-        "main.ts:1:10: `a` keeps its name in every file: import it as `a` [named-imports]",
+        "main.ts:1:10: `a` keeps its name in every file: write it as `a` [named-imports]",
     ),
     (
         "side effect import",
@@ -232,7 +248,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
                 "function a(): i64 {\n  return 1;\n}\nexport { a };\n",
             ),
         ],
-        "a.ts:4:1: write `export` on the declaration itself, as in `export function f() {}`: export lists, `export default` and re-exports are not supported [export-on-declarations]",
+        "a.ts:4:1: write `export` on the declaration itself, as in `export function f() {}`: export lists and `export default` are not supported [export-on-declarations]",
     ),
     (
         "not exported",
@@ -308,6 +324,148 @@ const ERRORS: &[(&str, Files, &str)] = &[
             ),
         ],
         "",
+    ),
+    (
+        "a file as a value",
+        &[
+            (
+                "main.ts",
+                "import * as m from \"./a.ts\";\nexport function f(): i64 {\n  const x = m;\n  return 1;\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:13: `m` stands for a file, not for a value: name what you use from it, as in `m.f` [file-is-no-value]",
+    ),
+    (
+        "a name that a file lacks",
+        &[
+            (
+                "main.ts",
+                "import * as m from \"./a.ts\";\nexport function f(): i64 {\n  return m.z(1);\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:12: a.ts has no `z` [known-export]",
+    ),
+    (
+        "a name of a file under a local one",
+        &[
+            (
+                "main.ts",
+                "import * as m from \"./a.ts\";\nexport function f(a: string): i64 {\n  return m.a(a);\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:14: expected i64, got string [type-mismatch]",
+    ),
+    (
+        "a type of a file under a local one",
+        &[
+            (
+                "main.ts",
+                "import * as m from \"./a.ts\";\nexport function f(Row: i64): i64 {\n  const r: m.Row = { id: Row, x: 1 };\n  return r.id;\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:31: Row has no field `x` [known-field]",
+    ),
+    (
+        "a type import used as a value",
+        &[
+            (
+                "main.ts",
+                "import type * as m from \"./a.ts\";\nexport function f(): i64 {\n  return m.a(1);\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:10: `m` is imported for its type only: import it without `type` [import-what-you-use]",
+    ),
+    (
+        "exported again twice",
+        &[
+            (
+                "main.ts",
+                "export { a } from \"./a.ts\";\nexport { a } from \"./a.ts\";\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:2:10: `a` is exported again twice: keep one of the two [one-name-per-program]",
+    ),
+    (
+        "a value exported again as a type",
+        &[
+            ("main.ts", "export type { Row, a } from \"./a.ts\";\n"),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:1:20: `a` is a value, not only a type: export it again without `type` [export-on-declarations]",
+    ),
+    (
+        "the types of a file exported again",
+        &[
+            ("main.ts", "export type * from \"./a.ts\";\n"),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:1:1: `export *` gives the types and the values of a file: write it without `type` [export-on-declarations]",
+    ),
+    (
+        "a file exported as one name",
+        &[
+            ("main.ts", "export * as m from \"./a.ts\";\n"),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:1:13: a file is not exported as one name: write `export * from`, or let each file that needs it write `import * as` [export-on-declarations]",
+    ),
+    (
+        "a generic function exported again",
+        &[
+            ("main.ts", "export * from \"./a.ts\";\n"),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:1:15: `same` is generic, and what the main file exports the host calls with fixed types: export a function that calls `same<...>` with the types it needs [no-generic-export]",
+    ),
+    (
+        "exported again but not imported",
+        &[
+            (
+                "main.ts",
+                "export { a } from \"./a.ts\";\nexport function f(): i64 {\n  return a(1);\n}\n",
+            ),
+            (
+                "a.ts",
+                "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
+            ),
+        ],
+        "main.ts:3:10: `a` is declared in a.ts: import it with `import { a } from \"./a.ts\"` [import-what-you-use]",
     ),
 ];
 

@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::files::unsealed;
 use crate::ir::FuncId;
 use crate::known::{Known, Value};
 use crate::mixes::boxes;
@@ -414,7 +415,7 @@ impl Types {
         if let Ty::Lits(i) = t
             && self.lits[*i].name.is_none()
         {
-            self.lits[*i].name = Some(name.to_owned());
+            self.lits[*i].name = Some(unsealed(name));
         }
     }
 

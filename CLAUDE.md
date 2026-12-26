@@ -160,6 +160,14 @@ call, so the budget covers the work between two awaits.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`.
+    A program in several files becomes one text first: `files/scan.rs` reads
+    what a file declares, imports and exports again, and `files/mod.rs` finds
+    each name through the files (`Links`), checks it and puts the texts one after
+    another. Where a file writes `m.f` for a name of `import * as m`,
+    `lower/names.rs` makes it the name `f` in the parsed text, as `Spelling`
+    says; if a local `f` stands around such a use, the outer one is spelled
+    with a mark at its end (`SEAL`) everywhere, which `files::unsealed` takes
+    off again for errors, types and exports.
     `lower/` changes the parsed text of a class before the names in it are
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
@@ -322,6 +330,9 @@ call, so the budget covers the work between two awaits.
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
     or the whole program when they are in a module constant.
+    `check/labels.rs` checks labels and every `break` and `continue`: one with a
+    label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
+    labelled statement or one round of its loop.
     An `await` is `Kind::Await` in what the checker gives, wherever it stands.
     `waits.rs` then takes each async function apart, so that every wait is a
     statement of its own (`StmtKind::Wait`): what was worked out before one goes
@@ -687,6 +698,7 @@ call, so the budget covers the work between two awaits.
     later, a budget stop, the nesting stop on host re-entry and an async
     export resumed with `complete`.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
+    `tests/programs/`: programs in several files, whose main file is `main.ts`.
     `tests/ordinary/`: ordinary App programs, to count how many compile.
     `tests/rules/`: the expected message for each rejected rule example.
     `tests/test262/`: functions made from test262, JavaScript's own test suite.
@@ -958,8 +970,11 @@ that `crates/harness/package-lock.json` pins.
   apart from the compiler, and checks that a list or option the program did
   not hand out stops it.
 - `crates/harness/tests/imports.rs`: programs in several files compared with
-  Node, and the errors for imports. `harness::split` cuts a program into
-  files that import each other; `generated.rs` and the differential fuzz
+  Node, those in `tests/programs/`, a folder for each, included, and the errors
+  for imports. `crates/harness/src/js/modules.rs` prints each file as a function
+  with its own names, so Node sees only what a file imports.
+  `harness::split` cuts a program into files that import each other, by name or
+  with `import * as`, and from a file that only exports again; `generated.rs` and the differential fuzz
   target run some programs that way, and a split program must compile to the
   same wasm as the program in one file.
 - `crates/harness/tests/nullable_parts.rs`: `T | null` fields of object

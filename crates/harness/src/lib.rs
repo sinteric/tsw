@@ -17,8 +17,8 @@ pub use generator::{
 pub use js::{Export, Scalar, to_js};
 pub use node::Node;
 pub use programs::{
-    Block, BlockKind, block_files, block_world, generated, root, rule_blocks, rules_doc, sources,
-    with_world,
+    Block, BlockKind, block_files, block_world, folders, generated, root, rule_blocks, rules_doc,
+    sources, with_world,
 };
 pub use split::split;
 pub use tsc::{Source, TscError, tsc};

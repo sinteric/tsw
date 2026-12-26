@@ -106,6 +106,12 @@ pub(crate) struct Stmt {
     pub(crate) span: Span,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum PartId {
+    Whole(u32),
+    Round(u32),
+}
+
 pub(crate) enum StmtKind {
     Let(LocalId, Expr),
     Wait(Option<LocalId>, Wait),
@@ -120,6 +126,8 @@ pub(crate) enum StmtKind {
     Continue,
     Return(Option<Expr>),
     Block(Vec<Stmt>),
+    Part(PartId, Vec<Stmt>),
+    Leave(PartId),
     Throw(Expr),
     Catch(Box<Catch>),
     Finally(Box<Finally>),

@@ -115,9 +115,9 @@ pub(crate) fn walk_stmt<'a>(v: &mut impl Visit<'a>, s: &'a Stmt) {
                 v.stmts(ss);
             }
         }
-        StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
+        StmtKind::Break | StmtKind::Continue | StmtKind::Leave(_) | StmtKind::Return(None) => {}
         StmtKind::Return(Some(x)) => v.expr(x),
-        StmtKind::Block(ss) => v.stmts(ss),
+        StmtKind::Block(ss) | StmtKind::Part(_, ss) => v.stmts(ss),
         StmtKind::Catch(c) => {
             v.stmts(&c.body);
             v.stmts(&c.handler);
