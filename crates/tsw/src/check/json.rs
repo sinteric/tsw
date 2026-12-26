@@ -10,7 +10,7 @@ use crate::ir::{
 use crate::known::{Known, Value};
 use crate::library::{DATES, PREFIX};
 use crate::syntax::{ident_of, unparen};
-use crate::types::{FnSig, Nil, Num, Own, Ro, Shape as Form, Ty};
+use crate::types::{FnSig, Nil, Num, Own, Ro, Shape as TyShape, Ty};
 
 use super::calls::Counted;
 use super::decl::{Job, Work};
@@ -39,6 +39,27 @@ impl Way {
             Way::Read => "tsw$readJson",
             Way::Name => "tsw$jsonName",
             Way::Write => "tsw$writeJson",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Text,
+    Number,
+    Flag,
+    List,
+    Object,
+}
+
+impl Form {
+    fn shown(self) -> &'static str {
+        match self {
+            Form::Text => "a text",
+            Form::Number => "a number",
+            Form::Flag => "true or false",
+            Form::List => "a list",
+            Form::Object => "an object",
         }
     }
 }
@@ -141,6 +162,12 @@ fn instead(own: &Own) -> Option<&'static str> {
     }
 }
 
+fn same(a: Expr, b: Expr) -> Expr {
+    let span = a.span;
+    let kind = Kind::Compare(BinaryOperator::StrictEquality, Box::new(a), Box::new(b));
+    Expr::new(kind, Ty::Bool, span)
+}
+
 fn number_made(n: Num, v: &Value, span: Span) -> Expr {
     let kind = if n.is_float() {
         Kind::Float(v.number())
@@ -151,6 +178,19 @@ fn number_made(n: Num, v: &Value, span: Span) -> Expr {
 }
 
 impl<'s> Check<'s> {
+    fn json_form(&self, t: &Ty) -> Form {
+        match t {
+            Ty::Num(_) | Ty::Nums(..) | Ty::Dec => Form::Number,
+            Ty::Bool | Ty::Is(_) => Form::Flag,
+            Ty::Array(..) => Form::List,
+            t if self.t.tuple(t).is_some() => Form::List,
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if self.dated(t).is_none() => {
+                Form::Object
+            }
+            _ => Form::Text,
+        }
+    }
+
     pub(crate) fn parse_json(
         &mut self,
         c: &'s CallExpression<'s>,
@@ -317,6 +357,19 @@ impl<'s> Check<'s> {
             }
             Ty::Array(el, ..) => self.json_in(el, &format!("{at}[0]"), span, seen),
             Ty::Null(t, _) => self.json_in(t, at, span, seen),
+            Ty::Mix(parts) => {
+                for (k, t) in parts.iter().enumerate() {
+                    self.json_in(t, at, span, seen)?;
+                    let form = self.json_form(t);
+                    if parts[..k].iter().any(|p| self.json_form(p) == form) {
+                        return no(&format!("JSON writes two of its kinds as {}", form.shown()));
+                    }
+                }
+                Ok(())
+            }
+            Ty::Union(u, _) | Ty::Cases(u, ..) if self.t.unions[*u].tag.is_empty() => {
+                no("give each member a field that tells them apart")
+            }
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
                 let all = self.t.unions[*u].variants.clone();
                 all.iter()
@@ -345,7 +398,7 @@ impl<'s> Check<'s> {
                         None => Ok(()),
                     };
                 }
-                let tuple = def.shape == Form::Tuple;
+                let tuple = def.shape == TyShape::Tuple;
                 def.fields.iter().try_for_each(|(n, t)| {
                     let at = match (tuple, at) {
                         (true, _) => format!("{at}[{n}]"),
@@ -561,6 +614,8 @@ impl<'s> Check<'s> {
         let tuple = self.t.tuple(&coder.ty).is_some();
         match (coder.way, &coder.ty) {
             (Way::Name, t) => self.name_reader(t, &to),
+            (Way::Read, Ty::Mix(parts)) => self.kind_reader(&coder.ty, parts, &to),
+            (Way::Write, Ty::Mix(parts)) => self.kind_writer(&coder.ty, parts, &to, params[1]),
             (Way::Read, Ty::Is(b)) => self.flag_reader(*b, &to),
             (Way::Read, Ty::Union(u, _)) => self.union_reader(*u, &to),
             (Way::Read, t) if tuple => self.tuple_reader(own(t), &to),
@@ -596,6 +651,45 @@ impl<'s> Check<'s> {
         b.add(StmtKind::Expr(self.json_part("tsw$readExactly", args)?));
         let made = Expr::new(Kind::Bool(value), Ty::Is(value), r.span);
         b.add(StmtKind::Return(Some(made)));
+        Ok(b.out)
+    }
+
+    fn kind_reader(&mut self, whole: &Ty, parts: &[Ty], r: &Expr) -> C<Vec<Stmt>> {
+        let mut b = Body::new(r.span);
+        let form = self.new_local(Ty::I64);
+        let read = self.json_part("tsw$readForm", vec![again(r)])?;
+        b.add(StmtKind::Let(form, read));
+        let mut shown = vec![];
+        for part in parts {
+            let own = self.json_form(part);
+            shown.push(match part {
+                Ty::Lits(set) => one_of(&self.t.lits[*set].members),
+                _ => own.shown().to_owned(),
+            });
+            let test = same(b.local(form, &Ty::I64), b.whole(own as usize));
+            let one = self.json_read(part, again(r))?;
+            b.when_return(test, self.convert(one, whole));
+        }
+        let args = vec![
+            again(r),
+            self.json_field(r, "at"),
+            b.text(shown.join(" or ")),
+        ];
+        b.add(StmtKind::Throw(self.json_part("tsw$unlike", args)?));
+        Ok(b.out)
+    }
+
+    fn kind_writer(&mut self, whole: &Ty, parts: &[Ty], w: &Expr, x: LocalId) -> C<Vec<Stmt>> {
+        let mut b = Body::new(w.span);
+        for part in parts {
+            let test = Kind::Is(Box::new(b.local(x, whole)), part.clone());
+            let test = Expr::new(test, Ty::Bool, w.span);
+            let one = Kind::Narrow(Box::new(b.local(x, whole)), false);
+            let one = Expr::new(one, part.clone(), w.span);
+            let mut then = Body::new(w.span);
+            then.add(StmtKind::Expr(self.json_write(part, again(w), one)?));
+            b.when(test, then);
+        }
         Ok(b.out)
     }
 
@@ -733,18 +827,14 @@ impl<'s> Check<'s> {
             let own = Expr::new(kind, ty.clone(), w.span);
             let held = Kind::Field(Box::new(b.local(x, &whole)), tag);
             let held = Expr::new(held, ty, w.span);
-            let test = Kind::Compare(
-                BinaryOperator::StrictEquality,
-                Box::new(held),
-                Box::new(own),
-            );
+            let test = same(held, own);
             let one = Ty::Struct(*v, Ro::Mut);
             let value = Kind::Narrow(Box::new(b.local(x, &whole)), false);
             let value = Expr::new(value, one.clone(), w.span);
             let mut then = Body::new(w.span);
             let write = self.coded(Way::Write, &one, vec![again(w), value]);
             then.add(StmtKind::Expr(write));
-            b.when(Expr::new(test, Ty::Bool, w.span), then);
+            b.when(test, then);
         }
         b.out
     }

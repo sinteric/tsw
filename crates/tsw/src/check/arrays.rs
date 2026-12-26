@@ -135,7 +135,7 @@ impl<'s> Check<'s> {
     fn as_texts(&mut self, list: Expr) -> Expr {
         match Fact::element(&list.ty).ty {
             Ty::Lits(_) => self.elements_as(list, &Ty::Str),
-            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Dec => {
+            ref el if *el != Ty::Str && self.t.written(el) => {
                 self.each_element(list, &Ty::Str, |_, one| {
                     let span = one.span;
                     Expr::new(Kind::Template(vec![Bit::Value(one)]), Ty::Str, span)

@@ -97,6 +97,7 @@ pub(crate) enum Ty {
     Struct(usize, Ro),
     Union(usize, Ro),
     Cases(usize, Rc<[usize]>, Ro),
+    Mix(Rc<[Ty]>),
     Array(Box<Ty>, Seal, Option<Rc<Elems>>),
     Null(Box<Ty>, Nil),
     Res(usize),
@@ -258,6 +259,7 @@ impl Ty {
                 | Ty::Struct(..)
                 | Ty::Union(..)
                 | Ty::Cases(..)
+                | Ty::Mix(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
                 | Ty::Method(_)
@@ -270,6 +272,7 @@ impl Ty {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Deep),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Deep),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Deep),
+            Ty::Mix(all) => Ty::Mix(all.iter().map(Ty::deep).collect()),
             Ty::Array(el, s, k) => Ty::Array(Box::new(el.deep()), s.held(), k.clone()),
             Ty::Null(t, n) => Ty::Null(Box::new(t.deep()), *n),
             t => t.clone(),
@@ -281,6 +284,7 @@ impl Ty {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
             Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
             Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
+            Ty::Mix(all) => Ty::Mix(all.iter().map(Ty::plain).collect()),
             Ty::Array(el, ..) => Ty::arr(el.plain()),
             Ty::Null(t, n) => Ty::Null(Box::new(t.plain()), *n),
             t => t.clone(),
@@ -290,6 +294,7 @@ impl Ty {
     pub(crate) fn readonly(&self) -> bool {
         match self {
             Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Deep,
+            Ty::Mix(all) => all.iter().any(Ty::readonly),
             Ty::Array(_, s, _) => s.readonly(),
             _ => false,
         }
@@ -313,6 +318,7 @@ impl Ty {
     pub(crate) fn every_case(self) -> Ty {
         match self {
             Ty::Cases(u, _, r) => Ty::Union(u, r),
+            Ty::Mix(all) => Ty::Mix(all.iter().cloned().map(Ty::every_case).collect()),
             Ty::Null(t, n) => Ty::Null(Box::new(t.every_case()), n),
             t => t,
         }
@@ -471,7 +477,7 @@ pub(crate) struct ResDef {
     pub(crate) drop: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Num {
     I8,
     I16,

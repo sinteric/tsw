@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::ir::FuncId;
 use crate::known::{Known, Value};
+use crate::mixes::boxes;
 use crate::typenames::list_name;
 use crate::types::{
     ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
@@ -75,9 +76,17 @@ fn quoted(names: impl Iterator<Item = impl AsRef<str>>, sep: &str) -> String {
 }
 
 impl Types {
+    pub(crate) fn start() -> Types {
+        Types {
+            structs: boxes(),
+            ..Types::default()
+        }
+    }
+
     pub(crate) fn names_missing(&self, t: &Ty) -> bool {
         match t {
             Ty::Null(x, _) => t.may_be_missing() || self.names_missing(x),
+            Ty::Mix(..) => self.parts(t).iter().any(|t| self.names_missing(t)),
             Ty::Array(x, ..) => self.names_missing(x),
             Ty::Fn(k) | Ty::Method(k) => {
                 let f = &self.fns[*k];
@@ -125,12 +134,25 @@ impl Types {
             Ty::Cases(u, vs, r) => {
                 let def = &self.unions[*u];
                 let kinds: Vec<String> = vs.iter().map(|v| self.kind_shown(*u, *v)).collect();
+                if def.tag.is_empty() {
+                    let made = |v: &usize| ro_name(&self.structs[def.variants[*v]].name, *r);
+                    let all: Vec<String> = vs.iter().map(made).collect();
+                    return all.join(" | ");
+                }
                 format!(
                     "{} ({} {})",
                     ro_name(&def.name, *r),
                     def.tag,
                     kinds.join(" or ")
                 )
+            }
+            Ty::Mix(..) => {
+                let one = |t: &Ty| match t {
+                    Ty::Fn(_) => format!("({})", self.shown(t, to)),
+                    t => self.shown(t, to),
+                };
+                let all: Vec<String> = self.parts(t).iter().map(one).collect();
+                all.join(" | ")
             }
             Ty::Array(..) if t.spots().is_some_and(|s| s.len() <= SHOWN_SPOTS) => {
                 let all = t.spots().into_iter().flat_map(|s| s.iter());
@@ -322,6 +344,7 @@ impl Types {
         match t {
             Ty::Open => true,
             Ty::Array(t, ..) | Ty::Null(t, _) => self.open(t),
+            Ty::Mix(..) => self.parts(t).iter().any(|t| self.open(t)),
             Ty::Struct(..) if self.tuple(t).is_some() => self
                 .members(t)
                 .iter()

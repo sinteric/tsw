@@ -81,6 +81,9 @@ impl<'s> Check<'s> {
         }
         self.nan_test(b)?;
         super::chain::reject_op(b)?;
+        if let Some(t) = self.typeof_test(b)? {
+            return Ok(t);
+        }
         if let Some(side) = null_side(b) {
             return self.null_test(b, side);
         }
@@ -193,6 +196,9 @@ impl<'s> Check<'s> {
 
     fn common(&mut self, b: &Pair<'s>, l: &Expr, r: &Expr) -> C<Ty> {
         self.same_nothing(b, &l.ty, &r.ty)?;
+        if [l, r].iter().any(|x| matches!(x.ty.there(), Ty::Mix(..))) {
+            return self.common_mix(b, l, r);
+        }
         let (x, y) = (l.ty.there(), r.ty.there());
         let ty = match (x, y) {
             (Ty::NullLit | Ty::Never, Ty::NullLit | Ty::Never) => Ty::Bool,
@@ -298,8 +304,7 @@ impl<'s> Check<'s> {
             }
         }
         let equal = is_equal(b.op);
-        let ty = ty.or(l.ty.nil()).or(r.ty.nil());
-        let (l, r) = (self.as_one(l, &ty), self.as_one(r, &ty));
+        let (l, r) = self.sides(l, r, &ty);
         let op = if equal {
             B::StrictEquality
         } else {
@@ -310,6 +315,25 @@ impl<'s> Check<'s> {
         Ok(sided(x, equal, same, other))
     }
 
+    fn sides(&self, l: Expr, r: Expr, ty: &Ty) -> (Expr, Expr) {
+        let mix = |x: &Expr| matches!(x.ty.there(), Ty::Mix(..));
+        let there = |x: &Expr| x.ty.nil().is_none();
+        match (mix(&l), mix(&r)) {
+            (true, false) if there(&r) => {
+                let r = self.as_part(r, l.ty.there());
+                (l, r)
+            }
+            (false, true) if there(&l) => {
+                let l = self.as_part(l, r.ty.there());
+                (l, r)
+            }
+            _ => {
+                let ty = ty.clone().or(l.ty.nil()).or(r.ty.nil());
+                (self.as_one(l, &ty), self.as_one(r, &ty))
+            }
+        }
+    }
+
     fn as_one(&self, x: Expr, ty: &Ty) -> Expr {
         let x = self.as_lits(x, Some(ty).filter(|t| t.plain_lits().is_some()));
         self.convert(x, ty)
@@ -318,6 +342,9 @@ impl<'s> Check<'s> {
     fn when_same(&self, mine: &Fact, theirs: &Fact) -> Fact {
         if theirs.ty == Ty::Never {
             return mine.clone();
+        }
+        if matches!(mine.ty.there(), Ty::Mix(..)) {
+            return self.same_part(mine, theirs);
         }
         let base = if maybe(&theirs.ty) {
             mine.clone()
@@ -340,6 +367,9 @@ impl<'s> Check<'s> {
     }
 
     fn when_other(&self, mine: &Fact, theirs: &Fact) -> Option<Fact> {
+        if matches!(mine.ty.there(), Ty::Mix(..)) {
+            return self.other_part(mine, theirs);
+        }
         let theirs_all = self.values(theirs)?;
         let [only] = &theirs_all.vals[..] else {
             return None;

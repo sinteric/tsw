@@ -19,7 +19,7 @@ use super::stmt::NewVar;
 use super::{C, Check, Name, fail, fail_fix};
 
 const ERRORS_ONLY: &str = "throw-errors-only";
-const CLASSES_ONLY: &str = "instanceof-classes";
+pub(crate) const CLASSES_ONLY: &str = "instanceof-classes";
 
 struct Held {
     breaks: Flow,
@@ -243,8 +243,22 @@ impl<'s> Check<'s> {
         Ok(x)
     }
 
+    fn not_made<T>(&self, x: &Expr, span: Span) -> C<T> {
+        fail(
+            span,
+            CLASSES_ONLY,
+            format!(
+                "`instanceof` asks which class an object was made from, and this is {}",
+                self.name(&x.ty)
+            ),
+        )
+    }
+
     pub(crate) fn instance_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
         let x = self.expr(&b.left, None)?;
+        if self.t.told_by_maker(&x.ty) {
+            return self.made_test(b, x);
+        }
         let class = match unparen(&b.right) {
             Expression::Identifier(id) if self.lookup(id)?.is_none() => {
                 let name = id.name.as_str();
@@ -252,6 +266,13 @@ impl<'s> Check<'s> {
             }
             _ => None,
         };
+        let made = matches!(
+            x.ty.there(),
+            Ty::Unknown | Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)
+        );
+        if !made {
+            return self.not_made(&x, b.left.span());
+        }
         let Some(class) = class else {
             return fail(
                 b.right.span(),
@@ -272,14 +293,7 @@ impl<'s> Check<'s> {
             _ => false,
         };
         if !may_be {
-            return fail(
-                b.left.span(),
-                CLASSES_ONLY,
-                format!(
-                    "`instanceof` asks which class an object was made from, and this is {}",
-                    self.name(&x.ty)
-                ),
-            );
+            return self.not_made(&x, b.left.span());
         }
         if own.is_none() && *there != Ty::Unknown && !self.t.assignable(&made, there) {
             let why = self.why_not(&made, there).unwrap_or_default();

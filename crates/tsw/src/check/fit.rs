@@ -100,6 +100,9 @@ impl<'s> Check<'s> {
     }
 
     fn fit_at(&self, got: Expr, want: &Ty, span: Span, fixable: bool) -> C<Expr> {
+        if matches!(want.there(), Ty::Mix(..)) {
+            return self.fit_part(got, want, span);
+        }
         if self.t.assignable(&got.ty, want) {
             return Ok(self.convert(got, want));
         }
@@ -107,7 +110,7 @@ impl<'s> Check<'s> {
             let lits = self.as_lits(got, Some(want));
             return Ok(self.convert(lits, want));
         }
-        if self.fits_nums(&Fact::of(&got), want) || self.fits_flag(&got, want) {
+        if self.fits_nums(&Fact::of(&got), want) || self.fits_flag(&self.own_flag(&got), want) {
             return Ok(self.convert(got, want));
         }
         let t = &got.ty;
@@ -118,27 +121,7 @@ impl<'s> Check<'s> {
         self.lits_mismatch(t, got.known.as_ref(), want, span)?;
         let (rule, hint) = match (t, want) {
             (Ty::Null(_, n), Ty::Null(_, m)) if !n.fits(*m) => {
-                let text = self.text(span);
-                let whole = self
-                    .t
-                    .assignable(&t.clone().or_null(), &want.clone().or(Some(*n)));
-                let fix = (whole && fixable && *m == Nil::Null)
-                    .then(|| (span, format!("({text} ?? null)")));
-                return fail_fix(
-                    span,
-                    MISSING,
-                    format!(
-                        "expected {}, got {}: a value that is missing is `undefined`, not `null`{}",
-                        self.name(want),
-                        self.name(t),
-                        if *m == Nil::Null {
-                            format!(", so write `{text} ?? null`")
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    fix,
-                );
+                return self.missing_not_null(t, want, span, fixable);
             }
             (Ty::NullLit, Ty::Null(_, Nil::Missing)) => {
                 return fail(
@@ -179,6 +162,14 @@ impl<'s> Check<'s> {
                 "type-mismatch",
                 " (`parseUtf8(bytes)` reads the text in them)".to_owned(),
             ),
+            (mix @ Ty::Mix(..), _)
+                if self.t.parts(mix).iter().any(|p| self.t.assignable(p, want)) =>
+            {
+                (
+                    super::parts::RULE,
+                    self.first_test(mix, Some(span), Some(want)),
+                )
+            }
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
         fail(
@@ -195,7 +186,36 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn fits_flag(&self, got: &Expr, want: &Ty) -> bool {
+    fn missing_not_null<T>(&self, t: &Ty, want: &Ty, span: Span, fixable: bool) -> C<T> {
+        let text = self.text(span);
+        let takes_null = want.nil() == Some(Nil::Null);
+        let whole = t.clone().or_null();
+        let whole = self.t.assignable(&whole, &want.clone().or(t.nil()));
+        let fix = whole && fixable && takes_null;
+        let write = if takes_null {
+            format!(", so write `{text} ?? null`")
+        } else {
+            String::new()
+        };
+        let (want, t) = (self.name(want), self.name(t));
+        fail_fix(
+            span,
+            MISSING,
+            format!(
+                "expected {want}, got {t}: a value that is missing is `undefined`, not `null`{write}"
+            ),
+            fix.then(|| (span, format!("({text} ?? null)"))),
+        )
+    }
+
+    fn own_flag(&self, got: &Expr) -> Fact {
+        Fact {
+            known: self.values(&self.own(got)),
+            ty: got.ty.clone(),
+        }
+    }
+
+    pub(crate) fn fits_flag(&self, got: &Fact, want: &Ty) -> bool {
         let (t, null) = match (&got.ty, want) {
             (Ty::Null(g, n), Ty::Null(w, m)) => (w, n.fits(*m) && **g == Ty::Bool),
             (g, Ty::Null(w, _)) => (w, *g == Ty::Bool),
@@ -204,7 +224,7 @@ impl<'s> Check<'s> {
         let Ty::Is(b) = **t else {
             return false;
         };
-        let own = self.values(&self.own(got));
+        let own = self.values(got);
         null && own.is_some_and(|k| k.vals.iter().all(|v| *v == Value::Bool(b)))
     }
 
@@ -237,14 +257,20 @@ impl<'s> Check<'s> {
         if got.ty == *want {
             return got;
         }
+        let got = match (want.there(), got.ty.there()) {
+            (Ty::Mix(..), Ty::Mix(..) | Ty::NullLit | Ty::Never) => got,
+            (mix @ Ty::Mix(..), _) => self.as_part(got, mix),
+            _ => got,
+        };
         let span = got.span;
         if matches!(got.kind, Kind::Null) {
             return Expr::new(Kind::Null, want.clone(), span);
         }
-        let loose = got.loose;
+        let mix = matches!(want.there(), Ty::Mix(..));
+        let loose = got.loose && !mix;
         let known = match number_of(&got.ty) {
-            Some(_) => got.known.clone(),
-            None => None,
+            Some(_) if !mix => got.known.clone(),
+            _ => None,
         };
         let x = Expr::new(Kind::Fit(Box::new(got)), want.clone(), span);
         Expr { loose, ..x }.with(known)

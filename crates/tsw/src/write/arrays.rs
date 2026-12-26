@@ -187,6 +187,7 @@ impl<'c> Out<'c> {
                 }
             }
             Ty::Str => self.e(I::Call(self.fb + F_STREQ)),
+            Ty::Mix(..) => self.same_mix(el, nan_is_nan),
             _ => self.e(I::I32Eq),
         }
     }

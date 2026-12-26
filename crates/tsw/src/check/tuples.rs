@@ -345,7 +345,7 @@ impl<'s> Check<'s> {
             if let (Some(m), Some(n)) = (a.num(), b.num()) {
                 return mixed(m, n).map(Ty::Num);
             }
-            return self.both_types(a, b);
+            return self.one_kind(a, b);
         };
         if x == y && r == s {
             return Some(a.clone());

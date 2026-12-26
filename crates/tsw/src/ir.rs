@@ -288,6 +288,8 @@ pub(crate) enum Kind {
     Walk(Box<Walked>),
     Closure(FuncId),
     IsA(Box<Expr>, usize),
+    Is(Box<Expr>, Ty),
+    TypeOf(Box<Expr>),
     ErrorText(Box<Expr>),
 }
 

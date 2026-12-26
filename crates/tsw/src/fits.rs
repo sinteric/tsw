@@ -120,6 +120,19 @@ impl Types {
                 (n == m || value && mixed(*n, *m) == Some(*m)) && a.iter().all(|v| b.contains(v))
             }
             (Ty::Is(_), Ty::Bool) => true,
+            (Ty::Mix(..), Ty::Mix(..)) => {
+                let to = self.parts(to);
+                self.parts(from).iter().all(|a| {
+                    to.iter().any(|b| {
+                        let alike = value || self.sort(a) == self.sort(b);
+                        alike && self.fits(a, b, value, by)
+                    })
+                })
+            }
+            (from, Ty::Mix(..)) if value => {
+                let to = self.parts(to);
+                to.iter().any(|b| self.fits(from, b, true, by))
+            }
             (from, Ty::Unknown) => ro_of(from) == Ro::Mut && self.error_class(from).is_some(),
             (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.fits(a, b, value, by),
@@ -185,12 +198,13 @@ impl Types {
         if a.st == b.st && self.structs[a.st].own.as_deref().is_some_and(dated) {
             return true;
         }
-        if a.st == b.st {
-            return self.ro_fits(a.ro, b.ro, self.fields(a.st));
+        if a.st == b.st && self.ro_fits(a.ro, b.ro, self.fields(a.st)) {
+            return true;
         }
         if let Some(to) = self.structs[b.st].cls {
             let made = self.structs[a.st].cls;
-            return made.is_some_and(|c| self.derives(c, to)) && a.ro == b.ro;
+            return made.is_some_and(|c| self.derives(c, to))
+                && (a.ro == b.ro || b.ro == Ro::Mut && self.never_changes(b.st, by));
         }
         let (from, to) = (&self.structs[a.st], &self.structs[b.st]);
         if let Some(to) = self.own_at(b.st, b.ro) {
@@ -229,6 +243,13 @@ impl Types {
                     self.same_in(a, b, by)
                 }
             })
+    }
+
+    fn never_changes(&self, class: usize, by: &mut Trust) -> bool {
+        let mut fields = self.fields(class).iter().enumerate();
+        fields.all(|(i, (_, t))| {
+            self.field_kept(class, i) && self.fits(&part(t, Ro::Deep), t, false, by)
+        })
     }
 
     fn field_fits(&self, a: Obj, b: Obj, j: usize, by: &mut Trust) -> bool {
@@ -321,6 +342,7 @@ impl Types {
             Ty::Lits(_) | Ty::Nums(..) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
             Ty::Array(el, _, elems) => elems.is_some() || self.literals_in(el, seen),
             Ty::Null(t, _) => self.literals_in(t, seen),
+            Ty::Mix(..) => self.parts(t).iter().any(|t| self.literals_in(t, seen)),
             Ty::Struct(i, _) if !seen.contains(i) => {
                 seen.push(*i);
                 self.structs[*i].known.iter().any(Option::is_some)

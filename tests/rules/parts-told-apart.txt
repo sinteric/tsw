@@ -1,0 +1,1 @@
+1:33: string[] and i64[] are both lists, and nothing in the program tells one from the other: write one list whose elements are a union, `(A | B)[]`, or put each in an object with a field that tells them apart, `{ kind: "a"; a: A } | { kind: "b"; b: B }` [parts-told-apart]

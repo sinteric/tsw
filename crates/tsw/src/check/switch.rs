@@ -9,6 +9,7 @@ use crate::types::Ty;
 use super::cond::Test;
 use super::equal::{MISSING, Pair};
 use super::flow::{Fact, Flow, Owner, Path, owner};
+use super::typeofs::{WORDS, typeof_on};
 use super::{C, Check, LoopFlow, fail};
 
 enum On<'s> {
@@ -18,6 +19,12 @@ enum On<'s> {
         path: Option<Path<'s>>,
         owner: Option<Owner>,
     },
+    Kinds {
+        set: usize,
+        members: Vec<usize>,
+        on: &'s Expression<'s>,
+        whole: Fact,
+    },
     Values,
 }
 
@@ -26,6 +33,22 @@ type Arms = (Vec<Arm>, Option<Vec<Stmt>>);
 impl<'s> Check<'s> {
     fn switched(&mut self, sw: &'s SwitchStatement<'s>) -> C<(Expr, On<'s>)> {
         let value = self.expr(&sw.discriminant, None)?;
+        if let (Some(on), Kind::TypeOf(x), Ty::Lits(set)) =
+            (typeof_on(&sw.discriminant), &value.kind, &value.ty)
+        {
+            let whole = Fact::of(x);
+            let words = self.t.words(&whole.ty);
+            let members = 0..WORDS.len();
+            let members = members.filter(|k| words.contains(&WORDS[*k])).collect();
+            let set = *set;
+            let on = On::Kinds {
+                set,
+                members,
+                on,
+                whole,
+            };
+            return Ok((value, on));
+        }
         match value.ty {
             Ty::Lits(set) => {
                 let known = self.values(&Fact::of(&value));
@@ -43,6 +66,9 @@ impl<'s> Check<'s> {
             Ty::Str | Ty::Bool | Ty::Num(_) => Ok((value, On::Values)),
             Ty::Null(ref t, _) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
                 Ok((value, On::Values))
+            }
+            ref t if matches!(t.there(), Ty::Mix(..)) => {
+                self.one_part_first(t, sw.discriminant.span())
             }
             _ => fail(
                 sw.discriminant.span(),
@@ -91,13 +117,19 @@ impl<'s> Check<'s> {
             let f = Fact::new(Ty::Lits(*set), Some(known));
             self.learn_part(&mut flow, p, owner.as_ref(), f);
         }
+        if let On::Kinds { on, whole, .. } = on {
+            let words: Vec<&str> = group.iter().map(|k| WORDS[*k]).collect();
+            let ty = self.t.with_words(&whole.ty, &words, true);
+            let learnt = self.learn_kind(&mut flow, on, whole, &ty);
+            self.told(learnt);
+        }
         self.f().flow = flow;
     }
 
     fn all_cases(&self, on: &On<'s>) -> Vec<(usize, &str)> {
         match on {
             On::Values => vec![],
-            On::Lits { set, members, .. } => {
+            On::Lits { set, members, .. } | On::Kinds { set, members, .. } => {
                 let ms = &self.t.lits[*set].members;
                 members.iter().map(|k| (*k, ms[*k].as_str())).collect()
             }
@@ -127,7 +159,7 @@ impl<'s> Check<'s> {
                 return Err(e);
             }
         };
-        if let On::Lits { set, members, .. } = &on
+        if let On::Lits { set, members, .. } | On::Kinds { set, members, .. } = &on
             && rest.is_none()
             && members.len() < self.t.lits[*set].members.len()
         {
@@ -143,7 +175,7 @@ impl<'s> Check<'s> {
         out.push(Stmt {
             kind: StmtKind::Switch(Box::new(Switch {
                 on: match on {
-                    On::Lits { .. } => ir::On::Lit(value),
+                    On::Lits { .. } | On::Kinds { .. } => ir::On::Lit(value),
                     On::Values => ir::On::Tests,
                 },
                 arms,
@@ -177,7 +209,9 @@ impl<'s> Check<'s> {
                 continue;
             };
             let v = match on {
-                On::Lits { set, members, .. } => self.lit_case((*set, members), t, &seen)?,
+                On::Lits { set, members, .. } | On::Kinds { set, members, .. } => {
+                    self.lit_case((*set, members), t, &seen)?
+                }
                 On::Values => unreachable!("a switch on values has its own arms"),
             };
             seen.push(v);

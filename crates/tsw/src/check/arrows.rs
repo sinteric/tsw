@@ -494,7 +494,7 @@ impl<'s> Check<'s> {
         }
         for (t, p) in given.iter().map(|g| g.fact.clone().held()).zip(params) {
             let t = &t;
-            if !self.same_value(t, p) {
+            if !self.t.taken_as(t, p) {
                 return fail(
                     span,
                     "type-mismatch",
@@ -532,7 +532,7 @@ impl<'s> Check<'s> {
             let fact = &mut t.fact;
             let t = &held;
             let widened = |s: &mut Self| from.is_some_and(|from| s.widen(&from, t, &pt));
-            if !self.same_value(t, &pt) && !widened(self) {
+            if !self.t.taken_as(t, &pt) && !widened(self) {
                 return fail(
                     p.span,
                     "type-mismatch",
@@ -547,10 +547,6 @@ impl<'s> Check<'s> {
             fact.ty = pt;
         }
         Ok(out)
-    }
-
-    fn same_value(&self, from: &Ty, to: &Ty) -> bool {
-        self.t.bare(from) == self.t.bare(to) && self.t.assignable(from, to)
     }
 
     fn ro_hint(&self, from: &Ty, to: &Ty) -> String {

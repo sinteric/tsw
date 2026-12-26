@@ -3,13 +3,14 @@ use oxc_span::{GetSpan, Span};
 
 use crate::fits::part;
 use crate::known::Value;
+use crate::mixes::Sort;
 use crate::types::{Fields, Nil, Num, Ro, Ty};
 
 use super::objects::bare;
 use super::operators::{FORM_RULE, KEYS_RULE};
 use super::{C, Check, fail};
 
-const UNION_RULE: &str = "no-unions-across";
+const UNION_RULE: &str = "parts-told-apart";
 
 fn left_after(t: Option<Nil>, gone: Option<Nil>) -> Option<Nil> {
     match (t?, gone) {
@@ -19,10 +20,6 @@ fn left_after(t: Option<Nil>, gone: Option<Nil>) -> Option<Nil> {
         (Nil::Either, Some(Nil::Missing)) => Some(Nil::Null),
         (n, _) => Some(n),
     }
-}
-
-fn is_object(t: &Ty) -> bool {
-    matches!(t, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
 }
 
 fn one_set(all: &[(Ty, Span)]) -> Ty {
@@ -36,6 +33,8 @@ fn one_set(all: &[(Ty, Span)]) -> Ty {
     }
     Ty::nums(base, &vals)
 }
+
+type Placed = Vec<(Ty, Span)>;
 
 impl<'s> Check<'s> {
     pub(crate) fn reshaped_ref(
@@ -245,6 +244,13 @@ impl<'s> Check<'s> {
                 self.whole(t, span)?;
                 vec![t.clone()]
             }
+            t @ Ty::Mix(..) => {
+                let mut all = vec![];
+                for part in self.t.parts(t) {
+                    all.extend(self.atoms(&part, span)?);
+                }
+                all
+            }
             t => vec![t.clone()],
         })
     }
@@ -278,42 +284,113 @@ impl<'s> Check<'s> {
         let nil = parts.iter().filter_map(|(t, _)| t.nil()).reduce(Nil::or);
         let mut all: Vec<(Ty, Span)> = vec![];
         for (t, at) in parts {
-            let t = t.there();
-            if *t != Ty::NullLit && !all.iter().any(|(a, _)| a == t) {
-                all.push((t.clone(), at));
+            for t in self.t.parts(t.there()) {
+                if t != Ty::NullLit && !all.iter().any(|(a, _)| *a == t) {
+                    all.push((t, at));
+                }
             }
         }
-        let ty = match &all[..] {
-            [(one, _)] => one.clone(),
-            all if all.iter().all(|(t, _)| matches!(t, Ty::Lits(_))) => {
-                let mut members: Vec<String> = vec![];
-                for (t, _) in all {
-                    let set = t.plain_lits().expect("each part is a string union");
-                    let new = self.t.lits[set].members.iter();
-                    let new: Vec<String> = new.filter(|m| !members.contains(m)).cloned().collect();
-                    members.extend(new);
+        let groups = self.by_sort(all);
+        let alone = groups.len() == 1;
+        let mut made = vec![];
+        for (sort, own) in groups {
+            made.push(match (sort, &own[..]) {
+                (None, [(t, at)]) if !alone => return self.not_in_union(t, *at),
+                (_, [(one, _)]) => one.clone(),
+                (Some(Sort::Text), all) => self.one_text(all),
+                (Some(Sort::Number(_)), all) => self.one_number(all)?,
+                (Some(Sort::Flag), _) => Ty::Bool,
+                (Some(Sort::Object), all) => self.objects_united(all, span)?,
+                (_, all) => return self.told_apart(all),
+            });
+        }
+        let ty = match made.pop() {
+            Some(one) if alone => one,
+            last => {
+                made.extend(last);
+                if !self.t.unlike_objects(&made) {
+                    return self.beside_decimal(span);
                 }
-                Ty::Lits(self.t.lit_set(members))
-            }
-            all if all.iter().all(|(t, _)| matches!(t, Ty::Nums(..))) => one_set(all),
-            all if all.iter().all(|(t, _)| matches!(t, Ty::Bool | Ty::Is(_))) => Ty::Bool,
-            all if all.iter().all(|(t, _)| is_object(t)) => self.objects_united(all, span)?,
-            all if all.iter().any(|(t, _)| matches!(t, Ty::Lits(_))) => {
-                return fail(
-                    span,
-                    "literals-only-union",
-                    "a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart",
-                );
-            }
-            _ => {
-                return fail(
-                    span,
-                    UNION_RULE,
-                    "a union of types is made of object types with a field that tells them apart: `{ kind: \"a\"; a: A } | { kind: \"b\"; b: B }`; other unions are only `T | null`",
-                );
+                self.t.mixed(made)
             }
         };
         Ok(ty.or(nil))
+    }
+
+    fn by_sort(&self, all: Vec<(Ty, Span)>) -> Vec<(Option<Sort>, Placed)> {
+        let mut groups: Vec<(Option<Sort>, Placed)> = vec![];
+        for (t, at) in all {
+            let sort = self.t.sort(&t).map(Sort::class);
+            match groups.iter_mut().find(|(s, _)| *s == sort) {
+                Some((_, own)) => own.push((t, at)),
+                None => groups.push((sort, vec![(t, at)])),
+            }
+        }
+        groups
+    }
+
+    fn one_text(&mut self, all: &[(Ty, Span)]) -> Ty {
+        let mut members: Vec<String> = vec![];
+        for (t, _) in all {
+            let Ty::Lits(set) = t else { return Ty::Str };
+            let new = self.t.lits[*set].members.iter();
+            let new: Vec<String> = new.filter(|m| !members.contains(m)).cloned().collect();
+            members.extend(new);
+        }
+        Ty::Lits(self.t.lit_set(members))
+    }
+
+    fn one_number(&self, all: &[(Ty, Span)]) -> C<Ty> {
+        let mut whole = all.iter().filter(|(t, _)| matches!(t, Ty::Num(_)));
+        let Some((first, _)) = whole.next() else {
+            return Ok(one_set(all));
+        };
+        let held =
+            |t: &Ty| *t == *first || matches!(t, Ty::Nums(..)) && self.t.assignable(t, first);
+        if whole.next().is_some() || !all.iter().all(|(t, _)| held(t)) {
+            return self.told_apart(all);
+        }
+        Ok(first.clone())
+    }
+
+    fn told_apart<T>(&self, all: &[(Ty, Span)]) -> C<T> {
+        let [(a, _), (b, at), ..] = all else {
+            unreachable!("one type is not a union")
+        };
+        let (what, instead) = match self.t.sort(b) {
+            Some(Sort::Number(_)) => ("numbers", "write one number type".to_owned()),
+            Some(Sort::List) => (
+                "lists",
+                "write one list whose elements are a union, `(A | B)[]`".to_owned(),
+            ),
+            Some(Sort::Function) => ("functions", "write one function type".to_owned()),
+            _ => ("objects of the host", "write one of them".to_owned()),
+        };
+        fail(
+            *at,
+            UNION_RULE,
+            format!(
+                "{} and {} are both {what}, and nothing in the program tells one from the other: {instead}, or put each in an object with a field that tells them apart, `{{ kind: \"a\"; a: A }} | {{ kind: \"b\"; b: B }}`",
+                self.name(a),
+                self.name(b)
+            ),
+        )
+    }
+
+    fn beside_decimal<T>(&self, span: Span) -> C<T> {
+        fail(
+            span,
+            UNION_RULE,
+            "a decimal and an object type are both objects, and nothing in the program tells one from the other: put the decimal in an object too, with a field that tells them apart, `{ kind: \"a\"; a: A } | { kind: \"b\"; b: decimal }`",
+        )
+    }
+
+    fn not_in_union<T>(&self, t: &Ty, span: Span) -> C<T> {
+        fail(
+            span,
+            UNION_RULE,
+            format!("{} is not a part of a union", self.name(t)),
+        )
     }
 
     fn objects_united(&mut self, all: &[(Ty, Span)], span: Span) -> C<Ty> {

@@ -421,6 +421,23 @@ function tsw$readAmong<N>(r: tsw$JsonIn, all: N[], what: string): N {
   return n;
 }
 
+function tsw$readForm(r: tsw$JsonIn): i64 {
+  const c = tsw$readSpace(r);
+  switch (c) {
+    case 34:
+      return 0;
+    case 116:
+    case 102:
+      return 2;
+    case 91:
+      return 3;
+    case 123:
+      return 4;
+    default:
+      return c === 45 || (c >= 48 && c <= 57) ? 1 : -1;
+  }
+}
+
 function tsw$readBoolean(r: tsw$JsonIn): boolean {
   const c = tsw$readSpace(r);
   if (c === 116 && tsw$holds(r.text, "true", r.at)) {

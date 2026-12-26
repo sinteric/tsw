@@ -358,6 +358,7 @@ impl<'s> Check<'s> {
             Ty::Res(_) => self.res_method(c, m, on, args),
             Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
             Ty::Unknown => self.unknown_member(method, m.span),
+            t @ Ty::Mix(..) => self.one_part_first(&t, m.object.span()),
             t => self.no_method(&t, method, m.span),
         }
     }

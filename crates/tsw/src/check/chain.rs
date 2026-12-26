@@ -154,6 +154,11 @@ impl<'s> Check<'s> {
     }
 
     fn pair(&mut self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
+        for (x, e) in [(&l, &n.left), (&r, &n.right)] {
+            if let Ty::Mix(..) = x.ty.there() {
+                return self.one_part_first(&x.ty, e.span());
+            }
+        }
         if n.operator == B::Addition {
             self.mixed_add(&l.ty, &r.ty, n.span)?;
         }
@@ -305,6 +310,7 @@ impl<'s> Check<'s> {
                 "known-operator",
                 "`-` does not work on dates: `a.until(b)` is the time from `a` to `b`, and `a.subtract({ days: 1 })` goes back",
             ),
+            (_, Ty::Mix(..)) => self.many_parts(t, None, span),
             _ => no_operator(span, &self.name(t)),
         }
     }

@@ -6,15 +6,15 @@ use crate::types::{FnSig, Ty};
 use super::Check;
 
 impl Check<'_> {
-    pub(crate) fn takes_fewer(&self, own: &FnSig, want: &FnSig) -> bool {
+    pub(crate) fn goes_through(&self, own: &FnSig, want: &FnSig) -> bool {
         let mut params = own.params.iter().zip(&want.params);
-        own.params.len() < want.params.len()
+        own.params.len() <= want.params.len()
             && own.asy == want.asy
-            && params.all(|(own, given)| self.t.read_as(given, own))
-            && self.t.read_as(&own.ret, &want.ret)
+            && params.all(|(own, given)| self.t.taken_as(given, own))
+            && self.t.taken_as(&own.ret, &want.ret)
     }
 
-    pub(crate) fn passing_fewer(&mut self, f: Expr, k: usize) -> Expr {
+    pub(crate) fn passed_through(&mut self, f: Expr, k: usize) -> Expr {
         let Ty::Fn(own) = f.ty else {
             unreachable!("only a function is passed on")
         };

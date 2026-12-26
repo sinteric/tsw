@@ -32,6 +32,9 @@ impl<'c> Out<'c> {
                     self.arith(s.op, &x.ty);
                 }
             }
+            Kind::Compare(op, l, r) if is_mix(&l.ty) != is_mix(&r.ty) => {
+                self.same_as_part(l, r, *op == B::StrictEquality);
+            }
             Kind::Compare(op, l, r) => {
                 self.expr(l);
                 self.expr(r);
@@ -64,6 +67,12 @@ impl<'c> Out<'c> {
         let equal = op == B::StrictEquality;
         match t {
             Ty::Null(t, _) => self.same_maybe(t, equal),
+            Ty::Mix(..) => {
+                self.same_mix(t, false);
+                if !equal {
+                    self.e(I::I32Eqz);
+                }
+            }
             Ty::Num(n) if same => self.num_eq(*n, equal),
             Ty::Num(n) => self.num_order(*n, op),
             Ty::Str if same => {
@@ -334,4 +343,8 @@ impl<'c> Out<'c> {
         self.e(I::I32Const(empty));
         self.e(I::Call(self.fb + F_SJOIN));
     }
+}
+
+fn is_mix(t: &Ty) -> bool {
+    matches!(t.there(), Ty::Mix(..))
 }

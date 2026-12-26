@@ -8,10 +8,11 @@ use crate::ir::{
     Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
     Wait,
 };
-use crate::types::{Num, Ty};
+use crate::types::{Num, Ro, Ty};
 use crate::visit::{each_expr, each_stmt};
 
 use super::Out;
+use super::errors::HEAD;
 use super::nums::MAX_EXACT;
 
 pub(crate) const FIXED_ROOM: usize = 1 << 20;
@@ -24,6 +25,7 @@ pub(crate) enum Fixed {
     Nothing,
     There(Box<Fixed>),
     Object(usize, Rc<[Fixed]>),
+    Box(usize, Box<Fixed>, Ty),
     List(Rc<[Fixed]>),
     Held(FuncId),
     Regex(usize, usize),
@@ -257,9 +259,16 @@ impl<'c> Out<'c> {
     }
 
     fn text_at(&self, x: &'c Expr) -> Option<Rc<str>> {
-        let text = match (self.fixed_value(x)?, &x.ty) {
+        match (self.fixed_value(x)?, &x.ty) {
+            (Fixed::Box(_, v, part), _) => self.fixed_words(*v, &part),
+            (v, t) => self.fixed_words(v, t),
+        }
+    }
+
+    fn fixed_words(&self, v: Fixed, t: &Ty) -> Option<Rc<str>> {
+        let text = match (v, t) {
             (Fixed::Text(s), _) => return Some(s),
-            (Fixed::Bits(b), Ty::Num(n)) => folds::bits_text(*n, b),
+            (Fixed::Bits(b), Ty::Num(n) | Ty::Nums(n, _)) => folds::bits_text(*n, b),
             (Fixed::Bits(b), Ty::Bool | Ty::Is(_)) => (b != 0).to_string(),
             (Fixed::Dec(bytes), _) => folds::decimal_text(&bytes),
             (v, t @ Ty::Lits(_)) => match self.fixed_as(v, t, &Ty::Str)? {
@@ -380,14 +389,37 @@ impl<'c> Out<'c> {
                 let exact = v.unsigned_abs() <= MAX_EXACT as u128;
                 Fixed::Bits(exact.then_some(v as f64)?.to_bits())
             }
+            (Ty::Mix(..), Ty::Mix(..)) => self.fixed_mix(v, from, to)?,
             (Ty::Null(x, _), Ty::Null(y, _)) => match inside(v) {
                 Some(v) => present(self.fixed_as(v, x, y)?, y),
                 None => Fixed::Nothing,
             },
             (Ty::NullLit, Ty::Null(..)) => Fixed::Nothing,
             (from, Ty::Null(t, _)) => present(self.fixed_as(v, from, t)?, t),
+            (from, Ty::Mix(..)) => self.fixed_box(v, from)?,
             _ => v,
         })
+    }
+
+    fn fixed_box(&self, v: Fixed, part: &Ty) -> Option<Fixed> {
+        let sort = self.t.sort(part)?;
+        Some(Fixed::Box(sort.boxed(), Box::new(v), part.clone()))
+    }
+
+    fn fixed_mix(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
+        let Fixed::Box(at, inner, part) = &v else {
+            return None;
+        };
+        let part = self.t.parts(from).into_iter().find(|t| {
+            let sort = self.t.sort(t);
+            sort.is_some_and(|s| s.boxed() == *at) && self.t.sort(part) == sort
+        })?;
+        if self.t.part_with(to, &part).is_some() {
+            return Some(v);
+        }
+        let want = self.t.part_for(to, &part)?;
+        let inner = self.fixed_as((**inner).clone(), &part, &want)?;
+        self.fixed_box(inner, &want)
     }
 
     pub(crate) fn fixed_at(&mut self, f: FuncId) -> Option<i32> {
@@ -398,6 +430,13 @@ impl<'c> Out<'c> {
         let at = self.word_of(&v, &self.func(f).ret) as i32;
         self.fixed_places.insert(f, at);
         Some(at)
+    }
+
+    fn made_room(&mut self, st: usize) -> usize {
+        let tid = self.tid_of(&Ty::Struct(st, Ro::Mut));
+        let at = self.room(HEAD as usize + self.struct_size(st) as usize);
+        self.data[at..at + 4].copy_from_slice(&tid.to_le_bytes());
+        at + HEAD as usize
     }
 
     fn room(&mut self, bytes: usize) -> usize {
@@ -422,11 +461,16 @@ impl<'c> Out<'c> {
                 at.expect("only a fixed constant is held") as u64
             }
             Fixed::Object(st, parts) => {
-                let at = self.room(self.struct_size(*st) as usize);
+                let at = self.made_room(*st);
                 for (i, v) in parts.iter().enumerate() {
                     let ty = self.t.fields(*st)[i].1.clone();
                     self.put_fixed(v, &ty, at + self.field_off(*st, i) as usize);
                 }
+                at as u64
+            }
+            Fixed::Box(st, v, part) => {
+                let at = self.made_room(*st);
+                self.put_fixed(v, part, at);
                 at as u64
             }
             Fixed::List(all) => {

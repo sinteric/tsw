@@ -36,8 +36,8 @@ impl<'c> Out<'c> {
         match back {
             Back::Inline(lam) => {
                 let before: Vec<u32> = lam.params.iter().map(|p| self.vars[*p]).collect();
-                for (p, (at, _)) in lam.params.iter().zip(given) {
-                    self.vars[*p] = *at;
+                for (p, one) in lam.params.iter().zip(given) {
+                    self.vars[*p] = self.taken_as(one, self.local_ty(*p));
                 }
                 self.lam_body(lam);
                 for (p, at) in lam.params.iter().zip(before) {
@@ -47,14 +47,14 @@ impl<'c> Out<'c> {
             }
             Back::Named(Target::Func(f)) => {
                 let func = self.func(*f);
-                self.give(&given[..func.params.len()]);
+                self.give(given, func.params.iter().map(|p| &func.locals[*p].ty));
                 self.e(I::Call(self.fn_at[*f].idx));
                 self.after_call(self.throws.func(*f), &func.ret);
                 func.ret.clone()
             }
             Back::Named(Target::Host(h)) => {
                 let host = &self.hosts[*h];
-                self.give(&given[..host.params.len()]);
+                self.give(given, host.params.iter());
                 self.call_import(self.host_at[*h].idx, &host.params, &host.ret);
                 host.ret.clone()
             }
@@ -64,7 +64,7 @@ impl<'c> Out<'c> {
                 };
                 let sig = Rc::clone(&self.t.fns[k]);
                 self.e(I::LocalGet(held));
-                self.give(&given[..sig.params.len()]);
+                self.give(given, sig.params.iter());
                 self.indirect(held, k);
                 self.after_call(self.throws.value(k), &sig.ret);
                 sig.ret.clone()
@@ -72,10 +72,22 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn give(&mut self, given: &[(u32, &Ty)]) {
-        for (at, t) in given {
+    fn give<'t>(&mut self, given: &[(u32, &Ty)], params: impl Iterator<Item = &'t Ty>) {
+        for ((at, t), want) in given.iter().zip(params) {
             self.get_vals(*at, t);
+            self.coerce(t, want);
         }
+    }
+
+    fn taken_as(&mut self, (at, t): &(u32, &Ty), want: &Ty) -> u32 {
+        if self.t.stored_alike(t, want) {
+            return *at;
+        }
+        let own = self.new_local(want);
+        self.get_vals(*at, t);
+        self.coerce(t, want);
+        self.set_vals(own, want);
+        own
     }
 
     fn walk_open(&mut self, list: List, el: &Ty) -> Walk {

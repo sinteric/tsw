@@ -39,7 +39,7 @@ pub(crate) struct OpenFinally {
 }
 
 const DONE: i32 = 0;
-const HEAD: i32 = 8;
+pub(crate) const HEAD: i32 = 8;
 
 impl<'c> Out<'c> {
     pub(crate) fn label(&mut self, label: Label) {

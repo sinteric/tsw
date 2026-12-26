@@ -51,6 +51,10 @@ function __rem(a, b, t) {
   if (b === 0n) __trap("division by zero");
   return a % b;
 }
+function __typeof(x) {
+  const t = typeof x;
+  return t === "bigint" ? "number" : t;
+}
 function __real(x) { return typeof x === "bigint" ? __wide(x) : x; }
 function __pow(a, b, t) { return __fl(__real(a) ** __real(b), t); }
 function __number_text(o, m, args, t) {
@@ -789,10 +793,18 @@ function __meant(x, all) {
   const shapes = all.map(__shape).flatMap((s) => (s[0] === "either" ? s[1].map(__shape) : [s]));
   if (x === null || x === undefined) return ["null"];
   const rest = shapes.filter(([kind]) => kind !== "null");
+  const plain = typeof x === "object" && !Array.isArray(x) && !(x instanceof __Dec);
   return rest.find(([kind, a]) => {
-    if (kind === "is") return a === x;
-    if (kind !== "object") return true;
-    return a.every(([name, optional, how]) => {
+    switch (kind) {
+      case "is": return a === x;
+      case "text": return typeof x === "string";
+      case "flag": return typeof x === "boolean";
+      case "list": case "tuple": return Array.isArray(x);
+      case "date": case "record": return plain;
+      case "object": break;
+      default: return typeof x === "number" || typeof x === "bigint" || x instanceof __Dec;
+    }
+    return plain && a.every(([name, optional, how]) => {
       const [k, v] = __shape(how);
       return optional || k !== "is" || x[name] === v;
     });

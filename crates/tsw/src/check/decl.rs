@@ -627,6 +627,7 @@ impl<'s> Check<'s> {
         let job = &self.jobs[at];
         let (func, gcx, work) = (job.func, job.gcx.clone(), job.work.clone());
         self.heads.clear();
+        self.refused_loops.clear();
         let sig = Rc::clone(&self.sigs[func]);
         let open = self.open.contains_key(&func) || self.t.unknown.contains(&func);
         let r = self.in_gen(gcx, |s| match work {

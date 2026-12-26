@@ -1,0 +1,1 @@
+3:13: string | i64 may be of several kinds here: tell which kind it is first, with `typeof id === "number"` [typeof-first]

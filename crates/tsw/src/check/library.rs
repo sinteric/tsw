@@ -12,6 +12,7 @@ use crate::types::{Nil, Num, Ty};
 
 use super::calls::Counted;
 use super::collections::walks;
+use super::cond::Test;
 use super::consts::not_constant;
 use super::expr::spreads_arrays;
 use super::flow::Fact;
@@ -176,6 +177,11 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
+        if self.is_list_test(c)? {
+            let Test { x, yes, no } = self.list_test(c)?;
+            self.f().flow = self.join(yes, no);
+            return Ok(x);
+        }
         if let Some(text) = self.characters(c, args)? {
             return Ok(text);
         }
@@ -196,7 +202,7 @@ impl<'s> Check<'s> {
                 m.span,
                 "known-name",
                 format!(
-                    "`Array` has no `{}` here: it has `Array.from`",
+                    "`Array` has no `{}` here: it has `Array.from` and `Array.isArray`",
                     m.property.name
                 ),
             );
@@ -413,7 +419,7 @@ impl<'s> Check<'s> {
         m: &'s StaticMemberExpression<'s>,
         span: Span,
     ) -> C<()> {
-        if el.compared() {
+        if self.t.compared(el) {
             return Ok(());
         }
         fail(
@@ -463,7 +469,8 @@ impl<'s> Check<'s> {
     fn key_call(&mut self, args: Counted<'_, 's>) -> C<Expr> {
         let x = self.expr(args[0], None)?;
         let (ty, known) = (x.ty.clone(), x.known.clone());
-        if !ty.there().num().is_some_and(Num::is_float) {
+        let float = |t: &Ty| t.num().is_some_and(Num::is_float);
+        if !self.t.parts(ty.there()).iter().any(float) {
             return Ok(x);
         }
         let span = x.span;
