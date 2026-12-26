@@ -254,6 +254,15 @@ declare function parseRegExp(
   flags?: string,
 ): { ok: true; pattern: RegExp } | { ok: false; error: string };
 
+interface JSON {
+  stringify(value: unknown, replacer?: null, space?: i64 | string): string;
+}
+declare const JSON: JSON;
+
+declare function parseJson<T>(
+  text: string,
+): { ok: true; value: T } | { ok: false; error: string };
+
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };

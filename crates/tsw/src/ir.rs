@@ -410,7 +410,6 @@ pub(crate) enum Lib {
     FromBits,
     Bytes(ByteOp),
     ParseInt,
-    ParseNum,
     Fixed,
     Places,
 }

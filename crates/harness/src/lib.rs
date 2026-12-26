@@ -11,8 +11,8 @@ mod wasm;
 
 pub use diff::{Checker, Mismatch, Report};
 pub use generator::{
-    generate, generate_dates, generate_maps, generate_objects, generate_patterns, generate_records,
-    generate_texts,
+    generate, generate_dates, generate_json, generate_maps, generate_objects, generate_patterns,
+    generate_records, generate_texts,
 };
 pub use js::{Export, Scalar, to_js};
 pub use node::Node;

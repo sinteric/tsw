@@ -13,6 +13,7 @@ use crate::syntax::unparen;
 use crate::types::{Elems, Fields, Nil, Ro, Seal, Spot, Ty};
 
 use super::flow::Fact;
+use super::json::json_parsed;
 use super::objlit::lasting;
 use super::widen::{Origin, number_of};
 use super::{C, Check, fail};
@@ -52,6 +53,9 @@ fn is_literal(e: &Expression<'_>) -> bool {
 
 impl<'s> Check<'s> {
     pub(crate) fn assertion(&mut self, a: &'s TSAsExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        if let Some(c) = json_parsed(&a.expression) {
+            return self.untyped_parse(c, Some((a.type_annotation.span(), a.span)));
+        }
         let Some(e) = const_inner(a) else {
             return fail(a.span, "no-type-assertions", "`as` is not allowed");
         };

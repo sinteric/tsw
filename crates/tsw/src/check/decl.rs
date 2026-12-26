@@ -20,6 +20,7 @@ use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::given::GIVEN;
 use super::infer::Code;
 use super::inherit::ERROR;
+use super::json::Coder;
 use super::named::param_names;
 use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
@@ -60,6 +61,7 @@ impl Job<'_> {
         match &self.work {
             Work::Body { code, name, .. } => (Rc::clone(name), code.named_at()),
             Work::Ctor { c, .. } | Work::Init { c, .. } => ("constructor".into(), c.span),
+            Work::Json(coder) => ("JSON".into(), coder.span),
         }
     }
 }
@@ -79,6 +81,7 @@ pub(crate) enum Work<'s> {
         class: usize,
         c: &'s Class<'s>,
     },
+    Json(Coder),
 }
 
 fn no_body(f: &Function, exported: bool) -> C<()> {
@@ -620,6 +623,10 @@ impl<'s> Check<'s> {
                 Ok((made, Fact::bare(sig.ret.clone())))
             }
             Work::Init { class, c } => Ok((s.init(class, c, &sig), Fact::bare(Ty::Void))),
+            Work::Json(coder) => {
+                let made = s.json_code(&coder, &sig)?;
+                Ok((made, Fact::bare(sig.ret.clone())))
+            }
         });
         self.told(r)
     }

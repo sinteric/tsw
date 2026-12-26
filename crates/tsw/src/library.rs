@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 12] = [
+const FILES: [&str; 14] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
     include_str!("../lib/console.ts"),
+    include_str!("../lib/float.ts"),
+    include_str!("../lib/json.ts"),
     include_str!("../lib/math.ts"),
     include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
@@ -48,6 +50,12 @@ const RECORDS: [&str; 7] = [
 ];
 const PATTERN: &str = "tsw$RegExp";
 const PARSE: &str = "parseRegExp";
+const PARSE_JSON: &str = "parseJson";
+const JSON: &str = "JSON";
+const READ_JSON: [&str; 4] = ["tsw$parseJson", "tsw$lacking", "tsw$twice", "tsw$unlike"];
+const WRITE_JSON: [&str; 2] = ["tsw$JSON$stringify$static", "tsw$indentOf"];
+pub(crate) const PARSE_F64: &str = "parseF64";
+pub(crate) const READ_F64: &str = "tsw$parseF64";
 const PARSE_PARTS: [&str; 3] = [PATTERN, "tsw$parseRegExp", "tsw$foundAny"];
 const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
 const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
@@ -203,6 +211,25 @@ impl Library {
                 .map(|i| whole(*i))
                 .into_iter()
                 .collect();
+        }
+        if !w.member && matches!(w.text, PARSE_JSON | JSON) {
+            let (start, end) = match w.text {
+                PARSE_JSON => ("tsw$read", "$readJson"),
+                _ => ("tsw$write", "$writeJson"),
+            };
+            let of_way = |(name, i): (&&'static str, &usize)| {
+                (name.starts_with(start) || name.ends_with(end)).then(|| one(*i))
+            };
+            let first: &[&str] = match w.text {
+                PARSE_JSON => &READ_JSON,
+                _ => &WRITE_JSON,
+            };
+            let mut parts: Vec<Use> = self.by_name.iter().filter_map(of_way).collect();
+            parts.extend(first.iter().map(|n| whole(self.by_name[n])));
+            return parts;
+        }
+        if !w.member && w.text == PARSE_F64 {
+            return vec![whole(self.by_name[READ_F64])];
         }
         if !w.member && w.text == PARSE {
             return PARSE_PARTS.map(|n| whole(self.by_name[n])).to_vec();

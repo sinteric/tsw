@@ -8,7 +8,6 @@ const SPLIT: i32 = 19;
 const EXACT: i64 = 1 << 53;
 const MANT: i64 = (1 << 52) - 1;
 const BILLION: i64 = 1_000_000_000;
-const EXP_CAP: i32 = 100_000;
 
 fn r64() -> BlockType {
     BlockType::Result(ValType::I64)
@@ -435,199 +434,9 @@ fn parse_int() -> WFunction {
     f.done(&[(4, ValType::I32), (3, ValType::I64)])
 }
 
-struct Num {
-    s: u32,
-    i: u32,
-    len: u32,
-    c: u32,
-    neg: u32,
-    nd: u32,
-    pend: u32,
-    fd: u32,
-    ex: u32,
-    eneg: u32,
-    e: u32,
-    w: u32,
-    p: u32,
-}
-
-const NUM: Num = Num {
-    s: 0,
-    i: 1,
-    len: 2,
-    c: 3,
-    neg: 4,
-    nd: 5,
-    pend: 6,
-    fd: 7,
-    ex: 8,
-    eneg: 9,
-    e: 10,
-    w: 11,
-    p: 12,
-};
-
-fn null_f64(f: &mut B) {
-    f.i(I::F64Const(0.0.into())).k(0).i(I::Return);
-}
-
-fn grow(f: &mut B, w: u32) {
-    f.g(w).k64(EXACT / 10).i(I::I64GtU).when();
-    null_f64(f);
-    f.end();
-    f.g(w).k64(10).i(I::I64Mul).s(w);
-}
-
-fn mantissa(f: &mut B, l: &Num, frac: bool) {
-    f.open();
-    f.g(l.i).g(l.len).i(I::I32GeU).i(I::BrIf(1));
-    f.byte(l.s, l.i)
-        .k(i32::from(b'0'))
-        .i(I::I32Sub)
-        .t(l.c)
-        .k(10)
-        .i(I::I32GeU)
-        .i(I::BrIf(1));
-    f.add1(l.nd).add1(l.i);
-    if frac {
-        f.add1(l.fd);
-    }
-    f.g(l.c).i(I::I32Eqz).when();
-    f.g(l.w).i(I::I64Eqz).i(I::I32Eqz).when().add1(l.pend).end();
-    f.i(I::Else);
-    f.add1(l.pend);
-    f.open();
-    f.g(l.pend).i(I::I32Eqz).i(I::BrIf(1));
-    grow(f, l.w);
-    f.g(l.pend).k(1).i(I::I32Sub).s(l.pend);
-    f.close();
-    f.g(l.w)
-        .g(l.c)
-        .i(I::I64ExtendI32U)
-        .i(I::I64Add)
-        .t(l.w)
-        .k64(EXACT)
-        .i(I::I64GtU)
-        .when();
-    null_f64(f);
-    f.end();
-    f.end();
-    f.close();
-}
-
-fn at_is(f: &mut B, l: &Num, ch: u8) {
-    f.g(l.i).g(l.len).i(I::I32LtU).when();
-    f.byte(l.s, l.i).k(i32::from(ch)).i(I::I32Eq).s(l.c);
-    f.i(I::Else).k(0).s(l.c).end();
-}
-
-fn exponent(f: &mut B, l: &Num) {
-    f.g(l.i).g(l.len).i(I::I32LtU).when();
-    f.byte(l.s, l.i)
-        .k(0x20)
-        .i(I::I32Or)
-        .k(i32::from(b'e'))
-        .i(I::I32Eq)
-        .when();
-    f.add1(l.i);
-    at_is(f, l, b'-');
-    f.g(l.c).s(l.eneg);
-    at_is(f, l, b'+');
-    f.g(l.c).g(l.eneg).i(I::I32Or).g(l.i).i(I::I32Add).s(l.i);
-    f.g(l.i).s(l.e);
-    f.open();
-    f.g(l.i).g(l.len).i(I::I32GeU).i(I::BrIf(1));
-    f.byte(l.s, l.i)
-        .k(i32::from(b'0'))
-        .i(I::I32Sub)
-        .t(l.c)
-        .k(10)
-        .i(I::I32GeU)
-        .i(I::BrIf(1));
-    f.g(l.ex).k(EXP_CAP).i(I::I32LtS).when();
-    f.g(l.ex).k(10).i(I::I32Mul).g(l.c).i(I::I32Add).s(l.ex);
-    f.end();
-    f.add1(l.i);
-    f.close();
-    f.g(l.i).g(l.e).i(I::I32Eq).when();
-    null_f64(f);
-    f.end();
-    f.end().end();
-}
-
-fn parse_num() -> WFunction {
-    let l = &NUM;
-    let mut f = B::default();
-    f.len(l.s).t(l.len).i(I::I32Eqz).when();
-    null_f64(&mut f);
-    f.end();
-    f.byte(l.s, l.i).s(l.c);
-    f.g(l.c).k(i32::from(b'-')).i(I::I32Eq).s(l.neg);
-    f.g(l.neg)
-        .g(l.c)
-        .k(i32::from(b'+'))
-        .i(I::I32Eq)
-        .i(I::I32Or)
-        .s(l.i);
-    mantissa(&mut f, l, false);
-    at_is(&mut f, l, b'.');
-    f.g(l.c).g(l.i).i(I::I32Add).s(l.i);
-    mantissa(&mut f, l, true);
-    f.g(l.nd).i(I::I32Eqz).when();
-    null_f64(&mut f);
-    f.end();
-    exponent(&mut f, l);
-    f.g(l.i).g(l.len).i(I::I32Ne).when();
-    null_f64(&mut f);
-    f.end();
-    f.g(l.w).i(I::I64Eqz).when();
-    f.i(I::F64Const((-0.0).into()))
-        .i(I::F64Const(0.0.into()))
-        .g(l.neg)
-        .i(I::Select);
-    f.k(1).i(I::Return).end();
-    f.g(l.pend).g(l.fd).i(I::I32Sub);
-    f.k(0).g(l.ex).i(I::I32Sub).g(l.ex).g(l.eneg).i(I::Select);
-    f.i(I::I32Add).s(l.e);
-    f.open();
-    f.g(l.e).k(22).i(I::I32LeS).i(I::BrIf(1));
-    grow(&mut f, l.w);
-    f.g(l.e).k(1).i(I::I32Sub).s(l.e);
-    f.close();
-    f.g(l.e).k(-22).i(I::I32LtS).when();
-    null_f64(&mut f);
-    f.end();
-    f.i(I::F64Const(1.0.into())).s(l.p);
-    f.k(0)
-        .g(l.e)
-        .i(I::I32Sub)
-        .g(l.e)
-        .g(l.e)
-        .k(0)
-        .i(I::I32LtS)
-        .i(I::Select)
-        .s(l.c);
-    f.open();
-    f.g(l.c).i(I::I32Eqz).i(I::BrIf(1));
-    f.g(l.p).i(I::F64Const(10.0.into())).i(I::F64Mul).s(l.p);
-    f.g(l.c).k(1).i(I::I32Sub).s(l.c);
-    f.close();
-    f.g(l.e)
-        .k(0)
-        .i(I::I32LtS)
-        .i(I::If(BlockType::Result(ValType::F64)));
-    f.g(l.w).i(I::F64ConvertI64U).g(l.p).i(I::F64Div);
-    f.i(I::Else);
-    f.g(l.w).i(I::F64ConvertI64U).g(l.p).i(I::F64Mul);
-    f.end().s(l.p);
-    f.g(l.p).i(I::F64Neg).g(l.p).g(l.neg).i(I::Select);
-    f.k(1);
-    f.done(&[(10, ValType::I32), (1, ValType::I64), (1, ValType::F64)])
-}
-
 pub(crate) fn bodies(fb: u32, used: bool) -> Vec<WFunction> {
     if !used {
-        return (0..3)
+        return (0..2)
             .map(|_| {
                 let mut f = WFunction::new([]);
                 f.instruction(&I::Unreachable);
@@ -636,14 +445,10 @@ pub(crate) fn bodies(fb: u32, used: bool) -> Vec<WFunction> {
             })
             .collect();
     }
-    vec![to_fixed(fb), parse_int(), parse_num()]
+    vec![to_fixed(fb), parse_int()]
 }
 
 pub(crate) fn types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     use ValType::{F64, I32, I64};
-    vec![
-        (vec![F64, I32], vec![I32]),
-        (vec![I32], vec![I64, I32]),
-        (vec![I32], vec![F64, I32]),
-    ]
+    vec![(vec![F64, I32], vec![I32]), (vec![I32], vec![I64, I32])]
 }

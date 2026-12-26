@@ -234,14 +234,19 @@ impl Checker {
     }
 }
 
+fn same_text(node: &str, wasm: &str) -> bool {
+    match node.strip_suffix('\0') {
+        Some(start) => wasm.starts_with(start),
+        None => node == wasm,
+    }
+}
+
 fn same(a: &Answer, w: &Outcome) -> bool {
     match (a, w) {
+        (Answer::Outcome(Outcome::Value(Value::Str(n))), Outcome::Value(Value::Str(w)))
+        | (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => same_text(n, w),
         (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
         (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
-        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => match n.strip_suffix('\0') {
-            Some(name) => w.starts_with(name),
-            None => n == w,
-        },
         _ => false,
     }
 }

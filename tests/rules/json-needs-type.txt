@@ -1,0 +1,1 @@
+4:20: `JSON.parse` gives a value that nothing has checked: `parseJson<Settings>(text)` checks the text against its type, and gives `{ ok: true; value }` or `{ ok: false; error }` with the reason [json-needs-type]

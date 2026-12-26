@@ -16,6 +16,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use tsw::{Interface, NumberAt, WidenAt, Wit};
 
+mod json;
 mod pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
         out: String::new(),
         fresh: 0,
         global: false,
+        shapes: HashMap::new(),
     };
     for s in &ret.program.body {
         match s {
@@ -121,6 +123,7 @@ struct Printer<'s> {
     out: String,
     fresh: u32,
     global: bool,
+    shapes: HashMap<String, Result<String, String>>,
 }
 
 type R = Result<(), String>;
@@ -175,7 +178,12 @@ impl Printer<'_> {
                 self.w(";\n");
                 Ok(())
             }
-            Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
+            Declaration::TSTypeAliasDeclaration(t) => {
+                self.alias(t);
+                Ok(())
+            }
+            Declaration::TSInterfaceDeclaration(t) => {
+                self.interface(t);
                 Ok(())
             }
             Declaration::TSNamespaceDeclaration(n) => {
@@ -234,6 +242,7 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
+            self.keep_shape(&prm.pattern, prm.type_annotation.as_deref());
             self.pattern(&prm.pattern)?;
             if let Some(d) = &prm.initializer {
                 self.w(" = ");
@@ -316,6 +325,7 @@ impl Printer<'_> {
             if k > 0 {
                 self.w(", ");
             }
+            self.keep_shape(&d.id, d.type_annotation.as_deref());
             self.pattern(&d.id)?;
             if let Some(init) = &d.init {
                 self.w(" = ");
@@ -1019,6 +1029,10 @@ impl Printer<'_> {
         }
         let ty = self.ty(c.span);
         match &c.callee {
+            Expression::Identifier(id) if id.name == "parseJson" => return self.parse_json(c),
+            Expression::StaticMemberExpression(m) if is_named(&m.object, "JSON") => {
+                return self.json_text(&c.arguments);
+            }
             Expression::Identifier(id) if id.name == "idiv" => {
                 self.w("idiv");
                 let t = self.typed(c.span);

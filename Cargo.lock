@@ -67,6 +67,8 @@ version = "0.0.0"
 dependencies = [
  "jiff",
  "regex",
+ "serde",
+ "serde_json",
  "tsw",
  "tsw-host",
  "wasmi",

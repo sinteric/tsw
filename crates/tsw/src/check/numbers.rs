@@ -2,11 +2,13 @@ use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
 
 use crate::decops::MAX_SCALE;
-use crate::ir::{DecOp, Expr, Kind, Lib, MathOp};
+use crate::ir::{DecOp, Expr, Kind, Lib, MathOp, Target};
+use crate::library::{PARSE_F64, READ_F64};
 use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Num, Ty};
 
 use super::calls::{Counted, takes};
+use super::consts::not_constant;
 use super::rest::Args;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
@@ -54,12 +56,18 @@ impl<'s> Check<'s> {
             );
         }
         let x = self.convert(x, &Ty::Str);
-        let (lib, ty) = if name == "parseI64" {
-            (Lib::ParseInt, Ty::I64)
-        } else {
-            (Lib::ParseNum, Ty::F64)
-        };
-        Ok(Expr::new(Kind::Lib(lib, vec![x]), ty.or_null(), c.span))
+        let ty = Ty::F64.or_null();
+        if name == PARSE_F64 {
+            if self.in_const {
+                return not_constant(c.span);
+            }
+            let Target::Func(func) = self.inst_fn(READ_F64, vec![], c.span)? else {
+                unreachable!("the library is part of the program")
+            };
+            return Ok(Expr::new(Kind::Call(func, vec![x]), ty, c.span));
+        }
+        let kind = Kind::Lib(Lib::ParseInt, vec![x]);
+        Ok(Expr::new(kind, Ty::I64.or_null(), c.span))
     }
 
     pub(crate) fn loose_parse<T>(

@@ -44,6 +44,7 @@ mod given;
 mod held;
 mod infer;
 mod inherit;
+mod json;
 mod library;
 mod literal;
 mod loops;

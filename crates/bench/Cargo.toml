@@ -8,6 +8,8 @@ default-run = "bench"
 [dependencies]
 jiff.workspace = true
 regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tsw = { path = "../tsw" }
 tsw-host = { path = "../tsw-host" }
 wasmtime.workspace = true

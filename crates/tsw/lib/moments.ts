@@ -156,6 +156,16 @@ function tsw$isZone(text: string): boolean {
   return !fresh;
 }
 
+function tsw$isZoneText(text: string): boolean {
+  const r = tsw$reader(text);
+  const code = tsw$seen(r);
+  if (code !== 43 && code !== 45) {
+    return tsw$isZone(text);
+  }
+  const offset = tsw$offsetIn(r);
+  return offset != null && !offset.exact && r.at === r.size;
+}
+
 function tsw$tail(r: tsw$Reader): string | null {
   let zone: string | null = null;
   let first = true;
@@ -169,7 +179,7 @@ function tsw$tail(r: tsw$Reader): string | null {
     }
     const at = tsw$find(text, "=", 0);
     if (at < 0) {
-      if (!first) {
+      if (!first || !tsw$isZoneText(text)) {
         tsw$unread(r.text);
       }
       zone = text;

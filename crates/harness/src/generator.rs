@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 mod dates;
 mod errors;
 mod forms;
+mod json;
 mod lists;
 mod maps;
 mod mixed;
@@ -12,6 +13,7 @@ mod records;
 mod texts;
 
 pub use dates::generate_dates;
+pub use json::generate_json;
 pub use maps::generate_maps;
 pub use objects::generate_objects;
 pub use patterns::generate_patterns;
