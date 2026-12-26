@@ -1,17 +1,18 @@
 use crate::known::Value;
-use crate::types::Ty;
+use crate::types::{Shape, Ty};
 use crate::typetab::Types;
 use crate::wit::{Field, FuncType, Tag, Wit};
 
 impl Types {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
-            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) | Ty::Unknown => return None,
+            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) | Ty::Unknown | Ty::Open => return None,
             Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
             Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
+            Ty::Struct(i, _) if self.structs[*i].shape != Shape::Object => return None,
             Ty::Struct(i, _) => Wit::Record(self.wit_fields(*i, None)?),
             Ty::Res(i) => Wit::Handle(self.resources[*i].host_name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits[*i].name.clone(), self.lits[*i].members.clone()),

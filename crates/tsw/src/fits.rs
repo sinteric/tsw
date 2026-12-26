@@ -1,5 +1,5 @@
 use crate::known::Known;
-use crate::types::{Elems, Nil, Num, Ro, Seal, Ty};
+use crate::types::{Elems, Nil, Num, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,6 +170,12 @@ impl Types {
         if let Some(to) = self.structs[b.st].cls {
             let made = self.structs[a.st].cls;
             return made.is_some_and(|c| self.derives(c, to)) && a.ro == b.ro;
+        }
+        let (from, to) = (&self.structs[a.st], &self.structs[b.st]);
+        if from.shape != to.shape
+            || from.shape != Shape::Object && from.fields.len() != to.fields.len()
+        {
+            return false;
         }
         by.given((a, b), |by| {
             (0..self.fields(b.st).len()).all(|j| self.field_fits(a, b, j, by))

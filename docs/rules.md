@@ -677,24 +677,25 @@ export function start(): i64 {
 
 ### `known-type-form`
 
-A type is a name, an array, a function type, a union with `null`, a union of
-strings or a union of object types with a `kind`.
+A type is a name, an array, a tuple, a function type, a union with `null`, a
+union of strings or a union of object types with a `kind`. A tuple type names
+a fixed number of values.
 
 ```ts reject known-type-form
-type Pair = [i64, i64];
+type Line = [string, ...i64[]];
 
-export function first(a: i64, b: i64): i64 {
-  const p: Pair = [a, b];
-  return p[0];
+export function count(n: i64): i64 {
+  const line: Line = ["a", n, 2];
+  return line.length;
 }
 ```
 
 ```ts fix known-type-form
-type Pair = { a: i64; b: i64 };
+type Line = [string, i64[]];
 
-export function first(a: i64, b: i64): i64 {
-  const p: Pair = { a: a, b: b };
-  return p.a;
+export function count(n: i64): i64 {
+  const line: Line = ["a", [n, 2]];
+  return line[1].length;
 }
 ```
 
@@ -1395,9 +1396,9 @@ export function first(n: i64): i64 {
 `as const` goes on a literal: a string, a number, a boolean, or a list or an
 object written in place. It keeps every part readonly and gives it the type of
 its own value, so `["red", "green"] as const` is `readonly ["red", "green"]`,
-its `xs[0]` is `"red"` and never `null`, and its length is known. The elements
-of one list still share one type, and a list spread into it is one made with
-`as const` too.
+its `xs[0]` is `"red"` and never `null`, and its length is known. A list whose
+elements do not share one type is a [tuple](#tuples), `["ok", 200] as const`.
+A list spread into it is one made with `as const` too.
 
 ```ts reject as-const-literals
 export function run(n: i64): i64 {
@@ -2326,6 +2327,89 @@ export function run(n: i64): string {
 }
 ```
 
+## Tuples
+
+- `[string, i64]` is a tuple: a fixed number of values, each with a type of
+  its own. `[key: string, count: i64]` names them for the reader. It is
+  written `["a", 1]` where a tuple is asked for, and a list with no type in
+  its place, `const xs = [1, 2]`, is a list as in TypeScript.
+- `t[0]` with a number written in place reads one value with its own type,
+  never `null`, and `t[1] = 5` and `t[1]++` change it. `const [key, count] =
+  t` names them all, in a loop, `for (const [key, count] of pairs)`, and in a
+  function's parameter, `pairs.map(([key]) => key)`, too. `t.length` is the
+  number of values.
+- `readonly [string, i64]` does not change, and takes a `[string, i64]` too.
+  `[x, y] as const` is one.
+- A generic function that asks for tuples finds their types in a list, or in
+  what an arrow gives: for `function find<V>(all: [string, V][], key:
+  string)`, `find([["a", 1], ["b", 2]], "b")` and `find(rows.map((r) =>
+  [r.id, r]), "x")` need no types written.
+- A tuple is not a list: it has no `map`, `for...of` or `...t`. It does not
+  cross to the host.
+
+```ts example
+type Row = { id: string; count: i64 };
+type Entry = [id: string, row: Row];
+
+function find<V>(all: readonly [string, V][], key: string): V | null {
+  for (const [k, v] of all) {
+    if (k === key) return v;
+  }
+  return null;
+}
+
+function span(xs: number[]): [low: number, high: number] {
+  return [Math.min(...xs), Math.max(...xs)];
+}
+
+export function run(n: i64): string {
+  const rows: Row[] = [{ id: "a", count: n }, { id: "b", count: 2 }];
+  const entries: Entry[] = rows.map((r) => [r.id, r]);
+  const [low, high] = span([1, 2.5, n]);
+  const found = find(entries, "b")?.count ?? 0;
+  const size = find([["small", 1], ["large", 10]], "large") ?? 0;
+  return `${found} ${size} ${high - low}`;
+}
+```
+
+### `tuple-values`
+
+A tuple is written with each of its values in order, as many as its type has.
+
+```ts reject tuple-values
+export function size(w: i64, h: i64): i64 {
+  const box: [i64, i64, i64] = [w, h];
+  return box[0] * box[1];
+}
+```
+
+```ts fix tuple-values
+export function size(w: i64, h: i64): i64 {
+  const box: [i64, i64, i64] = [w, h, 1];
+  return box[0] * box[1] * box[2];
+}
+```
+
+### `tuple-index`
+
+Each value of a tuple has its own type, so the compiler must know which one is
+read: `t[0]` with a number written in place, one the tuple has. Values that
+are read by a counted place share one type, and belong in a list.
+
+```ts reject tuple-index
+export function pick(i: i64): i64 {
+  const steps: [i64, i64, i64] = [1, 5, 10];
+  return steps[i];
+}
+```
+
+```ts fix tuple-index
+export function pick(i: i64): i64 {
+  const steps: i64[] = [1, 5, 10];
+  return steps[i] ?? 0;
+}
+```
+
 ## Missing values
 
 - `due?: string` in an object type or a class is a field that may be left
@@ -2754,7 +2838,8 @@ export function widen(n: i64): i64 {
   `const [a = 0] = xs` gives a missing element a value, `const [, b] = xs`
   skips one, and `const [first, ...rest] = xs` copies the rest into a new
   array. On a list written in place, `const [a, b] = [n, "x"]`, each name
-  takes its own value and type.
+  takes its own value and type, and so do the names of a
+  [tuple](#tuples), `const [key, count] = pair`.
 - Patterns nest, `const { from: { x }, tags: [tag] } = line`, and also stand
   in a parameter, `function area({ w, h }: Size)`, in an arrow,
   `ps.map(({ x }) => x)`, and in a loop, `for (const { x, y } of ps)`.
@@ -4582,6 +4667,25 @@ export function f(n: i64): i64 {
     { id: n, parent: 0, name: "root", done: false },
     { id: n + 1, parent: n, name: "kid", done: true },
   ]);
+}
+```
+
+### `no-tuples-across`
+
+The host knows a value by its name, and the values of a tuple have none. Give
+the host an object type that names each one.
+
+```ts reject no-tuples-across
+export function stock(n: i64): [string, i64] {
+  return ["apples", n];
+}
+```
+
+```ts fix no-tuples-across
+type Stock = { name: string; count: i64 };
+
+export function stock(n: i64): Stock {
+  return { name: "apples", count: n };
 }
 ```
 

@@ -144,6 +144,10 @@ impl<'s> Check<'s> {
                 }
                 Some(out)
             }
+            (Expression::ArrayExpression(a), Step::Field(name)) => {
+                let el = a.elements.get(name.parse::<usize>().ok()?)?;
+                go(el.as_expression()?, rest)
+            }
             (Expression::ConditionalExpression(c), _) => {
                 let mut out = go(&c.consequent, path)?;
                 if !one {

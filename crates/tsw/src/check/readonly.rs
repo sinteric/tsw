@@ -120,7 +120,7 @@ impl<'s> Check<'s> {
                 };
                 Some(format!("{x}.map({v} => {inner})"))
             }
-            (Ty::Struct(i, _), Ty::Struct(j, _)) if i == j && self.t.structs[*i].cls.is_none() => {
+            (Ty::Struct(i, _), Ty::Struct(j, _)) if i == j && self.t.plain_struct(*i) => {
                 if self.t.assignable(&Ty::Struct(*i, Ro::Parts), to) {
                     return Some(format!("{{ ...{x} }}"));
                 }
@@ -144,7 +144,10 @@ impl<'s> Check<'s> {
     fn copy1(&self, x: &str, t: &Ty) -> Option<String> {
         match t {
             Ty::Array(..) => Some(format!("[...{x}]")),
-            Ty::Struct(i, _) if self.t.structs[*i].cls.is_none() => Some(format!("{{ ...{x} }}")),
+            Ty::Struct(i, _) if self.t.plain_struct(*i) => Some(format!("{{ ...{x} }}")),
+            Ty::Struct(i, _) if self.t.tuple(t).is_some() && is_path(x) => {
+                Some(self.tuple_copy(x, *i))
+            }
             _ => None,
         }
     }

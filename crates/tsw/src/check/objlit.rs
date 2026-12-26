@@ -5,7 +5,7 @@ use crate::fits::part;
 use crate::ir::{Expr, Kind, Moved, Part};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
-use crate::types::{Fields, Ro, Ty};
+use crate::types::{Fields, Ro, Shape, Ty};
 
 use super::flow::Fact;
 use super::objects::TAG_RULE;
@@ -13,13 +13,13 @@ use super::{C, Check, fail};
 
 const SPREAD_RULE: &str = "object-spread";
 
-type Read = Option<(Span, Expr)>;
+pub(crate) type Read = Option<(Span, Expr)>;
 
 #[derive(Clone, Copy)]
-struct Prop<'s> {
-    name: &'s str,
-    value: &'s Expression<'s>,
-    span: Span,
+pub(crate) struct Prop<'s> {
+    pub(crate) name: &'s str,
+    pub(crate) value: &'s Expression<'s>,
+    pub(crate) span: Span,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,12 +28,12 @@ enum Way {
     Frozen(Option<usize>),
 }
 
-enum Item<'s> {
+pub(crate) enum Item<'s> {
     Field(Prop<'s>),
     Spread(Copied),
 }
 
-struct Copied {
+pub(crate) struct Copied {
     x: Expr,
     st: usize,
     ro: Ro,
@@ -102,7 +102,9 @@ impl<'s> Check<'s> {
                 SPREAD_RULE,
                 "a spread does not copy an error's `message` and `name`: write the fields you need, `{ message: e.message }`",
             ),
-            Ty::Struct(st, ro) => Ok(Copied { x, st, ro }),
+            Ty::Struct(st, ro) if self.t.structs[st].shape == Shape::Object => {
+                Ok(Copied { x, st, ro })
+            }
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
                 let tag = &self.t.unions[u].tag;
@@ -166,6 +168,16 @@ impl<'s> Check<'s> {
                 o.span,
                 "new-for-classes",
                 format!("{n} is a class: make it with `new {n}(...)`, not an object literal"),
+            );
+        }
+        if self.t.structs[st].shape == Shape::Tuple {
+            return fail(
+                o.span,
+                "tuple-values",
+                format!(
+                    "{} is a tuple: write its values in order, `[a, b]`",
+                    self.t.structs[st].name
+                ),
             );
         }
         self.something_in_common(st, &items, o.span)?;
@@ -270,7 +282,7 @@ impl<'s> Check<'s> {
         Ok((one, Some((e.span(), x))))
     }
 
-    fn object_of_type(
+    pub(crate) fn object_of_type(
         &mut self,
         (st, ro): (usize, Ro),
         items: Vec<Item<'s>>,

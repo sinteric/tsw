@@ -8,7 +8,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::types::{Fields, Ro, StructDef, Ty, UnionDef};
+use crate::types::{Fields, Ro, Shape, StructDef, Ty, UnionDef};
 
 use super::generic::GenKind;
 use super::resolve::Alias;
@@ -138,7 +138,7 @@ impl<'s> Check<'s> {
 
     fn plain_object(&self, t: &Ty) -> bool {
         match t {
-            Ty::Struct(i, r) => *r == Ro::Mut && self.t.structs[*i].cls.is_none(),
+            Ty::Struct(i, r) => *r == Ro::Mut && self.t.plain_struct(*i),
             Ty::Union(_, r) => *r == Ro::Mut,
             _ => false,
         }
@@ -259,7 +259,7 @@ impl<'s> Check<'s> {
         let Ty::Struct(i, Ro::Mut) = t else {
             return self.not_a_parent(&t, h.span);
         };
-        if self.t.structs[i].cls.is_some() {
+        if !self.t.plain_struct(i) {
             return self.not_a_parent(&t, h.span);
         }
         if let Some(body) = self.bodies.get(&i).copied() {
@@ -295,7 +295,10 @@ impl<'s> Check<'s> {
         if f.known.iter().all(Option::is_none) {
             f.known.clear();
         }
-        let shown = self.shown_fields(&f);
+        let shown = match f.shape {
+            Shape::Object => self.shown_fields(&f),
+            Shape::Tuple => self.shown_tuple(&f),
+        };
         for name in names_from(&shown) {
             let Some(i) = self.inline_structs.get(&name) else {
                 let i = self.new_struct(&name, None);
@@ -308,6 +311,23 @@ impl<'s> Check<'s> {
             }
         }
         unreachable!("one of the names is free")
+    }
+
+    fn shown_tuple(&self, f: &Fields) -> String {
+        let all = f
+            .all
+            .iter()
+            .enumerate()
+            .map(|(k, (_, t))| match f.known.get(k) {
+                Some(Some(k)) => k.shown(" | "),
+                _ => self.name(t),
+            });
+        let kept = if f.ro.contains(&true) {
+            "readonly "
+        } else {
+            ""
+        };
+        format!("{kept}[{}]", all.collect::<Vec<_>>().join(", "))
     }
 
     fn shown_fields(&self, f: &Fields) -> String {

@@ -167,10 +167,15 @@ impl<'s> Check<'s> {
     }
 
     fn arrow_value(&mut self, e: &'s Expression<'s>, want: Option<Ty>) -> C<(Expr, Ty, Fact)> {
+        let (hint, want) = match want {
+            Some(t) if self.t.open(&t) => (Some(t), None),
+            want => (None, want),
+        };
         if let Some(t) = want {
-            return Ok((self.expr_as(e, &t)?, t.clone(), Fact::bare(t)));
+            let x = self.expr_as(e, &t)?;
+            return Ok((x, t.clone(), Fact::bare(t)));
         }
-        let x = self.expr(e, None)?;
+        let x = self.expr(e, hint.as_ref())?;
         if x.ty == Ty::NullLit {
             return fail(
                 e.span(),
@@ -190,19 +195,15 @@ impl<'s> Check<'s> {
         want: Option<Ty>,
         goal: Goal,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
+        let want = if goal == Goal::Nothing {
+            Some(Ty::Void)
+        } else {
+            want
+        };
         let returns = Returns {
-            want: if goal == Goal::Nothing {
-                Some(Ty::Void)
-            } else {
-                want
-            },
-            found: None,
-            gives: None,
             lam: true,
-            arrow: matches!(code, Code::Arrow(..)),
             goal,
-            from: vec![],
-            last: None,
+            ..self.returns(want.as_ref(), matches!(code, Code::Arrow(..)))
         };
         self.body_of(body, returns, code.span())
     }

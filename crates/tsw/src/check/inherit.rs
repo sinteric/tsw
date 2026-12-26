@@ -206,6 +206,7 @@ impl<'s> Check<'s> {
         let def = &self.t.classes[base];
         let from = &self.t.structs[def.st];
         let fields = Fields {
+            shape: from.shape,
             all: from.fields.clone(),
             ro: def.readonly.clone(),
             opt: from.opt.clone(),

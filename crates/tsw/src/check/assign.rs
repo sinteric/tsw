@@ -481,6 +481,9 @@ impl<'s> Check<'s> {
         self.change_ok(&c.object)?;
         let on = self.expr(&c.object, None)?;
         self.writable(&c.object, &on.ty)?;
+        if self.t.tuple(&on.ty).is_some() {
+            return self.tuple_spot(on, c);
+        }
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         Ok(Spot {

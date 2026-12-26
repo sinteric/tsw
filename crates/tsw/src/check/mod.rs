@@ -60,6 +60,7 @@ mod strings;
 mod switch;
 mod targs;
 mod tries;
+mod tuples;
 mod unclear;
 mod undo;
 mod values;
@@ -179,6 +180,7 @@ pub(crate) enum Goal {
 
 pub(crate) struct Returns<'s> {
     pub(crate) want: Option<Ty>,
+    pub(crate) hint: Option<Ty>,
     pub(crate) found: Option<Ty>,
     pub(crate) gives: Option<Fact>,
     pub(crate) lam: bool,

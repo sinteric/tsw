@@ -54,6 +54,13 @@ impl Nil {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Shape {
+    #[default]
+    Object,
+    Tuple,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
     Num(Num),
@@ -74,6 +81,7 @@ pub(crate) enum Ty {
     Is(bool),
     Places,
     Unknown,
+    Open,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -284,6 +292,7 @@ impl Ty {
 #[derive(Clone, Default)]
 pub(crate) struct StructDef {
     pub(crate) name: String,
+    pub(crate) shape: Shape,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
     pub(crate) ro: Vec<bool>,
@@ -293,6 +302,7 @@ pub(crate) struct StructDef {
 
 #[derive(Clone, Default)]
 pub(crate) struct Fields {
+    pub(crate) shape: Shape,
     pub(crate) all: Vec<(String, Ty)>,
     pub(crate) ro: Vec<bool>,
     pub(crate) opt: Vec<bool>,
@@ -321,6 +331,7 @@ impl StructDef {
     }
 
     pub(crate) fn fill(&mut self, f: Fields) {
+        self.shape = f.shape;
         self.fields = f.all;
         self.ro = f.ro;
         self.opt = f.opt;
@@ -328,7 +339,11 @@ impl StructDef {
     }
 
     pub(crate) fn is(&self, f: &Fields) -> bool {
-        self.fields == f.all && self.ro == f.ro && self.opt == f.opt && self.known == f.known
+        self.shape == f.shape
+            && self.fields == f.all
+            && self.ro == f.ro
+            && self.opt == f.opt
+            && self.known == f.known
     }
 }
 

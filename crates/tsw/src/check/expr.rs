@@ -57,6 +57,7 @@ impl<'s> Check<'s> {
     }
 
     fn expr_in(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        let exp = exp.filter(|t| takes_open(e) || !self.t.open(t));
         if let Some(Ty::Fn(k)) = exp.map(Ty::there)
             && let Some(x) = self.fn_value(e, *k)?
         {
@@ -558,7 +559,15 @@ impl<'s> Check<'s> {
         self.fr().this_ready(span)
     }
 
-    fn array(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+    pub(crate) fn array(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        if let Some(want) = exp.map(Ty::there) {
+            if let Some((st, ro)) = self.t.tuple(want) {
+                return self.tuple(a, (st, ro));
+            }
+            if self.t.open(want) {
+                return self.open_list(a, want);
+            }
+        }
         let mut early = None;
         let el = match exp.map(Ty::there) {
             Some(t @ Ty::Array(..)) => Fact::element(t),
@@ -599,7 +608,7 @@ impl<'s> Check<'s> {
                     Ok(x) => x,
                     Err(f) => match self.element_joined(e, &el.ty) {
                         Some(t) => return self.array(a, Some(&Ty::arr(t))),
-                        None => return Err(f),
+                        None => return Err(self.other_kind(e, &el.ty, f)),
                     },
                 },
                 _ => self.elem_as(e, &el)?,
@@ -782,6 +791,17 @@ impl<'s> Check<'s> {
             ),
         }
     }
+}
+
+fn takes_open(e: &Expression<'_>) -> bool {
+    matches!(
+        e,
+        Expression::ParenthesizedExpression(_)
+            | Expression::ArrayExpression(_)
+            | Expression::ConditionalExpression(_)
+            | Expression::CallExpression(_)
+            | Expression::NewExpression(_)
+    )
 }
 
 fn spreads_arrays(got: &str) -> String {

@@ -1,4 +1,4 @@
-use crate::types::{Ro, Seal, Ty};
+use crate::types::{Ro, Seal, Shape, Ty};
 
 use super::Check;
 
@@ -39,6 +39,13 @@ impl Check<'_> {
         }
     }
 
+    fn copy_shown(&self, st: usize) -> String {
+        match self.t.structs[st].shape {
+            Shape::Object => "{ ...x }".to_owned(),
+            Shape::Tuple => self.tuple_copy("x", st),
+        }
+    }
+
     fn field_apart(&self, from: (usize, Ro), to: (usize, Ro), j: usize) -> Option<String> {
         let (name, want) = &self.t.fields(to.0)[j];
         let shown = |(st, r): (usize, Ro)| self.name(&Ty::Struct(st, r));
@@ -48,12 +55,25 @@ impl Check<'_> {
             } else {
                 ""
             };
-            return Some(format!(" (it has no field `{name}`{copy})"));
+            return Some(match self.t.structs[to.0].shape {
+                Shape::Object => format!(" (it has no field `{name}`{copy})"),
+                Shape::Tuple => format!(
+                    " (it is not a tuple of {} values)",
+                    self.t.fields(to.0).len()
+                ),
+            });
         };
         let own = &self.t.fields(from.0)[i].1;
+        let tuple = self.t.structs[to.0].shape == Shape::Tuple;
         let read = to.1 == Ro::Deep || self.t.field_kept(to.0, j);
         if self.t.stored_alike(own, want) && (read || self.t.same(own, want)) {
             let kept = !read && self.t.field_kept(from.0, i);
+            if kept && tuple {
+                return Some(format!(
+                    " (it is readonly here: copy it, `{}`)",
+                    self.copy_shown(to.0)
+                ));
+            }
             return kept.then(|| {
                 format!(
                     " (`{name}` is readonly in {}: write `readonly {name}` in {} too)",
@@ -62,7 +82,7 @@ impl Check<'_> {
                 )
             });
         }
-        if read && self.t.only_written(&own.deep(), &want.deep()) {
+        if read && !tuple && self.t.only_written(&own.deep(), &want.deep()) {
             return Some(format!(
                 " (`{name}` is written {} here and {} there: write it readonly in {} too, or copy it)",
                 self.name(own),
@@ -70,7 +90,7 @@ impl Check<'_> {
                 self.name(&Ty::Struct(to.0, Ro::Mut))
             ));
         }
-        if !read && self.t.stored_alike(own, want) {
+        if !read && !tuple && self.t.stored_alike(own, want) {
             return Some(format!(
                 " (`{name}` could be set to {} there, and it is {} here: write `readonly {name}` in {})",
                 self.name(want),
@@ -79,9 +99,12 @@ impl Check<'_> {
             ));
         }
         let copy = if self.t.assignable(own, want) {
-            ", kept in another form: copy it, `{ ...x }`"
+            format!(
+                ", kept in another form: copy it, `{}`",
+                self.copy_shown(to.0)
+            )
         } else {
-            ""
+            String::new()
         };
         Some(format!(
             " (`{name}` is {} there and {} here{copy})",

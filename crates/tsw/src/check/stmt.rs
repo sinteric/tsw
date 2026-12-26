@@ -51,8 +51,15 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn returns(&self, want: Option<&Ty>, arrow: bool) -> Returns<'s> {
+        let (hint, want) = want
+            .cloned()
+            .map_or((None, None), |t| match self.t.open(&t) {
+                true => (Some(t), None),
+                false => (None, Some(t)),
+            });
         Returns {
-            want: want.cloned(),
+            want,
+            hint,
             found: None,
             gives: None,
             lam: self.fr().closure.is_some(),
@@ -384,8 +391,8 @@ impl<'s> Check<'s> {
         }
         self.note_slot(init, false);
         match written {
-            Some(t) => self.expr_as(init, t),
-            None => self.expr(init, None),
+            Some(t) if !self.t.open(t) => self.expr_as(init, t),
+            hint => self.expr(init, hint),
         }
     }
 
