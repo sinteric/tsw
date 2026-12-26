@@ -620,6 +620,32 @@ function __pnum(t) {
   const g = /^[+-]?0*([0-9]+)$/.exec(t);
   return g !== null && __plain(v) !== g[1] ? null : v;
 }
+function toUtf8(t) {
+  if (typeof t !== "string") throw new __Mixed("toUtf8 of " + typeof t);
+  return Array.from(new TextEncoder().encode(t), BigInt);
+}
+function parseUtf8(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes, Number));
+  } catch {
+    return null;
+  }
+}
+function toBase64(bytes, how) {
+  const plain = Buffer.from(bytes.map(Number)).toString("base64");
+  const text = how?.alphabet === "base64url" ? plain.replaceAll("+", "-").replaceAll("/", "_") : plain;
+  return how?.omitPadding ? text.replace(/=+$/, "") : text;
+}
+function parseBase64(t) {
+  if (typeof t !== "string") throw new __Mixed("parseBase64 of " + typeof t);
+  const text = t.replace(/[\t\n\f\r ]/g, "");
+  if (!/^(?:[A-Za-z0-9+/]*|[A-Za-z0-9_-]*)={0,2}$/.test(text)) return null;
+  const body = text.replace(/=+$/, "");
+  if (body !== text && text.length % 4 !== 0) return null;
+  const bytes = Buffer.from(body, "base64");
+  const again = bytes.toString("base64url");
+  return again === body.replaceAll("+", "-").replaceAll("/", "_") ? Array.from(bytes, BigInt) : null;
+}
 class __Unfit extends Error {}
 function __unfit() { throw new __Unfit(); }
 function __tree(text) {
@@ -976,7 +1002,7 @@ const ZONE = "America/New_York";
 let temporal;
 
 async function run(req) {
-  const ctx = vm.createContext({});
+  const ctx = vm.createContext({ TextEncoder, TextDecoder, Buffer });
   try {
     vm.runInContext(PRELUDE, ctx);
     if (req.js.includes("Temporal")) {

@@ -64,12 +64,12 @@ impl<'c> Out<'c> {
         let el = element(&on.ty);
         let arr = self.held_list(on);
         let i = self.held_index(at);
-        let held = self.tmp(ValType::I64);
         self.expr(value);
-        self.e(I::LocalSet(held));
+        let held = self.new_local(el);
+        self.set_vals(held, el);
         self.slot_addr(arr, i, el);
-        self.e(I::LocalGet(held));
-        self.e(I::I64Store(ma(0, 3)));
+        self.get_vals(held, el);
+        self.store(el, 0);
     }
 
     pub(crate) fn resize(&mut self, on: &'c Expr, len: &'c Expr) {

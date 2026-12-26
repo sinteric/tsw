@@ -605,6 +605,16 @@ impl<'g, 's> Reader<'g, 's> {
         utf8(read(self.g, p, n)?)
     }
 
+    pub fn bytes(&mut self, w: &Wit) -> Result<Vec<u8>, Error> {
+        match w {
+            Wit::List(el) if **el == Wit::U8 => {
+                let (p, n) = self.pair()?;
+                read(self.g, p, n)
+            }
+            w => Err(not_wit("list<u8>", w)),
+        }
+    }
+
     pub fn handle(&mut self, w: &Wit) -> Result<u32, Error> {
         match w {
             Wit::Handle(_) => self.word(),
@@ -1004,6 +1014,18 @@ impl<'a> Writer<'a> {
         let p = realloc(self.g, 1, n)?;
         write(self.g, p, s.as_bytes())?;
         self.pair(p, n)
+    }
+
+    pub fn bytes(&mut self, w: &Wit, b: &[u8]) -> Result<(), Error> {
+        match w {
+            Wit::List(el) if **el == Wit::U8 => {
+                let n = u32::try_from(b.len()).map_err(|_| Error::ty("list over 4 GiB"))?;
+                let p = realloc(self.g, 1, n)?;
+                write(self.g, p, b)?;
+                self.pair(p, n)
+            }
+            w => Err(not_wit("list<u8>", w)),
+        }
     }
 
     pub fn handle(&mut self, w: &Wit, h: u32) -> Result<(), Error> {

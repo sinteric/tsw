@@ -445,6 +445,8 @@ pub(crate) enum ByteOp {
     Byte,
     Char,
     Written,
+    Listed,
+    IsUtf8,
 }
 
 impl Expr {

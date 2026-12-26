@@ -369,6 +369,7 @@ impl<'s> Check<'s> {
         if self.is_old_date(&x.callee)? {
             return self.old_date(self.text(x.span), x.span);
         }
+        self.js_bytes_made(x)?;
         let Expression::Identifier(id) = &x.callee else {
             return fail(x.span, "no-new-resource", "`new` needs a class name");
         };

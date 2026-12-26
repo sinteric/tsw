@@ -167,6 +167,19 @@ impl<'s> Check<'s> {
                 "no-mixed-numbers",
                 format!(" (convert with `{}(...)`)", k.conv()),
             ),
+            (Ty::Str | Ty::Lits(_), Ty::Array(el, ..)) if **el == Ty::Num(Num::U8) => {
+                let call = format!("toUtf8({})", self.text(span));
+                let msg = format!(
+                    "expected {}, got {}: the bytes of a text are `{call}`",
+                    self.name(want),
+                    self.name(t)
+                );
+                return fail_fix(span, "type-mismatch", msg, fixable.then_some((span, call)));
+            }
+            (Ty::Array(el, ..), Ty::Str) if **el == Ty::Num(Num::U8) => (
+                "type-mismatch",
+                " (`parseUtf8(bytes)` reads the text in them)".to_owned(),
+            ),
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
         fail(

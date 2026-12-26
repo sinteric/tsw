@@ -233,6 +233,9 @@ call, so the budget covers the work between two awaits.
     `parseF64` is `lib/float.ts`, which JSON uses too: it gives the number
     nearest to the text, from whole numbers of any length where a plain
     division is not exact.
+    `toUtf8`, `parseUtf8`, `toBase64` and `parseBase64` are `lib/bytes.ts`, over
+    a `u8[]`, the one type for bytes; `check/bytes.rs` refuses JavaScript's own
+    names for bytes (`TextEncoder`, `Uint8Array`, `btoa`, ..) with a fix to these.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -521,6 +524,7 @@ call, so the budget covers the work between two awaits.
     (`load`, `store`, `to_flat`, `from_flat`, `lower_params`, `lift_params`,
     `give_result`, `take_result`, `flat`, `size_align`), over any guest
     memory that implements `abi::Memory` (its bytes and `cabi_realloc`).
+    A `Vec<u8>` crosses in one copy (`Reader::bytes`, `Writer::bytes`).
   - `crates/harness`: the test harness. It prints a program as JavaScript,
     with the type of each expression whose type is a number other than
     `i64` from the compiler's `Output::numbers` (each a `tsw::NumberAt`:
@@ -570,6 +574,9 @@ call, so the budget covers the work between two awaits.
     and of rows and numbers read from JSON and written as JSON against the crate
     `serde_json`, from `crates/bench/apps/json.ts`
     (`cargo run --release -p bench --bin json`),
+    and of base64, UTF-8 and a `u8[]` crossing to and from the host against the
+    crate `base64` and `std`, from `crates/bench/apps/bytes.ts`
+    (`cargo run --release -p bench --bin bytes`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -725,6 +732,14 @@ that `crates/harness/package-lock.json` pins.
   `crates/harness/src/js/json.rs` prints each type as a shape that the oracle
   checks what `JSON.parse` gives against; the oracle does not say where a text
   does not fit, so only the start of that error is compared.
+- `crates/tsw/tests/bytes.rs`: the errors and fixes for JavaScript's names for
+  bytes, text put where bytes go, and the size of a module that uses them.
+  `crates/tsw-host/tests/bytes.rs`: on wasmi and on wasmtime, random bytes read
+  as text against Rust, a long file to base64 and back on no budget, bytes in
+  records, options and host functions, lists of other number types, which cross
+  in one copy too, and bytes that a kept function holds and that go on after an
+  `await` and a compaction. `tests/corpus/bytes.ts` runs the four functions on
+  random and broken input against Node.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

@@ -197,7 +197,9 @@ impl<'s> Check<'s> {
                     _ => match Num::of(n) {
                         Some(k) => Ok(Ty::Num(k)),
                         None if n == "Date" => self.old_date("Date", span),
-                        None => fail(span, "known-name", format!("unknown type `{n}`")),
+                        None => self.js_bytes_type(n, span).unwrap_or_else(|| {
+                            fail(span, "known-name", format!("unknown type `{n}`"))
+                        }),
                     },
                 };
             }

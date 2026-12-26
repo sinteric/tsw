@@ -121,6 +121,8 @@ fn not_a_declaration<T>(st: &Statement<'_>) -> C<T> {
 pub(crate) fn taken_name<T>(span: Span, n: &str) -> C<T> {
     let msg = if n == ERROR {
         "`Error` is the class of errors: give this another name".to_owned()
+    } else if builtin(n) {
+        format!("`{n}` is a function of the language: use it, or give this another name")
     } else {
         format!("`{n}` is already defined")
     };

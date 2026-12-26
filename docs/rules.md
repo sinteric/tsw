@@ -5144,6 +5144,64 @@ export function saved(names: string[]): string {
 }
 ```
 
+## Bytes
+
+Bytes are a list of small numbers, `u8[]`, kept one byte each. A host passes a
+file as one, and every method of a list works on it. Four functions go between
+bytes, text and base64:
+
+- `toUtf8(text)` gives the bytes of a text, and `parseUtf8(bytes)` the text in
+  them, or `null` when they are not UTF-8.
+- `toBase64(bytes)` writes bytes as base64, and `parseBase64(text)` gives the
+  bytes, or `null` when the text is not base64.
+
+```ts example
+export function readable(file: u8[]): string {
+  return parseUtf8(file) ?? `${file.length} bytes that are not text`;
+}
+
+export function link(file: u8[]): string {
+  return toBase64(file, { alphabet: "base64url", omitPadding: true });
+}
+
+export function opened(sent: string): u8[] {
+  return parseBase64(sent) ?? [];
+}
+```
+
+- `parseUtf8` leaves out a byte order mark (EF BB BF) at the start, which some
+  programs put before a text, and keeps one anywhere else. `TextDecoder` does
+  the same, but where it puts `\u{fffd}` for bytes it cannot read, `parseUtf8`
+  gives `null`.
+- `toBase64` takes `alphabet: "base64url"`, which writes `-` and `_` for `+`
+  and `/`, so the text can stand in a web address, and `omitPadding: true`,
+  which leaves out the `=` at the end.
+- `parseBase64` reads both alphabets, with or without the `=`, and passes over
+  spaces and line breaks. A text that mixes the two alphabets, has too many or
+  too few `=`, or ends in bits that belong to no byte is not base64: two
+  different texts without spaces give the same bytes only by their alphabet or
+  their `=`.
+
+### `bytes-are-lists`
+
+JavaScript has many types for bytes: `Uint8Array`, `ArrayBuffer`, `Buffer`,
+`Blob`. Here a list of `u8` is the only one, and `i16[]`, `f32[]` and the others
+are kept as tightly as JavaScript's typed arrays. `btoa` fails on most
+languages' letters and `atob` gives text that is no text, so `toBase64` and
+`parseBase64` work on bytes.
+
+```ts reject bytes-are-lists
+export function code(name: string, password: string): string {
+  return btoa(`${name}:${password}`);
+}
+```
+
+```ts fix bytes-are-lists
+export function code(name: string, password: string): string {
+  return toBase64(toUtf8(`${name}:${password}`));
+}
+```
+
 ## Dates
 
 Dates and times are `Temporal`, the date library of JavaScript that replaces

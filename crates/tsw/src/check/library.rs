@@ -529,6 +529,8 @@ impl<'s> Check<'s> {
             "tsw$byte" => (Lib::Bytes(ByteOp::Byte), Some(Ty::I64)),
             "tsw$char" => (Lib::Bytes(ByteOp::Char), Some(Ty::Str)),
             "tsw$written" => (Lib::Bytes(ByteOp::Written), Some(Ty::Str)),
+            "tsw$byteList" => (Lib::Bytes(ByteOp::Listed), Some(Ty::arr(Ty::Num(Num::U8)))),
+            "tsw$isUtf8" => (Lib::Bytes(ByteOp::IsUtf8), Some(Ty::Bool)),
             "tsw$hash" => (Lib::Hash, Some(Ty::Num(Num::I32))),
             "tsw$same" => (Lib::Same, Some(Ty::Bool)),
             "tsw$bits" => (Lib::ToBits, Some(Ty::I64)),

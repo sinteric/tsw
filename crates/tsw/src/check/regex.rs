@@ -136,17 +136,18 @@ impl<'s> Check<'s> {
         Expr::new(Kind::Field(Box::new(pattern), i), Ty::I64, span)
     }
 
-    pub(crate) fn parsed_pattern(
+    pub(crate) fn called_by_name(
         &mut self,
         c: &'s CallExpression<'s>,
+        name: &str,
         args: Counted<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
-        let name = format!("{PREFIX}{PARSE}");
+        let name = format!("{PREFIX}{name}");
         let name = self.gfns.get_key_value(name.as_str());
         let called = Called {
             name: name
-                .expect("a program that parses a pattern holds the parser")
+                .expect("a program holds the parts of the library that it names")
                 .0,
             types: c.type_arguments.as_deref(),
             args: &Args::given(args.to_vec()),

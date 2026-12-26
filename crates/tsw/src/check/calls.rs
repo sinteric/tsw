@@ -4,6 +4,7 @@ use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Target};
+use crate::library::BYTES;
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
@@ -193,6 +194,7 @@ impl<'s> Check<'s> {
             match self.named_target(name) {
                 Some(t) => (t, vec![]),
                 None => {
+                    self.js_bytes_called(c)?;
                     return fail(c.span, "known-name", format!("unknown function `{name}`"));
                 }
             }
@@ -239,7 +241,8 @@ impl<'s> Check<'s> {
             "isNaN" | "isFinite" => return self.number_test(c, name, args.len()),
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
-            PARSE => self.parsed_pattern(c, args, exp)?,
+            PARSE => self.called_by_name(c, name, args, exp)?,
+            _ if BYTES.contains(&name) => self.called_by_name(c, name, args, exp)?,
             json::PARSE => self.parse_json(c, args, exp)?,
             _ => return Ok(None),
         }))
@@ -280,6 +283,7 @@ impl<'s> Check<'s> {
         if self.is_old_date(&m.object)? {
             return self.old_date(self.text(c.span), c.span);
         }
+        self.js_bytes_method(c, m)?;
         if self.is_temporal(&m.object)? {
             return self.date_kind_called(c, method);
         }
@@ -341,7 +345,10 @@ impl<'s> Check<'s> {
                 let on = self.convert(on, &Ty::Str);
                 self.string_method((on, m), c, args, exp)
             }
-            Ty::Array(..) => self.array_method(on, m, c, args, exp),
+            Ty::Array(..) => {
+                self.js_base64(&on, m, c)?;
+                self.array_method(on, m, c, args, exp)
+            }
             Ty::Res(_) => self.res_method(c, m, on, args),
             Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
             Ty::Unknown => self.unknown_member(method, m.span),

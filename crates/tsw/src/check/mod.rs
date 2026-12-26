@@ -22,6 +22,7 @@ mod arrows;
 mod assign;
 mod assign_when;
 mod awaits;
+mod bytes;
 mod calls;
 mod chain;
 mod class;

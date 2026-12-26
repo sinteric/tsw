@@ -17,7 +17,6 @@ pub(crate) struct Made {
 struct UserBody {
     span: Span,
     locals: Vec<ValType>,
-    code: Vec<I<'static>>,
 }
 
 impl Made {
@@ -37,7 +36,6 @@ impl Made {
             user: entry.map(|span| UserBody {
                 span,
                 locals: locals.to_vec(),
-                code: code.to_vec(),
             }),
         }
     }
@@ -104,17 +102,19 @@ impl Out<'_> {
             .collect();
         let on_cycle = cyclic(&adj);
         for (k, m) in made.into_iter().enumerate() {
-            let Some(UserBody { span, locals, code }) = m.and_then(|m| m.user) else {
+            let Some(UserBody { span, locals }) = m.and_then(|m| m.user) else {
                 continue;
             };
             if !on_cycle[k] {
                 continue;
             }
             let mut f = WFunction::new(locals.iter().map(|v| (1u32, *v)));
-            for i in self.spend_code(span).iter().chain(&code) {
+            let head = f.byte_len();
+            for i in &self.spend_code(span) {
                 f.instruction(i);
             }
-            bodies[k] = f;
+            let body = std::mem::replace(&mut bodies[k], f).into_raw_body();
+            bodies[k].raw(body.into_iter().skip(head));
         }
     }
 }

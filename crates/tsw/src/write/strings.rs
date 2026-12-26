@@ -6,7 +6,7 @@ use crate::layout::{
     F_ALLOC, F_CPAT, F_DADD, F_DCMP, F_DDIV, F_DFIX, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN,
     F_DTOS, F_FTOS, F_ITOS, F_PINT, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SETU, F_SFIND,
     F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED, F_ULIM,
-    STR_HEAD, TID_RAW, ma,
+    F_UTF8, STR_HEAD, TID_RAW, ma,
 };
 use crate::strops::B;
 use crate::types::{Num, Ty};
@@ -308,6 +308,8 @@ impl<'c> Out<'c> {
             ByteOp::Byte => I::I64Load8U(ma(STR_HEAD as u32, 0)),
             ByteOp::Char => I::Call(self.fb + F_SCODE),
             ByteOp::Written => return self.written_bytes(),
+            ByteOp::Listed => return self.listed_bytes(),
+            ByteOp::IsUtf8 => return self.is_utf8(),
         });
         if matches!(
             op,
@@ -328,6 +330,38 @@ impl<'c> Out<'c> {
             dst_mem: 0,
         });
         code.g(out).call(self.fb, F_SETU);
+        for i in code.into_code() {
+            self.e(i);
+        }
+    }
+
+    fn listed_bytes(&mut self) {
+        let (text, size) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
+        let mut code = B::default();
+        code.s(text).g(text).i(I::I32Load(ma(0, 2))).s(size);
+        for i in code.into_code() {
+            self.e(i);
+        }
+        let list = self.new_array(&Ty::Num(Num::U8), size, size);
+        let mut code = B::default();
+        code.g(list).i(I::I32Load(ma(8, 2)));
+        code.g(text).k(STR_HEAD).i(I::I32Add).g(size);
+        code.i(I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        });
+        code.g(list);
+        for i in code.into_code() {
+            self.e(i);
+        }
+    }
+
+    fn is_utf8(&mut self) {
+        let list = self.tmp(ValType::I32);
+        let mut code = B::default();
+        code.s(list).g(list).i(I::I32Load(ma(8, 2)));
+        code.g(list).i(I::I32Load(ma(0, 2))).call(self.fb, F_UTF8);
+        code.k(0).i(I::I32GeS);
         for i in code.into_code() {
             self.e(i);
         }

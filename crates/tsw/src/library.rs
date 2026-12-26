@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 14] = [
+const FILES: [&str; 15] = [
     include_str!("../lib/array.ts"),
+    include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
     include_str!("../lib/console.ts"),
@@ -56,6 +57,7 @@ const READ_JSON: [&str; 4] = ["tsw$parseJson", "tsw$lacking", "tsw$twice", "tsw$
 const WRITE_JSON: [&str; 2] = ["tsw$JSON$stringify$static", "tsw$indentOf"];
 pub(crate) const PARSE_F64: &str = "parseF64";
 pub(crate) const READ_F64: &str = "tsw$parseF64";
+pub(crate) const BYTES: [&str; 4] = ["toUtf8", "parseUtf8", "toBase64", "parseBase64"];
 const PARSE_PARTS: [&str; 3] = [PATTERN, "tsw$parseRegExp", "tsw$foundAny"];
 const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
 const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
@@ -230,6 +232,9 @@ impl Library {
         }
         if !w.member && w.text == PARSE_F64 {
             return vec![whole(self.by_name[READ_F64])];
+        }
+        if !w.member && BYTES.contains(&w.text) {
+            return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         if !w.member && w.text == PARSE {
             return PARSE_PARTS.map(|n| whole(self.by_name[n])).to_vec();

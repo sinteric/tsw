@@ -263,6 +263,14 @@ declare function parseJson<T>(
   text: string,
 ): { ok: true; value: T } | { ok: false; error: string };
 
+declare function toUtf8(text: string): u8[];
+declare function parseUtf8(bytes: readonly u8[]): string | null;
+declare function toBase64(
+  bytes: readonly u8[],
+  how?: { alphabet?: "base64" | "base64url"; omitPadding?: boolean },
+): string;
+declare function parseBase64(text: string): u8[] | null;
+
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };
