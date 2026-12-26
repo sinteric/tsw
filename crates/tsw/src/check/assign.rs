@@ -40,6 +40,7 @@ fn operator(op: AssignmentOperator) -> Option<Option<B>> {
         A::Multiplication => Some(B::Multiplication),
         A::Division => Some(B::Division),
         A::Remainder => Some(B::Remainder),
+        A::Exponential => Some(B::Exponential),
         A::BitwiseAnd => Some(B::BitwiseAnd),
         A::BitwiseOR => Some(B::BitwiseOR),
         A::BitwiseXOR => Some(B::BitwiseXOR),
@@ -214,10 +215,23 @@ impl<'s> Check<'s> {
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
                     return Ok(());
                 };
-                self.convert(stepped(now, op, right, span), &declared)
+                let x = self.stepped(now, op, right, span)?;
+                self.convert(x, &declared)
             }
         };
         self.set_local(&v, x, span, out)
+    }
+
+    fn stepped(&mut self, now: Expr, op: B, right: Expr, span: Span) -> C<Expr> {
+        let ty = now.ty.clone();
+        let kind = if op == B::Exponential {
+            return self.real_of("pow", vec![now, right], &ty, span);
+        } else if ty == Ty::Str {
+            Kind::Join(vec![now, right])
+        } else {
+            Kind::Chain(Box::new(now), vec![Step { op, right, span }])
+        };
+        Ok(Expr::new(kind, ty, span))
     }
 
     pub(crate) fn put(
@@ -264,14 +278,16 @@ impl<'s> Check<'s> {
     ) -> C<Option<Expr>> {
         let x = match rhs {
             Rhs::Code(r) if t.num().is_some() => {
-                let hint = if op == B::Division && t.int().is_some() {
+                let hint = if matches!(op, B::Division | B::Exponential) && t.int().is_some() {
                     &Ty::F64
                 } else {
                     t
                 };
                 let loose = loose && super::chain::on_bits(op);
                 let x = self.expr(r, (!loose).then_some(hint))?;
-                if (x.ty == Ty::F64 || op == B::Division) && t.int().is_some() {
+                if (x.ty == Ty::F64 || matches!(op, B::Division | B::Exponential))
+                    && t.int().is_some()
+                {
                     return self.becomes_number((op, t), &x, from, span);
                 }
                 if loose && *t == Ty::I64 && self.loose(r, &x) {
@@ -314,6 +330,16 @@ impl<'s> Check<'s> {
                 "int-division",
                 format!(
                     "`/` gives a number, and this holds {name}: `idiv(a, b)` divides whole numbers and drops the rest"
+                ),
+            );
+        }
+        if op == B::Exponential {
+            let to = t.num().unwrap_or(Num::I64).conv();
+            return fail(
+                span,
+                "no-mixed-numbers",
+                format!(
+                    "`**` gives a number, and this holds {name}: `x = {to}(x ** y)` drops the part after the point, or make this a `number` where it is declared"
                 ),
             );
         }
@@ -416,14 +442,24 @@ impl<'s> Check<'s> {
             return self.no_bump(&spot, (op.as_str(), by), span);
         }
         let (spot, by) = match by {
-            (Some(op), rhs) if there && (entry || spot.to.ty.nil().is_some()) => {
+            (Some(op), rhs)
+                if op == B::Exponential || there && (entry || spot.to.ty.nil().is_some()) =>
+            {
                 let (spot, now) = self.kept_spot(spot, span, out)?;
+                let now = match &now.ty {
+                    Ty::Null(t, _) if spot.to.ty.nil().is_none() => {
+                        let ty = (**t).clone();
+                        Expr::new(Kind::NotNull(Box::new(now)), ty, span)
+                    }
+                    _ => now,
+                };
                 let ty = now.ty.clone();
                 let from = spot.from.clone();
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
                     return Ok(());
                 };
-                (spot, (None, Rhs::Made(stepped(now, op, right, span))))
+                let x = self.stepped(now, op, right, span)?;
+                (spot, (None, Rhs::Made(x)))
             }
             by => (spot, by),
         };
@@ -561,16 +597,6 @@ impl<'s> Check<'s> {
         }
         self.private_ok(ot, name, m.span)
     }
-}
-
-fn stepped(now: Expr, op: B, right: Expr, span: Span) -> Expr {
-    let ty = now.ty.clone();
-    let kind = if ty == Ty::Str {
-        Kind::Join(vec![now, right])
-    } else {
-        Kind::Chain(Box::new(now), vec![Step { op, right, span }])
-    };
-    Expr::new(kind, ty, span)
 }
 
 pub(crate) fn into_locals(span: Span) -> C<()> {

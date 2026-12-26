@@ -88,6 +88,28 @@ interface Math {
   sign(x: number): number;
   min(...values: number[]): number;
   max(...values: number[]): number;
+  acos(x: number): number;
+  acosh(x: number): number;
+  asin(x: number): number;
+  asinh(x: number): number;
+  atan(x: number): number;
+  atanh(x: number): number;
+  cbrt(x: number): number;
+  cos(x: number): number;
+  cosh(x: number): number;
+  exp(x: number): number;
+  expm1(x: number): number;
+  log(x: number): number;
+  log10(x: number): number;
+  log1p(x: number): number;
+  log2(x: number): number;
+  sin(x: number): number;
+  sinh(x: number): number;
+  tan(x: number): number;
+  tanh(x: number): number;
+  atan2(y: number, x: number): number;
+  hypot(...sides: number[]): number;
+  pow(base: number, power: number): number;
   readonly PI: number;
   readonly E: number;
   readonly LN2: number;
@@ -101,7 +123,10 @@ interface Math {
 declare const Math: Math;
 
 interface Number {
+  toExponential(digits?: i64): string;
   toFixed(digits: number | Places): string;
+  toPrecision(digits: i64): string;
+  toString(base?: i64): string;
 }
 
 interface NumberConstructor {
@@ -148,6 +173,7 @@ interface String {
   padEnd(length: i64, fill?: string): string;
   repeat(count: i64): string;
   toLowerCase(): string;
+  toString(): string;
   toUpperCase(): string;
 }
 
@@ -279,7 +305,9 @@ interface ObjectConstructor {
 
 declare const Object: ObjectConstructor;
 
-interface Boolean {}
+interface Boolean {
+  toString(): string;
+}
 interface Object {}
 interface Function {}
 interface CallableFunction extends Function {}

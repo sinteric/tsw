@@ -124,7 +124,7 @@ impl Gen<'_> {
             return self.part();
         }
         let on = self.text(d - 1);
-        match self.pick(14) {
+        match self.pick(16) {
             0 | 1 => {
                 let m = ["replace", "replaceAll"][self.pick(2)];
                 let (part, to) = (self.part(), self.part());
@@ -152,7 +152,40 @@ impl Gen<'_> {
             ),
             11 => format!("String.fromCodePoint({})", self.code()),
             12 => format!("({} ? {on} : {})", self.test(d - 1), self.part()),
+            13 | 14 => self.number_text(),
             _ => on,
+        }
+    }
+
+    fn number(&mut self) -> String {
+        let (n, by) = (self.place(), self.pick(9) + 1);
+        match self.pick(6) {
+            0 => format!("({n} / {by})"),
+            1 => format!("({n} * 0.{by}5 * 2 ** {})", self.pick(250)),
+            2 => format!("({n} / -{by}.5 * 2 ** -{})", self.pick(250)),
+            3 => format!("({n} * 1{}.25)", "0".repeat(by * 2)),
+            4 => format!("(0.5 - {n})"),
+            _ => format!("({n} * {by})"),
+        }
+    }
+
+    fn number_text(&mut self) -> String {
+        let x = self.number();
+        match self.pick(8) {
+            0 => format!("{x}.toString()"),
+            1 | 2 => format!("{x}.toString(2 + {})", self.pick(36)),
+            3 => format!("{x}.toPrecision(1 + {})", self.place()),
+            4 => format!("{x}.toPrecision({})", self.pick(100) + 1),
+            5 => format!("{x}.toExponential({})", self.place()),
+            6 => format!("{x}.toExponential()"),
+            _ => {
+                let one = [
+                    "sin", "cos", "tan", "atan", "asinh", "exp", "expm1", "log", "log2", "log10",
+                    "log1p", "cbrt", "tanh", "sinh", "cosh", "acosh",
+                ];
+                let f = one[self.pick(one.len())];
+                format!("Math.{f}({x}).toPrecision(9)")
+            }
         }
     }
 

@@ -14,6 +14,7 @@ use super::calls::{Counted, takes};
 use super::chain::is_equal;
 use super::flow::Fact;
 use super::library::Called;
+use super::powers::REAL;
 use super::rest::Args;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
@@ -179,9 +180,12 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_static<T>(&self, space: &str, name: &str, span: Span) -> C<T> {
+        if space == "Math" {
+            self.no_math(name, span)?;
+        }
         let has = match space {
             "Math" => {
-                "abs, ceil, floor, max, min, round, sign, sqrt and trunc, and PI, E, LN2, LN10, LOG2E, LOG10E, SQRT2 and SQRT1_2"
+                "abs, acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, ceil, cos, cosh, exp, expm1, floor, hypot, log, log10, log1p, log2, max, min, pow, round, sign, sin, sinh, sqrt, tan, tanh and trunc, and PI, E, LN2, LN10, LOG2E, LOG10E, SQRT2 and SQRT1_2"
             }
             "Number" => {
                 "isFinite, isInteger, isNaN and isSafeInteger, and EPSILON, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, MAX_VALUE, MIN_VALUE, NaN, POSITIVE_INFINITY and NEGATIVE_INFINITY"
@@ -233,6 +237,7 @@ impl<'s> Check<'s> {
         let found = match space {
             "Array" => return self.array_static(c, m, args, exp),
             "Object" => return self.object_static(c, m, args, exp),
+            "Math" if REAL.contains(&name) => return self.real_call(c, name, args, exp),
             "Math" => match self.library_fn(space, name) {
                 Some(f) => {
                     self.takes_numbers(name, args)?;

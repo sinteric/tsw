@@ -402,6 +402,8 @@ pub(crate) enum Lib {
     Key,
     Forget,
     Rank,
+    ToBits,
+    FromBits,
     Bytes(ByteOp),
     ParseInt,
     ParseNum,
@@ -438,6 +440,7 @@ pub(crate) enum ByteOp {
     Cut,
     Code,
     Char,
+    Written,
 }
 
 impl Expr {

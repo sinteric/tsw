@@ -18,7 +18,7 @@ pub(crate) fn int_literal(e: &Expression) -> Option<f64> {
     }
 }
 
-fn is_negated_literal(e: &Expression) -> bool {
+pub(crate) fn is_negated_literal(e: &Expression) -> bool {
     matches!(
         unparen(e),
         Expression::UnaryExpression(u)
@@ -316,7 +316,7 @@ impl<'s> Check<'s> {
         Ok(Expr { loose, ..x })
     }
 
-    fn math_args(
+    pub(crate) fn math_args(
         &mut self,
         method: &str,
         args: Counted<'_, 's>,
