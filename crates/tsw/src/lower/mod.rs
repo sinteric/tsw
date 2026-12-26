@@ -3,9 +3,11 @@ use oxc_ast::ast::Program;
 
 use crate::compiler::R;
 
+mod methods;
 mod privates;
 mod statics;
 
+pub(crate) use methods::as_arrows;
 pub(crate) use statics::Statics;
 
 pub(crate) fn needed(src: &str) -> bool {

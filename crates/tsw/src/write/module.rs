@@ -283,7 +283,7 @@ impl Out<'_> {
 
     fn may_be_host(&self, t: &Ty) -> bool {
         match t {
-            Ty::Fn(k) => self.crossing.one(&self.t, *k).is_some(),
+            Ty::Fn(k) | Ty::Method(k) => self.crossing.one(&self.t, *k).is_some(),
             Ty::Null(x, _) => self.may_be_host(x),
             _ => false,
         }

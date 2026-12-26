@@ -92,7 +92,7 @@ fn with_classes(code: &str) -> String {
 #[test]
 fn instanceof_takes_errors() {
     refused(
-        "instanceof-errors",
+        "instanceof-classes",
         &[
             (
                 &with_classes("function f(a: A): boolean { return a instanceof B; }"),
@@ -100,11 +100,11 @@ fn instanceof_takes_errors() {
             ),
             (
                 &with_classes("function f(e: Error): boolean { return e instanceof P; }"),
-                "`Error` or a class made from it",
+                "never true: Error is not made from P",
             ),
             (
                 &with_classes("function f(p: P): boolean { return p instanceof Error; }"),
-                "this is P",
+                "never true: P is not made from Error",
             ),
         ],
     );

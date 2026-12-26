@@ -100,6 +100,7 @@ pub(crate) enum Ty {
     Null(Box<Ty>, Nil),
     Res(usize),
     Fn(usize),
+    Method(usize),
     Lits(usize),
     Is(bool),
     Places,
@@ -223,6 +224,7 @@ impl Ty {
                 | Ty::Cases(..)
                 | Ty::Array(..)
                 | Ty::Fn(_)
+                | Ty::Method(_)
                 | Ty::Unknown
         )
     }
@@ -391,6 +393,7 @@ pub(crate) struct FnSig {
 pub(crate) struct Method {
     pub(crate) name: String,
     pub(crate) func: usize,
+    pub(crate) sig: Option<usize>,
     pub(crate) private: bool,
 }
 
@@ -407,6 +410,7 @@ pub(crate) struct ClassDef {
     pub(crate) readonly: Vec<bool>,
     pub(crate) private: Vec<bool>,
     pub(crate) owner: Vec<usize>,
+    pub(crate) fits: Vec<(Ty, Span)>,
 }
 
 #[derive(Clone)]

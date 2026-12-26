@@ -1,0 +1,1 @@
+5:14: a method written in an object has no `this`: use the names around it, or write a class [object-methods]

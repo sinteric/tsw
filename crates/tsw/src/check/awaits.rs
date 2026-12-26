@@ -240,6 +240,13 @@ impl<'s> Check<'s> {
             return no_type_args(c.span, &format!("`{method}`"));
         }
         let on = self.object_of(m)?;
+        if let Some(k) = self.asked_method(&on.ty, method, m.span) {
+            let (func, out, sig) = self.asked_call(c, m, (on, k), args)?;
+            if !sig.asy {
+                return not_async(a, c, method);
+            }
+            return Ok((Wait::Call(func, out), Fact::bare(sig.ret.clone())));
+        }
         if matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
             && !self.has_method(&on.ty, method)
             && (self.has_accessor(&on.ty, method) || self.field(&on.ty, method, m.span).is_ok())

@@ -847,8 +847,10 @@ export function run(n: i64): i64 {
 
 ### `plain-fields`
 
-An object type lists fields, each `name: Type`. Keys that come while the
-program runs are a [record](#records), which has no other fields.
+An object type lists fields, each `name: Type`, and methods, each
+`name(a: T): Type`. A method is always there, has one signature and says its
+result. Keys that come while the program runs are a [record](#records), which
+has no other fields.
 
 ```ts reject plain-fields
 type Scores = { [name: string]: i64; best: i64 };
@@ -2628,7 +2630,19 @@ export function hex(text: string): boolean {
   `readonly`: `function show(x: { readonly note: string | null })`. In the
   same way a `{ id: i64; name: string }[]` goes to `readonly { id: i64 }[]`
   and not to `{ id: i64 }[]`.
-- A class instance goes where an object type asks for its public fields.
+- A class instance goes where an object type asks for its public fields and
+  methods.
+- An object type may ask for a method, `area(): f64`, in an `interface` or a
+  `type`. A class gives it with a method of that name, and an object with a
+  function, `{ area: () => 1 }` or `{ area() { return 1; } }`. A call of it,
+  `s.area()`, runs the method of the class that made the object. A method may
+  take fewer parameters than the type gives it, and may give an `i64` where
+  the type says `i64 | null`. A field that holds a function, `area: () => f64`,
+  is another thing: a class instance does not go there, since the function
+  would be read without its object.
+- A method that an object writes has no `this`, see
+  [`object-methods`](#object-methods). An object type with a method stays in
+  the program.
 - A union of object types, `type Item = File | Folder`, holds one of its
   members. One field tells them apart, with a string literal, `true` or
   `false` of its own in each member: `kind`, `type`, `ok` or any other name.
@@ -4279,9 +4293,12 @@ way down, as they are for a function the host keeps (see
 
 The compiler sees the whole program, so it works out each parameter from the
 body of its function: a parameter lets a function leave when the body stores
-it, returns it or passes it on in a way that leaves. A parameter passed to a
-method lets it stay only when the compiler knows the method's class, from
-`this` or from the type or the `new` that the variable was declared with. An
+it, returns it or passes it on in a way that leaves. For `x.each(f)` it looks
+at the method of the class when it knows the class, from `this` or from the
+type or the `new` that the variable was declared with. Otherwise it looks at
+every method with that name, of a class or written in an object, and `f` stays
+when it stays in all of them; it leaves when a field of an object type or a
+method of the host has that name too, since the function there may be any. An
 error names the line where the function leaves.
 
 Functions passed to array methods work as before:
@@ -5517,7 +5534,8 @@ export function f(n: i64): i64 {
 
 A regular expression, a match and what goes through a `Map`, a `Set` or a text
 stay in the program. Give the host the pattern's text, `x.source`, or a list of
-what was found, `[...x]`.
+what was found, `[...x]`. An object type with a method stays there too: give
+the host one with a function in a field, `area: () => f64`.
 
 ```ts reject stays-in-program
 export function words(text: string): RegExpExecArray | null {
@@ -5953,40 +5971,6 @@ export function run(n: i64): string {
 }
 ```
 
-### `instanceof-errors`
-
-`instanceof` tells errors apart: its left side is an error or `unknown`, and
-its right side is `Error` or a class made from it. A test that can never hold,
-between two classes where neither is made from the other, is an error.
-
-```ts reject instanceof-errors
-class Late extends Error {}
-
-class Full extends Error {}
-
-function show(e: Late): string {
-  return e instanceof Full ? "full" : "late";
-}
-
-export function run(): string {
-  return show(new Late("too late"));
-}
-```
-
-```ts fix instanceof-errors
-class Late extends Error {}
-
-class Full extends Error {}
-
-function show(e: Error): string {
-  return e instanceof Full ? "full" : "late";
-}
-
-export function run(): string {
-  return show(new Late("too late"));
-}
-```
-
 ### `super-once`
 
 The constructor of a class with `extends` calls `super(...)` once, as a
@@ -6107,11 +6091,31 @@ export function f(): i64 {
 }
 ```
 
-### `no-implements`
+### `implements-fits`
 
-There are no interfaces for classes to implement.
+`class Box implements Sized` says that a `Box` goes where a `Sized` is asked,
+and the compiler checks that it does: the class has every field and method of
+the object type, public and with types that fit. A class may name several,
+`implements Sized, Named`. A class goes where its fields and methods fit
+without saying so too; `implements` puts the error at the class.
 
-```ts reject no-implements
+```ts reject implements-fits
+interface Sized {
+  size(): i64;
+}
+
+class Box implements Sized {
+  size(): string {
+    return "one";
+  }
+}
+
+export function f(): i64 {
+  return 0;
+}
+```
+
+```ts fix implements-fits
 interface Sized {
   size(): i64;
 }
@@ -6122,20 +6126,85 @@ class Box implements Sized {
   }
 }
 
-export function f(): i64 {
-  return new Box().size();
-}
-```
+class Pile implements Sized {
+  parts: Sized[] = [];
 
-```ts fix no-implements
-class Box {
   size(): i64 {
-    return 1;
+    return this.parts.reduce((sum, p) => sum + p.size(), 0);
   }
 }
 
 export function f(): i64 {
-  return new Box().size();
+  const pile = new Pile();
+  pile.parts.push(new Box(), { size: () => 5 });
+  return pile.size();
+}
+```
+
+### `instanceof-classes`
+
+`x instanceof Box` says whether `new Box(...)` made `x`, and then `x` is a
+`Box` in the code after the test. The left side is an object whose type a
+`Box` fits, an error or `unknown`. The right side is a class without type
+parameters, or `Error`. A test that can never hold is an error: a class that
+does not fit the type of `x`, or two classes where neither is made from the
+other.
+
+```ts reject instanceof-classes
+class Late extends Error {}
+
+class Full extends Error {}
+
+function show(e: Late): string {
+  return e instanceof Full ? "full" : "late";
+}
+
+export function run(): string {
+  return show(new Late("too late"));
+}
+```
+
+```ts fix instanceof-classes
+class Late extends Error {}
+
+class Full extends Error {}
+
+function show(e: Error): string {
+  return e instanceof Full ? "full" : "late";
+}
+
+export function run(): string {
+  return show(new Late("too late"));
+}
+```
+
+### `object-methods`
+
+A method written in an object literal is a function under a name, so it has no
+`this`. It uses the names around it. An object whose methods share something
+that changes is a class.
+
+```ts reject object-methods
+export function run(n: i64): i64 {
+  const box = {
+    n,
+    twice() {
+      return this.n * 2;
+    },
+  };
+  return box.twice();
+}
+```
+
+```ts fix object-methods
+export function run(n: i64): i64 {
+  const box = {
+    n,
+    twice() {
+      return n * 2;
+    },
+  };
+  return box.twice();
 }
 ```
 
@@ -6256,7 +6325,8 @@ export function f(): i64 {
 
 ### `no-detached-method`
 
-A method is called, never taken as a value.
+A method is called, never taken as a value: not of a class, nor of an object
+type that has one.
 
 ```ts reject no-detached-method
 class Box {

@@ -41,6 +41,19 @@ impl<'a, F: FnMut(&'a Expr)> Visit<'a> for See<F> {
     }
 }
 
+struct Pass<F>(F);
+
+impl<'a, F: FnMut(&'a Stmt)> Visit<'a> for Pass<F> {
+    fn stmt(&mut self, s: &'a Stmt) {
+        self.0(s);
+        walk_stmt(self, s);
+    }
+}
+
+pub(crate) fn each_stmt<'a>(f: &'a Func, see: impl FnMut(&'a Stmt)) {
+    walk_func(&mut Pass(see), f);
+}
+
 pub(crate) fn each_expr<'a>(f: &'a Func, see: impl FnMut(&'a Expr)) {
     walk_func(&mut See(see), f);
 }

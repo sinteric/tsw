@@ -1,5 +1,6 @@
 use oxc_ast::ast::{
-    PropertyKey, TSFunctionType, TSLiteral, TSLiteralType, TSSignature, TSType, TSTypeName,
+    FormalParameters, PropertyKey, TSFunctionType, TSLiteral, TSLiteralType, TSMethodSignature,
+    TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
     TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
@@ -285,11 +286,72 @@ impl<'s> Check<'s> {
     }
 
     fn fn_type(&mut self, f: &'s TSFunctionType<'s>) -> C<Ty> {
-        if f.type_parameters.is_some() || f.params.rest.is_some() || f.this_param.is_some() {
+        if f.type_parameters.is_some() || f.this_param.is_some() {
             return fail(f.span, "known-type-form", FN_FORM);
         }
+        let k = self.signature(&f.params, &f.return_type)?;
+        Ok(Ty::Fn(k))
+    }
+
+    fn method_type(&mut self, m: &'s TSMethodSignature<'s>) -> C<(&'s str, usize)> {
+        let PropertyKey::StaticIdentifier(key) = &m.key else {
+            return fail(
+                m.span,
+                "plain-fields",
+                "method names must be plain identifiers",
+            );
+        };
+        let name = key.name.as_str();
+        if m.kind != TSMethodSignatureKind::Method {
+            return fail(
+                m.span,
+                "plain-fields",
+                format!("an object type has no getters or setters: write a method, `{name}(): T`"),
+            );
+        }
+        if m.optional {
+            return fail(
+                m.span,
+                "plain-fields",
+                format!(
+                    "a method is always there: for a function that may be left out write a field, `{name}?: () => T`"
+                ),
+            );
+        }
+        if m.type_parameters.is_some() {
+            return fail(
+                m.span,
+                "no-generic-methods",
+                "generic methods are not supported yet: give the type the type parameter, `interface Store<T>`",
+            );
+        }
+        let Some(ret) = &m.return_type else {
+            return fail(
+                m.span,
+                "write-types",
+                format!("a method of a type needs its result: `{name}(): T`"),
+            );
+        };
+        if m.this_param.is_some() {
+            return fail(m.span, "known-type-form", FN_FORM);
+        }
+        Ok((name, self.signature(&m.params, ret)?))
+    }
+
+    fn signature(
+        &mut self,
+        ps: &'s FormalParameters<'s>,
+        ret: &'s TSTypeAnnotation<'s>,
+    ) -> C<usize> {
+        if let Some(rest) = &ps.rest {
+            return fail(
+                rest.span,
+                "known-type-form",
+                "a function type has no `...rest`: write a list, `xs: T[]`",
+            );
+        }
         let mut params = vec![];
-        for p in &f.params.items {
+        for p in &ps.items {
             if p.optional || p.initializer.is_some() {
                 return fail(p.span, "known-type-form", FN_FORM);
             }
@@ -298,11 +360,11 @@ impl<'s> Check<'s> {
             };
             params.push(self.result_type(&ta.type_annotation)?);
         }
-        let (ret, asy) = match self.promise_of(&f.return_type.type_annotation)? {
+        let (ret, asy) = match self.promise_of(&ret.type_annotation)? {
             Some(t) => (t, true),
-            None => (self.result_type(&f.return_type.type_annotation)?, false),
+            None => (self.result_type(&ret.type_annotation)?, false),
         };
-        Ok(Ty::Fn(self.t.fn_index(FnSig { params, ret, asy })))
+        Ok(self.t.fn_index(FnSig { params, ret, asy }))
     }
 
     pub(crate) fn promise_of(&mut self, t: &'s TSType<'s>) -> C<Option<Ty>> {
@@ -409,11 +471,23 @@ impl<'s> Check<'s> {
                     ),
                 );
             }
+            if let TSSignature::TSMethodSignature(m) = m {
+                let (name, k) = self.method_type(m)?;
+                if out.find(name).is_some() {
+                    return fail(
+                        m.span,
+                        "one-definition",
+                        format!("`{name}` is written twice: a method has one signature"),
+                    );
+                }
+                out.push(name.to_owned(), Ty::Method(k), true, false);
+                continue;
+            }
             let TSSignature::TSPropertySignature(p) = m else {
                 return fail(
                     m.span(),
                     "plain-fields",
-                    "only `name: Type` members are allowed",
+                    "an object type holds fields, `name: Type`, and methods, `name(): Type`",
                 );
             };
             let PropertyKey::StaticIdentifier(key) = &p.key else {

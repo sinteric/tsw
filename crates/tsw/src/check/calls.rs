@@ -315,7 +315,9 @@ impl<'s> Check<'s> {
             };
         }
         let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
-        if !object || self.has_method(&on.ty, method) {
+        let known =
+            self.has_method(&on.ty, method) || self.asked_method(&on.ty, method, m.span).is_some();
+        if !object || known {
             self.surely_called(c)?;
         }
         if !matches!(on.ty, Ty::Array(..)) {
@@ -323,6 +325,9 @@ impl<'s> Check<'s> {
         }
         match on.ty.clone() {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
+                if let Some(k) = self.asked_method(&on.ty, method, m.span) {
+                    return self.method_of_type(c, m, (on, k), args);
+                }
                 if self.record_here(&on.ty, m.span).is_none()
                     && !self.has_accessor(&on.ty, method)
                     && self.field(&on.ty, method, m.span).is_err()

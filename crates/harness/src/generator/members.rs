@@ -5,6 +5,7 @@ struct Gen<'a> {
     at: usize,
     out: String,
     class: Class,
+    made: Vec<String>,
 }
 
 #[derive(Default)]
@@ -18,6 +19,14 @@ struct Class {
     statics: Vec<String>,
 }
 
+const ASKED: &str = "interface Asked {
+  plain(n: i64): i64;
+  maybe(n: i64, to: i64): i64 | null;
+  each(f: (x: i64, at: i64) => void): void;
+}
+
+";
+
 const WAYS: [&str; 6] = ["=", "+=", "-=", "*=", "%= 7 +", "="];
 
 pub fn generate_members(bytes: &[u8]) -> String {
@@ -26,12 +35,27 @@ pub fn generate_members(bytes: &[u8]) -> String {
         at: 0,
         out: String::new(),
         class: Class::default(),
+        made: vec![],
     };
-    for k in 0..=g.pick(2) {
+    g.out.push_str(ASKED);
+    let last = g.pick(3);
+    for k in 0..=last {
         g.class(k);
         g.function(k);
+        g.made.push(g.class.maker());
     }
+    g.through();
     g.out
+}
+
+impl Class {
+    fn maker(&self) -> String {
+        if self.closed {
+            format!("{}.make", self.name)
+        } else {
+            format!("new {}", self.name)
+        }
+    }
 }
 
 impl Gen<'_> {
@@ -103,7 +127,12 @@ impl Gen<'_> {
             closed: self.pick(3) == 0,
             ..Class::default()
         };
-        let _ = writeln!(self.out, "class C{k} {{");
+        let says = if self.pick(2) == 0 {
+            " implements Asked"
+        } else {
+            ""
+        };
+        let _ = writeln!(self.out, "class C{k}{says} {{");
         for i in 0..self.pick(3) {
             let hidden = if self.pick(2) == 0 { "#" } else { "" };
             let reads = self.class.statics.clone();
@@ -146,7 +175,83 @@ impl Gen<'_> {
         for i in 0..=self.pick(2) {
             self.method(i);
         }
+        self.asked();
         self.out.push_str("}\n\n");
+    }
+
+    fn asked(&mut self) {
+        let mut reads = self.inside();
+        let to = [self.class.fields.clone(), self.class.sets.clone()].concat();
+        let block = self.block("this", &to, &reads);
+        let gives = self.number(&reads, 2);
+        let each = self.number(&reads, 1);
+        let _ = write!(
+            self.out,
+            "\n  each(f: (x: i64, at: i64) => void): void {{\n    f({gives}, 1);\n{block}    \
+             f({each}, 2);\n  }}\n"
+        );
+        let maybe = self.number(&reads, 1);
+        let (ret, none) = [(": i64", "-1"), (": i64 | null", "null"), ("", "null")][self.pick(3)];
+        let _ = write!(
+            self.out,
+            "\n  maybe(n: i64){ret} {{\n    if (n % 3 === 0) return {none};\n    return {maybe};\n  }}\n"
+        );
+        reads.push("n".to_owned());
+        let block = self.block("this", &to, &reads);
+        let gives = self.number(&reads, 2);
+        let _ = write!(
+            self.out,
+            "\n  plain(n: i64) {{\n{block}    return {gives};\n  }}\n"
+        );
+    }
+
+    fn through(&mut self) {
+        self.out.push_str(
+            "export function through(i: i64, j: i64): string {\n  const all: Asked[] = [\n",
+        );
+        for _ in 0..=self.pick(4) {
+            if self.pick(3) == 0 {
+                self.object();
+                continue;
+            }
+            let class = self.pick(self.made.len());
+            let new = self.made[class].clone();
+            let _ = writeln!(self.out, "    {new}(i, j),");
+        }
+        let class = self.pick(self.made.len());
+        let test = self.pick(3);
+        let _ = write!(
+            self.out,
+            "  ];
+  let out = \"\";
+  let sum = 0;
+  for (const x of all) {{
+    out += `${{x.plain(i % 50)}} ${{x.maybe(j, i) ?? -7}} `;
+    x.each((v, at) => {{
+      sum += (v % 1000) * at;
+    }});
+    if (x instanceof C{class}) {{
+      out += `C{class} ${{x.plain({test})}} `;
+    }}
+  }}
+  return `${{out}}${{sum}}`;
+}}
+"
+        );
+    }
+
+    fn object(&mut self) {
+        let reads = ["i % 90".to_owned(), "j % 80".to_owned()];
+        let (a, b) = (self.number(&reads, 1), self.number(&reads, 1));
+        let plain = if self.pick(2) == 0 {
+            format!("plain: (n) => n + {a}")
+        } else {
+            format!("plain(n) {{ return n - {a}; }}")
+        };
+        let _ = writeln!(
+            self.out,
+            "    {{ {plain}, maybe: () => {b}, each(f) {{ f({b}, 3); }} }},"
+        );
     }
 
     fn accessors(&mut self, i: usize) {
@@ -214,8 +319,7 @@ impl Gen<'_> {
             let seen = all.iter().filter(|n| !n.contains('#'));
             seen.cloned().collect()
         };
-        let made = if self.class.closed { ".make" } else { "" };
-        let new = if self.class.closed { "" } else { "new " };
+        let new = self.class.maker();
         let fields = open(&self.class.fields);
         let to = [fields.clone(), open(&self.class.sets)].concat();
         let mut reads = vec!["i".to_owned(), "j".to_owned()];
@@ -233,8 +337,8 @@ impl Gen<'_> {
         let _ = write!(
             self.out,
             "export function f{k}(i: i64, j: i64): string {{\n  \
-             const a = {new}C{k}{made}(i, j);\n  \
-             const b = i % 3 === 0 ? a : {new}C{k}{made}(j, 4);\n  let out = \"\";\n"
+             const a = {new}(i, j);\n  \
+             const b = i % 3 === 0 ? a : {new}(j, 4);\n  let out = \"\";\n"
         );
         for _ in 0..=self.pick(4) {
             let on = if self.pick(2) == 0 { "a" } else { "b" };

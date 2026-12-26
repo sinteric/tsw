@@ -94,6 +94,8 @@ impl Check<'_> {
             self.defaults.remove(&f);
             self.open.remove(&f);
         }
+        self.through.retain(|t| t.func < m.funcs);
+        self.open_methods.retain(|f, _| *f < m.funcs);
         self.done.truncate(m.funcs);
         self.sigs.truncate(m.funcs);
         self.t.structs.truncate(m.structs);

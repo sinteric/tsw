@@ -71,6 +71,7 @@ mod strings;
 mod switch;
 mod targs;
 mod temporal;
+mod through;
 mod tries;
 mod tuples;
 mod unclear;
@@ -83,6 +84,7 @@ mod wires;
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;
 pub(crate) use regex::PATTERN;
+use through::Through;
 pub(crate) use values::kept_in_env;
 
 use consts::ConstDef;
@@ -310,8 +312,9 @@ pub(crate) struct Check<'s> {
     pub(crate) made: Vec<undo::Made<'s>>,
     pub(crate) jobs: Vec<decl::Job<'s>>,
     pub(crate) open: HashMap<FuncId, usize>,
+    pub(crate) open_methods: HashMap<FuncId, (usize, usize)>,
+    pub(crate) through: Vec<Through>,
     pub(crate) needs: Vec<FuncId>,
-    pub(crate) unknown: HashSet<FuncId>,
     pub(crate) trials: usize,
     pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
@@ -412,8 +415,9 @@ impl<'s> Check<'s> {
             made: vec![],
             jobs: vec![],
             open: HashMap::new(),
+            open_methods: HashMap::new(),
+            through: vec![],
             needs: vec![],
-            unknown: HashSet::new(),
             trials: 0,
             local_defaults: HashMap::new(),
             gives: HashMap::new(),

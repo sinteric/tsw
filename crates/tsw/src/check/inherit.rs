@@ -130,6 +130,13 @@ impl<'s> Check<'s> {
         }
     }
 
+    pub(crate) fn class_at_name(&self, name: &str) -> Option<usize> {
+        match self.aliases.get(name) {
+            Some(Alias::Made(Ty::Struct(st, _))) => self.t.structs[*st].cls,
+            _ => None,
+        }
+    }
+
     pub(crate) fn made_with(
         &mut self,
         class: usize,

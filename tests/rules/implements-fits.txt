@@ -1,0 +1,1 @@
+5:22: Box does not fit Sized (it needs `size(): i64` and has `size(): string`) [implements-fits]

@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ir::FuncId;
@@ -28,6 +29,8 @@ pub(crate) struct Types {
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
     bare_fns: Vec<usize>,
+    pub(crate) asked: RefCell<Vec<FuncId>>,
+    pub(crate) unknown: HashSet<FuncId>,
 }
 
 pub(crate) struct Wire {
@@ -75,7 +78,7 @@ impl Types {
         match t {
             Ty::Null(x, _) => t.may_be_missing() || self.names_missing(x),
             Ty::Array(x, ..) => self.names_missing(x),
-            Ty::Fn(k) => {
+            Ty::Fn(k) | Ty::Method(k) => {
                 let f = &self.fns[*k];
                 f.params
                     .iter()
@@ -159,24 +162,26 @@ impl Types {
             Ty::Res(i) => self.resources[*i].name.clone(),
             Ty::Lits(i) => self.lits_name(*i),
             Ty::Is(b) => b.to_string(),
+            Ty::Method(k) => self.signature_shown(*k, ": ", to),
             Ty::Fn(k) => {
                 let k = &if to == Reader::Host {
                     self.bare_fn(*k)
                 } else {
                     *k
                 };
-                let ps: Vec<String> = self.fns[*k]
-                    .params
-                    .iter()
-                    .map(|t| self.shown(t, to))
-                    .collect();
-                let ret = self.shown(&self.fns[*k].ret, to);
-                if self.fns[*k].asy {
-                    format!("({}) => Promise<{ret}>", ps.join(", "))
-                } else {
-                    format!("({}) => {ret}", ps.join(", "))
-                }
+                self.signature_shown(*k, " => ", to)
             }
+        }
+    }
+
+    fn signature_shown(&self, k: usize, then: &str, to: Reader) -> String {
+        let f = &self.fns[k];
+        let params: Vec<String> = f.params.iter().map(|t| self.shown(t, to)).collect();
+        let (params, ret) = (params.join(", "), self.shown(&f.ret, to));
+        if f.asy {
+            format!("({params}){then}Promise<{ret}>")
+        } else {
+            format!("({params}){then}{ret}")
         }
     }
 
@@ -215,6 +220,7 @@ impl Types {
     pub(crate) fn bare(&self, t: &Ty) -> Ty {
         match t.plain() {
             Ty::Fn(k) => Ty::Fn(self.bare_fn(k)),
+            Ty::Method(k) => Ty::Method(self.bare_fn(k)),
             Ty::Array(el, seal, elems) => Ty::Array(Box::new(self.bare(&el)), seal, elems),
             Ty::Null(t, n) => Ty::Null(Box::new(self.bare(&t)), n),
             t => t,

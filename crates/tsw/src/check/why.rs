@@ -1,6 +1,7 @@
 use crate::types::{Ro, Seal, Shape, Ty};
 
 use super::Check;
+use super::accessors::getter;
 
 pub(crate) fn unread(name: &str) -> String {
     let why = match name {
@@ -67,7 +68,18 @@ impl Check<'_> {
     fn field_apart(&self, from: (usize, Ro), to: (usize, Ro), j: usize) -> Option<String> {
         let (name, want) = &self.t.fields(to.0)[j];
         let shown = |(st, r): (usize, Ro)| self.name(&Ty::Struct(st, r));
+        if let Ty::Method(k) = want {
+            return self.method_apart(from, name, *k);
+        }
         let Some(i) = self.t.public_field(from.0, name) else {
+            let class = self.t.structs[from.0].cls;
+            if class.is_some_and(|c| self.t.class_method(c, &getter(name)).is_some()) {
+                return Some(format!(
+                    " (`{name}` is a getter of {} and a field there: ask for a method there, `{name}(): {}`)",
+                    shown(from),
+                    self.name(want)
+                ));
+            }
             let copy = if self.t.left_out(to.0, j) {
                 ", and an object is made with room for it: copy it, `{ ...x }`"
             } else {
@@ -129,5 +141,47 @@ impl Check<'_> {
             self.name(want),
             self.name(own)
         ))
+    }
+
+    fn method_apart(&self, from: (usize, Ro), name: &str, want: usize) -> Option<String> {
+        let shown = |k| format!("`{name}{}`", self.name(&Ty::Method(k)));
+        let of = self.name(&Ty::Struct(from.0, from.1));
+        let Some(class) = self.t.structs[from.0].cls else {
+            let i = self.t.public_field(from.0, name);
+            let own = i.map(|i| &self.t.fields(from.0)[i].1);
+            return match own {
+                None => Some(format!(" (it has no method `{name}`)")),
+                Some(Ty::Fn(k) | Ty::Method(k)) => (!self.t.may_be_called_as(*k, want))
+                    .then(|| format!(" (it needs {} and has {})", shown(want), shown(*k))),
+                Some(t) => Some(format!(
+                    " (it needs {}, and `{name}` is {} here)",
+                    shown(want),
+                    self.name(t)
+                )),
+            };
+        };
+        let own = self.t.class_method(class, name);
+        Some(match own {
+            None if self.t.class_method(class, &getter(name)).is_some() => format!(
+                " (it needs {}, and `{name}` is a getter of {of}: write it as a method)",
+                shown(want)
+            ),
+            None if self.t.field_named(from.0, name).is_some() => format!(
+                " (it needs {}, and `{name}` is a field of {of}: write it as a method)",
+                shown(want)
+            ),
+            None => format!(" (it has no method `{name}`)"),
+            Some(m) if m.private => format!(" (`{name}` is private to {of})"),
+            Some(m) => match m.sig {
+                Some(k) if self.t.may_be_called_as(k, want) => {
+                    if from.1 == Ro::Mut {
+                        return None;
+                    }
+                    format!(" (it is readonly here, and `{name}` may change it)")
+                }
+                Some(k) => format!(" (it needs {} and has {})", shown(want), shown(k)),
+                None => return None,
+            },
+        })
     }
 }

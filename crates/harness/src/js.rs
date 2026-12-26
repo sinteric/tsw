@@ -8,10 +8,10 @@ use oxc_ast::ast::{
     ChainElement, ChainExpression, Class, ClassElement, ComputedMemberExpression, Declaration,
     Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
     LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
-    ObjectPropertyKind, PrivateFieldExpression, PropertyKey, SimpleAssignmentTarget, Statement,
-    StaticMemberExpression, SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral,
-    TryStatement, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
-    VariableDeclarationKind,
+    ObjectMethodKind, ObjectMethodProperty, ObjectPropertyKind, PrivateFieldExpression,
+    PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
+    TSNamespaceDeclarationBody, TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator,
+    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -319,8 +319,12 @@ impl Printer<'_> {
             });
             self.member_key(&m.key)?;
         }
-        self.params(&m.value.params)?;
-        let Some(body) = &m.value.body else {
+        self.method_body(&m.value)
+    }
+
+    fn method_body(&mut self, f: &Function) -> R {
+        self.params(&f.params)?;
+        let Some(body) = &f.body else {
             return Err("method without a body".into());
         };
         self.w(" {\n");
@@ -329,6 +333,15 @@ impl Printer<'_> {
         }
         self.w("}\n");
         Ok(())
+    }
+
+    fn object_method(&mut self, m: &ObjectMethodProperty) -> R {
+        if m.kind != ObjectMethodKind::Method {
+            return Err("a getter in an object is not printed".into());
+        }
+        self.w(if m.value.r#async { "async " } else { "" });
+        self.member_key(&m.key)?;
+        self.method_body(&m.value)
     }
 
     fn var_decl(&mut self, v: &VariableDeclaration) -> R {
@@ -1204,8 +1217,9 @@ impl Printer<'_> {
                     self.paren(&s.argument)?;
                     continue;
                 }
-                ObjectPropertyKind::MethodProperty(_) => {
-                    return Err("a method in an object is not printed".into());
+                ObjectPropertyKind::MethodProperty(m) => {
+                    self.object_method(m)?;
+                    continue;
                 }
             };
             match &p.key {

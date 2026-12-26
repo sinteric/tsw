@@ -1,4 +1,6 @@
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey};
+use oxc_ast::ast::{
+    Expression, ObjectExpression, ObjectMethodKind, ObjectPropertyKind, PropertyKey,
+};
 use oxc_span::{GetSpan, Span};
 
 use crate::fits::part;
@@ -76,6 +78,13 @@ impl<'s> Check<'s> {
                     continue;
                 }
                 ObjectPropertyKind::ObjectProperty(p) => p,
+                ObjectPropertyKind::MethodProperty(p) if p.kind == ObjectMethodKind::Method => {
+                    return fail(
+                        p.span,
+                        "no-generators",
+                        "generator functions are not supported",
+                    );
+                }
                 p => {
                     return fail(
                         p.span(),
@@ -117,6 +126,7 @@ impl<'s> Check<'s> {
                 if self.t.structs[st].shape == Shape::Object
                     && (self.t.structs[st].own.is_none() || self.in_library(e.span())) =>
             {
+                self.no_methods_left(st, e.span())?;
                 Ok(Copied { x, st, ro })
             }
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
@@ -144,6 +154,21 @@ impl<'s> Check<'s> {
                 SPREAD_RULE,
                 format!("a spread copies an object, not {}", self.name(&x.ty)),
             ),
+        }
+    }
+
+    pub(crate) fn no_methods_left(&self, st: usize, span: Span) -> C<()> {
+        let mut all = self.t.fields(st).iter();
+        match all.find(|(_, t)| matches!(t, Ty::Method(_))) {
+            Some((name, _)) => fail(
+                span,
+                SPREAD_RULE,
+                format!(
+                    "`...` does not copy a method, and {} has `{name}`: write the fields you need",
+                    self.t.structs[st].name
+                ),
+            ),
+            None => Ok(()),
         }
     }
 
@@ -332,7 +357,10 @@ impl<'s> Check<'s> {
                     let Some(p) = self.t.field_named(st, f.name) else {
                         return self.no_such_field(st, f);
                     };
-                    let want = part(&self.t.fields(st)[p].1, ro);
+                    let want = match &self.t.fields(st)[p].1 {
+                        Ty::Method(k) => Ty::Fn(*k),
+                        t => part(t, ro),
+                    };
                     Some(match tag.take_if(|(at, _)| *at == f.value.span()) {
                         Some((at, x)) => self.fit(x, &want, at)?,
                         None => {

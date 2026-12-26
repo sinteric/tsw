@@ -6,7 +6,13 @@ use crate::wit::{DateKind, Field, FuncType, MapKind, Tag, Wit};
 impl Types {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
         Some(match t {
-            Ty::Void | Ty::NullLit | Ty::Never | Ty::Is(_) | Ty::Unknown | Ty::Open => return None,
+            Ty::Void
+            | Ty::NullLit
+            | Ty::Never
+            | Ty::Is(_)
+            | Ty::Unknown
+            | Ty::Open
+            | Ty::Method(_) => return None,
             Ty::Num(n) => n.wit(),
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,

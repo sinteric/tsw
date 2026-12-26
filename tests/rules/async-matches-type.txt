@@ -1,2 +1,2 @@
-6:22: this place wants (i64) => Promise<i64>: write `async` before the arrow [async-matches-type]
+6:22: this place wants (i64) => Promise<i64>: write `async` before the function [async-matches-type]
 fix 6:22: `` -> `async `

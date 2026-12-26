@@ -356,7 +356,8 @@ impl<'s> Check<'s> {
                 _ => self.name(t),
             };
             let ty = if ty.len() > LONG_NAME { "..." } else { &ty };
-            let _ = write!(out, "{n}{mark}: {ty}");
+            let colon = if matches!(t, Ty::Method(_)) { "" } else { ": " };
+            let _ = write!(out, "{n}{mark}{colon}{ty}");
         }
         out.push_str(" }");
         out
