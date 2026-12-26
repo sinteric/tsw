@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use crate::ir::FuncId;
 use crate::known::Value;
+use crate::typenames::list_name;
 use crate::types::{
     ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
 };
-use crate::wit::text_ts;
+use crate::wit::{param_name, text_ts};
 
 pub(crate) const ERROR_MESSAGE: usize = 0;
 pub(crate) const ERROR_NAME: usize = 1;
@@ -142,16 +143,11 @@ impl Types {
                     (Some(k), Ty::Null(_, n)) => format!("{} | {}", k.shown(" | "), n.name()),
                     (Some(k), _) => k.shown(" | "),
                 };
-                let whole = el.starts_with('{') && matches!(**t, Ty::Struct(_, Ro::Mut));
-                let el = if el.contains(' ') && !whole {
-                    format!("({el})")
-                } else {
-                    el
-                };
+                let list = list_name(&el);
                 if seal.readonly() {
-                    format!("readonly {el}[]")
+                    format!("readonly {list}")
                 } else {
-                    format!("{el}[]")
+                    list
                 }
             }
             Ty::Null(t, n) if matches!(**t, Ty::Fn(_)) => {
@@ -176,7 +172,11 @@ impl Types {
 
     fn signature_shown(&self, k: usize, then: &str, to: Reader) -> String {
         let f = &self.fns[k];
-        let params: Vec<String> = f.params.iter().map(|t| self.shown(t, to)).collect();
+        let one = |(i, t)| match to {
+            Reader::Host => format!("{}: {}", param_name(i), self.shown(t, to)),
+            Reader::Program => self.shown(t, to),
+        };
+        let params: Vec<String> = f.params.iter().enumerate().map(one).collect();
         let (params, ret) = (params.join(", "), self.shown(&f.ret, to));
         if f.asy {
             format!("({params}){then}Promise<{ret}>")

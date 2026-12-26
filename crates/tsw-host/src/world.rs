@@ -1,9 +1,11 @@
-use tsw::{Field, MapKind, Wit, World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
+use tsw::{
+    Field, MapKind, Wit, World, WorldExport, WorldFunc, WorldResource, WorldType, camel, type_args,
+};
 
 use crate::collections::key_ok;
 use crate::error::Error;
 use crate::host::{Answer, Cx, Host, IntoAsyncFunc, IntoFunc, Registered, Resource};
-use crate::val::{Args, Ret, Val, arity, is_type_param, type_args, type_param};
+use crate::val::{Args, Ret, Val, arity, is_type_param, type_param};
 
 pub struct Space<'h, T> {
     host: &'h mut Host<T>,

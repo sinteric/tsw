@@ -1,3 +1,4 @@
+use crate::typenames::{fill_name, words};
 use crate::wit::{Field, FuncType, Wit};
 use crate::world::{WorldType, wit_ts};
 
@@ -36,7 +37,7 @@ impl WorldType {
         let shown: Vec<String> = args.iter().map(|a| wit_ts(a, named)).collect();
         names
             .iter()
-            .all(|(t, n)| fill_name(t, &self.type_params, &shown) == *n)
+            .all(|(t, n)| filled(t, &self.type_params, &shown) == *n)
             .then_some(args)
     }
 
@@ -138,7 +139,7 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
     match t {
         Wit::Handle(h) => match param_at(params, h) {
             Some(i) => args[i].clone(),
-            None => Wit::Handle(fill_name(h, params, shown)),
+            None => Wit::Handle(filled(h, params, shown)),
         },
         Wit::List(w) => Wit::List(Box::new(each(w))),
         Wit::Option(w) => Wit::Option(Box::new(each(w))),
@@ -152,7 +153,7 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
             is_async: f.is_async,
         })),
         Wit::Tagged(n, tag, cs) => Wit::Tagged(
-            n.as_ref().map(|n| fill_name(n, params, shown)),
+            n.as_ref().map(|n| filled(n, params, shown)),
             tag.clone(),
             cs.iter().map(|(k, fs)| (k.clone(), fields(fs))).collect(),
         ),
@@ -160,40 +161,12 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
     }
 }
 
-fn words(text: &str) -> impl Iterator<Item = (bool, &str)> {
-    let mut out = vec![];
-    let mut start = 0;
-    let mut word = None;
-    let (mut quoted, mut escaped) = (false, false);
-    for (i, c) in text.char_indices() {
-        quoted ^= c == '"' && !escaped;
-        escaped = c == '\\' && !escaped;
-        let w = !quoted && (c.is_alphanumeric() || c == '_' || c == '$');
-        if word != Some(w) {
-            if i > start {
-                out.push((word == Some(true), &text[start..i]));
-            }
-            start = i;
-            word = Some(w);
-        }
-    }
-    if start < text.len() {
-        out.push((word == Some(true), &text[start..]));
-    }
-    out.into_iter()
-}
-
 fn mentions(text: &str, params: &[String]) -> bool {
     words(text).any(|(w, s)| w && param_at(params, s).is_some())
 }
 
-fn fill_name(text: &str, params: &[String], shown: &[String]) -> String {
-    words(text)
-        .map(|(w, s)| match param_at(params, s) {
-            Some(i) if w => shown[i].as_str(),
-            _ => s,
-        })
-        .collect()
+fn filled(text: &str, params: &[String], shown: &[String]) -> String {
+    fill_name(text, |w| param_at(params, w).map(|i| shown[i].as_str()))
 }
 
 fn uses(t: &Wit, p: &str) -> bool {

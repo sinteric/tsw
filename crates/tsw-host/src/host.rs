@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{Field, FuncType, Interface, TrapSite, Wit, WorldExport};
+use tsw::{Field, FuncType, Interface, TrapSite, Wit, WorldExport, type_args};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -13,9 +13,7 @@ use crate::engine::{
 use crate::error::{Error, Stop};
 use crate::program::{Program, Store};
 use crate::scope::{self, Lent, Scope, Slot};
-use crate::val::{
-    Args, FnAt, FuncRef, Ret, Val, Value, arity, fit_all, subst, type_args, type_param,
-};
+use crate::val::{Args, FnAt, FuncRef, Ret, Val, Value, arity, fit_all, subst, type_param};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);

@@ -277,7 +277,9 @@ call, so the budget covers the work between two awaits.
     or the whole program when they are in a module constant.
     `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
-    out in the data section. Without the feature the
+    out in the data section. `typenames.rs`
+    puts a type's name together and takes it apart (`Cell<[i64, i64][]>`), for
+    the compiler, a world and `tsw-host` alike. Without the feature the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
     `Interface`, `World` (WIT text and `.d.ts`), `TrapSite`, `camel` and the
     section readers and writers.
