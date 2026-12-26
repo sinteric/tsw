@@ -227,6 +227,10 @@ impl<'s> Check<'s> {
                     let f = &self.fr().fns[k];
                     return Ok(f.written_ret && matches!(f.code, Code::Fn(_)));
                 }
+                Some(Name::Gen(k)) => {
+                    let code = self.local_gens[k].code;
+                    return Ok(code.ret().is_some() && matches!(code, Code::Fn(_)));
+                }
                 found => found.is_none(),
             },
             Expression::StaticMemberExpression(m) => {
@@ -270,9 +274,10 @@ impl<'s> Check<'s> {
 
     pub(crate) fn instance_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
         let x = self.expr(&b.left, None)?;
+        let own = x.ty.clone();
         let x = self.apparent(x);
         if self.t.told_by_maker(&x.ty) {
-            return self.made_test(b, x);
+            return self.made_test(b, x, &own);
         }
         let class = match unparen(&b.right) {
             Expression::Identifier(id) if self.lookup(id)?.is_none() => {

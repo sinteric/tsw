@@ -1,4 +1,4 @@
-use crate::types::{ParamDef, Rigid, Ty};
+use crate::types::{Found, ParamDef, Rigid, Ty};
 use crate::typetab::Types;
 
 impl Types {
@@ -24,7 +24,7 @@ impl Types {
     pub(crate) fn rigid_name(&self, p: usize) -> String {
         match self.param(p).rigid {
             Rigid::Named(name, _) => name,
-            Rigid::Part(p, t) => format!("{} & {}", self.rigid_name(p), self.name(&t)),
+            Rigid::Part(p, t, _) => format!("{} & {}", self.rigid_name(p), self.name(&t)),
             Rigid::Keys(on) => format!("keyof {}", self.name(&on)),
             Rigid::At(on, key) => format!("{}[{}]", self.name(&on), self.name(&key)),
             Rigid::Made(name, args) => {
@@ -74,23 +74,38 @@ impl Types {
     fn whole_of(&self, t: &Ty) -> Ty {
         let Ty::Param(p) = t else { return t.clone() };
         match self.param(*p).rigid {
-            Rigid::Part(whole, _) => Ty::Param(whole),
+            Rigid::Part(whole, ..) => Ty::Param(whole),
             Rigid::Made(name, args) if name == "NonNullable" => self.whole_of(&args[0]),
             _ => t.clone(),
         }
     }
 
     pub(crate) fn part_of(&self, whole: &Ty, part: Ty) -> Ty {
+        self.found(whole, part, Found::Asked)
+    }
+
+    pub(crate) fn left_of(&self, whole: &Ty, part: Ty) -> Ty {
+        self.found(whole, part, Found::Left)
+    }
+
+    pub(crate) fn is_left(&self, t: &Ty) -> bool {
+        let Ty::Param(p) = t.there() else {
+            return false;
+        };
+        matches!(self.param(*p).rigid, Rigid::Part(_, _, Found::Left))
+    }
+
+    fn found(&self, whole: &Ty, part: Ty, how: Found) -> Ty {
         match (whole, part) {
             (_, part @ (Ty::Never | Ty::Param(_))) => part,
-            (Ty::Null(whole, _), Ty::Null(part, n)) => self.part_of(whole, *part).or(Some(n)),
-            (Ty::Null(whole, _), part) => self.part_of(whole, part),
+            (Ty::Null(whole, _), Ty::Null(part, n)) => self.found(whole, *part, how).or(Some(n)),
+            (Ty::Null(whole, _), part) => self.found(whole, part, how),
             (Ty::Param(p), part) => {
                 let whole = match self.param(*p).rigid {
-                    Rigid::Part(whole, _) => whole,
+                    Rigid::Part(whole, ..) => whole,
                     _ => *p,
                 };
-                self.rigid(Rigid::Part(whole, part.clone()), Some(part))
+                self.rigid(Rigid::Part(whole, part.clone(), how), Some(part))
             }
             (_, part) => part,
         }

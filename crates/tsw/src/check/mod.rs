@@ -45,6 +45,7 @@ mod flow;
 mod formats;
 mod frozen;
 mod generic;
+mod generic_local;
 mod given;
 mod held;
 mod infer;
@@ -105,6 +106,7 @@ pub(crate) use widen::mixed;
 use consts::ConstDef;
 use flow::{Fact, Flow};
 use generic::{GenCx, GenDecl, GenFn};
+use generic_local::{LocalGen, MadeLocal};
 use optional::{Cut, Learned};
 use params::Ask;
 use resolve::Alias;
@@ -169,6 +171,7 @@ impl Var {
 pub(crate) enum Name {
     Var(Var),
     Lam(usize),
+    Gen(usize),
     Bad,
 }
 
@@ -243,6 +246,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) locals: Vec<ir::Local>,
     pub(crate) lams: Vec<Rc<Lam>>,
     pub(crate) fns: Vec<LocalFn<'s>>,
+    pub(crate) made: Vec<MadeLocal>,
     pub(crate) names: HashMap<SymbolId, Name>,
     pub(crate) this: Option<LocalId>,
     pub(crate) class: Option<usize>,
@@ -270,6 +274,7 @@ impl Frame<'_> {
             locals: vec![],
             lams: vec![],
             fns: vec![],
+            made: vec![],
             names: HashMap::new(),
             this: None,
             class: None,
@@ -330,6 +335,8 @@ pub(crate) struct Check<'s> {
     pub(crate) gfns: HashMap<&'s str, GenFn<'s>>,
     pub(crate) ty_insts: HashMap<(&'s str, Vec<Ty>), Ty>,
     pub(crate) inst_args: HashMap<Ty, (&'s str, Vec<Ty>)>,
+    pub(crate) local_gens: Vec<LocalGen<'s>>,
+    pub(crate) calling_itself: Vec<(usize, Vec<Ty>)>,
     pub(crate) fn_insts: HashMap<(&'s str, Vec<Ty>), ir::Target>,
     pub(crate) pending: Vec<generic::Pending<'s>>,
     pub(crate) ready: bool,
@@ -443,6 +450,8 @@ impl<'s> Check<'s> {
             gfns: HashMap::new(),
             ty_insts: HashMap::new(),
             inst_args: HashMap::new(),
+            local_gens: vec![],
+            calling_itself: vec![],
             fn_insts: HashMap::new(),
             pending: vec![],
             ready: false,

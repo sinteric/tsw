@@ -81,6 +81,54 @@ export function cast(at: i64): string {
   return taken<string>(["a", 2], at, "none");
 }
 
+class Shelf<S> {
+  own: S;
+  seen: i64 = 0;
+
+  constructor(own: S) {
+    this.own = own;
+  }
+
+  turned<T>(f: (own: S) => T): Shelf<T> {
+    return new Shelf(f(this.own));
+  }
+
+  async asked<T>(x: T, n: i64): Promise<T> {
+    const got = await ask(n);
+    this.seen += got;
+    return x;
+  }
+
+  at<T>(xs: T[], i: i64): T {
+    this.seen += 1;
+    return xs[i]!;
+  }
+}
+
+export function hold(row: Row): void {
+  const shelf = new Shelf(row).turned((r) => r.name).turned((s) => [s, s]);
+  const line = <T,>(x: T, by: i64): string => `${`${x}`.repeat(by)}${row.due}`;
+  later((by) => `${shelf.own.join()} ${line(row.name, by)} ${line(row.id, by)}`);
+}
+
+export async function waits(row: Row): Promise<string> {
+  const shelf = new Shelf(row);
+  let sum = 0;
+  const kept = async <T,>(x: T, left: i64): Promise<T[]> => {
+    const got = await shelf.asked(x, left);
+    sum += left;
+    return left > 1 ? [got, got] : [got];
+  };
+  const names = await kept(row.name, 2);
+  const rows = await kept(row, 1);
+  return `${names.join()} ${rows[0]?.id ?? 0} ${sum} ${shelf.seen}`;
+}
+
+export function past(i: i64): i64 {
+  const at = <T,>(xs: T[]): T => new Shelf(0).at(xs, i);
+  return at([1, 2]) + at(["a", "b"]).length;
+}
+
 export function spin(n: i64): i64 {
   let row = { id: 0, name: "a", due: 1 };
   for (let i = 0; i < n; i++) {
@@ -195,5 +243,52 @@ fn a_loop_of_spreads_leaves_no_memory_behind() {
             let got: i64 = p.call("spin", (20_000_i64,)).expect("runs");
             assert_eq!(got, 20_000, "{e:?}");
         }
+    }
+}
+
+#[test]
+fn generic_methods_and_local_generics_live_past_their_call() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        p.call::<_, ()>("hold", (row(),)).expect("runs");
+        let kept = p.data_mut().remove(0);
+        for (by, want) in [(1_i64, "ab,ab ab1 31"), (2, "ab,ab abab1 331")] {
+            p.compact().expect("compacts");
+            assert_eq!(p.run(&kept, (by,)).expect("runs"), want, "{e:?}");
+        }
+        let mut run = p
+            .call_async::<_, String>("waits", (row(),))
+            .expect("starts");
+        let mut answers = [10_i64, 20].into_iter();
+        let got = loop {
+            match run {
+                Run::Done(got) => break got,
+                Run::Waiting(task) => {
+                    p.compact().expect("compacts");
+                    let next = answers.next().expect("two questions");
+                    run = p.complete(task, next).expect("resumes");
+                }
+            }
+        };
+        assert_eq!(got, "ab,ab 3 3 30", "{e:?}");
+    }
+}
+
+#[test]
+fn a_stop_in_a_generic_method_names_its_place() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        assert_eq!(
+            p.call::<_, i64>("past", (1_i64,)).expect("runs"),
+            3,
+            "{e:?}"
+        );
+        let Err(Error::Trap(trap)) = p.call::<_, i64>("past", (2_i64,)) else {
+            panic!("{e:?} does not stop");
+        };
+        assert_eq!(trap.stop, Stop::Guest(TrapKind::Assert), "{e:?}");
+        let line = trap.site.expect("a place").line;
+        let text = SRC.lines().nth(line - 1).unwrap_or_default();
+        assert_eq!(text.trim(), "return xs[i]!;", "{e:?}");
     }
 }

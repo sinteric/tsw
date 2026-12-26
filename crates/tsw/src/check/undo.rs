@@ -113,12 +113,13 @@ impl Check<'_> {
         self.t.classes.truncate(m.classes);
         self.t.resources.truncate(m.resources);
         self.hosts.truncate(m.hosts);
+        let funcs = m.funcs;
         for (f, at) in self.frames.iter_mut().zip(&m.frames) {
             if f.locals.len() > at.locals || f.fns.len() > at.fns {
                 f.names.retain(|_, n| match n {
                     Name::Var(v) => v.id < at.locals,
                     Name::Lam(k) => *k < at.fns,
-                    Name::Bad => true,
+                    Name::Gen(_) | Name::Bad => true,
                 });
             }
             f.lets.retain(|(id, _)| *id < at.locals);
@@ -127,6 +128,7 @@ impl Check<'_> {
             f.locals.truncate(at.locals);
             f.lams.truncate(at.lams);
             f.fns.truncate(at.fns);
+            f.made.retain(|m| m.before(at.fns, funcs));
             f.sets.truncate(at.sets);
             if let Some(c) = &mut f.closure {
                 c.caps.truncate(at.caps);

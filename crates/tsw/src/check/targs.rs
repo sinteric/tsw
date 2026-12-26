@@ -157,13 +157,22 @@ pub(crate) struct Takes<'a, 's> {
     pub(crate) own: &'a Params<'s>,
     pub(crate) walks: bool,
     pub(crate) name: &'a str,
-    pub(crate) params: &'a [&'s str],
     pub(crate) pats: Pats<'s>,
     pub(crate) gives: Gives<'s>,
     pub(crate) around: Around<'a>,
 }
 
-impl Takes<'_, '_> {
+impl<'s> Takes<'_, 's> {
+    fn names(&self) -> &[&'s str] {
+        &self.own.names
+    }
+
+    fn unbound(&self) -> Binds {
+        let around = self.own.around.iter().cloned().map(Bound::held).map(Some);
+        let own = std::iter::repeat_n(None, self.own.own());
+        own.chain(around).collect()
+    }
+
     fn shows(&self, p: &str) -> bool {
         let called = self.pats.each.iter().filter_map(|p| p.ty);
         let called = called.filter(|t| matches!(t, TSType::TSFunctionType(_)));
@@ -302,7 +311,7 @@ impl<'s> Check<'s> {
             let Some(pat) = pat.ty else {
                 continue;
             };
-            if !mentions(pat, &open(takes.params, &binds, |b| !b.held)) {
+            if !mentions(pat, &open(takes.names(), &binds, |b| !b.held)) {
                 continue;
             }
             if let (TSType::TSFunctionType(f), Expression::ArrowFunctionExpression(x)) =
@@ -315,10 +324,10 @@ impl<'s> Check<'s> {
                 continue;
             }
             if let Some((i, texts)) = self.listed_texts(takes, pat, a) {
-                self.bind_type(takes.params[i], &mut binds[i], &texts, a.span())?;
+                self.bind_type(takes.names()[i], &mut binds[i], &texts, a.span())?;
                 continue;
             }
-            let hint = self.pattern_hint(pat, &env(takes.params, &binds, &near));
+            let hint = self.pattern_hint(pat, &env(takes.names(), &binds, &near));
             let hint = match self.needed(takes, pat, a, &binds) {
                 Some(need) => Some(need),
                 None => hint,
@@ -327,7 +336,7 @@ impl<'s> Check<'s> {
             let got = match got {
                 Some(x) => Some(x),
                 None => {
-                    let hint = self.pattern_hint(pat, &env(takes.params, &binds, &[]));
+                    let hint = self.pattern_hint(pat, &env(takes.names(), &binds, &[]));
                     self.alone(a, hint.as_ref())?
                 }
             };
@@ -341,7 +350,7 @@ impl<'s> Check<'s> {
             }
             let fact = self.exact(&got.ty.clone().every_case(), &got);
             let fact = if left_out { fact.not_null() } else { fact };
-            self.unify(pat, &fact, takes.params, &mut binds, a.span())?;
+            self.unify(pat, &fact, takes.names(), &mut binds, a.span())?;
             early[k] = Some(got);
         }
         self.take_placed(takes, &mut binds, placed);
@@ -360,7 +369,7 @@ impl<'s> Check<'s> {
         pat: &'s TSType<'s>,
         a: &'s Expression<'s>,
     ) -> Option<(usize, Fact)> {
-        let i = param_named(element_type(pat)?, takes.params)?;
+        let i = param_named(element_type(pat)?, takes.names())?;
         let Expression::ArrayExpression(list) = unparen(a) else {
             return None;
         };
@@ -390,13 +399,13 @@ impl<'s> Check<'s> {
         a: &'s Expression<'s>,
         binds: &Binds,
     ) -> Option<Ty> {
-        let i = param_named(pat, takes.params)?;
+        let i = param_named(pat, takes.names())?;
         let needs = takes.own.needs(i)?;
         let written = matches!(
             unparen(a),
             Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
         );
-        if !written || binds[i].is_some() || mentions(needs, &open(takes.params, binds, |_| false))
+        if !written || binds[i].is_some() || mentions(needs, &open(takes.names(), binds, |_| false))
         {
             return None;
         }
@@ -423,25 +432,25 @@ impl<'s> Check<'s> {
         let (Some(a), Some(pat)) = (first, takes.pats.at(0, false).and_then(|p| p.ty)) else {
             return Ok(None);
         };
-        let hint = self.pattern_hint(pat, &env(takes.params, binds, &[]));
+        let hint = self.pattern_hint(pat, &env(takes.names(), binds, &[]));
         let got = self.expr(a, hint.as_ref())?;
         self.listed(got).map(Some)
     }
 
     fn receiver_types(&self, takes: &Takes<'_, 's>, span: Span) -> C<Binds> {
-        let mut binds = vec![None; takes.params.len()];
+        let mut binds = takes.unbound();
         let (Some(on), Some(pat)) = (takes.around.on, takes.pats.at(0, false)) else {
             return Ok(binds);
         };
         let Some(pat) = pat.ty else {
             return Ok(binds);
         };
-        self.unify(pat, &Fact::of(on), takes.params, &mut binds, span)?;
+        self.unify(pat, &Fact::of(on), takes.names(), &mut binds, span)?;
         for b in binds.iter_mut().flatten() {
             let ty = b.near.take().map_or(b.ty.clone(), |f| f.ty);
             *b = Bound::held(ty);
         }
-        if mentions(pat, &open(takes.params, &binds, |_| false)) {
+        if mentions(pat, &open(takes.names(), &binds, |_| false)) {
             return self.no_method(&on.ty, takes.name, span);
         }
         Ok(binds)
@@ -455,7 +464,7 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let free = binds.iter().filter(|b| b.is_none()).count();
         let given = self.written_types(ta)?;
-        let given = if free == binds.len() {
+        let given = if free == takes.own.own() {
             self.with_defaults(takes.name, takes.own, given, ta.span)?
         } else if given.len() == free {
             given
@@ -477,7 +486,7 @@ impl<'s> Check<'s> {
     }
 
     fn place_types(&self, takes: &Takes<'_, 's>, span: Span) -> Binds {
-        let none: Binds = vec![None; takes.params.len()];
+        let none = takes.unbound();
         let Some(want) = takes.around.exp else {
             return none;
         };
@@ -486,7 +495,7 @@ impl<'s> Check<'s> {
             Gives::Nothing => {}
             Gives::Type(t) => {
                 let want = Fact::bare(want.clone());
-                let done = self.unify(t, &want, takes.params, &mut placed, span);
+                let done = self.unify(t, &want, takes.names(), &mut placed, span);
                 if done.is_err() {
                     return none;
                 }
@@ -526,7 +535,7 @@ impl<'s> Check<'s> {
         binds: &mut Binds,
         near: &[Option<Ty>],
     ) -> C<Option<Expr>> {
-        let unbound = |binds: &Binds| open(takes.params, binds, |_| false);
+        let unbound = |binds: &Binds| open(takes.names(), binds, |_| false);
         let own = &code.params().items;
         if own.len() > f.params.items.len() {
             return Ok(None);
@@ -536,7 +545,7 @@ impl<'s> Check<'s> {
                 && mentions(&pat.type_annotation, &unbound(binds))
             {
                 let t = Fact::bare(self.resolve(&ta.type_annotation)?);
-                self.unify(&pat.type_annotation, &t, takes.params, binds, own.span)?;
+                self.unify(&pat.type_annotation, &t, takes.names(), binds, own.span)?;
             }
         }
         let gives = &f.return_type.type_annotation;
@@ -551,13 +560,13 @@ impl<'s> Check<'s> {
         let Some(params) = self.arrow_params(takes, f, binds)? else {
             return Ok(None);
         };
-        let hint = self.pattern_hint(gives, &env(takes.params, binds, near));
+        let hint = self.pattern_hint(gives, &env(takes.names(), binds, near));
         let x = self.inferred_value(code, params, hint)?;
         let ret = self.gives_of(&x);
         if ret == Ty::Never {
             return always_throws(code.span());
         }
-        self.unify(gives, &Fact::bare(ret), takes.params, binds, code.span())?;
+        self.unify(gives, &Fact::bare(ret), takes.names(), binds, code.span())?;
         Ok(Some(x))
     }
 
@@ -567,14 +576,14 @@ impl<'s> Check<'s> {
         f: &'s TSFunctionType<'s>,
         binds: &Binds,
     ) -> C<Option<Vec<Ty>>> {
-        let left = open(takes.params, binds, |_| false);
+        let left = open(takes.names(), binds, |_| false);
         let pats = f.params.items.iter().map(|p| p.type_annotation.as_ref());
         let pats: Option<Vec<_>> = pats.collect();
         let Some(pats) = pats.filter(|ps| ps.iter().all(|p| !mentions(&p.type_annotation, &left)))
         else {
             return Ok(None);
         };
-        let known = takes.params.iter().zip(binds);
+        let known = takes.names().iter().zip(binds);
         let known = known.filter_map(|(p, b)| Some((*p, b.as_ref()?.ty.clone())));
         let inside = GenCx {
             subst: known.collect(),
@@ -607,7 +616,7 @@ impl<'s> Check<'s> {
             _ => false,
         };
         let gives = &f.return_type.type_annotation;
-        let p = takes.params.iter().position(|p| is_param(gives, p))?;
+        let p = takes.names().iter().position(|p| is_param(gives, p))?;
         let have = binds[p].as_ref().filter(|b| !b.held)?.ty.clone();
         have.there().int()?;
         if code.asy() || code.params().items.len() > f.params.items.len() {
@@ -619,7 +628,7 @@ impl<'s> Check<'s> {
         let first = usize::from(takes.around.on.is_some());
         for (i, (a, spread)) in args.after(0).enumerate() {
             let pat = takes.pats.at(i + first, spread).and_then(|p| p.ty);
-            let starts = pat.is_some_and(|t| is_param(t, takes.params[p]));
+            let starts = pat.is_some_and(|t| is_param(t, takes.names()[p]));
             if starts && self.widen(&Origin::of(a), &have, &ret) {
                 binds[p] = Some(Bound::held(ret.clone()));
                 early[i] = None;
@@ -629,9 +638,9 @@ impl<'s> Check<'s> {
     }
 
     fn all_known(&mut self, takes: &Takes<'_, 's>, binds: Binds, span: Span) -> C<Vec<Ty>> {
-        let free = open(takes.params, &binds, |b| !b.held);
+        let free = open(takes.names(), &binds, |b| !b.held);
         let mut out = vec![];
-        for (i, (p, b)) in takes.params.iter().zip(binds).enumerate() {
+        for (i, (p, b)) in takes.names().iter().zip(binds).enumerate() {
             match b {
                 Some(b) if !b.held && takes.keeps[i] => {
                     out.push(self.known_type(&b.ty, b.exact.as_ref()));
@@ -664,7 +673,7 @@ impl<'s> Check<'s> {
         if let Some(t) = takes.own.otherwise(i) {
             return self.resolved_with(takes.own, before, t).map(Some);
         }
-        let left = &takes.params[before.len()..];
+        let left = &takes.names()[before.len()..takes.own.own()];
         let needs = takes.own.needs(i).filter(|t| !mentions(t, left));
         let Some(needs) = needs else { return Ok(None) };
         let t = self.resolved_with(takes.own, before, needs)?;
@@ -675,7 +684,7 @@ impl<'s> Check<'s> {
         let at = span.start + takes.name.len() as u32;
         let written = self.text(Span::new(span.start, at)) == takes.name;
         let wide = f.ty.clone().value();
-        let fix = (written && before.is_empty() && takes.params.len() == 1)
+        let fix = (written && before.is_empty() && takes.own.own() == 1)
             .then(|| (Span::new(at, at), format!("<{}>", self.name(&wide))));
         let holds = match &f.known {
             Some(k) => k.shown(" or "),

@@ -19,6 +19,7 @@ const COUNT_RULE: &str = "type-argument-count";
 pub(crate) struct Params<'s> {
     pub(crate) names: Rc<[&'s str]>,
     pub(crate) decl: Option<&'s TSTypeParameterDeclaration<'s>>,
+    pub(crate) around: Rc<[Ty]>,
 }
 
 impl<'s> Params<'s> {
@@ -30,8 +31,20 @@ impl<'s> Params<'s> {
         self.decl?.params.get(i)?.default.as_ref()
     }
 
+    pub(crate) fn own(&self) -> usize {
+        self.names.len() - self.around.len()
+    }
+
+    pub(crate) fn within(mut self, around: &GenCx<'s>) -> Params<'s> {
+        let kept = around.subst.iter().filter(|(n, _)| !self.names.contains(n));
+        let (names, types): (Vec<&'s str>, Vec<Ty>) = kept.cloned().unzip();
+        self.names = self.names.iter().copied().chain(names).collect();
+        self.around = types.into();
+        self
+    }
+
     fn fewest(&self) -> usize {
-        let all = 0..self.names.len();
+        let all = 0..self.own();
         all.filter(|i| self.otherwise(*i).is_none()).count()
     }
 }
@@ -95,6 +108,7 @@ impl<'s> Check<'s> {
         let params = Params {
             names: names.into(),
             decl: Some(tp),
+            around: Rc::default(),
         };
         for (i, p) in tp.params.iter().enumerate() {
             let mut at = i;
@@ -128,7 +142,7 @@ impl<'s> Check<'s> {
         mut args: Vec<Ty>,
         span: Span,
     ) -> C<Vec<Ty>> {
-        let (most, fewest) = (params.names.len(), params.fewest());
+        let (most, fewest) = (params.own(), params.fewest());
         if args.len() > most || args.len() < fewest {
             let takes = if most == fewest {
                 format!("{most}")
@@ -147,6 +161,7 @@ impl<'s> Check<'s> {
                 .expect("only the last ones have defaults");
             args.push(self.resolved_with(params, &args, other)?);
         }
+        args.extend(params.around.iter().cloned());
         Ok(args)
     }
 
@@ -156,7 +171,10 @@ impl<'s> Check<'s> {
         args: &[Ty],
         t: &'s TSType<'s>,
     ) -> C<Ty> {
-        let subst = params.names.iter().copied().zip(args.iter().cloned());
+        let own = args.iter().take(params.own());
+        let around = params.names[params.own()..].iter().zip(&*params.around);
+        let subst = params.names.iter().zip(own).chain(around);
+        let subst = subst.map(|(n, t)| (*n, t.clone()));
         let inside = GenCx {
             subst: subst.collect(),
             ..self.gcx.clone()
@@ -171,7 +189,7 @@ impl<'s> Check<'s> {
         inside: &GenCx<'s>,
         span: Span,
     ) {
-        let needs = (0..params.names.len()).any(|i| params.needs(i).is_some());
+        let needs = (0..params.own()).any(|i| params.needs(i).is_some());
         if !needs || self.for_all.as_ref() == Some(key) {
             return;
         }

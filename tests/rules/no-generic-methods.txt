@@ -1,1 +1,1 @@
-4:3: generic methods are not supported yet: give the class the type parameter, `class C<T>`, or write a top-level generic function [no-generic-methods]
+2:3: a method of an object type is not generic, because which method runs is known only when the program runs, and a generic is made for each type when it compiles: give the type the type parameter, `interface Store<T>`, or use the class itself [no-generic-methods]

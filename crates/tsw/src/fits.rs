@@ -162,7 +162,7 @@ impl Types {
         let def = self.param(p);
         match &def.rigid {
             _ if *to == Ty::Param(p) => return true,
-            Rigid::Part(whole, _) if self.rigid_fits(*whole, to, value, by) => return true,
+            Rigid::Part(whole, ..) if self.rigid_fits(*whole, to, value, by) => return true,
             Rigid::Made(name, args)
                 if name == "NonNullable" && self.fits(&args[0], to, value, by) =>
             {

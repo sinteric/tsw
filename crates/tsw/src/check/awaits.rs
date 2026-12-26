@@ -2,19 +2,20 @@ use oxc_ast::ast::{AwaitExpression, CallExpression, Expression, StaticMemberExpr
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Stmt, StmtKind, Target, Wait};
+use crate::library::shown;
 use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 
-use super::calls::{is_fn, no_type_args};
+use super::calls::{is_fn, no_type_args, plain_call};
 use super::flow::Fact;
 use super::rest::Args;
-use super::targs::Around;
+use super::targs::{Around, Early};
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
 const AWAIT_IN_ASYNC: &str = "await-in-async";
 const AWAIT_ALONE: &str = "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`; put the value in a `const` first, then use it";
 
-type Waited = (Wait, Fact);
+pub(crate) type Waited = (Wait, Fact);
 
 impl<'s> Check<'s> {
     fn can_wait(&self) -> bool {
@@ -163,10 +164,21 @@ impl<'s> Check<'s> {
                     None => return self.wait_named(a, c, n, args),
                     Some(Name::Bad) => return Err(Fail::Told),
                     Some(Name::Lam(_)) => "local function".to_owned(),
+                    Some(Name::Gen(k)) => match self.lifted(k) {
+                        Some(key) => return self.wait_named(a, c, key, args),
+                        None => {
+                            let got = self.wait_generic(k, c, args)?;
+                            return got.map_or_else(|| not_async(a, c, n), Ok);
+                        }
+                    },
                     Some(Name::Var(v)) => {
+                        let early = self.called_itself(id, c, args, None)?;
+                        if early.is_none() {
+                            plain_call(c, n)?;
+                        }
                         let x = self.var_value(&v, id.span);
                         if is_fn(&x.ty) {
-                            return self.wait_value(x, callee, c, args);
+                            return self.wait_value(x, callee, c, args, early.unwrap_or_default());
                         }
                         format!("value of type {}", self.name(&x.ty))
                     }
@@ -185,7 +197,7 @@ impl<'s> Check<'s> {
                 if !is_fn(&x.ty) {
                     return direct_call(c.span);
                 }
-                self.wait_value(x, callee, c, args)
+                self.wait_value(x, callee, c, args, vec![])
             }
         }
     }
@@ -219,6 +231,7 @@ impl<'s> Check<'s> {
             (t, vec![])
         };
         let sig = self.target_sig(target);
+        let n = shown(n);
         if !sig.asy {
             return not_async(a, c, n);
         }
@@ -236,10 +249,10 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
     ) -> C<Waited> {
         let method = m.property.name.as_str();
-        if c.type_arguments.is_some() {
-            return no_type_args(c.span, &format!("`{method}`"));
-        }
         let on = self.object_of(m)?;
+        if !self.has_generic(&on.ty, method) {
+            plain_call(c, method)?;
+        }
         if let Some(k) = self.asked_method(&on.ty, method, m.span) {
             let (func, out, sig) = self.asked_call(c, m, (on, k), args)?;
             if !sig.asy {
@@ -253,7 +266,7 @@ impl<'s> Check<'s> {
         {
             let x = self.member_of(on, m)?;
             if is_fn(&x.ty) {
-                return self.wait_value(x, unparen(&c.callee), c, args);
+                return self.wait_value(x, unparen(&c.callee), c, args, vec![]);
             }
             return no_async_method(&self.name(&x.ty), method, m.span);
         }
@@ -263,24 +276,26 @@ impl<'s> Check<'s> {
         if !matches!(on.ty, Ty::Res(_)) && self.t.class_of(&on.ty).is_none() {
             return no_async_method(&self.name(&on.ty), method, m.span);
         }
-        let (target, sig, fills) = self.method_sig(m, &on.ty)?;
+        let called = self.method_sig((c, m), &on.ty, args, None)?;
+        let (target, sig, fills) = (called.target, called.sig, called.fills);
         if !sig.asy {
             return not_async(a, c, method);
         }
         let gives = self.result_of(target)?;
         let shown = format!("`{method}`");
         let ps = &sig.params;
-        let rest = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
+        let rest = self.arguments(&shown, fills.as_ref(), ps, args, called.early, c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok((wait_on(target, out), gives))
     }
 
-    fn wait_value(
+    pub(crate) fn wait_value(
         &mut self,
         f: Expr,
         callee: &'s Expression<'s>,
         c: &'s CallExpression<'s>,
         args: &Args<'s>,
+        early: Early,
     ) -> C<Waited> {
         let k = self.callable(&f, callee)?;
         let sig = std::rc::Rc::clone(&self.t.fns[k]);
@@ -297,7 +312,7 @@ impl<'s> Check<'s> {
         }
         let fills = self.fills_named(callee);
         let ps = &sig.params;
-        let out = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
+        let out = self.arguments(&shown, fills.as_ref(), ps, args, early, c.span)?;
         Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
     }
 }

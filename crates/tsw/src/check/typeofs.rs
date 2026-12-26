@@ -98,16 +98,18 @@ pub(crate) fn none_word(n: Nil) -> &'static str {
 
 impl<'s> Check<'s> {
     pub(crate) fn typeof_value(&mut self, u: &'s UnaryExpression<'s>) -> C<Expr> {
-        let x = self.typeof_arg(&u.argument)?;
+        let (x, ty) = self.typeof_arg(&u.argument)?;
         if x.ty.nil() == Some(Nil::Either) {
             return self.either_nothing(&x.ty, u.span);
         }
+        let x = Expr { ty, ..x };
         let set = self.t.lit_set(WORDS.map(str::to_owned).to_vec());
         Ok(Expr::new(Kind::TypeOf(Box::new(x)), Ty::Lits(set), u.span))
     }
 
-    pub(crate) fn typeof_arg(&mut self, e: &'s Expression<'s>) -> C<Expr> {
+    pub(crate) fn typeof_arg(&mut self, e: &'s Expression<'s>) -> C<(Expr, Ty)> {
         let x = self.expr(e, None)?;
+        let own = x.ty.clone();
         let x = self.apparent(x);
         match x.ty {
             Ty::Void => fail(e.span(), "void-is-not-a-value", "void value"),
@@ -116,7 +118,7 @@ impl<'s> Check<'s> {
                 "known-operator",
                 "`unknown` holds only errors here: test it with `instanceof`",
             ),
-            _ => Ok(x),
+            _ => Ok((x, own)),
         }
     }
 
@@ -170,7 +172,7 @@ impl<'s> Check<'s> {
         let Expression::StringLiteral(word) = unparen(word) else {
             return Ok(None);
         };
-        let x = self.typeof_arg(on)?;
+        let (x, own) = self.typeof_arg(on)?;
         let word = word.value.as_str().unwrap_or("");
         if x.ty.nil() == Some(Nil::Either) && matches!(word, "object" | "undefined") {
             return self.either_nothing(&x.ty, b.span);
@@ -180,6 +182,7 @@ impl<'s> Check<'s> {
         if is == Ty::Never || not == Ty::Never {
             self.same_word(&x, word, b.span)?;
         }
+        let not = self.t.left_of(&own, not);
         self.kind_test(on, x, (is, not), is_equal(b.operator), b.span)
             .map(Some)
     }
@@ -264,7 +267,7 @@ impl<'s> Check<'s> {
         let Some(on) = on else {
             return takes(c.span, "`Array.isArray`", 1);
         };
-        let x = self.typeof_arg(on)?;
+        let (x, own) = self.typeof_arg(on)?;
         let (is, not) = (self.t.lists(&x.ty, true), self.t.lists(&x.ty, false));
         if (is == Ty::Never || not == Ty::Never) && !self.in_instance() {
             return fail(
@@ -276,6 +279,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        let not = self.t.left_of(&own, not);
         self.kind_test(on, x, (is, not), true, c.span)
     }
 }

@@ -1,0 +1,1 @@
+3:23: `deep` uses variables of the function around it, so in its own body it calls itself only as `deep<T>`, and this is `deep<string>`: pass it those variables as parameters [generic-local]

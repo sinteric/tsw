@@ -442,6 +442,12 @@ pub(crate) struct Method {
 }
 
 #[derive(Clone)]
+pub(crate) struct GenericMethod {
+    pub(crate) name: String,
+    pub(crate) private: bool,
+}
+
+#[derive(Clone)]
 pub(crate) struct ClassDef {
     pub(crate) base: Option<usize>,
     pub(crate) init: Option<usize>,
@@ -449,6 +455,7 @@ pub(crate) struct ClassDef {
     pub(crate) at: Span,
     pub(crate) closed: bool,
     pub(crate) methods: Vec<Method>,
+    pub(crate) generics: Vec<GenericMethod>,
     pub(crate) ctor: usize,
     pub(crate) ctor_params: Vec<Ty>,
     pub(crate) readonly: Vec<bool>,
@@ -471,10 +478,16 @@ pub(crate) struct UnionDef {
     pub(crate) variants: Vec<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Found {
+    Asked,
+    Left,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Rigid {
     Named(String, u32),
-    Part(usize, Ty),
+    Part(usize, Ty, Found),
     Keys(Ty),
     At(Ty, Ty),
     Made(String, Vec<Ty>),

@@ -258,7 +258,8 @@ impl<'s> Check<'s> {
     fn goes_round(&mut self, f: FuncId) {
         let job = self.open.remove(&f).expect("only an open function waits");
         let (name, span) = self.jobs[job].named();
-        let r = Self::needs_result::<()>(&name, span);
+        let inside = self.jobs[job].gcx.clone();
+        let r = self.in_gen(inside, |_| Self::needs_result::<()>(&name, span));
         self.told(r);
         self.t.unknown.insert(f);
     }

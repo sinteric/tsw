@@ -63,6 +63,18 @@ pub(crate) struct GenFn<'s> {
     pub(crate) code: Code<'s>,
     pub(crate) params: Params<'s>,
     pub(crate) host: bool,
+    pub(crate) this: Option<usize>,
+}
+
+impl<'s> GenFn<'s> {
+    pub(crate) fn plain(code: Code<'s>, params: Params<'s>) -> GenFn<'s> {
+        GenFn {
+            code,
+            params,
+            host: false,
+            this: None,
+        }
+    }
 }
 
 impl<'s> Check<'s> {
@@ -99,7 +111,7 @@ impl<'s> Check<'s> {
         format!("{n}<{}>", a.join(", "))
     }
 
-    fn child_gen(
+    pub(crate) fn child_gen(
         &self,
         (n, args): &(&'s str, Vec<Ty>),
         iname: &str,
@@ -244,6 +256,7 @@ impl<'s> Check<'s> {
             at,
             closed: false,
             methods: vec![],
+            generics: vec![],
             ctor: 0,
             ctor_params: vec![],
             readonly: vec![],
@@ -287,8 +300,17 @@ impl<'s> Check<'s> {
         if let Some(t) = self.fn_insts.get(&key) {
             return Ok(*t);
         }
-        let GenFn { code, params, host } = self.gfns[n].clone();
-        let iname = self.inst_name(n, &key.1);
+        let GenFn {
+            code,
+            params,
+            host,
+            this,
+        } = self.gfns[n].clone();
+        let iname = self.inst_name(n, &key.1[..params.own()]);
+        let iname = match this {
+            Some(ci) => format!("{}.{iname}", self.name(&self.class_ty(ci))),
+            None => iname,
+        };
         let host_name = self.host_inst_name(n, &key.1);
         let g = self.child_gen(&key, &iname, &params.names, "called", span)?;
         let from = self.asks.len();
@@ -300,7 +322,7 @@ impl<'s> Check<'s> {
                 return Ok(Target::Host(s.host_decl(f, &host_name)?));
             }
             let (sig, open) = s.fn_sig(code)?;
-            Ok(Target::Func(s.push_fn(code, &iname, sig, open, None)))
+            Ok(Target::Func(s.push_fn(code, &iname, sig, open, this)))
         })?;
         self.made.push(Made::Fn(key.clone()));
         self.fn_insts.insert(key, t);
@@ -315,29 +337,37 @@ impl<'s> Check<'s> {
         around: Around<'_>,
         span: Span,
     ) -> C<(Target, Early)> {
-        let (code, params) = {
-            let g = &self.gfns[n];
-            (g.code, g.params.clone())
-        };
+        let GenFn { code, params, .. } = self.gfns[n].clone();
+        let (targs, early) = self.called_with(n, (code, &params), explicit, args, around, span)?;
+        if n.starts_with(PREFIX) {
+            self.keys_ok(&params.names, &targs, span)?;
+        }
+        Ok((self.inst_fn(n, targs, span)?, early))
+    }
+
+    pub(crate) fn called_with(
+        &mut self,
+        n: &'s str,
+        (code, params): (Code<'s>, &Params<'s>),
+        explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
+        args: &Args<'s>,
+        around: Around<'_>,
+        span: Span,
+    ) -> C<(Vec<Ty>, Early)> {
         let pats = Pats::of(code.params());
         let called = call_name(n);
         let takes = Takes {
             walks: walks(n),
             name: &called,
-            keeps: self.keep_literals(&params),
-            own: &params,
-            params: &params.names,
+            keeps: self.keep_literals(params),
+            own: params,
             pats,
             gives: code
                 .ret()
                 .map_or(Gives::Nothing, |t| Gives::Type(&t.type_annotation)),
             around,
         };
-        let (targs, early) = self.type_args(&takes, explicit, args, span)?;
-        if n.starts_with(PREFIX) {
-            self.keys_ok(&params.names, &targs, span)?;
-        }
-        Ok((self.inst_fn(n, targs, span)?, early))
+        self.type_args(&takes, explicit, args, span)
     }
 
     pub(crate) fn generic_new(
@@ -368,7 +398,6 @@ impl<'s> Check<'s> {
             name: &shown,
             keeps: self.keep_literals(&params),
             own: &params,
-            params: &params.names,
             pats,
             gives: Gives::New(n),
             around: Around { on: None, exp },

@@ -4,7 +4,7 @@ use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Target};
-use crate::library::BYTES;
+use crate::library::{BYTES, shown};
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
@@ -13,12 +13,17 @@ use super::generic::GenKind;
 use super::members::not_null;
 use super::regex::{PARSE, PATTERN};
 use super::rest::Args;
-use super::targs::Around;
+use super::targs::{Around, Early};
 use super::{C, Check, Defaults, Fail, Name, fail, fail_fix, json};
 
 pub(crate) type Counted<'a, 's> = &'a [&'s Expression<'s>];
 
-pub(crate) type CalledMethod<'s> = (Target, Rc<FnSig>, Option<Defaults<'s>>);
+pub(crate) struct CalledMethod<'s> {
+    pub(crate) target: Target,
+    pub(crate) sig: Rc<FnSig>,
+    pub(crate) fills: Option<Defaults<'s>>,
+    pub(crate) early: Early,
+}
 
 impl<'s> Check<'s> {
     pub(crate) fn space_fn(&mut self, e: &'s Expression<'s>) -> C<Option<&'s str>> {
@@ -71,12 +76,22 @@ impl<'s> Check<'s> {
                     self.surely_called(c)?;
                     self.top_call(c, id.name.as_str(), &args, exp)
                 }
+                Some(Name::Gen(k)) => {
+                    self.surely_called(c)?;
+                    self.call_generic(k, c, &args, exp)
+                }
+                Some(Name::Var(v))
+                    if let Some(early) = self.called_itself(id, c, &args, exp)? =>
+                {
+                    let f = self.var_value(&v, id.span);
+                    self.call_value(f, callee, &args, early, c.span)
+                }
                 Some(_) if c.type_arguments.is_some() => {
                     no_type_args(c.span, &format!("`{}`", id.name))
                 }
                 Some(Name::Lam(k)) => {
                     self.surely_called(c)?;
-                    self.call_local(k, &id.name, &args, c.span)
+                    self.call_local(k, &id.name, &args, vec![], c.span)
                 }
                 Some(Name::Var(v)) => {
                     let f = self.var_value(&v, id.span);
@@ -92,13 +107,13 @@ impl<'s> Check<'s> {
                         );
                     }
                     let f = self.called(c, f)?;
-                    self.call_value(f, callee, &args, c.span)
+                    self.call_value(f, callee, &args, vec![], c.span)
                 }
             },
             _ => {
                 let f = self.expr(callee, None)?;
                 let f = self.called(c, f)?;
-                self.call_value(f, callee, &args, c.span)
+                self.call_value(f, callee, &args, vec![], c.span)
             }
         }
     }
@@ -128,11 +143,12 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn call_value(
+    pub(crate) fn call_value(
         &mut self,
         f: Expr,
         callee: &'s Expression<'s>,
         args: &Args<'s>,
+        early: Early,
         span: Span,
     ) -> C<Expr> {
         let k = self.callable(&f, callee)?;
@@ -142,12 +158,12 @@ impl<'s> Check<'s> {
         }
         let shown = self.name(&Ty::Fn(k));
         let fills = self.fills_named(callee);
-        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, vec![], span)?;
+        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, span)?;
         let kind = Kind::CallValue(Box::new(f), out);
         Ok(Expr::new(kind, sig.ret.clone(), span))
     }
 
-    fn top_call(
+    pub(crate) fn top_call(
         &mut self,
         c: &'s CallExpression<'s>,
         name: &'s str,
@@ -200,6 +216,7 @@ impl<'s> Check<'s> {
             }
         };
         let sig = self.target_sig(target);
+        let name = shown(name);
         if sig.asy {
             return self.unawaited(c.span, name, false);
         }
@@ -320,7 +337,7 @@ impl<'s> Check<'s> {
         if !object || known {
             self.surely_called(c)?;
         }
-        if !matches!(on.ty, Ty::Array(..)) {
+        if !matches!(on.ty, Ty::Array(..)) && !self.has_generic(&on.ty, method) {
             plain_call(c, method)?;
         }
         match on.ty.clone() {
@@ -336,9 +353,9 @@ impl<'s> Check<'s> {
                 }
                 let f = self.member_of(on, m)?;
                 let f = self.called(c, f)?;
-                self.call_value(f, unparen(&c.callee), args, c.span)
+                self.call_value(f, unparen(&c.callee), args, vec![], c.span)
             }
-            Ty::Struct(..) => self.class_method(c, m, on, args),
+            Ty::Struct(..) => self.class_method((c, m), on, args, exp),
             Ty::Dec if method == "toFixed" => {
                 self.fixed_call(&m.object, on, args.counted()?, c.span)
             }
@@ -376,9 +393,11 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn method_sig(
-        &self,
-        m: &'s StaticMemberExpression<'s>,
+        &mut self,
+        (c, m): (&'s CallExpression<'s>, &'s StaticMemberExpression<'s>),
         ot: &Ty,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
     ) -> C<CalledMethod<'s>> {
         let method = m.property.name.as_str();
         if let Ty::Res(ri) = ot {
@@ -389,19 +408,41 @@ impl<'s> Check<'s> {
             sig.params.remove(0);
             let target = Target::Host(*h);
             let fills = self.fills_of(target).map(|f| f[1..].into());
-            return Ok((target, Rc::new(sig), fills));
+            return Ok(CalledMethod {
+                target,
+                sig: Rc::new(sig),
+                fills,
+                early: vec![],
+            });
         }
-        let md = self
-            .t
-            .class_of(ot)
-            .and_then(|ci| self.method_of(ci, method));
+        let class = self.t.class_of(ot);
+        let generic = class.and_then(|ci| Some(self.generic_of(ci, method)?.0));
+        if let Some(own) = generic {
+            self.private_ok(ot, method, m.span)?;
+            self.method_may_change(ot, m.span)?;
+            let key = self.method_key(own, method);
+            let written = c.type_arguments.as_deref();
+            let around = Around { on: None, exp };
+            let (target, early) = self.generic_call(key, written, args, around, c.span)?;
+            return Ok(self.called_method(target, early));
+        }
+        let md = class.and_then(|ci| self.method_of(ci, method));
         let Some((_, md)) = md else {
             return self.no_method(ot, method, m.span);
         };
+        let target = Target::Func(md.func);
         self.private_ok(ot, method, m.span)?;
         self.method_may_change(ot, m.span)?;
-        let target = Target::Func(md.func);
-        Ok((target, self.target_sig(target), self.fills_of(target)))
+        Ok(self.called_method(target, vec![]))
+    }
+
+    fn called_method(&self, target: Target, early: Early) -> CalledMethod<'s> {
+        CalledMethod {
+            target,
+            sig: self.target_sig(target),
+            fills: self.fills_of(target),
+            early,
+        }
     }
 
     pub(crate) fn method_may_change(&self, ot: &Ty, span: Span) -> C<()> {
@@ -420,13 +461,15 @@ impl<'s> Check<'s> {
 
     fn class_method(
         &mut self,
-        c: &'s CallExpression<'s>,
-        m: &'s StaticMemberExpression<'s>,
+        (c, m): (&'s CallExpression<'s>, &'s StaticMemberExpression<'s>),
         on: Expr,
         args: &Args<'s>,
+        exp: Option<&Ty>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
-        let (Target::Func(func), sig, fills) = self.method_sig(m, &on.ty)? else {
+        let called = self.method_sig((c, m), &on.ty, args, exp)?;
+        let (sig, fills) = (called.sig, called.fills);
+        let Target::Func(func) = called.target else {
             unreachable!("a class method is a function of the program")
         };
         if sig.asy {
@@ -440,7 +483,7 @@ impl<'s> Check<'s> {
         let gives = self.result_of(Target::Func(func))?;
         let shown = format!("`{method}`");
         let ps = &sig.params;
-        let rest = self.arguments(&shown, fills.as_ref(), ps, args, vec![], c.span)?;
+        let rest = self.arguments(&shown, fills.as_ref(), ps, args, called.early, c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Call(func, out), gives.ty, c.span).with(gives.known))
     }
@@ -453,7 +496,9 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
-        let (Target::Host(h), sig, fills) = self.method_sig(m, &on.ty)? else {
+        let called = self.method_sig((c, m), &on.ty, args, None)?;
+        let (sig, fills) = (called.sig, called.fills);
+        let Target::Host(h) = called.target else {
             unreachable!("a resource method is the host's")
         };
         if sig.asy {
