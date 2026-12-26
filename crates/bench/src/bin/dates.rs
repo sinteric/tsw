@@ -28,7 +28,7 @@ fn add_days(n: i64) -> i64 {
     let mut day = start();
     (0..n)
         .map(|_| {
-            day = day + 1.day();
+            day += 1.day();
             i64::from(day.day())
         })
         .sum()
@@ -79,7 +79,9 @@ fn zoned_days(n: i64) -> i64 {
 fn program(e: Engine, out: &tsw::Output) -> Program<()> {
     let mut h: Host<()> = Host::new(e);
     h.namespace("Temporal")
-        .func("zone_name", |_: &mut Cx<'_, ()>, zone: String| Ok(Some(zone)))
+        .func("zone_name", |_: &mut Cx<'_, ()>, zone: String| {
+            Ok(Some(zone))
+        })
         .func("offset", |_: &mut Cx<'_, ()>, _: String, _: i64| Ok(SEOUL));
     h.instantiate(out, ()).unwrap()
 }
@@ -100,7 +102,10 @@ fn main() {
     let out = tsw::compile(&src).unwrap();
     let t = Instant::now();
     println!("== ns each, {CALLS} times, fastest of {RUNS}");
-    println!("{:<16}{:>10}{:>10}{:>10}", "", "wasmi", "wasmtime", "native");
+    println!(
+        "{:<16}{:>10}{:>10}{:>10}",
+        "", "wasmi", "wasmtime", "native"
+    );
     let mut interp = program(Engine::Wasmi, &out);
     let mut jit = program(Engine::Wasmtime, &out);
     for (name, native) in VARIANTS {

@@ -170,10 +170,7 @@ fn a_date_held_through_a_wait_and_in_a_kept_function() {
         p.compact().expect("compacts");
         p.data_mut().now += 90_500_000_000;
         let done = p.complete(task, 5i64).expect("goes on");
-        assert!(
-            matches!(&done, Run::Done(s) if s == "PT90.5S 5"),
-            "{e:?}"
-        );
+        assert!(matches!(&done, Run::Done(s) if s == "PT90.5S 5"), "{e:?}");
         let tick = p.data_mut().ticks.remove(0);
         let got = p.run(&tick, (1i64,)).expect("runs");
         assert_eq!(got, "2027-01-01", "{e:?}");

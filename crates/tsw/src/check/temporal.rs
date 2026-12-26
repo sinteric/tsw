@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use oxc_ast::ast::{BinaryExpression, BinaryOperator as B, CallExpression, Expression, NewExpression, StaticMemberExpression, TSTypeName};
+use oxc_ast::ast::{
+    BinaryExpression, BinaryOperator as B, CallExpression, Expression, NewExpression,
+    StaticMemberExpression, TSTypeName,
+};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, HostId, Kind, Target};
@@ -111,7 +114,7 @@ impl<'s> Check<'s> {
     }
 
     fn no_date<T>(&self, kind: &str, span: Span) -> C<T> {
-        let why = left_out(kind).map(|w| format!(": {w}")).unwrap_or_default();
+        let why = left_out(kind).map_or_default(|w| format!(": {w}"));
         fail(
             span,
             "known-name",
@@ -158,16 +161,11 @@ impl<'s> Check<'s> {
             c.span,
             "callable-values",
             format!("`{TEMPORAL}.{name}` is a class: make one with `{text}`"),
-            Some((c.span, text.clone())),
+            Some((c.span, text)),
         )
     }
 
-    pub(crate) fn dates_ordered<T>(
-        &self,
-        n: &'s BinaryExpression<'s>,
-        l: &Ty,
-        r: &Ty,
-    ) -> C<T> {
+    pub(crate) fn dates_ordered<T>(&self, n: &'s BinaryExpression<'s>, l: &Ty, r: &Ty) -> C<T> {
         let kind = self.name(l);
         if self.dated(l) != self.dated(r) {
             return fail(
@@ -181,7 +179,10 @@ impl<'s> Check<'s> {
         fail_fix(
             n.span,
             "comparable-values",
-            format!("`{}` does not order {kind}: write `{text}`", n.operator.as_str()),
+            format!(
+                "`{}` does not order {kind}: write `{text}`",
+                n.operator.as_str()
+            ),
             Some((n.span, text)),
         )
     }
@@ -202,7 +203,11 @@ impl<'s> Check<'s> {
                 | Expression::StaticMemberExpression(_)
                 | Expression::CallExpression(_)
         );
-        let first = if there { "" } else { "test for `null` first, then " };
+        let first = if there {
+            ""
+        } else {
+            "test for `null` first, then "
+        };
         fail_fix(
             b.span,
             "comparable-values",
@@ -236,8 +241,10 @@ impl<'s> Check<'s> {
             return fail(
                 m.span,
                 "known-name",
-                format!("`{TEMPORAL}.{name}` is not a value: call one of its functions, such as `{TEMPORAL}.{name}.{}(...)`",
-                    if name == NOW { "instant" } else { "from" }),
+                format!(
+                    "`{TEMPORAL}.{name}` is not a value: call one of its functions, such as `{TEMPORAL}.{name}.{}(...)`",
+                    if name == NOW { "instant" } else { "from" }
+                ),
             );
         }
         let Some(kind) = self.date_class(&m.object)? else {
@@ -345,7 +352,7 @@ impl<'s> Check<'s> {
     }
 
     fn no_date_part<T>(&self, what: &str, t: &Ty, name: &str, span: Span) -> C<T> {
-        let why = left_out(name).map(|w| format!(": {w}")).unwrap_or_default();
+        let why = left_out(name).map_or_default(|w| format!(": {w}"));
         fail(
             span,
             if what == "method" {
@@ -475,12 +482,24 @@ impl<'s> Check<'s> {
 
     fn not_like<T>(&self, kind: &str, x: &Expr, span: Span) -> C<T> {
         let takes = match kind {
-            "InstantLike" => "a `Temporal.Instant`, a `Temporal.ZonedDateTime` or text such as `\"2026-03-01T09:00:00Z\"`",
-            "ZonedDateTimeLike" => "a `Temporal.ZonedDateTime`, its fields or text such as `\"2026-03-01T09:00[Asia/Seoul]\"`",
-            "DurationLike" => "a `Temporal.Duration`, its fields, `{ days: 1 }`, or text such as `\"P1D\"`",
-            "PlainTimeLike" => "a `Temporal.PlainTime`, its fields, `{ hour: 9 }`, or text such as `\"09:00\"`",
-            "PlainDateTimeLike" => "a `Temporal.PlainDateTime`, its fields or text such as `\"2026-03-01T09:00\"`",
-            _ => "a `Temporal.PlainDate`, its fields, `{ year: 2026, month: 3, day: 1 }`, or text such as `\"2026-03-01\"`",
+            "InstantLike" => {
+                "a `Temporal.Instant`, a `Temporal.ZonedDateTime` or text such as `\"2026-03-01T09:00:00Z\"`"
+            }
+            "ZonedDateTimeLike" => {
+                "a `Temporal.ZonedDateTime`, its fields or text such as `\"2026-03-01T09:00[Asia/Seoul]\"`"
+            }
+            "DurationLike" => {
+                "a `Temporal.Duration`, its fields, `{ days: 1 }`, or text such as `\"P1D\"`"
+            }
+            "PlainTimeLike" => {
+                "a `Temporal.PlainTime`, its fields, `{ hour: 9 }`, or text such as `\"09:00\"`"
+            }
+            "PlainDateTimeLike" => {
+                "a `Temporal.PlainDateTime`, its fields or text such as `\"2026-03-01T09:00\"`"
+            }
+            _ => {
+                "a `Temporal.PlainDate`, its fields, `{ year: 2026, month: 3, day: 1 }`, or text such as `\"2026-03-01\"`"
+            }
         };
         fail(
             span,
@@ -489,11 +508,7 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn new_date(
-        &mut self,
-        kind: &'static str,
-        x: &'s NewExpression<'s>,
-    ) -> C<Expr> {
+    pub(crate) fn new_date(&mut self, kind: &'static str, x: &'s NewExpression<'s>) -> C<Expr> {
         let args = Args::of(&x.arguments);
         args.counted()?;
         let Some(name) = self.library_fn(kind, "_new") else {

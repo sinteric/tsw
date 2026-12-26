@@ -328,9 +328,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn mixed_add(&self, l: &Ty, r: &Ty, span: Span) -> C<()> {
-        let scalar = |t: &Ty| {
-            matches!(t, Ty::Num(_) | Ty::Bool | Ty::Dec) || self.dated(t).is_some()
-        };
+        let scalar =
+            |t: &Ty| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Dec) || self.dated(t).is_some();
         let other = match (l, r) {
             (Ty::Str, r) if scalar(r) => r,
             (l, Ty::Str) if scalar(l) => l,

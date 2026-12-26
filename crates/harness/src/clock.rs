@@ -39,8 +39,7 @@ pub(crate) fn answer(name: &str, vals: &[Val]) -> Option<Val> {
         "now" => Val::S64(NOW),
         "timeZone" => Val::String(ZONE.to_owned()),
         "zoneName" => Val::Option(
-            zone(text)
-                .and_then(|z| Some(Box::new(Val::String(z.iana_name()?.to_owned())))),
+            zone(text).and_then(|z| Some(Box::new(Val::String(z.iana_name()?.to_owned())))),
         ),
         "offset" => Val::S64(offset(text, seconds)?),
         "transition" => {

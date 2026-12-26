@@ -1,5 +1,5 @@
-use crate::library::DATES;
 use crate::known::Known;
+use crate::library::DATES;
 use crate::types::{Elems, Nil, Num, Own, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 

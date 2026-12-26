@@ -201,21 +201,18 @@ impl Library {
             return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         let parts = self.by_word.get(w.text).into_iter().flatten();
-        parts.map(one).collect()
+        parts.copied().map(one).collect()
     }
 
     fn taken_apart(&self, w: Word<'_>) -> impl Iterator<Item = Use> {
         let parts = self.by_word.get(w.text).into_iter().flatten();
-        let read = |p: &&usize| declared(self.parts[**p].text).ends_with(READER);
-        parts.filter(read).map(one)
+        let read = |p: &usize| declared(self.parts[*p].text).ends_with(READER);
+        parts.copied().filter(read).map(one)
     }
 }
 
-fn one(part: &usize) -> Use {
-    Use {
-        part: *part,
-        named: false,
-    }
+fn one(part: usize) -> Use {
+    Use { part, named: false }
 }
 
 fn whole(part: usize) -> Use {

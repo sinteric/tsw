@@ -141,12 +141,28 @@ fn a_mistake_and_what_to_write() {
             "const x = new Map<Temporal.PlainDate, i64>();",
             "use its text",
         ),
-        ("for-of-arrays", "for (const x of d) {}", "this is Temporal.PlainDate"),
-        ("known-literal", "const x = d.until(s, { largestUnit: \"hour\" });", "\"day\""),
+        (
+            "for-of-arrays",
+            "for (const x of d) {}",
+            "this is Temporal.PlainDate",
+        ),
+        (
+            "known-literal",
+            "const x = d.until(s, { largestUnit: \"hour\" });",
+            "\"day\"",
+        ),
         ("type-mismatch", "const x = d.add(n);", "`{ days: 1 }`"),
-        ("type-mismatch", "const x = t.until(d);", "`Temporal.Instant`"),
+        (
+            "type-mismatch",
+            "const x = t.until(d);",
+            "`Temporal.Instant`",
+        ),
         ("known-field", "const x = d.add({ day: 1 });", "`day`"),
-        ("every-field", "const x = Temporal.PlainDate.from({ year: n, month: 1 });", "`day`"),
+        (
+            "every-field",
+            "const x = Temporal.PlainDate.from({ year: n, month: 1 });",
+            "`day`",
+        ),
         (
             "comparable-values",
             "const x: Temporal.PlainDate | null = n > 0 ? d : null; const y = x === d;",
@@ -198,12 +214,19 @@ fn only_what_needs_the_host_asks_it() {
     let now = "export function f(): i64 { return Temporal.Now.instant().epochMilliseconds; }";
     assert_eq!(imports(now), ["Temporal.now"]);
     let zoned = "export function f(s: string): string { const z = Temporal.ZonedDateTime.from(s); return `${Temporal.Now.plainDateISO()} ${z.getTimeZoneTransition(\"next\")}`; }";
-    assert_eq!(imports(&zoned.replace("${z.getTimeZoneTransition(\"next\")}", "${z.getTimeZoneTransition(\"next\") !== null}")), HOST);
+    assert_eq!(
+        imports(&zoned.replace(
+            "${z.getTimeZoneTransition(\"next\")}",
+            "${z.getTimeZoneTransition(\"next\") !== null}"
+        )),
+        HOST
+    );
 }
 
 #[test]
 fn a_world_without_a_clock_refuses_now() {
-    let src = "\n  export function f(): i64 {\n  return Temporal.Now.instant().epochMilliseconds;\n}";
+    let src =
+        "\n  export function f(): i64 {\n  return Temporal.Now.instant().epochMilliseconds;\n}";
     let world = World {
         open_exports: true,
         ..World::default()
