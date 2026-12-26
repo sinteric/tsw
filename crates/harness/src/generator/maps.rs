@@ -234,16 +234,11 @@ impl Gen<'_> {
         }
     }
 
-    fn stays(&self) -> bool {
-        [RANK, RATE].contains(&self.key.ty)
-    }
-
     fn made(&mut self, n: &str, d: usize) {
         let ty = self.key.ty;
         if self.pick(2) == 0 {
             let (v, on) = (self.name("m"), self.some(true));
             let line = match self.pick(5) {
-                3 | 4 if self.stays() => format!("const {v} = new Map([...{on}]);"),
                 0 => format!("const {v} = new Map({on});"),
                 3 => format!("const {v} = cell({on}).get();"),
                 4 => format!("const {v} = new Map(cell<[{ty}, i64][]>([...{on}]).get());"),
@@ -265,7 +260,6 @@ impl Gen<'_> {
         let (v, on, by) = (self.name("s"), self.some(false), self.some(false));
         let line = match self.pick(4) {
             0 => format!("const {v} = new Set({on});"),
-            3 if self.stays() => format!("const {v} = new Set([...{on}]);"),
             3 => format!("const {v} = new Set(cell({on}).get());"),
             1 => format!("const {v} = new Set({}.keys());", self.some(true)),
             _ => {

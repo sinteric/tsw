@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{Field, HOST_FN, Wit};
+use tsw::{Field, HOST_FN, Wit, World};
 
 use crate::dates::date_parts;
 use crate::engine::{Block, HostCall};
@@ -85,6 +85,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
         Wit::Tuple(ws) => ws.iter().for_each(|w| flat_each(w, out)),
         Wit::Date(kind) => date_parts(*kind).iter().for_each(|w| flat_each(w, out)),
         Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) => out(RawTy::I32),
+        Wit::Choice(c) => flat_each(&c.base(), out),
         Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
             for t in joined(&payloads(cs)) {
@@ -206,13 +207,14 @@ pub fn flat_len(w: &Wit) -> usize {
         | Wit::Handle(_)
         | Wit::Func(_)
         | Wit::Places
-        | Wit::Enum(..) => 1,
+        | Wit::Enum(..)
+        | Wit::Choice(_) => 1,
     }
 }
 
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
-        Wit::S64 | Wit::U64 | Wit::F64 => (8, 8),
+        Wit::S64 | Wit::U64 | Wit::F64 | Wit::Choice(_) => (8, 8),
         Wit::Decimal => (16, 8),
         Wit::S32 | Wit::U32 | Wit::F32 | Wit::Places => (4, 4),
         Wit::S16 | Wit::U16 => (2, 2),
@@ -377,6 +379,30 @@ pub(crate) fn not_wit(want: &str, w: &Wit) -> Error {
     Error::ty(format!("want {want}, the interface has {w:?}"))
 }
 
+fn whole_fits(w: &Wit, x: i64) -> Result<(), Error> {
+    match w {
+        Wit::S64 => Ok(()),
+        Wit::Choice(c) if c.base() == Wit::S64 => no_choice(c.has_whole(x), &x, w),
+        w => Err(not_wit("s64", w)),
+    }
+}
+
+fn number_fits(w: &Wit, x: f64) -> Result<(), Error> {
+    match w {
+        Wit::F64 => Ok(()),
+        Wit::Choice(c) if c.base() == Wit::F64 => no_choice(c.has(x), &x, w),
+        w => Err(not_wit("f64", w)),
+    }
+}
+
+fn no_choice(has: bool, x: &dyn std::fmt::Display, w: &Wit) -> Result<(), Error> {
+    if has {
+        return Ok(());
+    }
+    let all = World::default().ts_type(w);
+    Err(Error::ty(format!("{x} is not one of {all}")))
+}
+
 fn utf8(b: Vec<u8>) -> Result<String, Error> {
     String::from_utf8(b).map_err(|e| Error::ty(format!("string is not UTF-8: {e}")))
 }
@@ -526,16 +552,15 @@ impl<'g, 's> Reader<'g, 's> {
     }
 
     pub fn s64(&mut self, w: &Wit) -> Result<i64, Error> {
-        if *w != Wit::S64 {
-            return Err(not_wit("s64", w));
-        }
-        match self.src {
+        let x = match self.src {
             Src::Flat(_) => match self.raw()? {
-                Raw::I64(x) => Ok(x),
-                r => Err(wrong_raw("i64", r)),
+                Raw::I64(x) => x,
+                r => return Err(wrong_raw("i64", r)),
             },
-            Src::Mem(p) => read_i64(self.g, p),
-        }
+            Src::Mem(p) => read_i64(self.g, p)?,
+        };
+        whole_fits(w, x)?;
+        Ok(x)
     }
 
     pub fn decimal(&mut self, w: &Wit) -> Result<Decimal, Error> {
@@ -561,16 +586,15 @@ impl<'g, 's> Reader<'g, 's> {
     }
 
     pub fn f64(&mut self, w: &Wit) -> Result<f64, Error> {
-        if *w != Wit::F64 {
-            return Err(not_wit("f64", w));
-        }
-        match self.src {
+        let x = match self.src {
             Src::Flat(_) => match self.raw()? {
-                Raw::F64(x) => Ok(f64::from_bits(x)),
-                r => Err(wrong_raw("f64", r)),
+                Raw::F64(x) => f64::from_bits(x),
+                r => return Err(wrong_raw("f64", r)),
             },
-            Src::Mem(p) => read_i64(self.g, p).map(|x| f64::from_bits(x.cast_unsigned())),
-        }
+            Src::Mem(p) => f64::from_bits(read_i64(self.g, p)?.cast_unsigned()),
+        };
+        number_fits(w, x)?;
+        Ok(x)
     }
 
     pub fn bool(&mut self, w: &Wit) -> Result<bool, Error> {
@@ -961,10 +985,8 @@ impl<'a> Writer<'a> {
     }
 
     pub fn s64(&mut self, w: &Wit, x: i64) -> Result<(), Error> {
-        match w {
-            Wit::S64 => self.emit(Raw::I64(x), &x.to_le_bytes()),
-            w => Err(not_wit("s64", w)),
-        }
+        whole_fits(w, x)?;
+        self.emit(Raw::I64(x), &x.to_le_bytes())
     }
 
     pub fn decimal(&mut self, w: &Wit, d: Decimal) -> Result<(), Error> {
@@ -994,10 +1016,8 @@ impl<'a> Writer<'a> {
     }
 
     pub fn f64(&mut self, w: &Wit, x: f64) -> Result<(), Error> {
-        match w {
-            Wit::F64 => self.emit(Raw::F64(x.to_bits()), &x.to_le_bytes()),
-            w => Err(not_wit("f64", w)),
-        }
+        number_fits(w, x)?;
+        self.emit(Raw::F64(x.to_bits()), &x.to_le_bytes())
     }
 
     pub fn bool(&mut self, w: &Wit, x: bool) -> Result<(), Error> {

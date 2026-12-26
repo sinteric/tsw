@@ -270,7 +270,7 @@ call, so the budget covers the work between two awaits.
     that tsw leaves out and says what to write. A union of numbers,
     `1 | 2 | 3`, is `Ty::Nums` (`types.rs`), the type of a place only: a value
     read from it is a plain number with the numbers it may be as its `known`,
-    so it calculates as one, and it stays in the program.
+    so it calculates as one.
     A union of kinds, `string | number`, is `Ty::Mix` (`mixes.rs`), a list of
     its types with one of each `Sort`; `| null` stays outside it. A value of one
     is the address of a box whose type says which kind it holds, and an object
@@ -527,6 +527,13 @@ call, so the budget covers the work between two awaits.
     crosses as `Wit::Places`, a count from 0 to 28, `tsw_host::Places` at the
     host. Either one that the program does not make stops the program where
     it comes in, and the host refuses one from the program.
+    A union of numbers, `1 | 2 | 3`, crosses as `Wit::Choice(Choices)` and is a
+    plain `i64` or `f64` at the host, `Val::S64` or `Val::F64`;
+    `Choices::base()` gives the number's type and `Choices::values()` what it
+    may be. A host function or an export typed with the plain number links with
+    it, and the host refuses a number that is not among them, both ways; one
+    that comes in all the same stops the program. `name_type` names one for a
+    world.
     A tuple crosses as `Wit::Tuple` and is a Rust tuple of up to 8 parts, a
     `Map` as `Wit::Map(MapKind, key, value)` and is an `IndexMap` or a
     `BTreeMap`, a `Record` the same with a `Dict` around it, a `Partial` of one
@@ -771,10 +778,14 @@ that `crates/harness/package-lock.json` pins.
   `abstract`, a class that extends another, mapped and conditional types and
   `for ... in`. `tests/corpus/type_operators.ts` runs such types against Node.
 - `crates/tsw/tests/number_unions.rs`: which numbers a union of numbers takes,
-  where a list or an object of them goes, a `switch` on all of them and that
-  they stay in the program. `crates/tsw-host/tests/number_unions.rs`: on wasmi
-  and on wasmtime, kept functions, map keys, an `await` with a compaction and
-  JSON. `tests/corpus/number_unions.ts` runs them against Node, and generated
+  where a list or an object of them goes and a `switch` on all of them.
+  `crates/tsw-host/tests/number_unions.rs`: on wasmi and on wasmtime, kept
+  functions, map keys, an `await` with a compaction and JSON.
+  `crates/tsw-host/tests/number_choices.rs`: on both, unions of numbers to and
+  from the host, typed and as `Val`, inside other types, in functions both
+  ways, in a world, and a number that is no member refused.
+  `crates/harness/tests/choice_abi.rs`: such a number stops the program when
+  a host lets it in. `tests/corpus/number_unions.ts` runs them against Node, and generated
   programs have them as fields, as keys and in JSON.
 - `crates/tsw/tests/plain_unions.rs`: what a value of several kinds refuses
   before a test and which test the error names, tests that always give the same,

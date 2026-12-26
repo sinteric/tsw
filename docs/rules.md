@@ -3200,8 +3200,9 @@ export function weight(big: boolean): i64 {
 - `switch` on such a value has a case for every member, or a `default`.
 - `parseJson` reads one, and a number that is no member is an error with its
   line and path.
-- A value of one stays in the program: a host function or an export takes and
-  gives `i64` or `number`, see [`stays-in-program`](#stays-in-program).
+- A value of one crosses to the host as a plain number, and the module's
+  interface lists the numbers it may be. A number that the host gives is
+  checked as it comes in, and one that is no member does not go in.
 
 ```ts example
 type Priority = 1 | 2 | 3;
@@ -5604,7 +5605,8 @@ Promise.
   `bool`, `string` is `string`, `T[]` and `readonly T[]` are `list<T>`, an
   object type is a `record` with the same fields in the same order, `T | null`
   is `option<T>`, and so is a field or parameter written with `?`, a string
-  union is an `enum` whose cases are its members in order, and a resource is
+  union is an `enum` whose cases are its members in order, a union of numbers
+  is `Wit::Choice`, a number with the numbers it may be, and a resource is
   its handle. A `tsw::Field` is a field or a parameter: its name, its type and
   whether it is written with `?`. A union written in place has no name,
   `Wit::Enum(None, ..)`, and is written in place again. `Output::interface` lists
@@ -5698,7 +5700,8 @@ Promise.
   `s.get()` gives a new copy each time, and changing that copy changes nothing
   in the cell until `s.set(...)`.
 - Flat values: a record is its fields' flat values in order, a list is a
-  pointer and a count, an `enum` is one `i32`, the position of its case, and
+  pointer and a count, an `enum` is one `i32`, the position of its case, a
+  union of numbers is its number, and
   `T | null` is an `i32`, 0 for `null` and 1 for a
   value, followed by the flat values of `T` (zeros for `null`). When a
   function's parameters come to more than 16 flat values, the caller writes
@@ -5706,7 +5709,8 @@ Promise.
   instead, for a host function and an export alike. A result of more than one flat value goes through memory: a host
   function takes one more `i32` as its last parameter and writes the result
   there; an export returns a pointer to it.
-- In memory, `s64`, `u64` and `f64` take 8 bytes aligned to 8; `s32`,
+- In memory, `s64`, `u64`, `f64` and a union of numbers take 8 bytes aligned
+  to 8; `s32`,
   `u32` and `f32` 4 bytes aligned to 4; `s16` and `u16` 2 bytes aligned to
   2; `s8`, `u8` and `bool` one byte; a
   `string` or `list` two little-endian `u32`, the pointer and the count
@@ -5724,7 +5728,8 @@ Promise.
   bytes of a string. The program checks every list that comes in: a pointer
   and a count that `cabi_realloc` did not give out together stop the program,
   and so do an option discriminant other than 0 or 1, flat or in memory, and
-  an `enum` position past its last case. A `bool` that comes in, flat or in
+  an `enum` position past its last case and a number that a union of numbers
+  does not have. A `bool` that comes in, flat or in
   memory, is `true` for any value but 0. Strings inside records and
   lists are checked as every string is.
 - What the program writes for the host, an argument or a result, stays valid
@@ -7272,7 +7277,8 @@ gives its functions to the namespace `app`, and the program declares them in
 `declare namespace app { ... }`.
 `World::declarations` writes the world as text: each `record` and `enum`
 first as a `type` under its world name, `type row = { id: i64; name: string };`
-and `type tone = "quiet" | "loud";`, then each resource as a `declare class`,
+and `type tone = "quiet" | "loud";`, a union of numbers that a host names
+as `type priority = 1 | 2 | 3;`, then each resource as a `declare class`,
 each import as a `declare function` (one `declare namespace` block for each
 interface), and last each export as `export declare function`, the function
 the host calls and the app defines. A world with `export *;` ends with

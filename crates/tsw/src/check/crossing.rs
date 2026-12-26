@@ -14,6 +14,7 @@ impl Check<'_> {
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> C<()> {
         match t {
             Ty::Num(_)
+            | Ty::Nums(..)
             | Ty::Bool
             | Ty::Str
             | Ty::Res(_)
@@ -32,14 +33,6 @@ impl Check<'_> {
                 }
                 Ok(())
             }
-            Ty::Nums(..) => fail(
-                span,
-                "stays-in-program",
-                format!(
-                    "{} stays in the program: give the host the whole number type, and take each number apart where it comes in",
-                    self.name(t)
-                ),
-            ),
             Ty::Mix(..) => fail(
                 span,
                 "stays-in-program",

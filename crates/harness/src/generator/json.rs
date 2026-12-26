@@ -218,12 +218,12 @@ fn fields(all: &[Field]) -> String {
 fn crosses(ty: &Ty) -> bool {
     let all = |fields: &[Field]| fields.iter().all(|f| crosses(&f.ty));
     match ty {
-        Ty::Number(_) | Ty::Text | Ty::Flag | Ty::Union(_) | Ty::Date(_) => true,
+        Ty::Number(_) | Ty::Text | Ty::Flag | Ty::Union(_) | Ty::Ranks(_) | Ty::Date(_) => true,
         Ty::Nullable(of) | Ty::List(of) | Ty::Record(of) | Ty::Keyed(_, _, of) => crosses(of),
         Ty::Tuple(of) => of.iter().all(crosses),
         Ty::Object(of) => all(of),
         Ty::Tagged(_, cases) => cases.iter().all(|(_, of)| all(of)),
-        Ty::Ranks(_) | Ty::Named(_) => false,
+        Ty::Named(_) => false,
     }
 }
 

@@ -22,6 +22,7 @@ pub enum Wit {
     Handle(String),
     Func(Box<FuncType>),
     Enum(Option<String>, Vec<String>),
+    Choice(Choices),
     Tagged(Option<String>, Tag, Vec<(String, Vec<Field>)>),
     Decimal,
     Places,
@@ -29,6 +30,63 @@ pub enum Wit {
     Map(MapKind, Box<Wit>, Box<Wit>),
     Set(Box<Wit>),
     Date(DateKind),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Choices {
+    whole: bool,
+    bits: Vec<u64>,
+}
+
+const MAX_WHOLE: f64 = 9_007_199_254_740_991.0;
+
+impl Choices {
+    pub fn new(base: &Wit, values: impl IntoIterator<Item = f64>) -> Option<Choices> {
+        let whole = match base {
+            Wit::S64 => true,
+            Wit::F64 => false,
+            _ => return None,
+        };
+        let mut values: Vec<f64> = values.into_iter().map(|v| v + 0.0).collect();
+        let fits = |v: &f64| v.is_finite() && (!whole || v.fract() == 0.0 && v.abs() <= MAX_WHOLE);
+        if values.is_empty() || !values.iter().all(fits) {
+            return None;
+        }
+        values.sort_by(f64::total_cmp);
+        values.dedup();
+        let bits = values.into_iter().map(f64::to_bits).collect();
+        Some(Choices { whole, bits })
+    }
+
+    pub fn base(&self) -> Wit {
+        if self.whole { Wit::S64 } else { Wit::F64 }
+    }
+
+    pub fn values(&self) -> impl ExactSizeIterator<Item = f64> {
+        self.bits.iter().map(|b| f64::from_bits(*b))
+    }
+
+    pub fn has(&self, value: f64) -> bool {
+        self.values().any(|v| v == value)
+    }
+
+    pub fn has_whole(&self, value: i64) -> bool {
+        self.values().any(|v| v as i64 == value)
+    }
+
+    pub(crate) fn either(&self, other: &Choices) -> Option<Choices> {
+        let base = if self.whole { other.base() } else { Wit::F64 };
+        Choices::new(&base, self.values().chain(other.values()))
+    }
+
+    pub(crate) fn ts(&self) -> String {
+        let one = |v: f64| {
+            let text = v.to_string();
+            let marked = !self.whole && !text.contains('.');
+            if marked { text + ".0" } else { text }
+        };
+        self.values().map(one).collect::<Vec<_>>().join(" | ")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

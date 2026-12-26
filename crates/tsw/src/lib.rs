@@ -88,8 +88,8 @@ pub use sites::{
 pub use typenames::{fill_name, list_name, type_args};
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{
-    DateKind, Field, FuncType, HOST_FN, Interface, Item, MapKind, Tag, Wit, call_export_name,
-    call_host_name, param_name,
+    Choices, DateKind, Field, FuncType, HOST_FN, Interface, Item, MapKind, Tag, Wit,
+    call_export_name, call_host_name, param_name,
 };
 pub use world::{World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 

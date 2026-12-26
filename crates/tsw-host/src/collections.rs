@@ -184,6 +184,7 @@ pub(crate) fn key_ok(w: &Wit) -> bool {
                 | Wit::Bool
                 | Wit::String
                 | Wit::Enum(..)
+                | Wit::Choice(_)
         ),
     }
 }

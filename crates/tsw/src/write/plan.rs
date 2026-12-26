@@ -235,7 +235,7 @@ impl<'c> Out<'c> {
                 .any(|t| *t == Ty::Str || is_compound(t))
             || params
                 .iter()
-                .any(|t| matches!(t, Ty::Lits(_) | Ty::Bool | Ty::Places))
+                .any(|t| matches!(t, Ty::Lits(_) | Ty::Nums(..) | Ty::Bool | Ty::Places))
     }
 
     pub(crate) fn export_wrapper(

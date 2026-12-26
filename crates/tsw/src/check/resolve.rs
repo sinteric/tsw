@@ -85,6 +85,13 @@ impl<'s> Check<'s> {
                 "a number written as a type is at most 2^53 - 1, where every whole number has its own `number`",
             );
         }
+        if !v.is_finite() {
+            return fail(
+                span,
+                "number-in-range",
+                "this number is past the largest `number`",
+            );
+        }
         let base = if float { Num::F64 } else { Num::I64 };
         Ok(Ty::nums(base, &[Value::num(v)]))
     }

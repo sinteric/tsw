@@ -61,12 +61,11 @@ impl<'t> Crossed<'t> {
         let types = self.t;
         match t {
             Ty::Fn(k) => {
-                let k = types.bare_fn(*k);
-                if self.fns.contains(&k) {
+                if self.fns.contains(k) {
                     return;
                 }
-                self.fns.push(k);
-                let ft = &types.fns[k];
+                self.fns.push(*k);
+                let ft = &types.fns[*k];
                 self.all(ft.params.iter().chain([&ft.ret]));
             }
             Ty::Array(x, ..) | Ty::Null(x, _) => self.ty(x),

@@ -56,6 +56,12 @@ impl Out<'_> {
     }
 
     fn one_of_numbers(&mut self, n: Num, vals: &[Value]) {
+        let x = self.is_among(n, vals);
+        self.stop_if_zero();
+        self.get_vals(x, &Ty::Num(n));
+    }
+
+    pub(crate) fn is_among(&mut self, n: Num, vals: &[Value]) -> u32 {
         let ty = Ty::Num(n);
         let x = self.new_local(&ty);
         self.set_vals(x, &ty);
@@ -71,8 +77,7 @@ impl Out<'_> {
                 self.e(I::I32Or);
             }
         }
-        self.stop_if_zero();
-        self.get_vals(x, &ty);
+        x
     }
 
     pub(crate) fn fixed_cast(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
