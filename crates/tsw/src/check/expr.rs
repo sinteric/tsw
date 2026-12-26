@@ -12,7 +12,7 @@ use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Nil, Ty};
 
 use super::cond::Test;
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::generic_local::generic_value;
 use super::held::Held;
 use super::infer::Code;
@@ -155,17 +155,28 @@ impl<'s> Check<'s> {
         fail(id.span, "known-name", why)
     }
 
+    fn const_at(&self, name: &str) -> Option<usize> {
+        if self.gcx.get(name).is_some() {
+            return None;
+        }
+        self.const_names.get(name).copied()
+    }
+
     pub(crate) fn path_of(&mut self, e: &'s Expression<'s>) -> C<Option<Path<'s>>> {
         Ok(match unparen(e) {
             Expression::Identifier(id) => match self.lookup(id)? {
                 Some(Name::Var(v)) => Some(Path {
-                    root: v.id,
+                    root: Root::Local(v.id),
                     names: vec![],
                 }),
-                _ => None,
+                Some(_) => None,
+                None => self.const_at(id.name.as_str()).map(|k| Path {
+                    root: Root::Const(k),
+                    names: vec![],
+                }),
             },
-            Expression::ThisExpression(_) => self.fr().this.map(|root| Path {
-                root,
+            Expression::ThisExpression(_) => self.fr().this.map(|id| Path {
+                root: Root::Local(id),
                 names: vec![],
             }),
             Expression::TSNonNullExpression(x) => self.path_of(&x.expression)?,
@@ -238,7 +249,7 @@ impl<'s> Check<'s> {
             ..Expr::new(Kind::Local(v.id), l.ty.clone(), span).with(v.known.clone())
         };
         let p = Path {
-            root: v.id,
+            root: Root::Local(v.id),
             names: vec![],
         };
         self.narrowed(&p, x, l.cell)
@@ -275,8 +286,13 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        if let Some(k) = self.const_names.get(n).copied() {
-            return self.const_use(k, exp, id.span);
+        if let Some(k) = self.const_at(n) {
+            let x = self.const_use(k, exp, id.span)?;
+            let p = Path {
+                root: Root::Const(k),
+                names: vec![],
+            };
+            return Ok(self.narrowed(&p, x, false));
         }
         if self.named_target(n).is_none()
             && let Some(x) = self.named_number(n, exp, id.span)

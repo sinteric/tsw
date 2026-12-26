@@ -144,7 +144,8 @@ call, so the budget covers the work between two awaits.
     conversion and copy written out); `write/` turns that program into wasm
     with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
     follows what each place is known to hold along the paths through a body,
-    by type and by literal value (`known.rs`), as `tsc` does; a loop whose body does not check with
+    by type and by literal value (`known.rs`), as `tsc` does, a place in a local
+    variable or in a module constant (`Root`); a loop whose body does not check with
     what was known before it is checked once more without what was known of the
     variables it sets (`check/loops.rs`); `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and
@@ -1178,7 +1179,8 @@ that `crates/harness/package-lock.json` pins.
   `null`, and a field or an element that a call changed behind a test, stop
   the program at their use as a failed assertion, and the errors for a value
   known to be some literals. `tests/corpus/narrowing.ts` runs conditions,
-  `||`, `&&`, `x!`, nullable equality and narrowing against Node.
+  `||`, `&&`, `x!`, nullable equality and narrowing against Node, and
+  `tests/corpus/constant_tests.ts` tests of module constants.
 - `crates/tsw-host/tests/left_out.rs`: on wasmi and on wasmtime, fields and
   arguments that a program leaves out, of host functions, resource methods,
   generic and async ones, with typed closures and from data; unions written in place in

@@ -350,11 +350,12 @@ impl<'s> Check<'s> {
         let r = self.expr_as(def.init, &def.ty);
         self.in_const = outer;
         let mut e = r?;
+        let (ty, own) = def.ty.deep().opened();
         if !outer {
-            e.ty = def.ty.deep();
+            e.ty = ty;
         }
         if def.written {
-            e.known = None;
+            e.known = own;
         }
         e.loose = !def.written && self.loose(def.init, &e);
         if let Kind::Cast(..) = e.kind {

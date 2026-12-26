@@ -297,8 +297,9 @@ impl Gen<'_> {
         let kept: Vec<Kind> = self.kinds.clone();
         let kept: Vec<Kind> = kept.into_iter().filter(|k| !k.fixed.is_empty()).collect();
         self.constant = kept.iter().any(|k| k.sort != Sort::Nothing);
+        let own = self.kinds.clone();
+        self.shows(&format!("show{k}(v: V{k})"), "v", own);
         if !self.constant {
-            self.shows(k);
             return;
         }
         let tys: Vec<&str> = kept.iter().map(|k| k.ty).collect();
@@ -309,12 +310,14 @@ impl Gen<'_> {
             tys.join(" | "),
             fixed.join(", ")
         );
-        self.shows(k);
+        let one = fixed[self.pick(fixed.len())];
+        let (name, ty) = (format!("ONE{k}"), tys.join(" | "));
+        let _ = write!(self.out, "const {name}: {ty} = {one};\n\n");
+        self.shows(&format!("only{k}()"), &name, kept);
     }
 
-    fn shows(&mut self, k: usize) {
-        let _ = writeln!(self.out, "function show{k}(v: V{k}): string {{");
-        let mut left = self.kinds.clone();
+    fn shows(&mut self, head: &str, on: &str, mut left: Vec<Kind>) {
+        let _ = writeln!(self.out, "function {head}: string {{");
         let mut order = vec![];
         while !left.is_empty() {
             let at = self.pick(left.len());
@@ -329,15 +332,15 @@ impl Gen<'_> {
             }
             order.push(left.remove(at));
         }
-        self.tests(&order);
+        self.tests(&order, on);
         self.out.push_str("}\n\n");
     }
 
-    fn tests(&mut self, order: &[Kind]) {
+    fn tests(&mut self, order: &[Kind], on: &str) {
         let [kind, rest @ ..] = order else {
             return;
         };
-        let (test, shown) = (kind.test.replace('@', "v"), kind.shown.replace('@', "v"));
+        let (test, shown) = (kind.test.replace('@', on), kind.shown.replace('@', on));
         if rest.is_empty() {
             self.line(1, &format!("return {shown};"));
             return;
@@ -345,10 +348,10 @@ impl Gen<'_> {
         if self.pick(3) == 0
             && let Some(words) = words(order)
         {
-            self.line(1, "switch (typeof v) {");
+            self.line(1, &format!("switch (typeof {on}) {{"));
             for (word, kind) in words.iter().zip(order) {
                 self.line(2, &format!("case \"{word}\":"));
-                self.line(3, &format!("return {};", kind.shown.replace('@', "v")));
+                self.line(3, &format!("return {};", kind.shown.replace('@', on)));
             }
             self.line(1, "}");
             return;
@@ -356,7 +359,7 @@ impl Gen<'_> {
         if let [other] = rest
             && self.pick(2) == 0
         {
-            let other = other.shown.replace('@', "v");
+            let other = other.shown.replace('@', on);
             self.line(1, &format!("return {test} ? {shown} : {other};"));
             return;
         }
@@ -367,7 +370,7 @@ impl Gen<'_> {
         } else {
             self.line(1, &format!("if ({test}) return {shown};"));
         }
-        self.tests(rest);
+        self.tests(rest, on);
     }
 
     fn one(&mut self) -> Kind {
@@ -415,6 +418,9 @@ impl Gen<'_> {
             String::new()
         };
         self.line(1, &format!("const all: V{k}[] = [{second}{more}];"));
+        if self.constant {
+            self.line(1, &format!("out += `${{only{k}()}};`;"));
+        }
         for _ in 0..3 + self.pick(6) {
             self.stmt(k, "i", 1);
             if waits && self.pick(3) == 0 {

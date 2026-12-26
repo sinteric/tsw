@@ -6,7 +6,7 @@ use crate::types::Ty;
 
 use super::assign::{Rhs, Spot, To, into_locals};
 use super::cond::Test;
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::{C, Check, Var, fail};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ impl<'s> Check<'s> {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let v = self.changeable(id)?;
                 let path = Path {
-                    root: v.id,
+                    root: Root::Local(v.id),
                     names: vec![],
                 };
                 let now = self.var_value(&v, at);

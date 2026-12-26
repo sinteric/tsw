@@ -3580,6 +3580,10 @@ export function label(x: f64): string {
   `number` in the same way.
 - A constant uses only the constants above it, as in JavaScript, where a
   constant read before its line stops the module.
+- A test of a constant holds after it as for a local one,
+  `if (TITLE === null) return 0;`, and for the fields of a constant too. It
+  holds in the arrow functions made there, but not in a `function` made there,
+  as `tsc` reads it.
 - An object or array constant is readonly all the way down: `STEPS` above is
   a `readonly i64[]` and `RANGE` a `Readonly<Range>`. See
   [Readonly values](#readonly-values) for what that allows.

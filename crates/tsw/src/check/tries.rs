@@ -12,7 +12,7 @@ use crate::typetab::ERROR_MESSAGE;
 use super::calls::{Counted, takes};
 use super::cond::Test;
 use super::decl::Work;
-use super::flow::{Fact, Flow, owner};
+use super::flow::{Fact, Flow, Root, owner};
 use super::infer::Code;
 use super::members::not_null;
 use super::stmt::NewVar;
@@ -27,8 +27,10 @@ struct Held {
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn changed(&mut self, root: LocalId) {
-        self.f().touched.push(root);
+    pub(crate) fn changed(&mut self, root: Root) {
+        if let Root::Local(id) = root {
+            self.f().touched.push(id);
+        }
         for i in 0..self.fr().thrown.len() {
             let now = self.fr().flow.clone();
             let before = std::mem::take(&mut self.f().thrown[i]);

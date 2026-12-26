@@ -11,7 +11,7 @@ use crate::types::{Num, Ty};
 
 use super::accessors::set_call;
 use super::assign_when::When;
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::keyed::{changing, written_key};
 use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
@@ -192,13 +192,13 @@ impl<'s> Check<'s> {
         fr.sets.push(root);
         fr.flow.forget_root(root);
         let path = Path {
-            root,
+            root: Root::Local(root),
             names: vec![],
         };
         if let Some(f) = own {
             self.f().flow.learn(&path, f);
         }
-        self.changed(root);
+        self.changed(Root::Local(root));
         Ok(())
     }
 

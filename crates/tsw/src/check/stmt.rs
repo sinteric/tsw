@@ -10,7 +10,7 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::cond::Test;
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::infer::Code;
 use super::widen::Origin;
 use super::{C, Check, Goal, Name, Returns, Var, fail};
@@ -364,7 +364,7 @@ impl<'s> Check<'s> {
         };
         let id = self.let_value(x, &ty, b, &new, d.span, out);
         let path = Path {
-            root: id,
+            root: Root::Local(id),
             names: vec![],
         };
         if let Some(f) = assigned {
@@ -372,7 +372,7 @@ impl<'s> Check<'s> {
         }
         for (name, f) in parts {
             let path = Path {
-                root: id,
+                root: Root::Local(id),
                 names: vec![&name],
             };
             self.f().flow.learn(&path, f);
