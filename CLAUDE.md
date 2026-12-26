@@ -192,6 +192,11 @@ call, so the budget covers the work between two awaits.
     member, found by the member's place (`Lib::Rank`), beside the order its
     literal named them in. `check/records.rs` checks their types, literals,
     reads, changes and `delete`, and `write/tables.rs` lays out constant ones.
+    `check/given.rs` checks `console` and the host functions that the
+    language itself asks for (`given`): each is an ordinary import,
+    `console.log(text: string)`, which a host registers with
+    `namespace("console").func("log", f)`, and a world that lacks one that the
+    program needs is an error at the call.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -632,6 +637,12 @@ that `crates/harness/package-lock.json` pins.
   the budget of a walk, the memory of one that keys come to and leave, and a
   constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
   `tests/corpus/constant_maps.ts` run them against Node.
+- `crates/tsw/tests/console.rs`: what `console` refuses, the imports it makes
+  and a world with and without them. `crates/tsw-host/tests/console.rs`: on
+  wasmi and on wasmtime, a host that keeps the lines, before and after an
+  `await`. `tests/corpus/console.ts` compares the lines with Node, as the
+  harness does for every program: `Program::take_said` in `wasm.rs`, `__said`
+  in the oracle.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

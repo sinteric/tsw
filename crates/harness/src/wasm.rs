@@ -99,6 +99,7 @@ struct Host {
     anys: Vec<Shaped>,
     reply: Option<Shaped>,
     refused: Option<i64>,
+    said: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -676,6 +677,7 @@ impl Program {
         h.strict = false;
         h.reported.clear();
         h.kept.clear();
+        h.said.clear();
         self.later.clear();
         self.held.clear();
         self.queue.clear();
@@ -740,6 +742,10 @@ impl Program {
                 "the call stack is {depth} deep after the call"
             )))
         }
+    }
+
+    pub fn take_said(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.store.data_mut().said)
     }
 
     pub fn take_later(&mut self) -> Vec<Outcome> {

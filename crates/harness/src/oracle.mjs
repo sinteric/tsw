@@ -115,6 +115,12 @@ const __math = {
   sign: (x) => (typeof x === "bigint" ? (x > 0n ? 1n : x < 0n ? -1n : 0n) : Math.sign(x)),
   abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
 };
+let __said = [];
+function __shown(x) { return String(x ?? null); }
+const console = {};
+for (const level of ["log", "info", "warn", "error", "debug"]) {
+  console[level] = (...xs) => { __said.push(level + ": " + xs.join(" ")); };
+}
 const __object = {
   keys: Object.keys,
   values: Object.values,
@@ -646,6 +652,7 @@ function __fail(e) {
 }
 function __invoke(f, args) {
   __kept = [];
+  __said = [];
   try {
     const r = globalThis[f](...args);
     if (r instanceof Promise) {
@@ -691,6 +698,7 @@ async function run(req) {
     let r;
     try {
       r = await vm.runInContext("__invoke(__name, __args)", ctx, { timeout: 5000 });
+      r.said = vm.runInContext("__said", ctx);
     } catch (e) {
       r = { t: "error", m: String(e && e.message || e) };
     }

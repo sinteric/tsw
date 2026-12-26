@@ -23,6 +23,7 @@ pub enum Answer {
 pub struct Reply {
     pub answer: Answer,
     pub later: Vec<Answer>,
+    pub said: Vec<String>,
 }
 
 impl Node {
@@ -97,9 +98,12 @@ fn to_reply(r: &Json) -> Result<Reply, String> {
         Some(xs) => xs.iter().map(answer).collect::<Result<_, _>>()?,
         None => vec![],
     };
+    let said = r.get("said").and_then(Json::as_array);
+    let said = said.map_or(&[][..], Vec::as_slice).iter();
     Ok(Reply {
         answer: answer(r)?,
         later,
+        said: said.filter_map(Json::as_str).map(str::to_owned).collect(),
     })
 }
 

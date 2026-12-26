@@ -372,3 +372,11 @@ type Awaited<T> = T extends null
       ? Awaited<V>
       : never
     : T;
+
+declare namespace console {
+  function debug(...data: unknown[]): void;
+  function error(...data: unknown[]): void;
+  function info(...data: unknown[]): void;
+  function log(...data: unknown[]): void;
+  function warn(...data: unknown[]): void;
+}

@@ -150,7 +150,9 @@ struct Prelude {
 
 impl Prelude {
     fn of(opts: &Options<'_>) -> Prelude {
-        let text = opts.world.map_or_else(String::new, World::prelude);
+        let text = opts
+            .world
+            .map_or_else(String::new, |w| w.declared(|s| !check::GIVEN.contains(&s)));
         let lines = text.matches('\n').count();
         Prelude { text, lines }
     }
@@ -418,6 +420,7 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         sharing: &sharing,
         entry_from: text.from as u32,
         library_from: text.own as u32,
+        world: opts.world,
     };
     let checked =
         check::check(&ret.program, &input).map_err(|all| CompileError::first_of(all).each(at))?;

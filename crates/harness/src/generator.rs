@@ -481,7 +481,15 @@ impl Gen<'_> {
                     self.expr(t, 0);
                     self.w(";\n");
                 }
-                None => self.w(";\n"),
+                None => {
+                    self.w("console.log(");
+                    for i in 0..self.pick(3) {
+                        self.w(if i > 0 { ", " } else { "" });
+                        let t = self.ty();
+                        self.expr(t, 0);
+                    }
+                    self.w(");\n");
+                }
             },
             5 if nested => {
                 self.w("if (");

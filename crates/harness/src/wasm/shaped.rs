@@ -12,6 +12,8 @@ const FIXED: [&str; 10] = [
     "point", "rows", "total", "half", "orZero", "many", "applyAt", "specOf", "echoRows", "snap",
 ];
 
+const CONSOLE: &str = "console";
+
 const SCALAR_CELLS: [&str; 3] = ["i64", "f64", "boolean"];
 
 fn cell_of(name: &str) -> Option<&str> {
@@ -60,7 +62,7 @@ pub(super) fn link(
 ) -> wasmtime::Result<()> {
     for imp in module.imports() {
         let (space, name) = (imp.module(), imp.name());
-        if !shaped(name) {
+        if space != CONSOLE && !shaped(name) {
             continue;
         }
         let qualified = match (space, name.split_once(']')) {
@@ -84,11 +86,17 @@ pub(super) fn link(
             }
         }
         let iface = Arc::clone(iface);
+        let own_space = space.to_owned();
         l.func_new(space, name, ft, move |mut c, args, results| {
             let vals = canon::lift_args(&mut InCaller(&mut c), &item.params, args)?;
             if item.name == "loadRows" {
                 let n = vals.first().map_or(0, Val::s64);
                 results[0] = W::I32(c.data_mut().call(Pending::Rows(n)));
+                return Ok(());
+            }
+            if own_space == CONSOLE {
+                let text = vals.first().map_or("", Val::text);
+                c.data_mut().said.push(format!("{}: {text}", item.name));
                 return Ok(());
             }
             let out = escaped(behave(&mut c, &iface, &item, vals), None)?;

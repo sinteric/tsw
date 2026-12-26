@@ -17,6 +17,7 @@ use super::arrows::Given;
 use super::destructure::From;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
+use super::given::GIVEN;
 use super::infer::Code;
 use super::inherit::ERROR;
 use super::named::param_names;
@@ -270,6 +271,14 @@ impl<'s> Check<'s> {
         }
         if self.gtypes.contains_key(space) {
             return taken_name(n.id.span, space);
+        }
+        if GIVEN.contains(&space) {
+            return fail_fix(
+                n.id.span,
+                "one-definition",
+                format!("`{space}` is part of the language: drop this declaration"),
+                Some((n.span, String::new())),
+            );
         }
         self.spaces.insert(space);
         for st in &b.body {

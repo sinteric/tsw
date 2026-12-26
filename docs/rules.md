@@ -4719,6 +4719,31 @@ export function find(n: i64): i64 {
 }
 ```
 
+## Console
+
+`console.log`, `info`, `warn`, `error` and `debug` give the host a line of
+text: what they are called with, written as text and joined by a space. They
+take what a template takes and also `null`, which is written `null`, as is a
+value that is missing; an object is refused, see
+[`template-scalars`](#template-scalars). Unlike in JavaScript, a `%d` or `%s`
+in the first text is only text, and an error is its name and message.
+
+```ts example
+export function total(name: string, prices: number[]): number {
+  console.log("adding up", name, prices.length);
+  const sum = prices.reduce((a, b) => a + b, 0);
+  if (sum < 0) console.warn(name, "is below zero:", sum);
+  return sum;
+}
+```
+
+The host shows or keeps the line as it likes. Each one is a host function in
+the namespace `console` of the module's interface, `console.log` with one
+parameter `text: string` and no result, and a module imports only those it
+calls. `console` is part of the language, so a program does not declare it,
+and one compiled against a world that lacks a function it calls is refused,
+see [`host-from-world`](#host-from-world).
+
 ## Values that cross to the host
 
 Records, lists and `T | null` cross between the program and the host the way
