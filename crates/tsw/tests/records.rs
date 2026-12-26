@@ -142,7 +142,6 @@ fn a_record_and_an_object_do_not_mix() {
             "4:13 record-keys",
         ),
         ("const p = { x: 1, [`k${n}`]: 2 };", "3:21 known-syntax"),
-        ("const p: Partial<{ x: i64 }> = {};", "3:12 known-type-form"),
         (
             "const p: Partial<Record<Name, i64 | null>> = {};",
             "3:12 one-missing-value",

@@ -135,10 +135,12 @@ impl<'s> Check<'s> {
     fn as_texts(&mut self, list: Expr) -> Expr {
         match Fact::element(&list.ty).ty {
             Ty::Lits(_) => self.elements_as(list, &Ty::Str),
-            Ty::Num(_) | Ty::Bool | Ty::Dec => self.each_element(list, &Ty::Str, |_, one| {
-                let span = one.span;
-                Expr::new(Kind::Template(vec![Bit::Value(one)]), Ty::Str, span)
-            }),
+            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Dec => {
+                self.each_element(list, &Ty::Str, |_, one| {
+                    let span = one.span;
+                    Expr::new(Kind::Template(vec![Bit::Value(one)]), Ty::Str, span)
+                })
+            }
             _ => list,
         }
     }
@@ -420,8 +422,8 @@ impl<'s> Check<'s> {
                 if let Some((back, x)) = whole {
                     return Ok(reduced(list, back, x, span));
                 }
-                let ty = match &el.fact.ty {
-                    Ty::Num(n) if *n != Num::I64 => el.fact.ty.clone(),
+                let ty = match el.fact.ty.num() {
+                    Some(n) if n != Num::I64 => Ty::Num(n),
                     _ => Ty::F64,
                 };
                 self.expr_as(start, &ty)?

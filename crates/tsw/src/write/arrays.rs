@@ -173,7 +173,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(x));
         self.e(I::LocalGet(y));
         match el {
-            Ty::Num(n) => {
+            Ty::Num(n) | Ty::Nums(n, _) => {
                 self.num_eq(*n, true);
                 if n.is_float() && nan_is_nan {
                     self.e(I::LocalGet(x));

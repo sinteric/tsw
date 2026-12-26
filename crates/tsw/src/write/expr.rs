@@ -169,7 +169,7 @@ impl<'c> Out<'c> {
                 self.e(I::LocalGet(a));
                 self.e(I::I32Load(ma(off + 8, 2)));
             }
-            Ty::Num(n) => self.e(n.load(off)),
+            Ty::Num(n) | Ty::Nums(n, _) => self.e(n.load(off)),
             _ => self.e(I::I32Load(ma(off, 2))),
         }
     }
@@ -189,7 +189,7 @@ impl<'c> Out<'c> {
                 self.e(I::LocalGet(tag));
                 self.e(I::I32Store(ma(off + 8, 2)));
             }
-            Ty::Num(n) => self.e(n.store(off)),
+            Ty::Num(n) | Ty::Nums(n, _) => self.e(n.store(off)),
             _ => self.e(I::I32Store(ma(off, 2))),
         }
     }

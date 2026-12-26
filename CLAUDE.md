@@ -259,6 +259,14 @@ call, so the budget covers the work between two awaits.
     finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
     after each call of one, and the jumps through `finally`.
+    `check/operators.rs` reads `keyof T`, `T["name"]`, `T[number]` and `typeof
+    x` in a type, `check/reshape.rs` makes the types of `Partial`, `Required`,
+    `Pick`, `Omit`, `Exclude`, `Extract` and `NonNullable` and puts a union of
+    literals together, and `check/left_out.rs` refuses the parts of TypeScript
+    that tsw leaves out and says what to write. A union of numbers,
+    `1 | 2 | 3`, is `Ty::Nums` (`types.rs`), the type of a place only: a value
+    read from it is a plain number with the numbers it may be as its `known`,
+    so it calculates as one, and it stays in the program.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
     `crossed.rs` walks every type that crosses. For a map, a set, a record and a
@@ -737,6 +745,17 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/type_operators.rs`: values against a type made from another
+  one, and the errors of a type that cannot be made.
+  `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,
+  `abstract`, a class that extends another, mapped and conditional types and
+  `for ... in`. `tests/corpus/type_operators.ts` runs such types against Node.
+- `crates/tsw/tests/number_unions.rs`: which numbers a union of numbers takes,
+  where a list or an object of them goes, a `switch` on all of them and that
+  they stay in the program. `crates/tsw-host/tests/number_unions.rs`: on wasmi
+  and on wasmtime, kept functions, map keys, an `await` with a compaction and
+  JSON. `tests/corpus/number_unions.ts` runs them against Node, and generated
+  programs have them as fields, as keys and in JSON.
 - `crates/tsw/tests/class_members.rs`: the errors of `#name`s, getters and
   setters, static members and a private constructor, and the fix of a static
   field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and

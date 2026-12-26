@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Expression, FormalParameter, IdentifierReference, Program};
+use oxc_ast::ast::{
+    Expression, FormalParameter, IdentifierReference, Program, TSType, VariableDeclarator,
+};
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
@@ -47,6 +49,7 @@ mod held;
 mod infer;
 mod inherit;
 mod json;
+mod left_out;
 mod library;
 mod literal;
 mod loops;
@@ -56,12 +59,14 @@ mod nested;
 mod numbers;
 mod objects;
 mod objlit;
+mod operators;
 mod optional;
 mod powers;
 mod readonly;
 mod recall;
 mod records;
 pub(crate) mod regex;
+mod reshape;
 mod resolve;
 mod rest;
 mod sigs;
@@ -86,6 +91,7 @@ pub(crate) use given::GIVEN;
 pub(crate) use regex::PATTERN;
 use through::Through;
 pub(crate) use values::kept_in_env;
+pub(crate) use widen::mixed;
 
 use consts::ConstDef;
 use flow::{Fact, Flow};
@@ -289,7 +295,9 @@ pub(crate) struct Check<'s> {
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     pub(crate) alias_depth: usize,
     pub(crate) bodies: HashMap<usize, objects::Body<'s>>,
+    pub(crate) cases: HashMap<usize, (&'s str, &'s TSType<'s>)>,
     pub(crate) extending: Vec<usize>,
+    pub(crate) filling: Vec<objects::Filling<'s>>,
     pub(crate) unsettled: BTreeMap<usize, objects::Unsettled>,
     pub(crate) variants: HashSet<usize>,
     pub(crate) filled: bool,
@@ -322,7 +330,8 @@ pub(crate) struct Check<'s> {
     pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
     pub(crate) consts: Vec<Option<ConstDef<'s>>>,
     pub(crate) const_names: HashMap<&'s str, usize>,
-    pub(crate) later_consts: Vec<&'s str>,
+    pub(crate) const_decls: HashMap<&'s str, &'s VariableDeclarator<'s>>,
+    pub(crate) defining: Vec<&'s VariableDeclarator<'s>>,
     pub(crate) in_const: bool,
     pub(crate) getters: HashSet<Span>,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
@@ -392,6 +401,8 @@ impl<'s> Check<'s> {
             aliases: HashMap::new(),
             alias_depth: 0,
             bodies: HashMap::new(),
+            cases: HashMap::new(),
+            filling: vec![],
             extending: vec![],
             unsettled: BTreeMap::new(),
             variants: HashSet::new(),
@@ -426,7 +437,8 @@ impl<'s> Check<'s> {
             consts: vec![],
             const_names: HashMap::new(),
             getters: HashSet::new(),
-            later_consts: vec![],
+            const_decls: HashMap::new(),
+            defining: vec![],
             in_const: false,
             numbers: vec![],
             origins: vec![None; input.scoping.symbols_len()],

@@ -892,12 +892,17 @@ impl<'s> Check<'s> {
         let one = |v: &Value| match (names.there(), v) {
             (Ty::Lits(set), Value::Str(s)) => self.t.lit_index(*set, s).is_some(),
             (Ty::Is(is), Value::Bool(b)) => is == b,
+            (Ty::Nums(_, all), v @ Value::Num(_)) => all.contains(v),
             _ => false,
         };
         literal?.vals.iter().all(one).then_some(names)
     }
 
     fn bind_type(&self, p: &str, slot: &mut Option<Bound>, got: &Fact, span: Span) -> C<()> {
+        let got = &match got.ty.clone().held_to(got.known.as_ref()) {
+            ty if ty == got.ty => got.clone(),
+            ty => Fact { ty, known: None },
+        };
         let ty = match &got.ty {
             Ty::NullLit => return Ok(()),
             Ty::Void => {

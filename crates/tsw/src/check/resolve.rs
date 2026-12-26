@@ -1,10 +1,13 @@
 use oxc_ast::ast::{
-    FormalParameters, PropertyKey, TSFunctionType, TSLiteral, TSLiteralType, TSMethodSignature,
-    TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
-    TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
+    Expression, FormalParameters, NumericLiteral, PropertyKey, TSFunctionType, TSLiteral,
+    TSLiteralType, TSMethodSignature, TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation,
+    TSTypeName, TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
+    UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::known::Value;
+use crate::syntax::float_text;
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
 use super::objects::{bare, parts_of};
@@ -12,6 +15,8 @@ use super::records::sole_index;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) const LONE: &str = "this string has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character";
+
+const EXACT: f64 = 9_007_199_254_740_991.0;
 
 const FN_FORM: &str = "a function type is `(a: T, b: U) => R`";
 
@@ -54,12 +59,34 @@ impl<'s> Check<'s> {
         let s = match &l.literal {
             TSLiteral::StringLiteral(s) => s,
             TSLiteral::BooleanLiteral(b) => return Ok(Ty::Is(b.value)),
+            TSLiteral::NumericLiteral(n) => return self.single_num(n, false, l.span),
+            TSLiteral::UnaryExpression(u)
+                if u.operator == UnaryOperator::UnaryNegation
+                    && let Expression::NumericLiteral(n) = &u.argument =>
+            {
+                return self.single_num(n, true, l.span);
+            }
             _ => return fail(l.span, "known-type-form", "this type form is not supported"),
         };
         let Some(v) = s.value.as_str() else {
             return fail(s.span, "whole-characters", LONE);
         };
         Ok(Ty::Lits(self.t.lit_set(vec![v.to_owned()])))
+    }
+
+    fn single_num(&self, n: &NumericLiteral<'_>, neg: bool, span: Span) -> C<Ty> {
+        let raw = n.raw.as_ref().map_or("", oxc_ast::ast::Str::as_str);
+        let v = if neg { -n.value } else { n.value };
+        let float = float_text(raw);
+        if !float && v.abs() > EXACT {
+            return fail(
+                span,
+                "number-in-range",
+                "a number written as a type is at most 2^53 - 1, where every whole number has its own `number`",
+            );
+        }
+        let base = if float { Num::F64 } else { Num::I64 };
+        Ok(Ty::nums(base, &[Value::num(v)]))
     }
 
     fn resolve_union(&mut self, u: &'s TSUnionType<'s>, whole: &'s TSType<'s>) -> C<Ty> {
@@ -82,7 +109,11 @@ impl<'s> Check<'s> {
     fn nullable(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
         let inner = self.resolve(t)?;
         match inner {
-            Ty::Null(..) if self.is_param(t) => Ok(inner),
+            Ty::Null(..)
+                if self.is_param(t) || matches!(bare(t), TSType::TSIndexedAccessType(_)) =>
+            {
+                Ok(inner.or_null())
+            }
             Ty::Null(..) => fail(span, "null-with-a-type", "`T | null | null`"),
             Ty::Void => fail(
                 span,
@@ -99,54 +130,11 @@ impl<'s> Check<'s> {
     }
 
     fn one_of(&mut self, all: &[&'s TSType<'s>], span: Span) -> C<Ty> {
-        let mut text = false;
-        let mut null = false;
-        let mut flags = true;
-        let mut members: Vec<String> = vec![];
-        let mut other = false;
+        let mut parts = vec![];
         for m in all {
-            text |= str_lit(m).is_some();
-            let t = match m {
-                TSType::TSLiteralType(_) | TSType::TSTypeReference(_) => self.resolve(m)?,
-                _ => Ty::Void,
-            };
-            let t = match t {
-                Ty::Null(t, _) => {
-                    null = true;
-                    *t
-                }
-                t => t,
-            };
-            flags &= matches!(t, Ty::Is(_) | Ty::Bool);
-            let Ty::Lits(i) = t else {
-                other = true;
-                continue;
-            };
-            for v in &self.t.lits[i].members {
-                if !members.contains(v) {
-                    members.push(v.clone());
-                }
-            }
+            parts.push((self.resolve(m)?, m.span()));
         }
-        let ty = match other {
-            false => Ty::Lits(self.t.lit_set(members)),
-            true if flags => Ty::Bool,
-            true if text => {
-                return fail(
-                    span,
-                    "literals-only-union",
-                    "a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart",
-                );
-            }
-            true => {
-                return fail(
-                    span,
-                    "no-unions-across",
-                    "a union of types is made of object types with a field that tells them apart: `{ kind: \"a\"; a: A } | { kind: \"b\"; b: B }`; other unions are only `T | null`",
-                );
-            }
-        };
-        Ok(if null { ty.or_null() } else { ty })
+        self.one_type_of(parts, span)
     }
 
     fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> C<Ty> {
@@ -157,6 +145,19 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn named_type(
+        &mut self,
+        n: &'s str,
+        args: Option<&'s TSTypeParameterInstantiation<'s>>,
+        span: Span,
+    ) -> C<Ty> {
+        let t = self.type_named(n, args, span)?;
+        if !self.filled && !self.defining.is_empty() {
+            self.whole_within(&t, span)?;
+        }
+        Ok(t)
+    }
+
+    fn type_named(
         &mut self,
         n: &'s str,
         args: Option<&'s TSTypeParameterInstantiation<'s>>,
@@ -176,6 +177,11 @@ impl<'s> Check<'s> {
         }
         if let Some(ta) = args
             && let Some(t) = self.record_ref(n, &ta.params, span)?
+        {
+            return Ok(t);
+        }
+        if let Some(ta) = args
+            && let Some(t) = self.reshaped_ref(n, &ta.params, span)?
         {
             return Ok(t);
         }
@@ -265,6 +271,11 @@ impl<'s> Check<'s> {
                     }
                 }
             }
+            TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Keyof => {
+                self.keyof(o)?
+            }
+            TSType::TSIndexedAccessType(x) => self.index_named(x)?,
+            TSType::TSTypeQuery(q) => self.type_query(q)?,
             TSType::TSTupleType(l) => self.tuple_type(l)?,
             TSType::TSUnionType(u) => self.resolve_union(u, t)?,
             TSType::TSTypeLiteral(l) => match sole_index(&l.members) {

@@ -423,7 +423,7 @@ impl<'s> Check<'s> {
                 (Item::Field(f), Some(x)) => {
                     let p = self.t.field_named(st, f.name).expect("its type was read");
                     let own = &fields[p].1;
-                    let whole = self.t.assignable(&x.ty, own);
+                    let whole = self.t.assignable(&x.ty, &own.clone().opened().0);
                     shared |= !whole;
                     Part::Field(
                         p,
@@ -705,20 +705,10 @@ impl<'s> Check<'s> {
             _ => {}
         }
         let own = x.known.as_ref().filter(|k| !k.fresh && !k.is_empty());
-        let ty = match own.map(|k| &k.vals[..]) {
-            Some([Value::Bool(b)]) if x.ty == Ty::Bool => Ty::Is(*b),
-            Some(all @ [Value::Str(_), ..]) => {
-                let text = |v: &Value| match v {
-                    Value::Str(s) => Some(s.to_string()),
-                    _ => None,
-                };
-                let set = self.t.lit_set(all.iter().filter_map(text).collect());
-                match x.ty {
-                    Ty::Null(_, n) => Ty::Lits(set).or(Some(n)),
-                    _ => Ty::Lits(set),
-                }
-            }
-            _ => x.ty.clone().value(),
+        let own = own.filter(|_| x.ty.there().num().is_none()).cloned();
+        let ty = match self.known_type(&x.ty, own.as_ref()) {
+            t if t == x.ty => t.value(),
+            t => t,
         };
         let x = self.as_lits(x, Some(&ty));
         Ok(self.convert(x, &ty))

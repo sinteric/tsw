@@ -141,7 +141,7 @@ impl<'s> Check<'s> {
         let Some(key) = key.and_then(|i| args.get(i)) else {
             return Ok(());
         };
-        let value = matches!(key.there(), Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_));
+        let value = key.there().compared();
         if value && key.nil() != Some(Nil::Either) {
             return Ok(());
         }

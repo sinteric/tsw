@@ -19,10 +19,13 @@ enum Ty {
     OptPair,
     Duo,
     ReadDuo,
+    Rank,
+    High,
+    Rate,
     OptDuo,
 }
 
-const NAMES: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "k", "m"];
+const NAMES: [&str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "k", "m", "r", "s"];
 
 #[derive(Clone, PartialEq)]
 struct Field {
@@ -111,6 +114,9 @@ impl Ty {
             Ty::One => "{ a: i64 }",
             Ty::Duo | Ty::OptDuo => "[string, i64]",
             Ty::ReadDuo => "readonly [string, i64]",
+            Ty::Rank => "1 | 2 | 3",
+            Ty::High => "2 | 1",
+            Ty::Rate => "-1 | 0.5 | 2",
         }
     }
 
@@ -125,6 +131,8 @@ impl Ty {
             "g" => &[Ty::Ints, Ty::ReadInts],
             "h" => &[Ty::Pair, Ty::One, Ty::OptPair],
             "m" => &[Ty::Duo, Ty::ReadDuo, Ty::OptDuo],
+            "r" => &[Ty::Rank, Ty::High, Ty::Int],
+            "s" => &[Ty::Rate, Ty::Float],
             _ => &[Ty::OptInt, Ty::MaybeInt],
         }
     }
@@ -138,6 +146,9 @@ impl Ty {
                     | (Ty::Ints, Ty::ReadInts)
                     | (Ty::Pair, Ty::One | Ty::OptPair)
                     | (Ty::Duo, Ty::ReadDuo | Ty::OptDuo)
+                    | (Ty::High, Ty::Rank | Ty::Int)
+                    | (Ty::Rank, Ty::Int)
+                    | (Ty::Rate, Ty::Float)
             )
     }
 
@@ -213,7 +224,9 @@ fn read_maybe(x: &str, f: &Field) -> String {
         Ty::Text | Ty::Three | Ty::Two | Ty::MaybeText | Ty::OptText => {
             format!("${{{at} ?? \"-\"}}")
         }
-        Ty::Int | Ty::Float | Ty::MaybeInt | Ty::OptInt => format!("${{{at} ?? -1}}"),
+        Ty::Int | Ty::Float | Ty::MaybeInt | Ty::OptInt | Ty::Rank | Ty::High | Ty::Rate => {
+            format!("${{{at} ?? -1}}")
+        }
         Ty::Flag => format!("${{{at} ?? false}}"),
         Ty::Ints | Ty::ReadInts => format!("${{{at}[0] ?? 0}}${{{at}.length ?? -1}}"),
         Ty::Pair => format!("${{{at}.a ?? -2}}${{{at}.b.length ?? -3}}"),
@@ -247,6 +260,9 @@ fn change(x: &str, f: &Field) -> Option<String> {
         Ty::Three => format!("{at} = \"z\";"),
         Ty::Two => format!("{at} = {at} === \"y\" ? \"x\" : \"y\";"),
         Ty::ReadDuo => format!("{at} = [{at}[0], 8];"),
+        Ty::Rank => format!("{at} = {at} === 1 ? 3 : 1;"),
+        Ty::High => format!("if ({at} < 2) {{ {at} = 2; }}"),
+        Ty::Rate => format!("{at} = {at} > 0.5 ? -1 : {at};"),
         _ => format!("{at} = [4, 5];"),
     })
 }
@@ -332,8 +348,19 @@ impl Gen<'_> {
     fn record(&mut self, i: usize) {
         let fields = self.fields(1);
         let written = type_of(&fields, None, 0);
-        let shown = match self.pick(3) {
+        let shown = match self.pick(5) {
             0 => written,
+            3 => self.kept_of(i, &fields),
+            4 => {
+                let extra = [Field {
+                    name: "zz",
+                    ty: Ty::Pair,
+                    kept: false,
+                }];
+                let wide = [&fields[..], &extra].concat();
+                self.line(&format!("type W{i} = {};", type_of(&wide, None, 0)));
+                format!("Omit<W{i}, \"zz\">")
+            }
             1 => {
                 self.line(&format!("type R{i} = {written};"));
                 format!("R{i}")
@@ -355,6 +382,20 @@ impl Gen<'_> {
         };
         self.show_and_poke(i, &of);
         self.records.push(of);
+    }
+
+    fn kept_of(&mut self, i: usize, fields: &[Field]) -> String {
+        let extra = Field {
+            name: "zz",
+            ty: Ty::Text,
+            kept: false,
+        };
+        let mut wide = fields.to_vec();
+        wide.insert(self.pick(fields.len() + 1), extra);
+        self.line(&format!("interface W{i} {}", type_of(&wide, None, 0)));
+        let names: Vec<String> = fields.iter().map(|f| format!("\"{}\"", f.name)).collect();
+        self.line(&format!("type R{i} = Pick<W{i}, {}>;", names.join(" | ")));
+        format!("R{i}")
     }
 
     fn show_and_poke(&mut self, i: usize, of: &Record) {
@@ -487,6 +528,9 @@ impl Gen<'_> {
             Ty::Float => format!("{k}.5"),
             Ty::Three => ["\"x\"", "\"y\"", "\"z\""][k % 3].to_owned(),
             Ty::Two => ["\"x\"", "\"y\""][k % 2].to_owned(),
+            Ty::Rank => ["1", "2", "3"][k % 3].to_owned(),
+            Ty::High => ["1", "2"][k % 2].to_owned(),
+            Ty::Rate => ["-1", "0.5", "2"][k % 3].to_owned(),
             Ty::Ints | Ty::ReadInts => format!("[{n}, {k}]"),
             Ty::Pair | Ty::OptPair => format!("{{ a: {n}, b: \"h{k}\" }}"),
             Ty::One => format!("{{ a: {n} }}"),

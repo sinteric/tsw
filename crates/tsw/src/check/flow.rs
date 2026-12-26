@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
@@ -51,6 +52,18 @@ impl Fact {
 
     pub(crate) fn list(self) -> Ty {
         Ty::list(self.ty, self.known)
+    }
+
+    pub(crate) fn opened(self) -> Fact {
+        let (ty, own) = self.ty.opened();
+        Fact {
+            ty,
+            known: self.known.or(own),
+        }
+    }
+
+    pub(crate) fn held(self) -> Ty {
+        self.ty.held_to(self.known.as_ref())
     }
 
     pub(crate) fn or_null(self) -> Fact {
@@ -125,7 +138,8 @@ impl Flow {
         }
         let at = self.facts.entry(p.root).or_default();
         at.retain(|(n, _)| !same(n, &p.names));
-        at.push((p.names.iter().map(|n| (*n).to_owned()).collect(), f));
+        let names = p.names.iter().map(|n| (*n).to_owned());
+        at.push((names.collect(), f.opened()));
     }
 
     pub(crate) fn forget(&mut self, p: &Path<'_>) {
@@ -308,6 +322,7 @@ impl Check<'_> {
     }
 
     fn wider(&self, a: &Fact, b: &Fact) -> Option<Fact> {
+        let (a, b) = (&a.clone().opened(), &b.clone().opened());
         let known = match (&a.ty, &b.ty) {
             (Ty::Never | Ty::NullLit, _) => b.known.clone(),
             (_, Ty::Never | Ty::NullLit) => a.known.clone(),
@@ -353,6 +368,7 @@ impl Check<'_> {
             Ty::Never | Ty::NullLit => vec![],
             Ty::Bool => vec![Value::Bool(true), Value::Bool(false)],
             Ty::Is(b) => vec![Value::Bool(*b)],
+            Ty::Nums(_, vals) => return Some(Known::listed(Rc::clone(vals))),
             Ty::Lits(set) => {
                 let ms = &self.t.lits[*set].members;
                 ms.iter().map(|m| Value::Str(m.as_str().into())).collect()
@@ -385,6 +401,7 @@ impl Check<'_> {
 
     pub(crate) fn exact(&self, ty: &Ty, x: &Expr) -> Fact {
         let own = self.own(x);
+        let (ty, _) = &ty.clone().opened();
         let none = own.ty == Ty::NullLit;
         let known = own.known.clone().or_else(|| none.then(Known::none));
         Fact {
@@ -405,6 +422,7 @@ impl Check<'_> {
     }
 
     pub(crate) fn both(&self, a: Fact, b: &Fact) -> Fact {
+        let (a, b) = (a.opened(), &b.clone().opened());
         let ty = self.wider_ty(&a.ty, &b.ty).unwrap_or_else(|| a.ty.clone());
         let known = match (&a.known, &b.known) {
             (Some(x), Some(y)) => Some(x.or(y)),
@@ -419,13 +437,15 @@ impl Check<'_> {
         if own.ty == Ty::Never {
             return None;
         }
-        let (ty, holds) = self.reduced(declared, &own.ty);
+        let (shown, held) = declared.clone().opened();
+        let (ty, holds) = self.reduced(&shown, &own.ty);
+        let holds = holds || held.is_some() && own.ty != Ty::NullLit;
         let known = self.values(&own).filter(|_| holds).map(|k| Known {
             fresh: k.fresh && matches!(declared, Ty::Bool),
             ..k
         });
         let known = known.filter(|k| !self.every_value(&ty, k));
-        (ty != *declared || known.is_some()).then_some(Fact { ty, known })
+        (ty != shown || known.is_some()).then_some(Fact { ty, known })
     }
 
     fn reduced(&self, declared: &Ty, own: &Ty) -> (Ty, bool) {

@@ -13,6 +13,7 @@ use super::accessors::{getter, plain, setter};
 use super::arrows::Given;
 use super::decl::{Job, Work};
 use super::infer::Code;
+use super::left_out::{no_abstract, one_signature_each};
 use super::named::param_names;
 use super::{C, Check, Fill, Frame, fail};
 
@@ -43,7 +44,7 @@ fn field_name<'s>(p: &'s PropertyDefinition<'s>) -> C<&'s str> {
         );
     };
     if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition {
-        return fail(p.span, "no-abstract", "abstract fields are not supported");
+        return no_abstract(p.span);
     }
     if p.definite {
         return fail(
@@ -82,11 +83,7 @@ impl<'s> Check<'s> {
             );
         }
         if c.r#abstract {
-            return fail(
-                c.span,
-                "no-abstract",
-                "abstract classes are not supported (there is no inheritance)",
-            );
+            return no_abstract(c.span);
         }
         if !c.decorators.is_empty() {
             return fail(c.span, "plain-members", "decorators are not supported");
@@ -190,6 +187,7 @@ impl<'s> Check<'s> {
     pub(crate) fn class_members(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
         let st = self.t.classes[ci].st;
         let cname = self.t.structs[st].name.clone();
+        one_signature_each(c)?;
         self.fields_beside_methods(ci, c)?;
         let mut own = None;
         for el in &c.body.body {
@@ -323,11 +321,14 @@ impl<'s> Check<'s> {
     }
 
     fn method_checks(&self, m: &'s MethodDefinition<'s>) -> C<()> {
-        if m.r#override || m.r#type == MethodDefinitionType::TSAbstractMethodDefinition {
+        if m.r#type == MethodDefinitionType::TSAbstractMethodDefinition {
+            return no_abstract(m.span);
+        }
+        if m.r#override {
             return fail(
                 m.span,
                 "no-extends",
-                "`override` and `abstract` methods are not supported: a class adds methods to the one it extends, under names of their own",
+                "`override` is not part of the language: a class adds methods to the one it extends, under names of their own",
             );
         }
         if !m.decorators.is_empty() {

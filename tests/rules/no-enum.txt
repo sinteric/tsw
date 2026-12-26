@@ -1,0 +1,1 @@
+1:1: `enum` is not part of the language: write the names as a union, `type Color = "Red" | "Blue"`, and `"Red"` where `Color.Red` stood [no-enum]

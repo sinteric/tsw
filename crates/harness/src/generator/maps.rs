@@ -21,7 +21,10 @@ struct Key {
     fixed: [&'static str; 4],
 }
 
-const KEYS: [Key; 9] = [
+const RANK: &str = "1 | 2 | 3";
+const RATE: &str = "-1.25 | 0.5 | 2";
+
+const KEYS: [Key; 11] = [
     Key {
         ty: "i64",
         made: "(#) % 40",
@@ -61,6 +64,16 @@ const KEYS: [Key; 9] = [
         ty: "Size",
         made: "((#) % 3 === 0 ? \"small\" : (#) % 3 === 1 ? \"large\" : \"huge\")",
         fixed: ["\"small\"", "\"large\"", "\"huge\"", "\"small\""],
+    },
+    Key {
+        ty: RANK,
+        made: "((#) % 3 === 0 ? 1 : (#) % 3 === 1 ? 2 : 3)",
+        fixed: ["1", "3", "2", "1"],
+    },
+    Key {
+        ty: RATE,
+        made: "((#) % 3 === 0 ? 0.5 : (#) % 3 === 1 ? -1.25 : 2)",
+        fixed: ["-1.25", "2", "0.5", "2"],
     },
     Key {
         ty: "boolean",
@@ -221,11 +234,16 @@ impl Gen<'_> {
         }
     }
 
+    fn stays(&self) -> bool {
+        [RANK, RATE].contains(&self.key.ty)
+    }
+
     fn made(&mut self, n: &str, d: usize) {
         let ty = self.key.ty;
         if self.pick(2) == 0 {
             let (v, on) = (self.name("m"), self.some(true));
             let line = match self.pick(5) {
+                3 | 4 if self.stays() => format!("const {v} = new Map([...{on}]);"),
                 0 => format!("const {v} = new Map({on});"),
                 3 => format!("const {v} = cell({on}).get();"),
                 4 => format!("const {v} = new Map(cell<[{ty}, i64][]>([...{on}]).get());"),
@@ -247,6 +265,7 @@ impl Gen<'_> {
         let (v, on, by) = (self.name("s"), self.some(false), self.some(false));
         let line = match self.pick(4) {
             0 => format!("const {v} = new Set({on});"),
+            3 if self.stays() => format!("const {v} = new Set([...{on}]);"),
             3 => format!("const {v} = new Set(cell({on}).get());"),
             1 => format!("const {v} = new Set({}.keys());", self.some(true)),
             _ => {

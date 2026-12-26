@@ -39,8 +39,8 @@ impl<'c> Out<'c> {
                 self.e(I::Call(self.fb + F_SHASH));
                 return;
             }
-            Ty::Num(n) if n.is_float() => self.float_bits(*n),
-            Ty::Num(n) if n.val() == ValType::I64 => {}
+            Ty::Num(n) | Ty::Nums(n, _) if n.is_float() => self.float_bits(*n),
+            Ty::Num(n) | Ty::Nums(n, _) if n.val() == ValType::I64 => {}
             _ => self.e(I::I64ExtendI32U),
         }
         let h = self.tmp(ValType::I64);

@@ -83,45 +83,31 @@ impl<'s> Check<'s> {
                 let (key, value) = (self.resolve(k)?, self.resolve(v)?);
                 self.record_type(key, value, k.span()).map(Some)
             }
-            (PARTIAL, [t]) => {
-                let inner = self.resolve(t)?;
-                let ro = inner.readonly();
-                let Some(own) = self.t.record(&inner) else {
-                    return fail(
-                        span,
-                        FORM_RULE,
-                        format!(
-                            "`Partial` is for a `Record`, `Partial<Record<K, V>>`, and {} is not one: write a type whose fields may be left out, `{{ name?: string }}`",
-                            self.name(&inner)
-                        ),
-                    );
-                };
-                if own.args[1].nil().is_some() {
-                    return fail(
-                        span,
-                        "one-missing-value",
-                        format!(
-                            "a key may be left out of {}, and its value may be `null` too: keep one of them, `Record<K, V | null>` or `Partial<Record<K, V>>`",
-                            Self::note_record(
-                                PARTIAL,
-                                [&own.args[0], &own.args[1]].map(|t| self.name(t))
-                            )
-                            .expect("a record")
-                        ),
-                    );
-                }
-                let made = self.record_kind(PARTIAL, own.args, span)?;
-                Ok(Some(if ro { made.deep() } else { made }))
-            }
-            (RECORD | PARTIAL, _) => fail(
+            (RECORD, _) => fail(
                 span,
                 "type-argument-count",
-                format!(
-                    "write `Record<string, i64>` or `Partial<Record<K, i64>>`, not `{n}` alone"
-                ),
+                "write `Record<string, i64>`, with the type of the keys and of the values",
             ),
             _ => Ok(None),
         }
+    }
+
+    pub(crate) fn partial_record(&mut self, whole: &Ty, span: Span) -> C<Ty> {
+        let own = self.t.record(whole.there()).expect("a record");
+        if own.args[1].nil().is_some() {
+            return fail(
+                span,
+                "one-missing-value",
+                format!(
+                    "a key may be left out of {}, and its value may be `null` too: keep one of them, `Record<K, V | null>` or `Partial<Record<K, V>>`",
+                    Self::note_record(PARTIAL, [&own.args[0], &own.args[1]].map(|t| self.name(t)))
+                        .expect("a record")
+                ),
+            );
+        }
+        let made = self.record_kind(PARTIAL, own.args, span)?;
+        let made = if whole.readonly() { made.deep() } else { made };
+        Ok(made.or(whole.nil()))
     }
 
     pub(crate) fn index_type(&mut self, ix: &'s TSIndexSignature<'s>) -> C<Ty> {
@@ -140,7 +126,7 @@ impl<'s> Check<'s> {
         Ok(if ix.readonly { made.deep() } else { made })
     }
 
-    fn record_type(&mut self, key: Ty, value: Ty, span: Span) -> C<Ty> {
+    pub(crate) fn record_type(&mut self, key: Ty, value: Ty, span: Span) -> C<Ty> {
         super::resolve::array_of(value.clone(), span)?;
         let kind = match &key {
             Ty::Str => RECORD,
@@ -148,7 +134,9 @@ impl<'s> Check<'s> {
             t => {
                 let shown = self.name(t);
                 let instead = match t {
-                    Ty::Num(_) => format!(": use `Map<{shown}, {}>`", self.name(&value)),
+                    Ty::Num(_) | Ty::Nums(..) => {
+                        format!(": use `Map<{shown}, {}>`", self.name(&value))
+                    }
                     _ => String::new(),
                 };
                 return fail(
@@ -163,7 +151,7 @@ impl<'s> Check<'s> {
         self.record_kind(kind, vec![key, value], span)
     }
 
-    fn record_kind(&mut self, kind: &str, args: Vec<Ty>, span: Span) -> C<Ty> {
+    pub(crate) fn record_kind(&mut self, kind: &str, args: Vec<Ty>, span: Span) -> C<Ty> {
         let name = self.own_name(kind);
         self.inst_type(name, args, span)
     }

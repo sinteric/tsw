@@ -31,7 +31,7 @@ impl Out<'_> {
     pub(crate) fn cflat(&self, t: &Ty) -> Vec<ValType> {
         match t {
             Ty::Void | Ty::NullLit | Ty::Never => vec![],
-            Ty::Num(n) => vec![n.val()],
+            Ty::Num(n) | Ty::Nums(n, _) => vec![n.val()],
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.cflat(&w.flat()),
@@ -127,7 +127,7 @@ impl Out<'_> {
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
         match t {
             Ty::Void | Ty::NullLit | Ty::Never => (0, 1),
-            Ty::Num(n) => (n.bytes(), n.bytes()),
+            Ty::Num(n) | Ty::Nums(n, _) => (n.bytes(), n.bytes()),
             Ty::Dec => (16, 8),
             Ty::Bool => (1, 1),
             Ty::Lits(i) => {

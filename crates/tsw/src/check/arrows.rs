@@ -492,7 +492,8 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        for (t, p) in given.iter().map(|g| &g.fact.ty).zip(params) {
+        for (t, p) in given.iter().map(|g| g.fact.clone().held()).zip(params) {
+            let t = &t;
             if !self.same_value(t, p) {
                 return fail(
                     span,
@@ -527,8 +528,9 @@ impl<'s> Check<'s> {
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
-            let from = t.from.clone();
-            let t = &mut t.fact.ty;
+            let (from, held) = (t.from.clone(), t.fact.clone().held());
+            let fact = &mut t.fact;
+            let t = &held;
             let widened = |s: &mut Self| from.is_some_and(|from| s.widen(&from, t, &pt));
             if !self.same_value(t, &pt) && !widened(self) {
                 return fail(
@@ -542,13 +544,13 @@ impl<'s> Check<'s> {
                     ),
                 );
             }
-            *t = pt;
+            fact.ty = pt;
         }
         Ok(out)
     }
 
     fn same_value(&self, from: &Ty, to: &Ty) -> bool {
-        from.plain() == to.plain() && self.t.assignable(from, to)
+        self.t.bare(from) == self.t.bare(to) && self.t.assignable(from, to)
     }
 
     fn ro_hint(&self, from: &Ty, to: &Ty) -> String {

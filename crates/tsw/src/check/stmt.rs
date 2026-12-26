@@ -325,7 +325,7 @@ impl<'s> Check<'s> {
             return self.define_local(b, Code::Arrow(f, None), typed, out);
         }
         let x = self.initial(init, written.as_ref(), out)?;
-        let ty = match x.ty.clone() {
+        let ty = match written.clone().unwrap_or_else(|| x.ty.clone()) {
             Ty::NullLit => {
                 return fail(
                     d.span,
@@ -522,7 +522,7 @@ fn refused(s: &Statement<'_>) -> C<()> {
         Statement::ForInStatement(_) => fail(
             span,
             "known-statement",
-            "`for ... in` is not supported: go through the values with `for (const x of xs)`",
+            "`for ... in` is not part of the language: go through the values with `for (const x of xs)`, and through the keys of a `Record` with `for (const k of Object.keys(r))`",
         ),
         _ => fail(span, "known-statement", "statement not supported"),
     }

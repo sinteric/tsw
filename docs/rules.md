@@ -168,7 +168,11 @@ below the code's `###` heading, and their errors carry the code above.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`, see
   [Object types](#object-types).
 - A union of string literals, `type Size = "small" | "large"`, see
-  [String unions](#string-unions).
+  [String unions](#string-unions), and one of numbers, `1 | 2 | 3`, see
+  [Number unions](#number-unions).
+- A type can be made from another one, `keyof T`, `T["name"]`, `typeof x`,
+  `Partial<T>`, `Pick<T, "a">`, see
+  [Types made from other types](#types-made-from-other-types).
 - Copies: `[...xs, 4]` and `{ ...p, x: 3 }` make new values. `readonly T[]`
   and `Readonly<P>` are only read, see [Readonly values](#readonly-values).
 - `null` stands for "no value", and `undefined` is not written. `T | null` is narrowed by `if (x !== null)`,
@@ -740,8 +744,9 @@ export function start(): i64 {
 ### `known-type-form`
 
 A type is a name, an array, a tuple, a function type, a union with `null`, a
-union of strings or a union of object types with a `kind`. A tuple type names
-a fixed number of values.
+union of strings, a union of numbers, a union of object types with a `kind`,
+or one [made from other types](#types-made-from-other-types). A tuple type
+names a fixed number of values.
 
 ```ts reject known-type-form
 type Line = [string, ...i64[]];
@@ -1585,7 +1590,9 @@ export function run(n: i64): i64 {
 
 ### `known-statement`
 
-`for ... in` and `with` are not statements of the language.
+`for ... in` and `with` are not statements of the language. `for ... of` goes
+through the values of a list, and `for (const k of Object.keys(r))` through the
+keys of a `Record`.
 
 ```ts reject known-statement
 export function total(n: i64): i64 {
@@ -3216,6 +3223,130 @@ export function weight(big: true): i64 {
 ```ts fix whole-boolean-across
 export function weight(big: boolean): i64 {
   return big ? 5 : 1;
+}
+```
+
+## Number unions
+
+- `type Priority = 1 | 2 | 3` is a type whose values are those numbers and no
+  others. A member may be negative or a fraction, `-1 | 0 | 1` or
+  `0.5 | 1 | 1.5`. When all members are whole the values are `i64`, and
+  otherwise `f64`.
+- A value of one is a number wherever a number goes: in `+` and the other
+  operators, a comparison, a template and a `Map` key. What `p + 1` gives is
+  a plain number again.
+- A plain number is not a member until it is compared with each one:
+  `if (n === 1 || n === 2 || n === 3) p = n;`. So `p++` and `p += 1` are
+  refused, see [`known-literal`](#known-literal).
+- `switch` on such a value has a case for every member, or a `default`.
+- `parseJson` reads one, and a number that is no member is an error with its
+  line and path.
+- A value of one stays in the program: a host function or an export takes and
+  gives `i64` or `number`, see [`stays-in-program`](#stays-in-program).
+
+```ts example
+type Priority = 1 | 2 | 3;
+type Task = { title: string; priority: Priority };
+
+function label(p: Priority): string {
+  switch (p) {
+    case 1:
+      return "high";
+    case 2:
+      return "middle";
+    case 3:
+      return "low";
+  }
+}
+
+function priority(n: i64): Priority {
+  return n === 1 || n === 2 ? n : 3;
+}
+
+export function shown(n: i64): string {
+  const tasks: Task[] = [
+    { title: "a", priority: priority(n) },
+    { title: "b", priority: 2 },
+  ];
+  tasks.sort((a, b) => a.priority - b.priority);
+  return tasks.map((t) => `${t.title} ${label(t.priority)}`).join(", ");
+}
+```
+
+## Types made from other types
+
+- `keyof T` is the union of the names of the fields of `T`, or the keys of a
+  `Record`.
+- `T["name"]` is the type of a field, `T["a" | "b"]` of either one, `T[number]`
+  what a list holds and `T[0]` a place of a tuple.
+- `typeof x` is the type of a constant or a variable, and `typeof x.y` of a
+  field of it. With `as const` that keeps the values, so
+  `(typeof THEMES)[number]` is the union of the texts in the list `THEMES`.
+- `Partial<T>` is `T` with every field one that may be left out, and
+  `Required<T>` with none. `Pick<T, "a" | "b">` keeps the named fields and
+  `Omit<T, "a">` the others. Each is an object type like one written out, and
+  they go inside each other: `Partial<Omit<T, "id">>`.
+- `Exclude<U, V>` takes members out of a union and `Extract<U, V>` keeps
+  them, for unions of texts, numbers and object types:
+  `Extract<Shape, { kind: "circle" }>`. `NonNullable<T>` is `T` without `null`.
+- `Partial`, `Required`, `Pick` and `Omit` are for object types, not for a
+  class or a union, see [`known-type-form`](#known-type-form). `Omit` takes
+  only names that are fields, so a typo in one is an error.
+- A type that makes a new one out of each key, `{ [K in keyof T]: ... }`, and
+  one that chooses, `A extends B ? X : Y`, are not part of the language, see
+  [`no-mapped-types`](#no-mapped-types) and
+  [`no-conditional-types`](#no-conditional-types).
+
+```ts example
+const THEMES = ["light", "dark"] as const;
+type Theme = (typeof THEMES)[number];
+
+type Mail = { id: i64; subject: string; read: boolean; theme: Theme };
+type Draft = Omit<Mail, "id" | "read">;
+type Errors = Partial<Record<keyof Draft, string>>;
+
+function checked(d: Draft): Errors {
+  const errors: Errors = {};
+  if (d.subject === "") {
+    errors.subject = "Write a subject";
+  }
+  return errors;
+}
+
+function changed(m: Mail, by: Partial<Mail>): Mail {
+  return { ...m, ...by };
+}
+
+export function run(n: i64): string {
+  const draft: Draft = { subject: n > 0 ? "Hi" : "", theme: "dark" };
+  const mail = changed({ ...draft, id: n, read: false }, { read: true });
+  const subject: Mail["subject"] = checked(draft).subject ?? mail.subject;
+  return `${mail.id} ${subject} ${mail.read} ${mail.theme}`;
+}
+```
+
+### `keys-of-a-type`
+
+`keyof`, `T["name"]`, `Pick` and `Omit` name fields that the type has. A
+name that is no field is a typo.
+
+```ts reject keys-of-a-type
+type Mail = { id: i64; subject: string };
+type Head = Pick<Mail, "id" | "subjct">;
+
+export function f(n: i64): i64 {
+  const h: Head = { id: n };
+  return h.id;
+}
+```
+
+```ts fix keys-of-a-type
+type Mail = { id: i64; subject: string };
+type Head = Pick<Mail, "id" | "subject">;
+
+export function f(n: i64): i64 {
+  const h: Head = { id: n, subject: "" };
+  return h.id;
 }
 ```
 
@@ -6210,9 +6341,12 @@ export function run(n: i64): i64 {
 
 ### `no-abstract`
 
+What several classes share is written as an `interface`, and each of them
+`implements` it.
+
 ```ts reject no-abstract
 abstract class Shape {
-  n: i64 = 0;
+  abstract area(): number;
 }
 
 export function f(): i64 {
@@ -6221,12 +6355,75 @@ export function f(): i64 {
 ```
 
 ```ts fix no-abstract
-class Shape {
-  n: i64 = 0;
+interface Shape {
+  area(): number;
 }
 
-export function f(): i64 {
-  return new Shape().n;
+class Square implements Shape {
+  side: number;
+  constructor(side: number) {
+    this.side = side;
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+export function f(): number {
+  const s: Shape = new Square(3);
+  return s.area();
+}
+```
+
+### `no-enum`
+
+A union of texts does what an `enum` does: a `switch` has every member, and
+`parseJson` and the host read the names.
+
+```ts reject no-enum
+enum Color {
+  Red,
+  Blue,
+}
+
+export function f(n: i64): i64 {
+  return n;
+}
+```
+
+```ts fix no-enum
+type Color = "red" | "blue";
+
+export function f(n: i64): string {
+  const c: Color = n > 0 ? "red" : "blue";
+  return c;
+}
+```
+
+### `one-signature`
+
+A function or a method has one list of parameters. One that is called in
+several ways has a parameter with `?` or a default, or takes a union.
+
+```ts reject one-signature
+function shown(n: i64): string;
+function shown(n: i64, unit: string): string;
+function shown(n: i64, unit?: string): string {
+  return `${n}${unit ?? ""}`;
+}
+
+export function f(n: i64): string {
+  return shown(n, "px");
+}
+```
+
+```ts fix one-signature
+function shown(n: i64, unit?: string): string {
+  return `${n}${unit ?? ""}`;
+}
+
+export function f(n: i64): string {
+  return shown(n, "px");
 }
 ```
 

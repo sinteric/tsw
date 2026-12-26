@@ -19,6 +19,7 @@ enum Ty {
     Text,
     Flag,
     Union(Vec<&'static str>),
+    Ranks(&'static str),
     Nullable(Box<Ty>),
     List(Box<Ty>),
     Tuple(Vec<Ty>),
@@ -33,6 +34,7 @@ enum Ty {
 const NUMBERS: [&str; 12] = [
     "i64", "f64", "number", "i8", "u8", "i16", "u16", "i32", "u32", "u64", "f32", "decimal",
 ];
+const RANKS: [&str; 5] = ["0 | 1 | 7", "1 | -1", "127", "1.5 | -2.25 | 1", "0.1 | 0"];
 const FIELDS: [&str; 8] = ["a", "b", "id", "size", "length", "__proto", "é", "$c"];
 const WORDS: [&str; 6] = ["on", "off", "a b", "", "é가", "q\"\\"];
 const DATES: [&str; 6] = [
@@ -221,7 +223,7 @@ fn crosses(ty: &Ty) -> bool {
         Ty::Tuple(of) => of.iter().all(crosses),
         Ty::Object(of) => all(of),
         Ty::Tagged(_, cases) => cases.iter().all(|(_, of)| all(of)),
-        Ty::Named(_) => false,
+        Ty::Ranks(_) | Ty::Named(_) => false,
     }
 }
 
@@ -232,7 +234,7 @@ fn union(names: &[&str]) -> String {
 
 fn shown(ty: &Ty) -> String {
     match ty {
-        Ty::Number(name) => (*name).into(),
+        Ty::Number(name) | Ty::Ranks(name) => (*name).into(),
         Ty::Text => "string".into(),
         Ty::Flag => "boolean".into(),
         Ty::Union(names) => union(names),
@@ -315,7 +317,7 @@ impl Gen<'_> {
         if deep > 3 {
             return Ty::Number(self.one(&NUMBERS));
         }
-        match self.pick(20) {
+        match self.pick(21) {
             0..=4 => Ty::Number(self.one(&NUMBERS)),
             5 | 6 => Ty::Text,
             7 => Ty::Flag,
@@ -337,6 +339,7 @@ impl Gen<'_> {
                 Ty::Keyed(partial, names, Box::new(ty))
             }
             18 => Ty::Date(self.one(&DATES)),
+            19 => Ty::Ranks(self.one(&RANKS)),
             _ => match self.pick(self.named.len()) {
                 to if self.named[to] => Ty::List(Box::new(Ty::Named(to))),
                 _ => Ty::Flag,
@@ -433,7 +436,11 @@ impl Gen<'_> {
             return;
         }
         match ty {
-            Ty::Number(_) => {
+            Ty::Ranks(all) if self.pick(3) > 0 => {
+                let all: Vec<&str> = all.split(" | ").collect();
+                out.push_str(self.one(&all));
+            }
+            Ty::Number(_) | Ty::Ranks(_) => {
                 let odd = self.pick(3) == 0;
                 let of = if odd { &VALUES[..] } else { &VALUES[..8] };
                 out.push_str(self.one(of));

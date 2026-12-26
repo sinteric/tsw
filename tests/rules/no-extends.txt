@@ -1,1 +1,1 @@
-5:21: a class extends only `Error` or a class made from it: keep any other object in a field, or use a union with `kind` [no-extends]
+5:21: a class extends only `Error` or a class made from it: keep the other object in a field, or write what the two share as an `interface` that each `implements` [no-extends]

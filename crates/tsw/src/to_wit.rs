@@ -10,6 +10,7 @@ impl Types {
             | Ty::NullLit
             | Ty::Never
             | Ty::Is(_)
+            | Ty::Nums(..)
             | Ty::Unknown
             | Ty::Open
             | Ty::Method(_) => return None,

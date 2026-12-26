@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{
     Expr, Func, FuncId, Kind, LocalId, Loop, Part, Piece, Place, Shape, Stmt, StmtKind, Target,
 };
-use crate::known::Value;
+use crate::known::{Known, Value};
 use crate::library::{DATES, PREFIX};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{FnSig, Nil, Num, Own, Ro, Shape as Form, Ty};
@@ -139,6 +139,15 @@ fn instead(own: &Own) -> Option<&'static str> {
         "Set" => Some("a list, `[...s]`"),
         _ => Some("a list of what it gives, `[...x]`"),
     }
+}
+
+fn number_made(n: Num, v: &Value, span: Span) -> Expr {
+    let kind = if n.is_float() {
+        Kind::Float(v.number())
+    } else {
+        Kind::Int(v.number() as i128)
+    };
+    Expr::new(kind, Ty::Num(n), span)
 }
 
 impl<'s> Check<'s> {
@@ -303,7 +312,9 @@ impl<'s> Check<'s> {
             fail(span, TYPES_RULE, format!("{place}: {why}"))
         };
         match &plain {
-            Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Dec | Ty::Lits(_) | Ty::Is(_) => Ok(()),
+            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Dec | Ty::Lits(_) | Ty::Is(_) => {
+                Ok(())
+            }
             Ty::Array(el, ..) => self.json_in(el, &format!("{at}[0]"), span, seen),
             Ty::Null(t, _) => self.json_in(t, at, span, seen),
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
@@ -385,6 +396,14 @@ impl<'s> Check<'s> {
                 let name = format!("tsw$read{}", n.name().to_uppercase());
                 self.library_made(&name, vec![], vec![r], span)?
             }
+            Ty::Nums(n, vals) => {
+                let all = vals.iter().map(|v| Piece::One(number_made(*n, v, span)));
+                let list = Expr::new(Kind::Array(all.collect()), Ty::arr(Ty::Num(*n)), span);
+                let what = text(Known::listed(Rc::clone(vals)).shown(" or "));
+                let types = vec![Ty::Num(*n)];
+                let made = self.library_made("tsw$readAmong", types, vec![r, list, what], span)?;
+                return Ok(self.convert(Expr::new(made.kind, plain.clone(), span), ty));
+            }
             Ty::Bool => self.library_made("tsw$readBoolean", vec![], vec![r], span)?,
             Ty::Str => self.library_made("tsw$readString", vec![], vec![r], span)?,
             Ty::Dec => self.library_made("tsw$readDecimal", vec![], vec![r], span)?,
@@ -431,7 +450,7 @@ impl<'s> Check<'s> {
     }
 
     fn json_write(&mut self, ty: &Ty, w: Expr, x: Expr) -> C<Expr> {
-        let (plain, span) = (ty.plain(), w.span);
+        let (plain, span) = (ty.plain().opened().0, w.span);
         let x = self.stored_as(x, &plain);
         match &plain {
             Ty::Num(Num::F64) => self.library_made("tsw$writeNumber", vec![], vec![w, x], span),

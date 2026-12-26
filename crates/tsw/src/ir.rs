@@ -452,16 +452,18 @@ pub(crate) enum ByteOp {
 
 impl Expr {
     pub(crate) fn new(kind: Kind, ty: Ty, span: Span) -> Expr {
+        let (ty, known) = ty.opened();
         Expr {
             kind,
             ty,
             span,
-            known: None,
+            known,
             loose: false,
         }
     }
 
     pub(crate) fn with(self, known: Option<Known>) -> Expr {
+        let known = known.or(self.known);
         Expr { known, ..self }
     }
 
