@@ -101,6 +101,7 @@ impl Out<'_> {
             })
             .collect();
         let on_cycle = cyclic(&adj);
+        self.in_library = false;
         for (k, m) in made.into_iter().enumerate() {
             let Some(UserBody { span, locals }) = m.and_then(|m| m.user) else {
                 continue;
