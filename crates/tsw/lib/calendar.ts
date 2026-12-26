@@ -44,81 +44,81 @@ type tsw$DurationLike = { readonly is: tsw$Duration };
 
 type tsw$RelativeLike = { readonly date: tsw$PlainDate; readonly zoned: tsw$ZonedDateTime | null };
 
-type tsw$DateFields = { year: i64; month: i64; day: i64 };
+type tsw$DateFields = { readonly year: i64; readonly month: i64; readonly day: i64 };
 
-type tsw$DateParts = { year?: i64; month?: i64; day?: i64 };
+type tsw$DateParts = { readonly year?: i64; readonly month?: i64; readonly day?: i64 };
 
 type tsw$TimeParts = {
-  hour?: i64;
-  minute?: i64;
-  second?: i64;
-  millisecond?: i64;
-  microsecond?: i64;
-  nanosecond?: i64;
+  readonly hour?: i64;
+  readonly minute?: i64;
+  readonly second?: i64;
+  readonly millisecond?: i64;
+  readonly microsecond?: i64;
+  readonly nanosecond?: i64;
 };
 
 type tsw$DateTimeFields = {
-  year: i64;
-  month: i64;
-  day: i64;
-  hour?: i64;
-  minute?: i64;
-  second?: i64;
-  millisecond?: i64;
-  microsecond?: i64;
-  nanosecond?: i64;
+  readonly year: i64;
+  readonly month: i64;
+  readonly day: i64;
+  readonly hour?: i64;
+  readonly minute?: i64;
+  readonly second?: i64;
+  readonly millisecond?: i64;
+  readonly microsecond?: i64;
+  readonly nanosecond?: i64;
 };
 
 type tsw$DateTimeParts = {
-  year?: i64;
-  month?: i64;
-  day?: i64;
-  hour?: i64;
-  minute?: i64;
-  second?: i64;
-  millisecond?: i64;
-  microsecond?: i64;
-  nanosecond?: i64;
+  readonly year?: i64;
+  readonly month?: i64;
+  readonly day?: i64;
+  readonly hour?: i64;
+  readonly minute?: i64;
+  readonly second?: i64;
+  readonly millisecond?: i64;
+  readonly microsecond?: i64;
+  readonly nanosecond?: i64;
 };
 
 type tsw$ZonedFields = {
-  timeZone: string;
-  year: i64;
-  month: i64;
-  day: i64;
-  hour?: i64;
-  minute?: i64;
-  second?: i64;
-  millisecond?: i64;
-  microsecond?: i64;
-  nanosecond?: i64;
-  offset?: string;
+  readonly timeZone: string;
+  readonly year: i64;
+  readonly month: i64;
+  readonly day: i64;
+  readonly hour?: i64;
+  readonly minute?: i64;
+  readonly second?: i64;
+  readonly millisecond?: i64;
+  readonly microsecond?: i64;
+  readonly nanosecond?: i64;
+  readonly offset?: string;
 };
 
 type tsw$ZonedParts = {
-  year?: i64;
-  month?: i64;
-  day?: i64;
-  hour?: i64;
-  minute?: i64;
-  second?: i64;
-  millisecond?: i64;
-  microsecond?: i64;
-  nanosecond?: i64;
-  offset?: string;
+  readonly year?: i64;
+  readonly month?: i64;
+  readonly day?: i64;
+  readonly hour?: i64;
+  readonly minute?: i64;
+  readonly second?: i64;
+  readonly millisecond?: i64;
+  readonly microsecond?: i64;
+  readonly nanosecond?: i64;
+  readonly offset?: string;
 };
 
 type tsw$DurationParts = {
-  years?: i64;
-  months?: i64;
-  weeks?: i64;
-  days?: i64;
-  hours?: i64;
-  minutes?: i64;
-  seconds?: i64;
-  milliseconds?: i64;
-  microseconds?: i64;
-  nanoseconds?: i64;
+  readonly years?: i64;
+  readonly months?: i64;
+  readonly weeks?: i64;
+  readonly days?: i64;
+  readonly hours?: i64;
+  readonly minutes?: i64;
+  readonly seconds?: i64;
+  readonly milliseconds?: i64;
+  readonly microseconds?: i64;
+  readonly nanoseconds?: i64;
 };
 
 type tsw$Overflow = "constrain" | "reject";
@@ -178,35 +178,35 @@ type tsw$SecondUnit =
   | "nanosecond"
   | "nanoseconds";
 
-type tsw$OverflowOptions = { overflow?: tsw$Overflow };
+type tsw$OverflowOptions = { readonly overflow?: tsw$Overflow };
 
-type tsw$ZoneOptions = { disambiguation?: tsw$Disambiguation };
+type tsw$ZoneOptions = { readonly disambiguation?: tsw$Disambiguation };
 
 type tsw$ZonedOptions = {
-  overflow?: tsw$Overflow;
-  disambiguation?: tsw$Disambiguation;
-  offset?: tsw$OffsetUse;
+  readonly overflow?: tsw$Overflow;
+  readonly disambiguation?: tsw$Disambiguation;
+  readonly offset?: tsw$OffsetUse;
 };
 
 type tsw$DateSteps = {
-  largestUnit?: "auto" | tsw$DateUnit;
-  smallestUnit?: tsw$DateUnit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
+  readonly largestUnit?: "auto" | tsw$DateUnit;
+  readonly smallestUnit?: tsw$DateUnit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 type tsw$TimeSteps = {
-  largestUnit?: "auto" | tsw$TimeUnit;
-  smallestUnit?: tsw$TimeUnit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
+  readonly largestUnit?: "auto" | tsw$TimeUnit;
+  readonly smallestUnit?: tsw$TimeUnit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 type tsw$Steps = {
-  largestUnit?: "auto" | tsw$Unit;
-  smallestUnit?: tsw$Unit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
+  readonly largestUnit?: "auto" | tsw$Unit;
+  readonly smallestUnit?: tsw$Unit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 const tsw$DAY = 86400000000000;
@@ -281,7 +281,7 @@ function tsw$dateAt(days: i64): tsw$PlainDate {
   return tsw$numbered(days);
 }
 
-function tsw$within(value: i64, first: i64, last: i64, what: string, keep: boolean): i64 {
+function tsw$ranged(value: i64, first: i64, last: i64, what: string, keep: boolean): i64 {
   if (value >= first && value <= last) {
     return value;
   }
@@ -299,9 +299,9 @@ function tsw$positive(value: i64, what: string): i64 {
 }
 
 function tsw$dateFrom(year: i64, month: i64, day: i64, keep: boolean): tsw$PlainDate {
-  const m = tsw$within(tsw$positive(month, "month"), 1, 12, "month", keep);
+  const m = tsw$ranged(tsw$positive(month, "month"), 1, 12, "month", keep);
   const last = tsw$monthDays(tsw$yearIn(year), m);
-  return tsw$dated(year, m, tsw$within(tsw$positive(day, "day"), 1, last, "day of this month", keep));
+  return tsw$dated(year, m, tsw$ranged(tsw$positive(day, "day"), 1, last, "day of this month", keep));
 }
 
 function tsw$clock(
@@ -314,14 +314,14 @@ function tsw$clock(
   keep: boolean,
 ): i64 {
   const seconds =
-    tsw$within(hour, 0, 23, "hour", keep) * 3600 +
-    tsw$within(minute, 0, 59, "minute", keep) * 60 +
-    tsw$within(second, 0, 59, "second", keep);
+    tsw$ranged(hour, 0, 23, "hour", keep) * 3600 +
+    tsw$ranged(minute, 0, 59, "minute", keep) * 60 +
+    tsw$ranged(second, 0, 59, "second", keep);
   return (
     seconds * 1000000000 +
-    tsw$within(millisecond, 0, 999, "millisecond", keep) * 1000000 +
-    tsw$within(microsecond, 0, 999, "microsecond", keep) * 1000 +
-    tsw$within(nanosecond, 0, 999, "nanosecond", keep)
+    tsw$ranged(millisecond, 0, 999, "millisecond", keep) * 1000000 +
+    tsw$ranged(microsecond, 0, 999, "microsecond", keep) * 1000 +
+    tsw$ranged(nanosecond, 0, 999, "nanosecond", keep)
   );
 }
 
@@ -517,7 +517,7 @@ function tsw$roundedDays(a: tsw$Instant, by: i64, mode: i64): i64 {
   if (rest === 0 && a.ns === 0) {
     return a.days;
   }
-  const whole = { days: rest, ns: a.ns };
+  const whole: tsw$Instant = { days: rest, ns: a.ns };
   const half = tsw$orderOf(tsw$sum(whole, whole), { days: by, ns: 0 });
   return a.days - rest + (tsw$up(mode, half, idiv(a.days, by) % 2 !== 0) ? by : 0);
 }
@@ -525,7 +525,7 @@ function tsw$roundedDays(a: tsw$Instant, by: i64, mode: i64): i64 {
 function tsw$roundedSpan(a: tsw$Instant, unit: i64, by: i64, how: tsw$RoundingMode): tsw$Instant {
   const size = tsw$length(a);
   const mode = tsw$modeOf(how, a.days < 0);
-  const made =
+  const made: tsw$Instant =
     unit < 4
       ? { days: tsw$roundedDays(size, by, mode), ns: 0 }
       : tsw$span(size.days, tsw$nearest(size.days, size.ns, tsw$unitSize(unit) * by, mode));
@@ -592,7 +592,7 @@ function tsw$dateSum(
   const all = (date.year + years) * 12 + date.month - 1 + months;
   const year = tsw$yearIn(tsw$floor(all, 12));
   const month = all - year * 12 + 1;
-  const day = tsw$within(date.day, 1, tsw$monthDays(year, month), "day of this month", keep);
+  const day = tsw$ranged(date.day, 1, tsw$monthDays(year, month), "day of this month", keep);
   return tsw$dateAt(tsw$dayNumber(year, month, day) + weeks * 7 + days);
 }
 
@@ -701,10 +701,23 @@ function tsw$unitCount(gap: tsw$Gap, start: tsw$PlainDate, unit: i64): i64 {
   return gap.weeks + idiv(gap.days, 7);
 }
 
-function tsw$ratio(a: tsw$Instant, b: tsw$Instant): number {
-  const [part, whole] = [tsw$length(a), tsw$length(b)];
-  const day = toF64(tsw$DAY);
-  return (toF64(part.days) * day + toF64(part.ns)) / (toF64(whole.days) * day + toF64(whole.ns));
+function tsw$divided(count: i64, part: i64, whole: i64): number {
+  let [bits, rest, scale] = [count, part, 1.0];
+  while (rest !== 0 && bits < 18014398509481984) {
+    rest *= 2;
+    bits *= 2;
+    scale *= 2.0;
+    if (rest >= whole) {
+      rest -= whole;
+      bits += 1;
+    }
+  }
+  return toF64(rest === 0 || bits % 2 !== 0 ? bits : bits + 1) / scale;
+}
+
+function tsw$portion(sign: i64, count: i64, a: tsw$Instant, b: tsw$Instant): number {
+  const size = tsw$divided(count * sign, a.days * tsw$DAY + a.ns, b.days * tsw$DAY + b.ns);
+  return sign < 0 ? -size : size;
 }
 
 function tsw$nudgedDate(sign: i64, gap: tsw$Gap, to: tsw$Instant, from: tsw$Place, how: tsw$How): tsw$Nudge {
@@ -729,7 +742,7 @@ function tsw$nudgedDate(sign: i64, gap: tsw$Gap, to: tsw$Instant, from: tsw$Plac
   const odd = idiv(low, how.by) % 2 !== 0;
   const full = tsw$orderOf(past, whole) === 0;
   const grows = full || (tsw$signOf(past) !== 0 && tsw$up(mode, half, odd));
-  const total = toF64(low) + tsw$ratio(past, whole) * toF64(step);
+  const total = how.by === 1 ? tsw$portion(sign, low, past, whole) : 0.0;
   return { gap: grows ? last : first, to: grows ? end : start, grew: outside || grows, total };
 }
 

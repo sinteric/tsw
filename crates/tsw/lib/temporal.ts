@@ -109,7 +109,7 @@ function tsw$offsetNamed(text: string): tsw$Offset {
 
 function tsw$zonedFields(f: tsw$ZonedFields, o: tsw$ZonedOptions | null): tsw$ZonedDateTime {
   const keep = o?.overflow !== "reject";
-  const named = tsw$zoneNamed(f.timeZone);
+  const named = tsw$zoneGiven(f.timeZone);
   const at = tsw$datedTime(tsw$dateFrom(f.year, f.month, f.day, keep), tsw$clockWith(0, f, keep));
   const how = o?.disambiguation ?? "compatible";
   const made = f.offset == null
@@ -223,7 +223,7 @@ function tsw$PlainDate$monthsInYear$of(at: tsw$PlainDate): i64 {
 }
 
 function tsw$PlainDate$daysInMonth$of(at: tsw$PlainDate): i64 {
-  return tsw$monthatays(at.year, at.month);
+  return tsw$monthDays(at.year, at.month);
 }
 
 function tsw$PlainDate$daysInYear$of(at: tsw$PlainDate): i64 {
@@ -615,7 +615,7 @@ function tsw$lengthened(a: tsw$Duration, b: tsw$Duration): tsw$Duration {
   if (largest < 3) {
     tsw$wrong("years, months and weeks have no fixed length: add them to a date instead");
   }
-  const days = { days: a.days + b.days, ns: 0 };
+  const days: tsw$Instant = { days: a.days + b.days, ns: 0 };
   const time = tsw$sum(tsw$sum(tsw$timeIn(a), tsw$timeIn(b)), days);
   return tsw$lasting({ ...tsw$none(), time }, largest);
 }
@@ -708,7 +708,7 @@ function tsw$datesApart(a: tsw$PlainDate, b: tsw$PlainDate, how: tsw$How): tsw$D
   if (how.smallest === 3 && how.by === 1) {
     return tsw$lasting(gap, 3);
   }
-  const from = { start: { date: a, ns: 0 }, zone: null };
+  const from: tsw$Place = { start: { date: a, ns: 0 }, zone: null };
   return tsw$lasting(tsw$settled(gap, { days: tsw$dayOf(b), ns: 0 }, from, how), 3);
 }
 
@@ -767,15 +767,15 @@ function tsw$zonedApart(a: tsw$ZonedDateTime, b: tsw$ZonedDateTime, how: tsw$How
 }
 
 type tsw$RoundOptions = {
-  smallestUnit: tsw$TimeUnit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
+  readonly smallestUnit: tsw$TimeUnit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 type tsw$RoundDayOptions = {
-  smallestUnit: tsw$DayUnit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
+  readonly smallestUnit: tsw$DayUnit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 function tsw$roundTime(ns: i64, o: tsw$RoundOptions): i64 {
@@ -861,10 +861,10 @@ function tsw$PlainDateTime$toString(at: tsw$PlainDateTime, options?: tsw$TextOpt
 }
 
 type tsw$InstantText = {
-  fractionalSecondDigits?: i64;
-  smallestUnit?: tsw$TextUnit;
-  roundingMode?: tsw$RoundingMode;
-  timeZone?: string;
+  readonly fractionalSecondDigits?: i64;
+  readonly smallestUnit?: tsw$TextUnit;
+  readonly roundingMode?: tsw$RoundingMode;
+  readonly timeZone?: string;
 };
 
 function tsw$Instant$toString(at: tsw$Instant, options?: tsw$InstantText): string {
@@ -875,16 +875,16 @@ function tsw$Instant$toString(at: tsw$Instant, options?: tsw$InstantText): strin
   if (zone == null) {
     return tsw$timeText(tsw$local(made, 0), shown.digits) + "Z";
   }
-  const offset = tsw$offsetAt(tsw$zoneNamed(zone), made);
+  const offset = tsw$offsetAt(tsw$zoneGiven(zone), made);
   return tsw$timeText(tsw$local(made, offset), shown.digits) + tsw$offsetText(offset * 1000000000, true);
 }
 
 type tsw$ZonedText = {
-  fractionalSecondDigits?: i64;
-  smallestUnit?: tsw$TextUnit;
-  roundingMode?: tsw$RoundingMode;
-  timeZoneName?: "auto" | "never" | "critical";
-  offset?: "auto" | "never";
+  readonly fractionalSecondDigits?: i64;
+  readonly smallestUnit?: tsw$TextUnit;
+  readonly roundingMode?: tsw$RoundingMode;
+  readonly timeZoneName?: "auto" | "never" | "critical";
+  readonly offset?: "auto" | "never";
 };
 
 function tsw$ZonedDateTime$toString(at: tsw$ZonedDateTime, options?: tsw$ZonedText): string {
@@ -898,9 +898,9 @@ function tsw$ZonedDateTime$toString(at: tsw$ZonedDateTime, options?: tsw$ZonedTe
 }
 
 type tsw$DurationText = {
-  fractionalSecondDigits?: i64;
-  smallestUnit?: tsw$SecondUnit;
-  roundingMode?: tsw$RoundingMode;
+  readonly fractionalSecondDigits?: i64;
+  readonly smallestUnit?: tsw$SecondUnit;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 function tsw$Duration$toString(d: tsw$Duration, options?: tsw$DurationText): string {
@@ -935,10 +935,10 @@ function tsw$PlainDate$toPlainDateTime(at: tsw$PlainDate, time?: tsw$PlainTimeLi
   return tsw$datedTime(at, time?.is.ns ?? 0);
 }
 
-type tsw$ZoneAndTime = { timeZone: string; plainTime?: tsw$PlainTimeLike };
+type tsw$ZoneAndTime = { readonly timeZone: string; readonly plainTime?: tsw$PlainTimeLike };
 
 function tsw$PlainDate$toZonedDateTime(at: tsw$PlainDate, o: tsw$ZoneAndTime): tsw$ZonedDateTime {
-  const zone = tsw$zoneNamed(o.timeZone);
+  const zone = tsw$zoneGiven(o.timeZone);
   const time = o.plainTime;
   if (time == null) {
     return tsw$zoned(tsw$dayStart(zone, at), zone);
@@ -947,7 +947,7 @@ function tsw$PlainDate$toZonedDateTime(at: tsw$PlainDate, o: tsw$ZoneAndTime): t
 }
 
 function tsw$PlainDate$toZonedDateTime$word(at: tsw$PlainDate, zone: string): tsw$ZonedDateTime {
-  const named = tsw$zoneNamed(zone);
+  const named = tsw$zoneGiven(zone);
   return tsw$zoned(tsw$dayStart(named, at), named);
 }
 
@@ -990,7 +990,7 @@ function tsw$PlainDateTime$toPlainTime(at: tsw$PlainDateTime): tsw$PlainTime {
 }
 
 function tsw$PlainDateTime$toZonedDateTime(at: tsw$PlainDateTime, zone: string, options?: tsw$ZoneOptions): tsw$ZonedDateTime {
-  const named = tsw$zoneNamed(zone);
+  const named = tsw$zoneGiven(zone);
   return tsw$zoned(tsw$placeOf(named, at, options?.disambiguation ?? "compatible"), named);
 }
 
@@ -1035,7 +1035,7 @@ function tsw$ZonedDateTime$epochNanoseconds$of(at: tsw$ZonedDateTime): i64 {
 }
 
 function tsw$Instant$toZonedDateTimeISO(at: tsw$Instant, zone: string): tsw$ZonedDateTime {
-  return tsw$zoned(at, tsw$zoneNamed(zone));
+  return tsw$zoned(at, tsw$zoneGiven(zone));
 }
 
 function tsw$ZonedDateTime$_new(epochNanoseconds: i64, zone: string): tsw$ZonedDateTime {
@@ -1062,7 +1062,7 @@ function tsw$ZonedDateTime$startOfDay(at: tsw$ZonedDateTime): tsw$ZonedDateTime 
 }
 
 function tsw$ZonedDateTime$withTimeZone(at: tsw$ZonedDateTime, zone: string): tsw$ZonedDateTime {
-  return tsw$zoned(at.at, tsw$zoneNamed(zone));
+  return tsw$zoned(at.at, tsw$zoneGiven(zone));
 }
 
 function tsw$ZonedDateTime$withPlainTime(at: tsw$ZonedDateTime, time?: tsw$PlainTimeLike): tsw$ZonedDateTime {
@@ -1108,16 +1108,16 @@ function tsw$ZonedDateTime$getTimeZoneTransition$word(at: tsw$ZonedDateTime, dir
   return tsw$transition(at, direction === "next");
 }
 
-function tsw$ZonedDateTime$getTimeZoneTransition(at: tsw$ZonedDateTime, o: { direction: "next" | "previous" }): tsw$ZonedDateTime | null {
+function tsw$ZonedDateTime$getTimeZoneTransition(at: tsw$ZonedDateTime, o: { readonly direction: "next" | "previous" }): tsw$ZonedDateTime | null {
   return tsw$transition(at, o.direction === "next");
 }
 
 function tsw$Now$timeZoneId$static(): string {
-  return tsw$zoneNamed(tsw$zone());
+  return tsw$zoneGiven(tsw$zone());
 }
 
 function tsw$present(zone: string | null): tsw$ZonedDateTime {
-  return tsw$zoned(tsw$atNs(tsw$now()), tsw$zoneNamed(zone ?? tsw$zone()));
+  return tsw$zoned(tsw$atNs(tsw$now()), tsw$zoneGiven(zone ?? tsw$zone()));
 }
 
 function tsw$Now$instant$static(): tsw$Instant {
@@ -1182,7 +1182,7 @@ function tsw$Duration$abs(d: tsw$Duration): tsw$Duration {
   return tsw$signIn(d) < 0 ? tsw$reversed(d) : d;
 }
 
-type tsw$RelativeOptions = { relativeTo?: tsw$RelativeLike };
+type tsw$RelativeOptions = { readonly relativeTo?: tsw$RelativeLike };
 
 function tsw$unfixed(): never {
   tsw$wrong("years, months and weeks have no fixed length: say from which date with relativeTo");
@@ -1214,11 +1214,11 @@ function tsw$Duration$compare$static(a: tsw$DurationLike, b: tsw$DurationLike, o
 }
 
 type tsw$DurationRound = {
-  largestUnit?: "auto" | tsw$Unit;
-  smallestUnit?: tsw$Unit;
-  roundingIncrement?: i64;
-  roundingMode?: tsw$RoundingMode;
-  relativeTo?: tsw$RelativeLike;
+  readonly largestUnit?: "auto" | tsw$Unit;
+  readonly smallestUnit?: tsw$Unit;
+  readonly roundingIncrement?: i64;
+  readonly roundingMode?: tsw$RoundingMode;
+  readonly relativeTo?: tsw$RelativeLike;
 };
 
 function tsw$plainEnd(d: tsw$Duration, date: tsw$PlainDate): tsw$PlainDateTime {
@@ -1263,12 +1263,13 @@ function tsw$Duration$round$word(d: tsw$Duration, unit: tsw$Unit): tsw$Duration 
   return tsw$roundLasting(d, { smallestUnit: unit });
 }
 
-type tsw$TotalOptions = { unit: tsw$Unit; relativeTo?: tsw$RelativeLike };
+type tsw$TotalOptions = { readonly unit: tsw$Unit; readonly relativeTo?: tsw$RelativeLike };
 
 function tsw$totalOf(a: tsw$Instant, unit: i64): number {
-  const size = tsw$unitSize(unit);
-  const count = a.days * idiv(tsw$DAY, size) + idiv(a.ns, size);
-  return toF64(count) + toF64(a.ns % size) / toF64(size);
+  const [size, all] = [tsw$unitSize(unit), tsw$length(a)];
+  const count = all.days * idiv(tsw$DAY, size) + idiv(all.ns, size);
+  const total = tsw$divided(count, all.ns % size, size);
+  return a.days < 0 ? -total : total;
 }
 
 function tsw$allOf(d: tsw$Duration, unit: i64, from: tsw$RelativeLike | null): number {

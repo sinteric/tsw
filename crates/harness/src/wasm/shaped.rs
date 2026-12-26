@@ -5,6 +5,7 @@ use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
 use super::{Host, Kind, Pending, escaped, export_fn, modulo, not_thrown, zero};
 use crate::canon::{self, InCaller, Read, Val};
+use crate::clock;
 
 type Out = wasmtime::Result<Option<Val>>;
 
@@ -13,6 +14,7 @@ const FIXED: [&str; 10] = [
 ];
 
 const CONSOLE: &str = "console";
+const TEMPORAL: &str = "Temporal";
 
 const SCALAR_CELLS: [&str; 3] = ["i64", "f64", "boolean"];
 
@@ -62,7 +64,7 @@ pub(super) fn link(
 ) -> wasmtime::Result<()> {
     for imp in module.imports() {
         let (space, name) = (imp.module(), imp.name());
-        if space != CONSOLE && !shaped(name) {
+        if space != CONSOLE && space != TEMPORAL && !shaped(name) {
             continue;
         }
         let qualified = match (space, name.split_once(']')) {
@@ -99,7 +101,11 @@ pub(super) fn link(
                 c.data_mut().said.push(format!("{}: {text}", item.name));
                 return Ok(());
             }
-            let out = escaped(behave(&mut c, &iface, &item, vals), None)?;
+            let out = if own_space == TEMPORAL {
+                clock::answer(&item.name, &vals)
+            } else {
+                escaped(behave(&mut c, &iface, &item, vals), None)?
+            };
             if let (Some(w), Some(v)) = (item.result.as_ref(), out) {
                 canon::give_result(&mut InCaller(&mut c), Some(w), &v, args, results)?;
             }

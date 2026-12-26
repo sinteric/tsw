@@ -51,13 +51,20 @@ fn left_out(name: &str) -> Option<&'static str> {
 
 impl<'s> Check<'s> {
     pub(crate) fn note_dates(&mut self) {
+        for (name, alias) in &self.aliases {
+            if let (Some(shown), Alias::Made(t @ Ty::Struct(st, _))) =
+                (name.strip_prefix(PREFIX), alias)
+                && self.t.class_of(t).is_none()
+            {
+                Rc::make_mut(&mut self.t.structs[*st]).name = format!("{TEMPORAL}.{shown}");
+            }
+        }
         for kind in DATES.into_iter().chain(LIKES) {
             let name = format!("{PREFIX}{kind}");
             let Some(Alias::Made(Ty::Struct(st, _))) = self.aliases.get(name.as_str()) else {
                 continue;
             };
             let def = Rc::make_mut(&mut self.t.structs[*st]);
-            def.name = format!("{TEMPORAL}.{kind}");
             def.own = Some(Rc::new(Own {
                 kind,
                 args: vec![],
@@ -449,7 +456,12 @@ impl<'s> Check<'s> {
         let (name, params, ret) = match name {
             "tsw$now" => ("now", vec![], whole),
             "tsw$zone" => ("timeZone", vec![], Ty::Str),
-            "tsw$offset" => ("offset", vec![("zone", Ty::Str), ("seconds", whole)], maybe),
+            "tsw$zoneName" => ("zoneName", vec![("zone", Ty::Str)], Ty::Str.or_null()),
+            "tsw$offset" => (
+                "offset",
+                vec![("zone", Ty::Str), ("seconds", whole.clone())],
+                whole,
+            ),
             "tsw$shift" => (
                 "transition",
                 vec![("zone", Ty::Str), ("seconds", whole), ("forward", Ty::Bool)],

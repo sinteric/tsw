@@ -380,3 +380,358 @@ declare namespace console {
   function log(...data: unknown[]): void;
   function warn(...data: unknown[]): void;
 }
+
+declare namespace Temporal {
+  type DateUnit =
+    | "year"
+    | "years"
+    | "month"
+    | "months"
+    | "week"
+    | "weeks"
+    | "day"
+    | "days";
+  type SecondUnit =
+    | "second"
+    | "seconds"
+    | "millisecond"
+    | "milliseconds"
+    | "microsecond"
+    | "microseconds"
+    | "nanosecond"
+    | "nanoseconds";
+  type TimeUnit = "hour" | "hours" | "minute" | "minutes" | SecondUnit;
+  type DayUnit = "day" | "days" | TimeUnit;
+  type TextUnit = "minute" | "minutes" | SecondUnit;
+  type Unit = DateUnit | TimeUnit;
+  type RoundingMode =
+    | "ceil"
+    | "floor"
+    | "expand"
+    | "trunc"
+    | "halfCeil"
+    | "halfFloor"
+    | "halfExpand"
+    | "halfTrunc"
+    | "halfEven";
+  type Overflow = "constrain" | "reject";
+  type Disambiguation = "compatible" | "earlier" | "later" | "reject";
+  interface OverflowOptions {
+    readonly overflow?: Overflow;
+  }
+  interface ZoneOptions {
+    readonly disambiguation?: Disambiguation;
+  }
+  interface ZonedOptions {
+    readonly overflow?: Overflow;
+    readonly disambiguation?: Disambiguation;
+    readonly offset?: "use" | "ignore" | "prefer" | "reject";
+  }
+  interface DateSteps {
+    readonly largestUnit?: "auto" | DateUnit;
+    readonly smallestUnit?: DateUnit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface TimeSteps {
+    readonly largestUnit?: "auto" | TimeUnit;
+    readonly smallestUnit?: TimeUnit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface Steps {
+    readonly largestUnit?: "auto" | Unit;
+    readonly smallestUnit?: Unit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface RoundOptions {
+    readonly smallestUnit: TimeUnit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface RoundDayOptions {
+    readonly smallestUnit: DayUnit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface TextOptions {
+    readonly fractionalSecondDigits?: i64;
+    readonly smallestUnit?: TextUnit;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface InstantText {
+    readonly fractionalSecondDigits?: i64;
+    readonly smallestUnit?: TextUnit;
+    readonly roundingMode?: RoundingMode;
+    readonly timeZone?: string;
+  }
+  interface ZonedText {
+    readonly fractionalSecondDigits?: i64;
+    readonly smallestUnit?: TextUnit;
+    readonly roundingMode?: RoundingMode;
+    readonly timeZoneName?: "auto" | "never" | "critical";
+    readonly offset?: "auto" | "never";
+  }
+  interface DurationText {
+    readonly fractionalSecondDigits?: i64;
+    readonly smallestUnit?: SecondUnit;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface DateFields {
+    readonly year: i64;
+    readonly month: i64;
+    readonly day: i64;
+  }
+  interface DateParts {
+    readonly year?: i64;
+    readonly month?: i64;
+    readonly day?: i64;
+  }
+  interface TimeParts {
+    readonly hour?: i64;
+    readonly minute?: i64;
+    readonly second?: i64;
+    readonly millisecond?: i64;
+    readonly microsecond?: i64;
+    readonly nanosecond?: i64;
+  }
+  interface DateTimeFields extends DateFields, TimeParts {}
+  interface DateTimeParts extends DateParts, TimeParts {}
+  interface ZonedFields extends DateTimeFields {
+    readonly timeZone: string;
+    readonly offset?: string;
+  }
+  interface ZonedParts extends DateTimeParts {
+    readonly offset?: string;
+  }
+  interface DurationParts {
+    readonly years?: i64;
+    readonly months?: i64;
+    readonly weeks?: i64;
+    readonly days?: i64;
+    readonly hours?: i64;
+    readonly minutes?: i64;
+    readonly seconds?: i64;
+    readonly milliseconds?: i64;
+    readonly microseconds?: i64;
+    readonly nanoseconds?: i64;
+  }
+  type PlainDateInput = PlainDate | PlainDateTime | ZonedDateTime | DateFields | string;
+  type PlainTimeInput = PlainTime | PlainDateTime | ZonedDateTime | TimeParts | string;
+  type PlainDateTimeInput = PlainDateTime | PlainDate | ZonedDateTime | DateTimeFields | string;
+  type InstantInput = Instant | ZonedDateTime | string;
+  type ZonedDateTimeInput = ZonedDateTime | ZonedFields | string;
+  type DurationInput = Duration | DurationParts | string;
+  interface ZoneAndTime {
+    readonly timeZone: string;
+    readonly plainTime?: PlainTimeInput;
+  }
+  interface RelativeOptions {
+    readonly relativeTo?: PlainDateInput;
+  }
+  interface DurationRound extends RelativeOptions {
+    readonly largestUnit?: "auto" | Unit;
+    readonly smallestUnit?: Unit;
+    readonly roundingIncrement?: i64;
+    readonly roundingMode?: RoundingMode;
+  }
+  interface TotalOptions extends RelativeOptions {
+    readonly unit: Unit;
+  }
+  class PlainDate {
+    constructor(year: i64, month: i64, day: i64);
+    static from(x: PlainDateInput, options?: OverflowOptions): PlainDate;
+    static compare(a: PlainDateInput, b: PlainDateInput): i64;
+    readonly year: i64;
+    readonly month: i64;
+    readonly day: i64;
+    readonly monthCode: string;
+    readonly dayOfWeek: i64;
+    readonly dayOfYear: i64;
+    readonly weekOfYear: i64;
+    readonly yearOfWeek: i64;
+    readonly daysInWeek: i64;
+    readonly daysInMonth: i64;
+    readonly daysInYear: i64;
+    readonly monthsInYear: i64;
+    readonly inLeapYear: boolean;
+    with(parts: DateParts, options?: OverflowOptions): PlainDate;
+    add(by: DurationInput, options?: OverflowOptions): PlainDate;
+    subtract(by: DurationInput, options?: OverflowOptions): PlainDate;
+    until(other: PlainDateInput, options?: DateSteps): Duration;
+    since(other: PlainDateInput, options?: DateSteps): Duration;
+    equals(other: PlainDateInput): boolean;
+    toPlainDateTime(time?: PlainTimeInput): PlainDateTime;
+    toZonedDateTime(zone: string | ZoneAndTime): ZonedDateTime;
+    toString(): string;
+    toJSON(): string;
+  }
+  class PlainTime {
+    constructor(hour?: i64, minute?: i64, second?: i64, millisecond?: i64, microsecond?: i64, nanosecond?: i64);
+    static from(x: PlainTimeInput, options?: OverflowOptions): PlainTime;
+    static compare(a: PlainTimeInput, b: PlainTimeInput): i64;
+    readonly hour: i64;
+    readonly minute: i64;
+    readonly second: i64;
+    readonly millisecond: i64;
+    readonly microsecond: i64;
+    readonly nanosecond: i64;
+    with(parts: TimeParts, options?: OverflowOptions): PlainTime;
+    add(by: DurationInput): PlainTime;
+    subtract(by: DurationInput): PlainTime;
+    until(other: PlainTimeInput, options?: TimeSteps): Duration;
+    since(other: PlainTimeInput, options?: TimeSteps): Duration;
+    equals(other: PlainTimeInput): boolean;
+    round(to: TimeUnit | RoundOptions): PlainTime;
+    toString(options?: TextOptions): string;
+    toJSON(): string;
+  }
+  class PlainDateTime {
+    constructor(year: i64, month: i64, day: i64, hour?: i64, minute?: i64, second?: i64, millisecond?: i64, microsecond?: i64, nanosecond?: i64);
+    static from(x: PlainDateTimeInput, options?: OverflowOptions): PlainDateTime;
+    static compare(a: PlainDateTimeInput, b: PlainDateTimeInput): i64;
+    readonly year: i64;
+    readonly month: i64;
+    readonly day: i64;
+    readonly monthCode: string;
+    readonly dayOfWeek: i64;
+    readonly dayOfYear: i64;
+    readonly weekOfYear: i64;
+    readonly yearOfWeek: i64;
+    readonly daysInWeek: i64;
+    readonly daysInMonth: i64;
+    readonly daysInYear: i64;
+    readonly monthsInYear: i64;
+    readonly inLeapYear: boolean;
+    readonly hour: i64;
+    readonly minute: i64;
+    readonly second: i64;
+    readonly millisecond: i64;
+    readonly microsecond: i64;
+    readonly nanosecond: i64;
+    with(parts: DateTimeParts, options?: OverflowOptions): PlainDateTime;
+    withPlainTime(time?: PlainTimeInput): PlainDateTime;
+    add(by: DurationInput, options?: OverflowOptions): PlainDateTime;
+    subtract(by: DurationInput, options?: OverflowOptions): PlainDateTime;
+    until(other: PlainDateTimeInput, options?: Steps): Duration;
+    since(other: PlainDateTimeInput, options?: Steps): Duration;
+    equals(other: PlainDateTimeInput): boolean;
+    round(to: DayUnit | RoundDayOptions): PlainDateTime;
+    toPlainDate(): PlainDate;
+    toPlainTime(): PlainTime;
+    toZonedDateTime(zone: string, options?: ZoneOptions): ZonedDateTime;
+    toString(options?: TextOptions): string;
+    toJSON(): string;
+  }
+  class Instant {
+    constructor(epochNanoseconds: i64);
+    static from(x: InstantInput): Instant;
+    static compare(a: InstantInput, b: InstantInput): i64;
+    static fromEpochMilliseconds(n: i64): Instant;
+    static fromEpochNanoseconds(n: i64): Instant;
+    readonly epochMilliseconds: i64;
+    readonly epochNanoseconds: i64;
+    add(by: DurationInput): Instant;
+    subtract(by: DurationInput): Instant;
+    until(other: InstantInput, options?: TimeSteps): Duration;
+    since(other: InstantInput, options?: TimeSteps): Duration;
+    equals(other: InstantInput): boolean;
+    round(to: TimeUnit | RoundOptions): Instant;
+    toZonedDateTimeISO(zone: string): ZonedDateTime;
+    toString(options?: InstantText): string;
+    toJSON(): string;
+  }
+  class ZonedDateTime {
+    constructor(epochNanoseconds: i64, zone: string);
+    static from(x: ZonedDateTimeInput, options?: ZonedOptions): ZonedDateTime;
+    static compare(a: ZonedDateTimeInput, b: ZonedDateTimeInput): i64;
+    readonly year: i64;
+    readonly month: i64;
+    readonly day: i64;
+    readonly monthCode: string;
+    readonly dayOfWeek: i64;
+    readonly dayOfYear: i64;
+    readonly weekOfYear: i64;
+    readonly yearOfWeek: i64;
+    readonly daysInWeek: i64;
+    readonly daysInMonth: i64;
+    readonly daysInYear: i64;
+    readonly monthsInYear: i64;
+    readonly inLeapYear: boolean;
+    readonly hour: i64;
+    readonly minute: i64;
+    readonly second: i64;
+    readonly millisecond: i64;
+    readonly microsecond: i64;
+    readonly nanosecond: i64;
+    readonly epochMilliseconds: i64;
+    readonly epochNanoseconds: i64;
+    readonly timeZoneId: string;
+    readonly offset: string;
+    readonly offsetNanoseconds: i64;
+    readonly hoursInDay: number;
+    with(parts: ZonedParts, options?: ZonedOptions): ZonedDateTime;
+    withPlainTime(time?: PlainTimeInput): ZonedDateTime;
+    withTimeZone(zone: string): ZonedDateTime;
+    add(by: DurationInput, options?: OverflowOptions): ZonedDateTime;
+    subtract(by: DurationInput, options?: OverflowOptions): ZonedDateTime;
+    until(other: ZonedDateTimeInput, options?: Steps): Duration;
+    since(other: ZonedDateTimeInput, options?: Steps): Duration;
+    equals(other: ZonedDateTimeInput): boolean;
+    round(to: DayUnit | RoundDayOptions): ZonedDateTime;
+    startOfDay(): ZonedDateTime;
+    getTimeZoneTransition(to: "next" | "previous" | { direction: "next" | "previous" }): ZonedDateTime | null;
+    toInstant(): Instant;
+    toPlainDate(): PlainDate;
+    toPlainTime(): PlainTime;
+    toPlainDateTime(): PlainDateTime;
+    toString(options?: ZonedText): string;
+    toJSON(): string;
+  }
+  class Duration {
+    constructor(
+      years?: i64,
+      months?: i64,
+      weeks?: i64,
+      days?: i64,
+      hours?: i64,
+      minutes?: i64,
+      seconds?: i64,
+      milliseconds?: i64,
+      microseconds?: i64,
+      nanoseconds?: i64,
+    );
+    static from(x: DurationInput): Duration;
+    static compare(a: DurationInput, b: DurationInput, options?: RelativeOptions): i64;
+    readonly years: i64;
+    readonly months: i64;
+    readonly weeks: i64;
+    readonly days: i64;
+    readonly hours: i64;
+    readonly minutes: i64;
+    readonly seconds: i64;
+    readonly milliseconds: i64;
+    readonly microseconds: i64;
+    readonly nanoseconds: i64;
+    readonly sign: i64;
+    readonly blank: boolean;
+    with(parts: DurationParts): Duration;
+    negated(): Duration;
+    abs(): Duration;
+    add(by: DurationInput): Duration;
+    subtract(by: DurationInput): Duration;
+    round(to: Unit | DurationRound): Duration;
+    total(of: Unit | TotalOptions): number;
+    toString(options?: DurationText): string;
+    toJSON(): string;
+  }
+  namespace Now {
+    function instant(): Instant;
+    function timeZoneId(): string;
+    function zonedDateTimeISO(zone?: string): ZonedDateTime;
+    function plainDateTimeISO(zone?: string): PlainDateTime;
+    function plainDateISO(zone?: string): PlainDate;
+    function plainTimeISO(zone?: string): PlainTime;
+  }
+}

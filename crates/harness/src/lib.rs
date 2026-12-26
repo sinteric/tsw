@@ -1,4 +1,5 @@
 pub mod canon;
+mod clock;
 mod diff;
 mod generator;
 mod js;

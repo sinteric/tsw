@@ -382,14 +382,14 @@ function tsw$clockText(ns: i64, digits: i64): string {
 }
 
 type tsw$TextOptions = {
-  fractionalSecondDigits?: i64;
-  smallestUnit?: tsw$TextUnit;
-  roundingMode?: tsw$RoundingMode;
+  readonly fractionalSecondDigits?: i64;
+  readonly smallestUnit?: tsw$TextUnit;
+  readonly roundingMode?: tsw$RoundingMode;
 };
 
 type tsw$Shown = { readonly size: i64; readonly digits: i64; readonly mode: tsw$RoundingMode };
 
-function tsw$shownBy(o: tsw$TextOptions | null): tsw$Shown {
+function tsw$shownBy(o: Readonly<tsw$TextOptions> | null): tsw$Shown {
   const mode = o?.roundingMode ?? "trunc";
   const unit = o?.smallestUnit;
   if (unit != null) {
@@ -427,7 +427,7 @@ function tsw$offsetText(ns: i64, whole: boolean): string {
   return sign + tsw$clockText(size, size % 60000000000 === 0 ? -2 : -1);
 }
 
-function tsw$durationText(d: tsw$Duration, o: tsw$TextOptions | null): string {
+function tsw$durationText(d: tsw$Duration, o: Readonly<tsw$TextOptions> | null): string {
   const shown = tsw$shownBy(o);
   const list = tsw$listed(tsw$shortened(d, shown));
   const sign = tsw$signIn(d);
@@ -490,10 +490,27 @@ function tsw$zoneNamed(name: string): string {
   if (name.toUpperCase() === "UTC") {
     return "UTC";
   }
-  if (!tsw$isZone(name) || tsw$offset(name, 0) == null) {
-    tsw$wrong(name + " is not a time zone the host knows");
+  const known = tsw$isZone(name) ? tsw$zoneName(name) : null;
+  return known ?? tsw$wrong(name + " is not a time zone the host knows");
+}
+
+function tsw$zoneGiven(name: string): string {
+  const code = tsw$code(name, 0);
+  const signed = code === 43 || code === 45;
+  if (signed ? name.length < 11 : code < 48 || code > 57) {
+    return tsw$zoneNamed(name);
   }
-  return name;
+  const read = tsw$read(name);
+  if (read.zone != null) {
+    return tsw$zoneNamed(read.zone);
+  }
+  if (read.utc) {
+    return "UTC";
+  }
+  if (read.offset == null || read.offset.exact) {
+    tsw$wrong(name + " is not a time zone");
+  }
+  return tsw$offsetText(read.offset.ns, false);
 }
 
 function tsw$offsetAt(zone: string, at: tsw$Instant): i64 {
@@ -506,7 +523,7 @@ function tsw$offsetAt(zone: string, at: tsw$Instant): i64 {
     return read == null ? 0 : idiv(read.ns, 1000000000);
   }
   const seconds = at.days * 86400 + idiv(at.ns, 1000000000);
-  return tsw$offset(zone, seconds) ?? tsw$wrong(zone + " is not a time zone the host knows");
+  return tsw$offset(zone, seconds);
 }
 
 function tsw$later(at: tsw$Instant, seconds: i64): tsw$Instant {

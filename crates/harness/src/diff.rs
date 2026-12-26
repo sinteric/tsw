@@ -223,7 +223,10 @@ fn same(a: &Answer, w: &Outcome) -> bool {
     match (a, w) {
         (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
         (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
-        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => n == w,
+        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => match n.strip_suffix('\0') {
+            Some(name) => w.starts_with(name),
+            None => n == w,
+        },
         _ => false,
     }
 }

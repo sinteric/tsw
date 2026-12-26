@@ -108,7 +108,7 @@ impl<'s> Check<'s> {
             ),
             Ty::Struct(st, ro)
                 if self.t.structs[st].shape == Shape::Object
-                    && self.t.structs[st].own.is_none() =>
+                    && (self.t.structs[st].own.is_none() || self.in_library(e.span())) =>
             {
                 Ok(Copied { x, st, ro })
             }

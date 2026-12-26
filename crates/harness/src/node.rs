@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{Value as Json, json};
@@ -29,8 +30,10 @@ pub struct Reply {
 impl Node {
     pub fn start() -> Result<Node, String> {
         let bin = std::env::var("TSW_NODE").unwrap_or_else(|_| "node".to_owned());
+        let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("node_modules");
         let mut child = Command::new(&bin)
             .args(["--input-type=module", "-e", ORACLE])
+            .env("TSW_TEMPORAL", modules.join("temporal-polyfill/global.js"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
