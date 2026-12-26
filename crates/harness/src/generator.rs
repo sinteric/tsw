@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+mod dates;
 mod errors;
 mod forms;
 mod lists;
@@ -9,6 +10,7 @@ mod objects;
 mod records;
 mod texts;
 
+pub use dates::generate_dates;
 pub use maps::generate_maps;
 pub use objects::generate_objects;
 pub use records::generate_records;
@@ -481,7 +483,15 @@ impl Gen<'_> {
                     self.expr(t, 0);
                     self.w(";\n");
                 }
-                None => self.w(";\n"),
+                None => {
+                    self.w("console.log(");
+                    for i in 0..self.pick(3) {
+                        self.w(if i > 0 { ", " } else { "" });
+                        let t = self.ty();
+                        self.expr(t, 0);
+                    }
+                    self.w(");\n");
+                }
             },
             5 if nested => {
                 self.w("if (");

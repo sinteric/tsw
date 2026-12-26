@@ -97,7 +97,7 @@ impl World {
     }
 
     pub fn declarations(&self) -> String {
-        let mut out = self.prelude();
+        let mut out = self.declared(|_| true);
         for e in &self.exports {
             out.push_str(&declare_export(e, &self.types));
             out.push('\n');
@@ -109,7 +109,7 @@ impl World {
         out
     }
 
-    pub(crate) fn prelude(&self) -> String {
+    pub(crate) fn declared(&self, shown: impl Fn(&str) -> bool) -> String {
         let mut out = String::new();
         for t in &self.types {
             let body = match &t.ty {
@@ -133,7 +133,7 @@ impl World {
         for f in &self.imports {
             match f.name.split_once('.') {
                 Some((sp, _)) => {
-                    if !spaces.contains(&sp) {
+                    if !spaces.contains(&sp) && shown(sp) {
                         spaces.push(sp);
                     }
                 }

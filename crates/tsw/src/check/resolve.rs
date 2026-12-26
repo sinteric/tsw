@@ -150,11 +150,7 @@ impl<'s> Check<'s> {
 
     fn resolve_ref(&mut self, r: &'s TSTypeReference<'s>) -> C<Ty> {
         let TSTypeName::IdentifierReference(id) = &r.type_name else {
-            return fail(
-                r.span,
-                "known-type-form",
-                "qualified type names are not supported",
-            );
+            return self.dated_name(&r.type_name, r.span);
         };
         self.named_type(id.name.as_str(), r.type_arguments.as_deref(), r.span)
     }
@@ -195,6 +191,7 @@ impl<'s> Check<'s> {
                     "Places" => Ok(Ty::Places),
                     _ => match Num::of(n) {
                         Some(k) => Ok(Ty::Num(k)),
+                        None if n == "Date" => self.old_date("Date", span),
                         None => fail(span, "known-name", format!("unknown type `{n}`")),
                     },
                 };
@@ -352,6 +349,7 @@ impl<'s> Check<'s> {
             x => x,
         };
         match base {
+            date if self.dated(date).is_some() => Ok(inner),
             own if self.t.own(own).is_some() => {
                 let text = self.text(t.span());
                 let plain = text.trim_start_matches("Readonly");

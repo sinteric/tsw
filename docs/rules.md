@@ -1217,7 +1217,8 @@ export function same(a: i64, b: i64): boolean {
 ### `comparable-values`
 
 `===` compares numbers, strings and booleans, and `<` orders numbers and
-strings. Two objects are compared field by field.
+strings. Two objects are compared field by field, and two dates with `equals`
+or `Temporal.PlainDate.compare`, which the fix writes.
 
 ```ts reject comparable-values
 type Point = { x: i64; y: i64 };
@@ -4719,6 +4720,123 @@ export function find(n: i64): i64 {
 }
 ```
 
+## Console
+
+`console.log`, `info`, `warn`, `error` and `debug` give the host a line of
+text: what they are called with, written as text and joined by a space. They
+take what a template takes and also `null`, which is written `null`, as is a
+value that is missing; an object is refused, see
+[`template-scalars`](#template-scalars). Unlike in JavaScript, a `%d` or `%s`
+in the first text is only text, and an error is its name and message.
+
+```ts example
+export function total(name: string, prices: number[]): number {
+  console.log("adding up", name, prices.length);
+  const sum = prices.reduce((a, b) => a + b, 0);
+  if (sum < 0) console.warn(name, "is below zero:", sum);
+  return sum;
+}
+```
+
+The host shows or keeps the line as it likes. Each one is a host function in
+the namespace `console` of the module's interface, `console.log` with one
+parameter `text: string` and no result, and a module imports only those it
+calls. `console` is part of the language, so a program does not declare it,
+and one compiled against a world that lacks a function it calls is refused,
+see [`host-from-world`](#host-from-world).
+
+## Dates
+
+Dates and times are `Temporal`, the date library of JavaScript that replaces
+`Date`. A date never changes, and each type says what it knows:
+
+| type | what it is | as text |
+| --- | --- | --- |
+| `Temporal.PlainDate` | a day of the calendar | `2026-03-08` |
+| `Temporal.PlainTime` | a time on the clock | `09:30:00` |
+| `Temporal.PlainDateTime` | both, with no time zone | `2026-03-08T09:30:00` |
+| `Temporal.Instant` | a moment, the same everywhere | `2026-03-08T00:30:00Z` |
+| `Temporal.ZonedDateTime` | a moment and the time zone it is seen in | `2026-03-08T09:30:00+09:00[Asia/Seoul]` |
+| `Temporal.Duration` | a length of time | `P1DT2H` |
+
+```ts example
+export function due(start: string, days: i64): string {
+  let day = Temporal.PlainDate.from(start).add({ days });
+  if (day.dayOfWeek > 5) day = day.add({ days: 8 - day.dayOfWeek });
+  return day.toString();
+}
+
+export function late(due: string, today: string): i64 {
+  const by = Temporal.PlainDate.from(due).until(Temporal.PlainDate.from(today));
+  return by.sign > 0 ? by.days : 0;
+}
+```
+
+- `from` reads a date from its text, from an object with its fields or from
+  another date, and a program catches the error when the text is not a date.
+  A method that takes a date takes those too: `day.until("2026-12-31")`.
+- `${day}` writes a date as its text, and `toString` takes options.
+- `a.equals(b)` tells whether two dates are the same and
+  `Temporal.PlainDate.compare(a, b)` which comes first; `===` and `<` are
+  refused, see [`comparable-values`](#comparable-values).
+- A field such as `year` or `dayOfWeek` is an `i64`, and so are
+  `epochMilliseconds` and `epochNanoseconds`, which JavaScript gives as a
+  `BigInt`. `total` gives a `number`.
+- Dates go as far as JavaScript's, from the year -271821 to 275760, but
+  `epochNanoseconds` holds only the years 1678 to 2262: past them it throws,
+  and `epochMilliseconds` works.
+- The calendar is ISO 8601. `PlainYearMonth`, `PlainMonthDay`, other calendars
+  and `toLocaleString` are not in the language: the host writes a date for a
+  person's language. `relativeTo` as an object with fields has no time zone.
+- A date does not cross to the host; its text does, see
+  [`no-maps-across`](#no-maps-across).
+
+The program has no clock and no table of time zones. It asks the host, by host
+functions in the namespace `Temporal` of the module's interface, and imports
+only those it needs, so a host that answers the same makes a run give the same:
+
+| host function | what it gives |
+| --- | --- |
+| `now(): i64` | the nanoseconds since 1970 began in UTC |
+| `timeZone(): string` | the name of the person's time zone |
+| `zoneName(zone: string): string \| null` | the name as the time zone database writes it, `null` for no such zone |
+| `offset(zone: string, seconds: i64): i64` | the seconds that the zone is ahead of UTC at that second since 1970 |
+| `transition(zone: string, seconds: i64, forward: boolean): i64 \| null` | the second of the first change after that one, or of the last one before it when `forward` is `false`; `null` for none |
+
+`UTC` and a zone written as an offset, `+09:00`, never ask it. A program does
+not declare these functions, and one compiled against a world that lacks one it
+needs is refused, see [`host-from-world`](#host-from-world).
+
+```ts example
+export function lateCall(zone: string): boolean {
+  const there = Temporal.Now.zonedDateTimeISO(zone);
+  return there.hour < 9 || there.hour >= 18;
+}
+
+export function nextDay(at: string): string {
+  return Temporal.ZonedDateTime.from(at).add({ days: 1 }).toString();
+}
+```
+
+### `dates-are-temporal`
+
+`Date` mixes a moment with the time zone of the machine, counts months from 0
+and changes in place, so it is not in the language. `Temporal` has a type for
+each of the things that `Date` stands for. The fix of `new Date()` and
+`Date.now()` reads the clock with `Temporal.Now`.
+
+```ts reject dates-are-temporal
+export function minutesSince(start: i64): i64 {
+  return idiv(Date.now() - start, 60000);
+}
+```
+
+```ts fix dates-are-temporal
+export function minutesSince(start: i64): i64 {
+  return idiv(Temporal.Now.instant().epochMilliseconds - start, 60000);
+}
+```
+
 ## Values that cross to the host
 
 Records, lists and `T | null` cross between the program and the host the way
@@ -4929,7 +5047,8 @@ export function stock(n: i64): Stock {
 A `Map`, a `Set`, what goes through one and a `Record` stay in the program.
 Give the host a list: `[...s]` for a set, and objects that hold the key for a
 map or a record. A record that has a value for every key is an object type with
-those fields at the host.
+those fields at the host. A date stays in the program too, and the host gets
+its text, `day.toString()`.
 
 ```ts reject no-maps-across
 export function counts(words: string[]): Map<string, i64> {

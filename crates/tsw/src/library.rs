@@ -1,24 +1,38 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 6] = [
+const FILES: [&str; 10] = [
     include_str!("../lib/array.ts"),
+    include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
+    include_str!("../lib/console.ts"),
     include_str!("../lib/math.ts"),
+    include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
     include_str!("../lib/records.ts"),
     include_str!("../lib/string.ts"),
+    include_str!("../lib/temporal.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
 pub(crate) const PREFIX: &str = "tsw$";
+const READER: &str = "$of";
 const POWER: &str = "tsw$Math$pow";
+pub(crate) const SHOWN: &str = "tsw$console$shown";
 const BEFORE: &str = "\n;\n";
 const TYPES: [(&str, &[&str]); 4] = [
     ("Map", &["tsw$Map$entries"]),
     ("ReadonlyMap", &["tsw$Map"]),
     ("Set", &["tsw$Set$values", CHARACTERS]),
     ("ReadonlySet", &["tsw$Set"]),
+];
+pub(crate) const DATES: [&str; 6] = [
+    "PlainDate",
+    "PlainTime",
+    "PlainDateTime",
+    "Instant",
+    "ZonedDateTime",
+    "Duration",
 ];
 const RECORD: &str = "tsw$Record";
 const RECORDS: [&str; 7] = [
@@ -148,6 +162,11 @@ impl Library {
             let uses: Vec<Use> = uses.iter().map(|n| whole(out.by_name[n])).collect();
             out.parts[of].uses.extend(uses);
         }
+        for kind in DATES {
+            let text = whole(out.by_name[format!("{PREFIX}{kind}$toString").as_str()]);
+            let of = out.by_name[format!("{PREFIX}{kind}").as_str()];
+            out.parts[of].uses.push(text);
+        }
         let record = out.by_name[RECORD];
         let uses: Vec<Use> = RECORDS.iter().map(|n| whole(out.by_name[n])).collect();
         out.parts[record].uses.extend(uses);
@@ -178,13 +197,22 @@ impl Library {
             let part = known.then(|| self.by_name[format!("{PREFIX}{}", w.text).as_str()]);
             return part.map(whole).into_iter().collect();
         }
+        if DATES.contains(&w.text) {
+            return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
+        }
         let parts = self.by_word.get(w.text).into_iter().flatten();
-        let one = |part: &usize| Use {
-            part: *part,
-            named: false,
-        };
-        parts.map(one).collect()
+        parts.copied().map(one).collect()
     }
+
+    fn taken_apart(&self, w: Word<'_>) -> impl Iterator<Item = Use> {
+        let parts = self.by_word.get(w.text).into_iter().flatten();
+        let read = |p: &usize| declared(self.parts[*p].text).ends_with(READER);
+        parts.copied().filter(read).map(one)
+    }
+}
+
+fn one(part: usize) -> Use {
+    Use { part, named: false }
 }
 
 fn whole(part: usize) -> Use {
@@ -199,9 +227,14 @@ fn library() -> &'static Library {
 pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
-    let mut todo: Vec<Use> = words(src).flat_map(|w| lib.named(w)).collect();
+    let mut todo: Vec<Use> = words(src)
+        .flat_map(|w| lib.named(w).into_iter().chain(lib.taken_apart(w)))
+        .collect();
     if src.contains("**") {
         todo.push(whole(lib.by_name[POWER]));
+    }
+    if src.contains("console") {
+        todo.push(whole(lib.by_name[SHOWN]));
     }
     if src.contains("...") {
         todo.push(whole(lib.by_name[CHARACTERS]));

@@ -1,5 +1,6 @@
 use oxc_span::Span;
 
+use crate::library::DATES;
 use crate::types::{Ro, Shape, Ty};
 
 use super::{C, Check, fail};
@@ -97,6 +98,7 @@ impl Check<'_> {
                     "{} cannot cross to the host: pass {}",
                     st.name,
                     match own.family() {
+                        kind if DATES.contains(&kind) => "its text, `${x}`",
                         "Map" => "a list of records with the key in a field",
                         "Set" => "a list, `[...s]`",
                         "Record" | "Partial" => "a list of records with the key in a field",

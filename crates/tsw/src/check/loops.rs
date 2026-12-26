@@ -181,7 +181,7 @@ impl<'s> Check<'s> {
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
         match &list.ty {
-            t if self.t.own(t).is_some() => {
+            t if self.t.own(t).is_some() && self.dated(t).is_none() => {
                 let none = Fact::bare(Ty::Never);
                 Ok((list, none))
             }
@@ -223,7 +223,7 @@ impl<'s> Check<'s> {
             self.run_loop(f.span, item);
             return Ok(StmtKind::Block(vec![]));
         };
-        if self.t.own(&list.ty).is_some() {
+        if self.t.own(&list.ty).is_some() && self.dated(&list.ty).is_none() {
             return self.for_of_walk(f, (p, mutable), list);
         }
         let held = self.new_local(list.ty.clone());

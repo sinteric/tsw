@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 default-run = "bench"
 
 [dependencies]
+jiff.workspace = true
 tsw = { path = "../tsw" }
 tsw-host = { path = "../tsw-host" }
 wasmtime.workspace = true

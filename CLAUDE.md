@@ -192,6 +192,18 @@ call, so the budget covers the work between two awaits.
     member, found by the member's place (`Lib::Rank`), beside the order its
     literal named them in. `check/records.rs` checks their types, literals,
     reads, changes and `delete`, and `write/tables.rs` lays out constant ones.
+    `check/given.rs` checks `console` and the host functions that the
+    language itself asks for (`given`): each is an ordinary import,
+    `console.log(text: string)`, which a host registers with
+    `namespace("console").func("log", f)`, and a world that lacks one that the
+    program needs is an error at the call.
+    `Temporal` is `lib/calendar.ts` (dates, times, durations, their texts and
+    rounding), `lib/moments.ts` (instants and time zones) and
+    `lib/temporal.ts` (the functions and methods a program calls);
+    `check/temporal.rs` checks its types, functions, fields and mistakes, and
+    `given.rs` the host functions `Temporal.now`, `timeZone`, `zoneName`,
+    `offset` and `transition`, so a module holds no time zones. A program
+    that names one of the types gets that type's text form too.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -521,6 +533,9 @@ call, so the budget covers the work between two awaits.
     with number, text and constant keys and of `Record`s against Rust's
     `HashMap`, from
     `crates/bench/apps/maps.ts` (`cargo run --release -p bench --bin maps`),
+    and of dates, their texts and a day added in a time zone against the crate
+    `jiff`, from `crates/bench/apps/dates.ts`
+    (`cargo run --release -p bench --bin dates`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -578,7 +593,9 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
   reads and walks `Map`s and `Set`s of every kind of key
   (`crates/harness/src/generator/maps.rs`) or `Record`s of each form
-  (`crates/harness/src/generator/records.rs`);
+  (`crates/harness/src/generator/records.rs`), and one in sixteen with dates of
+  every kind in lists, objects and generic calls
+  (`crates/harness/src/generator/dates.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -632,6 +649,22 @@ that `crates/harness/package-lock.json` pins.
   the budget of a walk, the memory of one that keys come to and leave, and a
   constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
   `tests/corpus/constant_maps.ts` run them against Node.
+- `crates/tsw/tests/console.rs`: what `console` refuses, the imports it makes
+  and a world with and without them. `crates/tsw-host/tests/console.rs`: on
+  wasmi and on wasmtime, a host that keeps the lines, before and after an
+  `await`. `tests/corpus/console.ts` compares the lines with Node, as the
+  harness does for every program: `Program::take_said` in `wasm.rs`, `__said`
+  in the oracle.
+- `crates/tsw/tests/dates.rs`: the errors and fixes of `Temporal` and `Date`,
+  which host functions a program imports, a world without them and a program
+  whose own names hide them. `crates/tsw-host/tests/dates.rs`: on wasmi and on
+  wasmtime, a host's clock and time zones, a zone it does not know, dates that
+  a kept function holds and that go on after an `await`, and a walk over the
+  days of a century. `tests/corpus/dates*.ts` compare them with
+  the package `temporal-polyfill` in Node, since Node 22 has no `Temporal`;
+  both hosts give one fixed time and one time zone, and
+  `crates/harness/src/clock.rs` reads the zones from `jiff`'s own copy of the
+  time zone database.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

@@ -768,6 +768,7 @@ impl<'s> Check<'s> {
         match &x.ty {
             Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Places | Ty::Dec | Ty::Bool => Ok(x),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
+            t if self.dated(t).is_some() => self.date_text(x),
             t if self.t.assignable(t, &Ty::Unknown) => {
                 let span = x.span;
                 Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))

@@ -43,6 +43,7 @@ excessive_nesting = "warn"
 
 [workspace.dependencies]
 serde_json = "1"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 oxc_allocator = "=0.163.0"
 oxc_parser = "=0.163.0"
 oxc_ast = "=0.163.0"

@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{Value as Json, json};
@@ -23,13 +24,16 @@ pub enum Answer {
 pub struct Reply {
     pub answer: Answer,
     pub later: Vec<Answer>,
+    pub said: Vec<String>,
 }
 
 impl Node {
     pub fn start() -> Result<Node, String> {
         let bin = std::env::var("TSW_NODE").unwrap_or_else(|_| "node".to_owned());
+        let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("node_modules");
         let mut child = Command::new(&bin)
             .args(["--input-type=module", "-e", ORACLE])
+            .env("TSW_TEMPORAL", modules.join("temporal-polyfill/global.js"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -97,9 +101,12 @@ fn to_reply(r: &Json) -> Result<Reply, String> {
         Some(xs) => xs.iter().map(answer).collect::<Result<_, _>>()?,
         None => vec![],
     };
+    let said = r.get("said").and_then(Json::as_array);
+    let said = said.map_or(&[][..], Vec::as_slice).iter();
     Ok(Reply {
         answer: answer(r)?,
         later,
+        said: said.filter_map(Json::as_str).map(str::to_owned).collect(),
     })
 }
 

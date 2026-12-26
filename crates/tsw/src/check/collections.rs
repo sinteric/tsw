@@ -152,11 +152,17 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        let way = match self.dated(key) {
+            Some(_) => "use its text, `${x}`",
+            None => {
+                "use what tells one from another, `x.id`, and keep the whole value in the `Map`"
+            }
+        };
         fail(
             span,
             KEY_RULE,
             format!(
-                "a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not {shown}: use what tells one from another, `x.id`, and keep the whole value in the `Map`"
+                "a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not {shown}: {way}"
             ),
         )
     }
@@ -185,7 +191,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn walked(&mut self, x: Expr) -> C<Option<Expr>> {
-        let Some(own) = self.t.own(&x.ty) else {
+        let own = self.t.own(&x.ty);
+        let Some(own) = own.filter(|_| self.dated(&x.ty).is_none()) else {
             return Ok(None);
         };
         let span = x.span;
@@ -217,6 +224,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn hidden_field<T>(&self, t: &Ty, name: &str, span: Span) -> C<T> {
+        if let Some(kind) = self.dated(t) {
+            return self.no_date_name(kind, t, name, span);
+        }
         let own = self.t.own(t).expect("a collection hides its fields");
         if self.library_fn(own.family(), name).is_some() {
             return fail(
@@ -237,6 +247,15 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_own_literal<T>(&self, t: &Ty, span: Span) -> C<T> {
+        if self.dated(t).is_some() {
+            let (name, text) = (self.name(t), self.text(span));
+            return fail_fix(
+                span,
+                "new-for-classes",
+                format!("{name} is made from an object with `{name}.from({text})`"),
+                Some((span, format!("{name}.from({text})"))),
+            );
+        }
         fail(
             span,
             "new-for-classes",

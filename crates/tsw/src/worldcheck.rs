@@ -6,7 +6,7 @@ use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
 
 const RULE: &str = "export-matches-world";
-const HOST_RULE: &str = "host-from-world";
+pub(crate) const HOST_RULE: &str = "host-from-world";
 
 fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool, world: &World) -> String {
     let ps: Vec<String> = params

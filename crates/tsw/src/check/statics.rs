@@ -13,6 +13,7 @@ use crate::types::{Num, Ty};
 use super::calls::{Counted, takes};
 use super::chain::is_equal;
 use super::flow::Fact;
+use super::given::{CONSOLE, LEVELS};
 use super::library::Called;
 use super::powers::REAL;
 use super::rest::Args;
@@ -27,7 +28,9 @@ const OBJECT: [&str; 6] = [
     "keys",
     "values",
 ];
-const SPACES: [&str; 6] = ["Math", "Number", "String", "Array", "Map", "Object"];
+const SPACES: [&str; 7] = [
+    "Math", "Number", "String", "Array", "Map", "Object", CONSOLE,
+];
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
 enum Constant {
@@ -176,6 +179,7 @@ impl<'s> Check<'s> {
                 .any(|f| self.library_fn(space, &format!("{name}${f}")).is_some())
             || space == "Math" && self.library_fn(space, name).is_some()
             || space == "Map" && name == "groupBy"
+            || space == CONSOLE && LEVELS.contains(&name)
             || space == "Object" && OBJECT.contains(&name)
     }
 
@@ -192,6 +196,7 @@ impl<'s> Check<'s> {
             }
             "String" => "fromCharCode and fromCodePoint",
             "Map" => "groupBy",
+            CONSOLE => "debug, error, info, log and warn",
             "Object" => "entries, fromEntries, groupBy, hasOwn, keys and values",
             _ => "from",
         };
@@ -237,6 +242,7 @@ impl<'s> Check<'s> {
         let found = match space {
             "Array" => return self.array_static(c, m, args, exp),
             "Object" => return self.object_static(c, m, args, exp),
+            CONSOLE => return self.console_call(m, c, args.counted()?),
             "Math" if REAL.contains(&name) => return self.real_call(c, name, args, exp),
             "Math" => match self.library_fn(space, name) {
                 Some(f) => {

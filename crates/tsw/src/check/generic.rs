@@ -27,6 +27,7 @@ pub(crate) struct GenCx<'s> {
     pub(crate) subst: Vec<(&'s str, Ty)>,
     pub(crate) label: Option<String>,
     pub(crate) depth: usize,
+    pub(crate) at: Option<Span>,
 }
 
 impl GenCx<'_> {
@@ -180,6 +181,7 @@ impl<'s> Check<'s> {
             subst: params.iter().copied().zip(args.iter().cloned()).collect(),
             label: Some(label),
             depth,
+            at: self.gcx.at.or(Some(span)),
         })
     }
 

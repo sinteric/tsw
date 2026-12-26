@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import vm from "node:vm";
+import { readFileSync } from "node:fs";
 
 const PRELUDE = String.raw`
 const __MIN = -(2n ** 63n);
@@ -115,6 +116,67 @@ const __math = {
   sign: (x) => (typeof x === "bigint" ? (x > 0n ? 1n : x < 0n ? -1n : 0n) : Math.sign(x)),
   abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
 };
+let __said = [];
+function __shown(x) { return String(x ?? null); }
+const console = {};
+for (const level of ["log", "info", "warn", "error", "debug"]) {
+  console[level] = (...xs) => { __said.push(level + ": " + xs.join(" ")); };
+}
+const __raw = new WeakMap();
+const __REAL = ["total", "hoursInDay"];
+function __undated(x, big) {
+  if (typeof x === "bigint") return big ? x : Number(x);
+  if (x === null) return undefined;
+  if (typeof x !== "object") return x;
+  if (__raw.has(x)) return __raw.get(x);
+  return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, __undated(v)]).filter(([, v]) => v !== undefined));
+}
+function __dated(x, name) {
+  if (typeof x === "number" && !__REAL.includes(name)) return BigInt(x);
+  if (x === undefined) return null;
+  if (typeof x !== "object" || x === null) return x;
+  const made = new Proxy(x, {
+    get(_, key) {
+      if (key === Symbol.toPrimitive) return () => x.toString();
+      const v = x[key];
+      return typeof v === "function" ? (...args) => __timed(() => v.apply(x, args.map((a) => __undated(a))), key) : __dated(v, key);
+    },
+  });
+  __raw.set(made, x);
+  return made;
+}
+function __timed(f, name) {
+  try {
+    return __dated(f(), name);
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    const made = new __Error("\0");
+    made.name = "RangeError";
+    throw made;
+  }
+}
+function __dates(real, now, zone) {
+  const out = {};
+  for (const kind of ["PlainDate", "PlainTime", "PlainDateTime", "Instant", "ZonedDateTime", "Duration"]) {
+    const nanos = kind === "Instant" || kind === "ZonedDateTime";
+    out[kind] = new Proxy(function () {}, {
+      get: (_, key) => (...args) =>
+        __timed(() => real[kind][key](...args.map((a) => __undated(a, key === "fromEpochNanoseconds"))), key),
+      construct: (_, args) => __timed(() => new real[kind](...args.map((a) => __undated(a, nanos)))),
+    });
+  }
+  const instant = () => real.Instant.fromEpochNanoseconds(now);
+  const there = (z) => instant().toZonedDateTimeISO(z ?? zone);
+  out.Now = {
+    timeZoneId: () => zone,
+    instant: () => __dated(instant()),
+    zonedDateTimeISO: (z) => __timed(() => there(z)),
+    plainDateTimeISO: (z) => __timed(() => there(z).toPlainDateTime()),
+    plainDateISO: (z) => __timed(() => there(z).toPlainDate()),
+    plainTimeISO: (z) => __timed(() => there(z).toPlainTime()),
+  };
+  return out;
+}
 const __object = {
   keys: Object.keys,
   values: Object.values,
@@ -646,6 +708,7 @@ function __fail(e) {
 }
 function __invoke(f, args) {
   __kept = [];
+  __said = [];
   try {
     const r = globalThis[f](...args);
     if (r instanceof Promise) {
@@ -676,10 +739,19 @@ function arg(a) {
   return b.getFloat64(0);
 }
 
+const NOW = 1772964123456789012n;
+const ZONE = "America/New_York";
+let temporal;
+
 async function run(req) {
   const ctx = vm.createContext({});
   try {
     vm.runInContext(PRELUDE, ctx);
+    if (req.js.includes("Temporal")) {
+      temporal ??= new vm.Script(readFileSync(process.env.TSW_TEMPORAL, "utf8"));
+      temporal.runInContext(ctx);
+      vm.runInContext(`globalThis.Temporal = __dates(Temporal, ${NOW}n, "${ZONE}")`, ctx);
+    }
     vm.runInContext(req.js, ctx, { timeout: 5000 });
   } catch (e) {
     return { load: String(e && e.stack || e) };
@@ -691,6 +763,7 @@ async function run(req) {
     let r;
     try {
       r = await vm.runInContext("__invoke(__name, __args)", ctx, { timeout: 5000 });
+      r.said = vm.runInContext("__said", ctx);
     } catch (e) {
       r = { t: "error", m: String(e && e.message || e) };
     }

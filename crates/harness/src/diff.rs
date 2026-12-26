@@ -55,6 +55,7 @@ struct Call<'a> {
     mode: Mode,
     wasm: Outcome,
     later: Vec<Outcome>,
+    said: Vec<String>,
 }
 
 fn arg_sets(ex: &Export) -> Vec<Vec<Value>> {
@@ -108,6 +109,7 @@ fn run_wasm<'e>(
                         mode,
                         wasm,
                         later: prog.take_later(),
+                        said: prog.take_said(),
                     }),
                     Err(CallError::OutOfFuel) => report.out_of_fuel += 1,
                     Err(CallError::Harness(m)) => {
@@ -221,7 +223,10 @@ fn same(a: &Answer, w: &Outcome) -> bool {
     match (a, w) {
         (Answer::Outcome(Outcome::Value(n)), Outcome::Value(w)) => n.same(w),
         (Answer::Outcome(Outcome::Trap(_)), Outcome::Trap(_)) => true,
-        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => n == w,
+        (Answer::Outcome(Outcome::Thrown(n)), Outcome::Thrown(w)) => match n.strip_suffix('\0') {
+            Some(name) => w.starts_with(name),
+            None => n == w,
+        },
         _ => false,
     }
 }
@@ -240,6 +245,12 @@ fn differ(c: &Call<'_>, r: &Reply) -> Option<String> {
             "{at}: wasm gave {}, node gave {}",
             c.wasm,
             shown(&r.answer)
+        ));
+    }
+    if c.said != r.said {
+        return Some(format!(
+            "{at}: wasm wrote {:?} to the console, node wrote {:?}",
+            c.said, r.said
         ));
     }
     if c.later.len() != r.later.len() {

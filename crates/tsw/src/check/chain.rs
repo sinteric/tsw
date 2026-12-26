@@ -241,6 +241,7 @@ impl<'s> Check<'s> {
         if is_cmp(n.operator) {
             return match &l.ty {
                 Ty::Str | Ty::Num(_) => Ok(compare(n, l, r)),
+                t if self.dated(t).is_some() => self.dates_ordered(n, &l.ty, &r.ty),
                 t => fail(
                     n.span,
                     "comparable-values",
@@ -299,6 +300,11 @@ impl<'s> Check<'s> {
                     not_null(t)
                 ),
             ),
+            (B::Subtraction, _) if self.dated(t).is_some() => fail(
+                span,
+                "known-operator",
+                "`-` does not work on dates: `a.until(b)` is the time from `a` to `b`, and `a.subtract({ days: 1 })` goes back",
+            ),
             _ => no_operator(span, &self.name(t)),
         }
     }
@@ -322,7 +328,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn mixed_add(&self, l: &Ty, r: &Ty, span: Span) -> C<()> {
-        let scalar = |t: &Ty| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Dec);
+        let scalar =
+            |t: &Ty| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Dec) || self.dated(t).is_some();
         let other = match (l, r) {
             (Ty::Str, r) if scalar(r) => r,
             (l, Ty::Str) if scalar(l) => l,

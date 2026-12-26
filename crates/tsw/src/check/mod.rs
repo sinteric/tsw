@@ -13,7 +13,7 @@ use crate::leaves::Sharing;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
 use crate::widenings::Widenings;
-use crate::world::WorldType;
+use crate::world::{World, WorldType};
 
 mod adapt;
 mod arrays;
@@ -39,6 +39,7 @@ mod flow;
 mod formats;
 mod frozen;
 mod generic;
+mod given;
 mod held;
 mod infer;
 mod inherit;
@@ -63,6 +64,7 @@ mod stmt;
 mod strings;
 mod switch;
 mod targs;
+mod temporal;
 mod tries;
 mod tuples;
 mod unclear;
@@ -72,6 +74,7 @@ mod why;
 mod widen;
 
 pub(crate) use arrays::is_array_method;
+pub(crate) use given::GIVEN;
 pub(crate) use values::kept_in_env;
 
 use consts::ConstDef;
@@ -269,6 +272,7 @@ pub(crate) struct Check<'s> {
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
     pub(crate) library_from: u32,
+    pub(crate) world: Option<&'s World>,
     pub(crate) t: Types,
     pub(crate) diags: Vec<CompileError>,
     pub(crate) spaces: HashSet<&'s str>,
@@ -338,6 +342,7 @@ pub(crate) struct Input<'s> {
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
     pub(crate) library_from: u32,
+    pub(crate) world: Option<&'s World>,
 }
 
 pub(crate) fn check<'s>(
@@ -364,6 +369,7 @@ impl<'s> Check<'s> {
             sharing: input.sharing,
             entry_from: input.entry_from,
             library_from: input.library_from,
+            world: input.world,
             t: Types::default(),
             diags: vec![],
             spaces: HashSet::new(),
@@ -427,7 +433,13 @@ impl<'s> Check<'s> {
             funcs: std::mem::take(&mut self.done),
             exports,
             named: vec![],
-            spaces: self.spaces.iter().map(|s| (*s).to_owned()).collect(),
+            spaces: self
+                .spaces
+                .iter()
+                .copied()
+                .chain(GIVEN)
+                .map(str::to_owned)
+                .collect(),
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
             widenings: std::mem::take(&mut self.widenings),
         };

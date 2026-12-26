@@ -238,7 +238,7 @@ impl<'s> Check<'s> {
     pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
-            _ if self.t.own(&x.ty).is_some() => self.walked_list(x),
+            _ if self.t.own(&x.ty).is_some() && self.dated(&x.ty).is_none() => self.walked_list(x),
             _ if self.t.record(&x.ty).is_some() => self.no_list(&x, "entries"),
             _ => Ok(x),
         }
@@ -471,6 +471,13 @@ impl<'s> Check<'s> {
         name: &str,
         args: Counted<'_, 's>,
     ) -> C<Option<Expr>> {
+        if let Some((host, ret)) = self.host_time(name, c.span)? {
+            let mut out = vec![];
+            for a in args {
+                out.push(self.expr(a, None)?);
+            }
+            return Ok(Some(Expr::new(Kind::Host(host, out), ret, c.span)));
+        }
         let (lib, gives) = match name {
             "tsw$nothing" => return Ok(Some(Expr::new(Kind::Null, Ty::Unknown, c.span))),
             "tsw$at" => (Lib::At, None),

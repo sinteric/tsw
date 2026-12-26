@@ -2,6 +2,7 @@
   "private": true,
   "description": "The TypeScript compiler that checks the programs tsw accepts",
   "devDependencies": {
+    "temporal-polyfill": "1.0.9",
     "typescript": "7.1.2"
   }
 }

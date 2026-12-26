@@ -1032,19 +1032,10 @@ impl Printer<'_> {
                     && is_named(&m.object, "Math")
                     && matches!(m.property.name.as_str(), "min" | "max" | "abs" | "sign") =>
             {
-                let name = m.property.name.as_str();
-                let t = self.typed(c.span);
-                let _ = write!(self.out, "__math.{name}");
-                if matches!(name, "abs" | "sign") {
-                    return self.args_then(&c.arguments, &t);
-                }
-                self.w("([");
-                for a in &c.arguments {
-                    self.arg(a)?;
-                    self.w(", ");
-                }
-                let _ = write!(self.out, "]{t})");
-                return Ok(());
+                return self.math(&m.property.name, c);
+            }
+            Expression::StaticMemberExpression(m) if is_named(&m.object, "console") => {
+                return self.console(&m.property.name, &c.arguments);
             }
             Expression::StaticMemberExpression(m) if let Some(space) = space(&m.object) => {
                 self.w(space);
@@ -1066,6 +1057,33 @@ impl Printer<'_> {
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)
+    }
+
+    fn math(&mut self, name: &str, c: &CallExpression) -> R {
+        let t = self.typed(c.span);
+        let _ = write!(self.out, "__math.{name}");
+        if matches!(name, "abs" | "sign") {
+            return self.args_then(&c.arguments, &t);
+        }
+        self.w("([");
+        for a in &c.arguments {
+            self.arg(a)?;
+            self.w(", ");
+        }
+        let _ = write!(self.out, "]{t})");
+        Ok(())
+    }
+
+    fn console(&mut self, level: &str, args: &[Argument]) -> R {
+        let _ = write!(self.out, "console.{level}(");
+        for a in args {
+            let single = self.ty(a.span()) == Some("f32");
+            self.w(if single { "__f32s(" } else { "__shown(" });
+            self.arg(a)?;
+            self.w("), ");
+        }
+        self.w(")");
+        Ok(())
     }
 
     fn arg_is_f32(&self, args: &[Argument]) -> bool {
