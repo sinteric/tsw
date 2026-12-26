@@ -24,6 +24,7 @@ mod awaits;
 mod calls;
 mod chain;
 mod class;
+mod collections;
 mod cond;
 mod constant;
 mod consts;

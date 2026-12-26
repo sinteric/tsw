@@ -427,6 +427,9 @@ impl<'s> Walk<'_, 's> {
                 };
                 self.param_use(&format!("{PREFIX}Array${}${of}", m.property.name), i, call)
             }
+            Expression::StaticMemberExpression(m) if is_named(&m.object, "Map") => {
+                self.param_use(&format!("{PREFIX}Map${}", m.property.name), i, call)
+            }
             Expression::StaticMemberExpression(m) if self.unknown_class(at, &m.object) => {
                 self.library_use(m.property.name.as_str(), i, call)
             }

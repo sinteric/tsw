@@ -2196,8 +2196,9 @@ export function grid(n: i64): i64[][] {
 
 ### `for-of-arrays`
 
-`for-of` loops over an array or the characters of a string. For anything
-else, loop with an index.
+`for-of` loops over an array, the characters of a string, a `Map`, a `Set` and
+what `keys()`, `values()` and `entries()` give. For anything else, loop with
+an index.
 
 ```ts reject for-of-arrays
 export function sum(n: i64): i64 {
@@ -2407,6 +2408,96 @@ export function pick(i: i64): i64 {
 export function pick(i: i64): i64 {
   const steps: i64[] = [1, 5, 10];
   return steps[i] ?? 0;
+}
+```
+
+## Maps and sets
+
+- `new Map<string, i64>()` finds a value by its key, and `new Set<string>()`
+  holds each value once. Both keep the order in which keys were first put in,
+  as in TypeScript, and find a key without going through the others.
+- `new Map(pairs)` and `new Set(values)` take a list, a string, another
+  collection or what one gives, and find their types in it: `new
+  Map(rows.map((r) => [r.id, r]))`, `new Set([...a, ...b])`. `new Map(m)` is
+  a copy. With nothing in it, write the types, or give the place a type.
+- A `Map` has `get`, `has`, `set`, `delete`, `clear`, `size`, `keys`,
+  `values`, `entries` and `forEach`. `m.get(key)` is `V | null`, `null` when
+  the key is not there. `Map.groupBy(rows, (r) => r.kind)` puts the rows of
+  each kind in a list.
+- A `Set` has `has`, `add`, `delete`, `clear`, `size`, `values`, `keys`,
+  `entries` and `forEach`, and `union`, `intersection`, `difference`,
+  `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and `isDisjointFrom`
+  with another set.
+- `for (const [key, value] of m)`, `for (const x of s)` and `for (const [i, x]
+  of xs.entries())` go through them, and `[...m.values()]`, `Array.from(m,
+  ([key]) => key)` and `Math.max(...m.values())` take all of what one gives.
+  What is put in during a loop is seen by it, and what is taken out is not.
+  `m.values()` gives an iterator, whose `next()` is `{ done: false; value }`
+  or `{ done: true }`: it has no `map`, so make a list first.
+- `ReadonlyMap<K, V>` and `ReadonlySet<T>` have only what reads, and take a
+  `Map` and a `Set` too.
+- A module constant can be one: `const STOP = new Set(["the", "a"])`. It is
+  made when the program is compiled.
+
+```ts example
+type Row = { id: string; kind: string; count: i64 };
+
+const HIDDEN = new Set(["draft", "deleted"]);
+
+function total(counts: ReadonlyMap<string, i64>): i64 {
+  let sum = 0;
+  for (const n of counts.values()) {
+    sum += n;
+  }
+  return sum;
+}
+
+export function run(n: i64): string {
+  const rows: Row[] = [
+    { id: "a", kind: "open", count: n },
+    { id: "b", kind: "draft", count: 2 },
+    { id: "c", kind: "open", count: 3 },
+  ];
+  const counts = new Map<string, i64>();
+  for (const r of rows) {
+    if (!HIDDEN.has(r.kind)) {
+      counts.set(r.kind, (counts.get(r.kind) ?? 0) + r.count);
+    }
+  }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const kinds = [...counts.keys()].join(",");
+  return `${kinds} ${total(counts)} ${byId.get("b")?.count ?? 0}`;
+}
+```
+
+### `keys-are-values`
+
+A key is found by what it is, so a key of a `Map` and a value of a `Set` is a
+number, a string, a boolean, a string union or one of these with `null`. An
+object would be found only by being the same object, not one that looks the
+same, so use the field that tells one from another.
+
+```ts reject keys-are-values
+type User = { id: string; name: string };
+
+export function count(names: string[]): i64 {
+  const seen = new Set<User>();
+  for (const name of names) {
+    seen.add({ id: name, name });
+  }
+  return seen.size;
+}
+```
+
+```ts fix keys-are-values
+type User = { id: string; name: string };
+
+export function count(names: string[]): i64 {
+  const seen = new Map<string, User>();
+  for (const name of names) {
+    seen.set(name, { id: name, name });
+  }
+  return seen.size;
 }
 ```
 
@@ -2695,8 +2786,9 @@ export function label(x: f64): string {
 
 - Its value is built from literals, `as const`, `null`, `decimal("...")`, the
   constants above it, the operators, templates, `cond ? a : b`, field reads,
-  object and array literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`. Any
-  other call and `new` are not constant values.
+  object and array literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`, and
+  `new Map(...)` and `new Set(...)` of these. Any other call and `new` are not
+  constant values.
 - `const area = (w: i64, h: i64) => w * h;` declares a function, the same as
   `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
   it to the host.
@@ -4686,6 +4778,33 @@ type Stock = { name: string; count: i64 };
 
 export function stock(n: i64): Stock {
   return { name: "apples", count: n };
+}
+```
+
+### `no-maps-across`
+
+A `Map`, a `Set` and what goes through one stay in the program. Give the host
+a list: `[...s]` for a set, and records that hold the key for a map.
+
+```ts reject no-maps-across
+export function counts(words: string[]): Map<string, i64> {
+  const out = new Map<string, i64>();
+  for (const w of words) {
+    out.set(w, (out.get(w) ?? 0) + 1);
+  }
+  return out;
+}
+```
+
+```ts fix no-maps-across
+type Count = { word: string; count: i64 };
+
+export function counts(words: string[]): Count[] {
+  const out = new Map<string, i64>();
+  for (const w of words) {
+    out.set(w, (out.get(w) ?? 0) + 1);
+  }
+  return [...out].map(([word, count]) => ({ word, count }));
 }
 ```
 

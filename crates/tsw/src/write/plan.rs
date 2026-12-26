@@ -183,6 +183,7 @@ impl<'c> Out<'c> {
                 Shape::Named { .. } => {}
                 Shape::Constant if !self.constants.contains(&k) || self.fixed.contains_key(&k) => {}
                 Shape::Value { .. } if !f.asy => {}
+                _ if f.span.start >= self.library && !self.library_used.contains(&k) => {}
                 _ if f.asy => {
                     out.extend([Job::AsyncBody(k), Job::AsyncStart(k)]);
                     if exports.iter().any(|e| e.func == k) {

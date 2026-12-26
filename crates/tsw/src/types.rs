@@ -24,7 +24,7 @@ impl Seal {
         self != Seal::Open
     }
 
-    fn held(self) -> Seal {
+    pub(crate) fn held(self) -> Seal {
         if self == Seal::Open { Seal::Held } else { self }
     }
 }
@@ -59,6 +59,23 @@ pub(crate) enum Shape {
     #[default]
     Object,
     Tuple,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Own {
+    pub(crate) kind: &'static str,
+    pub(crate) args: Vec<Ty>,
+    pub(crate) seal: Seal,
+}
+
+impl Own {
+    pub(crate) fn family(&self) -> &'static str {
+        self.kind.strip_prefix("Readonly").unwrap_or(self.kind)
+    }
+
+    pub(crate) fn steps(&self) -> bool {
+        matches!(self.kind, "Keys" | "Values" | "Entries" | "Twice")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -293,6 +310,7 @@ impl Ty {
 pub(crate) struct StructDef {
     pub(crate) name: String,
     pub(crate) shape: Shape,
+    pub(crate) own: Option<Rc<Own>>,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
     pub(crate) ro: Vec<bool>,

@@ -941,6 +941,7 @@ impl Printer<'_> {
             return self.args(&c.arguments);
         }
         if let Expression::StaticMemberExpression(m) = &c.callee
+            && !is_named(&m.object, "Object")
             && (ARRAY_METHODS.contains(&m.property.name.as_str())
                 || STRING_METHODS.contains(&m.property.name.as_str()))
         {
@@ -1122,7 +1123,7 @@ fn is_named(e: &Expression, name: &str) -> bool {
     matches!(e, Expression::Identifier(id) if id.name == name)
 }
 
-const ARRAY_METHODS: [&str; 24] = [
+const ARRAY_METHODS: [&str; 27] = [
     "map",
     "filter",
     "forEach",
@@ -1147,6 +1148,9 @@ const ARRAY_METHODS: [&str; 24] = [
     "findLast",
     "findLastIndex",
     "reduceRight",
+    "keys",
+    "values",
+    "entries",
 ];
 
 const STRING_METHODS: [&str; 23] = [

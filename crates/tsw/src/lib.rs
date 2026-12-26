@@ -25,6 +25,8 @@ mod fits;
 #[cfg(feature = "compile")]
 mod folds;
 #[cfg(feature = "compile")]
+mod hash;
+#[cfg(feature = "compile")]
 mod ir;
 #[cfg(feature = "compile")]
 mod known;

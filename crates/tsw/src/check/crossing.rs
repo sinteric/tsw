@@ -89,6 +89,21 @@ impl Check<'_> {
                 ),
             );
         }
+        if let Some(own) = &st.own {
+            return fail(
+                span,
+                "no-maps-across",
+                format!(
+                    "{} cannot cross to the host: pass {}",
+                    st.name,
+                    match own.family() {
+                        "Map" => "a list of records with the key in a field",
+                        "Set" => "a list, `[...s]`",
+                        _ => "a list of what it gives, `[...x]`",
+                    }
+                ),
+            );
+        }
         if st.shape == Shape::Tuple {
             return fail(
                 span,

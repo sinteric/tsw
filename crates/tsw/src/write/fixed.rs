@@ -4,7 +4,9 @@ use std::rc::Rc;
 use oxc_ast::ast::BinaryOperator as B;
 
 use crate::folds;
-use crate::ir::{Bit, Expr, Func, FuncId, Kind, Moved, Part, Piece, Shape, Step, StmtKind};
+use crate::ir::{
+    Back, Bit, Expr, Func, FuncId, Kind, Moved, Part, Piece, Shape, Step, StmtKind, Target,
+};
 use crate::types::{Num, Ty};
 use crate::visit::each_expr;
 
@@ -25,7 +27,7 @@ pub(crate) enum Fixed {
     Held(FuncId),
 }
 
-fn inside(v: Fixed) -> Option<Fixed> {
+pub(crate) fn inside(v: Fixed) -> Option<Fixed> {
     match v {
         Fixed::Nothing => None,
         Fixed::There(v) => Some(*v),
@@ -55,7 +57,13 @@ fn same(op: B, equal: bool) -> Option<bool> {
 
 fn add_calls(f: &Func, out: &mut Vec<FuncId>) {
     each_expr(f, |x| {
-        if let Kind::Call(f, _) = &x.kind {
+        let back = match &x.kind {
+            Kind::Call(f, _) | Kind::Closure(f) => return out.push(*f),
+            Kind::Each(e) => &e.back,
+            Kind::Walk(w) => &w.back,
+            _ => return,
+        };
+        if let Back::Named(Target::Func(f)) = back {
             out.push(*f);
         }
     });
@@ -76,6 +84,28 @@ impl<'c> Out<'c> {
                 self.fixed.insert(f, v);
             }
         }
+        self.used_library();
+    }
+
+    fn used_library(&mut self) {
+        let own = |f: &Func| f.span.start >= self.library;
+        let mut calls = vec![];
+        let mut seen: HashSet<FuncId> = HashSet::new();
+        for (k, f) in self.funcs.iter().enumerate() {
+            let Some(f) = f else { continue };
+            let left = matches!(f.shape, Shape::Constant)
+                && (!self.constants.contains(&k) || self.fixed.contains_key(&k));
+            if !left && !own(f) {
+                add_calls(f, &mut calls);
+            }
+        }
+        while let Some(k) = calls.pop() {
+            let f = self.func(k);
+            if own(f) && seen.insert(k) {
+                add_calls(f, &mut calls);
+            }
+        }
+        self.library_used = seen;
     }
 
     fn used_constants(&mut self) {
@@ -93,7 +123,7 @@ impl<'c> Out<'c> {
         self.constants = seen;
     }
 
-    fn fixed_value(&self, x: &'c Expr) -> Option<Fixed> {
+    pub(crate) fn fixed_value(&self, x: &'c Expr) -> Option<Fixed> {
         Some(match (&x.kind, &x.ty) {
             (Kind::Int(v), _) => Fixed::Bits(*v as u64),
             (Kind::Float(v), Ty::Num(Num::F32)) => Fixed::Bits(u64::from((*v as f32).to_bits())),
@@ -129,6 +159,7 @@ impl<'c> Out<'c> {
             },
             (_, Ty::Bool) => Fixed::Bits(u64::from(self.fixed_flag(x)?)),
             (Kind::Call(f, _), _) if self.fixed.contains_key(f) => Fixed::Held(*f),
+            (Kind::Call(_, args), ty) => self.fixed_collection(args, ty)?,
             _ => return None,
         })
     }
@@ -183,7 +214,7 @@ impl<'c> Out<'c> {
         self.fixed_room.get().checked_sub(more)
     }
 
-    fn takes(&self, more: usize) -> Option<()> {
+    pub(crate) fn takes(&self, more: usize) -> Option<()> {
         self.fixed_room.set(self.fits_in(more)?);
         Some(())
     }
@@ -226,7 +257,7 @@ impl<'c> Out<'c> {
         Some(text.into())
     }
 
-    fn whole<'f>(&'f self, v: &'f Fixed) -> &'f Fixed {
+    pub(crate) fn whole<'f>(&'f self, v: &'f Fixed) -> &'f Fixed {
         match v {
             Fixed::Held(f) => self.whole(&self.fixed[f]),
             v => v,

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     include_str!("../lib/array.ts"),
+    include_str!("../lib/collections.ts"),
     include_str!("../lib/number.ts"),
     include_str!("../lib/string.ts"),
 ];
@@ -10,11 +11,24 @@ pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
 pub(crate) const PREFIX: &str = "tsw$";
 const BEFORE: &str = "\n;\n";
+const TYPES: [(&str, &[&str]); 4] = [
+    ("Map", &["tsw$Map$entries"]),
+    ("ReadonlyMap", &["tsw$Map"]),
+    ("Set", &["tsw$Set$values", CHARACTERS]),
+    ("ReadonlySet", &["tsw$Set"]),
+];
 const STARTS: [&str; 4] = ["function tsw$", "class tsw$", "const tsw$", "type tsw$"];
 
 struct Part {
     text: &'static str,
-    uses: Vec<usize>,
+    uses: Vec<Use>,
+    of: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Use {
+    part: usize,
+    named: bool,
 }
 
 struct Library {
@@ -80,6 +94,14 @@ pub(crate) fn shown(name: &str) -> &str {
     }
 }
 
+pub(crate) fn call_name(name: &str) -> String {
+    let own = name.strip_prefix(PREFIX).and_then(|n| n.split_once("$_"));
+    match own {
+        Some((kind, _)) => format!("new {kind}"),
+        None => shown(name).to_owned(),
+    }
+}
+
 impl Library {
     fn read() -> Library {
         let texts: Vec<&'static str> = FILES.into_iter().flat_map(split).collect();
@@ -97,20 +119,56 @@ impl Library {
         }
         for text in texts {
             let uses = words(text).flat_map(|w| out.named(w)).collect();
-            out.parts.push(Part { text, uses });
+            let of = out.type_of(declared(text));
+            out.parts.push(Part { text, uses, of });
+        }
+        for i in 0..out.parts.len() {
+            if let Some(of) = out.parts[i].of
+                && shown(declared(out.parts[i].text)).starts_with('_')
+            {
+                out.parts[of].uses.push(whole(i));
+            }
+        }
+        for (name, uses) in TYPES {
+            let of = out.by_name[format!("{PREFIX}{name}").as_str()];
+            let uses: Vec<Use> = uses.iter().map(|n| whole(out.by_name[n])).collect();
+            out.parts[of].uses.extend(uses);
         }
         out
     }
 
-    fn named(&self, w: Word<'_>) -> Vec<usize> {
+    fn type_of(&self, name: &str) -> Option<usize> {
+        let kind = name.strip_prefix(PREFIX)?.split_once('$')?.0;
+        self.by_name
+            .get(&name[..PREFIX.len() + kind.len()])
+            .copied()
+    }
+
+    fn named(&self, w: Word<'_>) -> Vec<Use> {
         if w.text.starts_with(PREFIX) {
-            return self.by_name.get(w.text).copied().into_iter().collect();
+            return self
+                .by_name
+                .get(w.text)
+                .map(|i| whole(*i))
+                .into_iter()
+                .collect();
         }
         if !w.member {
-            return vec![];
+            let known = TYPES.iter().any(|(name, _)| *name == w.text);
+            let part = known.then(|| self.by_name[format!("{PREFIX}{}", w.text).as_str()]);
+            return part.map(whole).into_iter().collect();
         }
-        self.by_word.get(w.text).cloned().unwrap_or_default()
+        let parts = self.by_word.get(w.text).into_iter().flatten();
+        let one = |part: &usize| Use {
+            part: *part,
+            named: false,
+        };
+        parts.map(one).collect()
     }
+}
+
+fn whole(part: usize) -> Use {
+    Use { part, named: true }
 }
 
 fn library() -> &'static Library {
@@ -121,13 +179,17 @@ fn library() -> &'static Library {
 pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
-    let mut todo: Vec<usize> = words(src).flat_map(|w| lib.named(w)).collect();
+    let mut todo: Vec<Use> = words(src).flat_map(|w| lib.named(w)).collect();
     if src.contains("...") {
-        todo.push(lib.by_name[CHARACTERS]);
+        todo.push(whole(lib.by_name[CHARACTERS]));
     }
-    while let Some(i) = todo.pop() {
-        if !std::mem::replace(&mut used[i], true) {
-            todo.extend(&lib.parts[i].uses);
+    let mut waiting: HashMap<usize, Vec<usize>> = HashMap::new();
+    while let Some(Use { part, named }) = todo.pop() {
+        if let Some(of) = lib.parts[part].of.filter(|of| !named && !used[*of]) {
+            waiting.entry(of).or_default().push(part);
+        } else if !std::mem::replace(&mut used[part], true) {
+            todo.extend(&lib.parts[part].uses);
+            todo.extend(waiting.remove(&part).into_iter().flatten().map(whole));
         }
     }
     let mut out = String::new();

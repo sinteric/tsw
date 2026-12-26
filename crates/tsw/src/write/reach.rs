@@ -29,6 +29,12 @@ impl Walk<'_> {
             Target::Host(h) => self.uses.hosts.push(h),
         }
     }
+
+    fn back(&mut self, back: &Back) {
+        if let Back::Named(t) = back {
+            self.target(*t);
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Walk<'a> {
@@ -45,11 +51,8 @@ impl<'a> Visit<'a> for Walk<'a> {
         match &x.kind {
             Kind::Call(f, _) | Kind::Closure(f) => self.uses.funcs.push(*f),
             Kind::Host(h, _) => self.uses.hosts.push(*h),
-            Kind::Each(e) => {
-                if let Back::Named(t) = e.back {
-                    self.target(t);
-                }
-            }
+            Kind::Each(e) => self.back(&e.back),
+            Kind::Walk(w) => self.back(&w.back),
             Kind::Lib(Lib::Drop, on) => {
                 let resources = &self.checked.types.resources;
                 let dropped = on.iter().filter_map(|x| match x.ty.there() {

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::known::Value;
-use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef};
+use crate::types::{
+    ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
+};
 use crate::wit::text_ts;
 
 pub(crate) const ERROR_MESSAGE: usize = 0;
@@ -85,7 +87,16 @@ impl Types {
             Ty::Never => "never".into(),
             Ty::Unknown => "unknown".into(),
             Ty::Open => "...".into(),
-            Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
+            Ty::Struct(i, r) => {
+                let st = &self.structs[*i];
+                match &st.own {
+                    Some(own) if *r != Ro::Mut && matches!(own.kind, "Map" | "Set") => {
+                        format!("Readonly{}", st.name)
+                    }
+                    Some(_) => st.name.clone(),
+                    None => ro_name(&st.name, *r),
+                }
+            }
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
             Ty::Cases(u, vs, r) => {
                 let def = &self.unions[*u];
@@ -251,7 +262,26 @@ impl Types {
 
     pub(crate) fn plain_struct(&self, st: usize) -> bool {
         let def = &self.structs[st];
-        def.cls.is_none() && def.shape == Shape::Object
+        def.cls.is_none() && def.shape == Shape::Object && def.own.is_none()
+    }
+
+    pub(crate) fn own(&self, t: &Ty) -> Option<Own> {
+        match t {
+            Ty::Struct(i, r) => self.own_at(*i, *r),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn own_at(&self, st: usize, r: Ro) -> Option<Own> {
+        let own = self.structs[st].own.as_deref()?;
+        if r == Ro::Mut {
+            return Some(own.clone());
+        }
+        Some(Own {
+            kind: own.kind,
+            args: own.args.iter().map(Ty::deep).collect(),
+            seal: own.seal.held(),
+        })
     }
 
     pub(crate) fn open(&self, t: &Ty) -> bool {

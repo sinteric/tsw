@@ -199,6 +199,9 @@ function __arr(o, m, args) {
       return o.with(at, args[1]);
     }
     case "concat": return o.concat(...args);
+    case "keys": return __numbered(o, (x, i) => i);
+    case "values": return __numbered(o, (x) => x);
+    case "entries": return __numbered(o, (x, i) => [i, x]);
     case "flat": return o.flat();
     case "flatMap": return o.flatMap(g);
     case "findLast": return __none(o.findLast(g));
@@ -207,9 +210,30 @@ function __arr(o, m, args) {
   }
   throw new Error("no array method " + m);
 }
+const __Map = globalThis.Map;
+const __Set = globalThis.Set;
+class Map extends __Map {
+  get(k) { return __none(super.get(k)); }
+  get size() { return BigInt(super.size); }
+  static groupBy(xs, f) { return new Map(__Map.groupBy(xs, (x, i) => f(x, BigInt(i)))); }
+}
+class Set extends __Set {
+  get size() { return BigInt(super.size); }
+  union(o) { return new Set(super.union(new __Set(o))); }
+  intersection(o) { return new Set(super.intersection(new __Set(o))); }
+  difference(o) { return new Set(super.difference(new __Set(o))); }
+  symmetricDifference(o) { return new Set(super.symmetricDifference(new __Set(o))); }
+  isSubsetOf(o) { return super.isSubsetOf(new __Set(o)); }
+  isSupersetOf(o) { return super.isSupersetOf(new __Set(o)); }
+  isDisjointFrom(o) { return super.isDisjointFrom(new __Set(o)); }
+}
+function* __numbered(xs, make) {
+  for (let i = 0; i < xs.length; i++) yield make(xs[i], BigInt(i));
+}
 function __from(of, make) {
   if (typeof of === "string") return [...of];
-  const xs = Array.isArray(of) ? of : Array.from({ length: Number(of.length) });
+  const walked = typeof of[Symbol.iterator] === "function";
+  const xs = walked ? [...of] : Array.from({ length: Number(of.length) });
   return make === undefined ? [...xs] : xs.map((x, i) => make(x, BigInt(i)));
 }
 function __places(n) {

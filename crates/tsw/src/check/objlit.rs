@@ -102,7 +102,9 @@ impl<'s> Check<'s> {
                 SPREAD_RULE,
                 "a spread does not copy an error's `message` and `name`: write the fields you need, `{ message: e.message }`",
             ),
-            Ty::Struct(st, ro) if self.t.structs[st].shape == Shape::Object => {
+            Ty::Struct(st, ro)
+                if self.t.structs[st].shape == Shape::Object && self.t.own(&x.ty).is_none() =>
+            {
                 Ok(Copied { x, st, ro })
             }
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
@@ -179,6 +181,12 @@ impl<'s> Check<'s> {
                     self.t.structs[st].name
                 ),
             );
+        }
+        if let Some(t) = want
+            && self.t.own(t).is_some()
+            && !self.in_library(o.span)
+        {
+            return self.no_own_literal(t, o.span);
         }
         self.something_in_common(st, &items, o.span)?;
         let ro = match want {

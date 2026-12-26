@@ -16,7 +16,7 @@ use super::rest::Args;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
-const SPACES: [&str; 4] = ["Math", "Number", "String", "Array"];
+const SPACES: [&str; 5] = ["Math", "Number", "String", "Array", "Map"];
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
 enum Constant {
@@ -155,6 +155,7 @@ impl<'s> Check<'s> {
                 .iter()
                 .any(|f| self.library_fn(space, &format!("{name}${f}")).is_some())
             || space == "Math" && self.library_fn(space, name).is_some()
+            || space == "Map" && name == "groupBy"
     }
 
     pub(crate) fn no_static<T>(&self, space: &str, name: &str, span: Span) -> C<T> {
@@ -166,6 +167,7 @@ impl<'s> Check<'s> {
                 "isFinite, isInteger, isNaN and isSafeInteger, and EPSILON, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, MAX_VALUE, MIN_VALUE, NaN, POSITIVE_INFINITY and NEGATIVE_INFINITY"
             }
             "String" => "fromCharCode and fromCodePoint",
+            "Map" => "groupBy",
             _ => "from",
         };
         fail(
@@ -213,6 +215,7 @@ impl<'s> Check<'s> {
                 Some(f) => Some(f),
                 None => return self.math_call(c, name, m.span, args, exp),
             },
+            "Map" => self.library_fn(space, name).filter(|_| name == "groupBy"),
             "String" => self.library_fn(space, &format!("{name}$static")),
             _ => self.number_static(name, args.counted()?),
         };
@@ -252,6 +255,11 @@ impl<'s> Check<'s> {
         )
     }
 
+    fn spread_in(&mut self, e: &'s Expression<'s>) -> C<Expr> {
+        let x = self.expr(e, None)?;
+        self.listed(x)
+    }
+
     pub(crate) fn extreme_of(
         &mut self,
         c: &'s CallExpression<'s>,
@@ -260,11 +268,14 @@ impl<'s> Check<'s> {
     ) -> C<Expr> {
         let method = if op == MathOp::Max { "max" } else { "min" };
         let hint = args.after(0).find(|(_, spread)| *spread);
-        let hint = hint.and_then(|(e, _)| self.tried(|s| s.expr(e, None)));
+        let hint = hint.and_then(|(e, _)| self.tried(|s| s.spread_in(e)));
         let hint = hint.map(|x| own_type(&x, true));
         let (mut items, mut all) = (vec![], None);
         for (e, spread) in args.after(0) {
-            let x = self.expr(e, hint.as_ref().filter(|_| !spread))?;
+            let x = match spread {
+                true => self.spread_in(e)?,
+                false => self.expr(e, hint.as_ref())?,
+            };
             let one = own_type(&x, spread);
             let Ty::Num(n) = one else {
                 self.maybe_number(&one, e.span(), method)?;
