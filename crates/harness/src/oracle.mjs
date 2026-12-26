@@ -337,7 +337,66 @@ function __whole(s) {
   if (__half(s)) __trap("a string cannot hold half a character");
   return s;
 }
+class __Whole extends RegExp {
+  exec(s) {
+    if (this.sticky) return super.exec(s);
+    const here = new RegExp(this.source, this.flags.replace("g", "") + "y");
+    for (let i = this.global ? this.lastIndex : 0; i <= s.length; i += s.codePointAt(i) > 0xffff ? 2 : 1) {
+      here.lastIndex = i;
+      const m = here.exec(s);
+      if (m === null) continue;
+      if (this.global) this.lastIndex = here.lastIndex;
+      return m;
+    }
+    if (this.global) this.lastIndex = 0;
+    return null;
+  }
+}
+function __pattern(p, s) {
+  if (!/[\u{10000}-\u{10ffff}]/u.test(s) || (p.ignoreCase && !p.unicode)) return p;
+  try {
+    return new __Whole(p.source, p.unicode ? p.flags : p.flags + "u");
+  } catch {
+    return p;
+  }
+}
+function __match(m) {
+  if (m === null) return null;
+  const out = Array.from(m, __none);
+  out.index = BigInt(m.index);
+  out.input = m.input;
+  if (m.groups) out.groups = Object.fromEntries(Object.entries(m.groups).filter(([, v]) => v !== undefined));
+  return out;
+}
+function __regex(s, m, p, args) {
+  p = __pattern(p, s);
+  if (m.endsWith("All") && !p.global) throw new __Error(m + " needs a pattern with the flag g, and this one is " + p);
+  switch (m) {
+    case "match": return p.global ? s.match(p) : __match(s.match(p));
+    case "matchAll": return Array.from(s.matchAll(p), __match).values();
+    case "search": return BigInt(s.search(p));
+    case "split": {
+      const parts = s.split(p, ...args.slice(1).map(Number));
+      if (parts.includes(undefined)) throw new __Error("split puts what each group found in the list, and a group of this pattern found nothing");
+      return parts;
+    }
+  }
+  const to = args[1];
+  if (typeof to !== "function") return s[m](p, () => to);
+  return s[m](p, (...given) => {
+    const named = typeof given[given.length - 1] === "object" ? [given.pop()] : [];
+    const at = given.length - 2;
+    const groups = named.map((g) => Object.fromEntries(Object.entries(g).filter(([, v]) => v !== undefined)));
+    return to(...given.map((x, i) => (i === at ? BigInt(x) : __none(x))), ...groups);
+  });
+}
 function __str(o, m, args) {
+  if (o instanceof RegExp && o.global && (m === "exec" || m === "test")) {
+    throw new __Error(m + " takes a pattern without the flag g, and this one is " + o);
+  }
+  if (o instanceof RegExp && m === "exec") return __match(__pattern(o, args[0]).exec(args[0]));
+  if (o instanceof RegExp && m === "test") return __pattern(o, args[0]).test(args[0]);
+  if (typeof o === "string" && args[0] instanceof RegExp) return __regex(o, m, args[0], args);
   if (Array.isArray(o)) {
     switch (m) {
       case "includes": case "indexOf": case "lastIndexOf": case "fill": {

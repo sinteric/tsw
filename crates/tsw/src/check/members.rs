@@ -9,6 +9,7 @@ use crate::types::{Nil, Ro, Ty};
 
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
+use super::regex::PATTERN;
 use super::rest::Args;
 use super::targs::Early;
 use super::{C, Check, fail, fail_fix};
@@ -230,6 +231,9 @@ impl<'s> Check<'s> {
         if let Some(kind) = self.dated(&on.ty).filter(|_| !self.in_library(span)) {
             return self.date_member(kind, on, name, span);
         }
+        if let Some(kind) = self.patterned(&on.ty).filter(|_| !self.in_library(span)) {
+            return self.pattern_member(kind, on, name, span);
+        }
         if name == "size" && self.has_size(&on.ty) {
             return self.own_size(on, span);
         }
@@ -298,6 +302,7 @@ impl<'s> Check<'s> {
         if c.optional {
             on = self.cut(on, &c.object, "")?;
         }
+        on = self.match_texts(on);
         if matches!(on.ty, Ty::Str | Ty::Lits(_)) {
             return self.character(on, c);
         }
@@ -313,10 +318,11 @@ impl<'s> Check<'s> {
         }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
-        if let Some(spots) = on.ty.spots().cloned()
-            && let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..])
-        {
-            return self.spot_at(on, &spots, f64::from_bits(*i), c.span);
+        if let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..]) {
+            match self.surely_at(on, f64::from_bits(*i), c.span)? {
+                Ok(x) => return self.maybe_known(c, x),
+                Err(list) => on = list,
+            }
         }
         let kind = Kind::Index(Box::new(on), Box::new(at));
         let x = Expr::new(kind, el.ty, c.span).with(el.known);
@@ -373,6 +379,9 @@ impl<'s> Check<'s> {
                 "no-new-resource",
                 format!("`{name}` is a value here, not a class: give one of the two another name"),
             );
+        }
+        if name == PATTERN && self.free_name(name) {
+            return self.made_pattern(&x.arguments, x.span);
         }
         let args = Args::of(&x.arguments);
         if let Some(own) = self.library_type(name) {

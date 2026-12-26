@@ -17,6 +17,7 @@ use super::destructure::From;
 use super::flow::Fact;
 use super::library::Called;
 use super::records::RECORDS;
+use super::regex::MATCH;
 use super::rest::Args;
 use super::widen::Origin;
 use super::{C, Check, Goal, fail, fail_fix};
@@ -61,7 +62,7 @@ pub(crate) fn walks(name: &str) -> bool {
 
 pub(crate) fn kind_named(name: &str) -> Option<&'static str> {
     let kind = name.strip_prefix(PREFIX)?;
-    let mut all = KINDS.into_iter().chain(RECORDS);
+    let mut all = KINDS.into_iter().chain(RECORDS).chain([MATCH]);
     all.find(|k| *k == kind)
 }
 
@@ -121,10 +122,13 @@ impl<'s> Check<'s> {
         if let Some(record) = record {
             def.name = record;
         }
+        if kind == MATCH {
+            "RegExpExecArray".clone_into(&mut def.name);
+        }
         def.own = Some(Rc::new(Own {
             kind,
             args: args.to_vec(),
-            seal: if kind.starts_with("Readonly") {
+            seal: if kind.starts_with("Readonly") || kind == MATCH {
                 Seal::Read
             } else {
                 Seal::Open
@@ -190,9 +194,13 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Call(func, args), gives.ty, span).with(gives.known))
     }
 
+    pub(crate) fn walkable(&self, t: &Ty) -> bool {
+        self.t.own(t).is_some_and(|own| KINDS.contains(&own.kind))
+    }
+
     pub(crate) fn walked(&mut self, x: Expr) -> C<Option<Expr>> {
         let own = self.t.own(&x.ty);
-        let Some(own) = own.filter(|_| self.dated(&x.ty).is_none()) else {
+        let Some(own) = own.filter(|_| self.walkable(&x.ty)) else {
             return Ok(None);
         };
         let span = x.span;
@@ -227,6 +235,9 @@ impl<'s> Check<'s> {
         if let Some(kind) = self.dated(t) {
             return self.no_date_name(kind, t, name, span);
         }
+        if let Some(kind) = self.patterned(t) {
+            return self.no_pattern_part(kind, name, span);
+        }
         let own = self.t.own(t).expect("a collection hides its fields");
         if self.library_fn(own.family(), name).is_some() {
             return fail(
@@ -247,6 +258,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_own_literal<T>(&self, t: &Ty, span: Span) -> C<T> {
+        if let Some(kind) = self.patterned(t) {
+            return self.no_match_literal(kind, span);
+        }
         if self.dated(t).is_some() {
             let (name, text) = (self.name(t), self.text(span));
             return fail_fix(

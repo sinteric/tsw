@@ -25,6 +25,7 @@ pub(crate) enum Fixed {
     Object(usize, Rc<[Fixed]>),
     List(Rc<[Fixed]>),
     Held(FuncId),
+    Regex(usize, usize),
 }
 
 pub(crate) fn inside(v: Fixed) -> Option<Fixed> {
@@ -132,6 +133,7 @@ impl<'c> Out<'c> {
             (Kind::Str(s), _) => Fixed::Text(s.as_str().into()),
             (Kind::Dec(bytes), _) => Fixed::Dec(*bytes),
             (Kind::Null, _) => Fixed::Nothing,
+            (Kind::Regex(r), Ty::Struct(st, _)) => Fixed::Regex(*r, *st),
             (Kind::Lit(k), t) => {
                 let set = &self.t.lits[t.plain_lits()?];
                 Fixed::Bits(self.lit_id(&set.members[*k]) as u64)
@@ -397,7 +399,7 @@ impl<'c> Out<'c> {
         at
     }
 
-    fn word_of(&mut self, v: &Fixed, t: &Ty) -> u64 {
+    pub(crate) fn word_of(&mut self, v: &Fixed, t: &Ty) -> u64 {
         match v {
             Fixed::Bits(b) => *b,
             Fixed::Text(s) => self.intern(s) as u64,
@@ -406,6 +408,7 @@ impl<'c> Out<'c> {
                 self.intern_dec(*bytes) as u64
             }
             Fixed::Nothing => 0,
+            Fixed::Regex(r, st) => self.regex_place(*r, *st) as u64,
             Fixed::There(v) => self.word_of(v, t),
             Fixed::Held(f) => {
                 let at = self.fixed_at(*f);

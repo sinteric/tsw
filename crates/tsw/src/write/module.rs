@@ -15,8 +15,9 @@ use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_GIVE, F_HOLD, F_NEW_ERROR, F_PACK, F_REALLOC,
     F_RELF, F_RESET, F_THAW, F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX,
     G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_THROWN, G_TO, INBOX_LEN,
-    STACK_AT, THROWN_SIZE, TID_RAW, ma,
+    N_HELPERS, STACK_AT, THROWN_SIZE, TID_RAW, ma,
 };
+use crate::regex::help;
 use crate::runtime::{self, helpers};
 use crate::sites::{
     BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, THROW, THROWN_GLOBAL,
@@ -40,22 +41,32 @@ impl Out<'_> {
         ("host".to_owned(), name.to_owned())
     }
 
-    pub(crate) fn finish(
-        &mut self,
-        types: Vec<(Vec<ValType>, Vec<ValType>)>,
-        bodies: Vec<WFunction>,
-        exports: Vec<(String, u32)>,
-        lift_base: u32,
-    ) -> R<Vec<u8>> {
-        let mut imps = vec![];
+    fn import_section(&mut self) -> ImportSection {
+        let mut out = ImportSection::new();
         for i in 0..self.imports.len() {
             let (p, r) = (
                 self.imports[i].params.clone(),
                 self.imports[i].results.clone(),
             );
             let (m, n) = self.import_place(&self.imports[i].name);
-            imps.push((m, n, self.type_idx(p, r)));
+            out.import(&m, &n, EntityType::Function(self.type_idx(p, r)));
         }
+        out
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        mut types: Vec<(Vec<ValType>, Vec<ValType>)>,
+        mut bodies: Vec<WFunction>,
+        exports: Vec<(String, u32)>,
+        lift_base: u32,
+    ) -> R<Vec<u8>> {
+        let regexes = types.len() as u32 + self.fb + N_HELPERS;
+        for body in self.regex_fns() {
+            types.push((vec![ValType::I32; 3], vec![ValType::I32]));
+            bodies.push(body);
+        }
+        let imps = self.import_section();
         let mut fsec = FunctionSection::new();
         for (p, r) in helper_types() {
             let ti = self.type_idx(p, r);
@@ -72,11 +83,7 @@ impl Out<'_> {
         let mut module = Module::new();
         module.section(&tsec);
         if !imps.is_empty() {
-            let mut isec = ImportSection::new();
-            for (m, n, ti) in &imps {
-                isec.import(m, n, EntityType::Function(*ti));
-            }
-            module.section(&isec);
+            module.section(&imps);
         }
         module.section(&fsec);
         let n_lifts = self.n_lifts as u64;
@@ -137,7 +144,8 @@ impl Out<'_> {
             );
             module.section(&el);
         }
-        let code = self.code_section(words.as_ref(), cases.as_ref(), (scratch, thrown), &bodies);
+        let areas = (scratch, thrown);
+        let code = self.code_section(words.as_ref(), cases.as_ref(), areas, (regexes, &bodies));
         module.section(&code);
         let mut data = DataSection::new();
         data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
@@ -156,7 +164,7 @@ impl Out<'_> {
         words: Option<&text::Words>,
         cases: Option<&casemap::Tables>,
         (scratch, thrown): (Option<i32>, Option<i32>),
-        bodies: &[WFunction],
+        (regexes, bodies): (u32, &[WFunction]),
     ) -> CodeSection {
         let fb = self.fb;
         let scan = self.scan_fn(false);
@@ -201,6 +209,9 @@ impl Out<'_> {
         code.function(&chars::char_at(fb));
         code.function(&chars::from_code(fb));
         code.function(&hash::of_text());
+        for f in &help::bodies(regexes, self.regex_slots.len() as u32) {
+            code.function(f);
+        }
         for b in bodies {
             code.function(b);
         }
@@ -534,6 +545,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I64], vec![ValType::I32]),
         (vec![ValType::I32], vec![ValType::I32]),
     ])
+    .chain(help::types())
     .collect()
 }
 

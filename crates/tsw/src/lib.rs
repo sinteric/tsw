@@ -41,6 +41,8 @@ mod limits;
 #[cfg(feature = "compile")]
 mod numparse;
 #[cfg(feature = "compile")]
+mod regex;
+#[cfg(feature = "compile")]
 mod remainder;
 #[cfg(feature = "compile")]
 mod runtime;

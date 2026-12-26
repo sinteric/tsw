@@ -194,6 +194,7 @@ impl<'s> Check<'s> {
             Expression::NumericLiteral(_)
             | Expression::StringLiteral(_)
             | Expression::BooleanLiteral(_)
+            | Expression::RegExpLiteral(_)
             | Expression::NullLiteral(_) => Ok(()),
             Expression::TemplateLiteral(t) => t
                 .expressions

@@ -10,6 +10,7 @@ use super::chain::{is_equal, is_strict};
 use super::cond::Test;
 use super::expr::peel;
 use super::flow::{Fact, Flow, Owner, Path, owner};
+use super::regex::PATTERN;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
@@ -221,6 +222,13 @@ impl<'s> Check<'s> {
         };
         if let Some(kind) = self.dated(&ty) {
             return self.dates_equal(kind, b, &l.ty, &r.ty);
+        }
+        if self.patterned(&ty) == Some(PATTERN) {
+            return fail(
+                b.span,
+                "comparable-values",
+                "`===` would ask whether two patterns are the same object: compare their texts, `a.source === b.source`",
+            );
         }
         if !matches!(ty, Ty::Str | Ty::Num(_) | Ty::Bool | Ty::Lits(_)) {
             return fail(

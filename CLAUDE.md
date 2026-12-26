@@ -204,6 +204,18 @@ call, so the budget covers the work between two awaits.
     `given.rs` the host functions `Temporal.now`, `timeZone`, `zoneName`,
     `offset` and `transition`, so a module holds no time zones. A program
     that names one of the types gets that type's text form too.
+    A regular expression is read when the program compiles: `regex/tree.rs`
+    turns what oxc parsed into a tree of characters, repeats and groups, with
+    a clear error and a fix for what does not read or is left out, and
+    `regex/graph.rs` and `regex/emit.rs` write each one as a wasm function of
+    its own that goes over whole characters and marks the places it has tried once a
+    search gets long, so its time stays in step with the text; only a
+    back-reference can take longer, and then it spends budget.
+    `check/regex.rs` checks `RegExp`, `RegExpExecArray` and the methods of
+    strings that take a pattern, and knows which groups of a written pattern
+    always hold text; `check/recall.rs` finds a pattern with `g` that is
+    passed to a function which tests with it; `lib/regex.ts` has the walks,
+    `replace` and `split` over what a search found.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -536,6 +548,8 @@ call, so the budget covers the work between two awaits.
     and of dates, their texts and a day added in a time zone against the crate
     `jiff`, from `crates/bench/apps/dates.ts`
     (`cargo run --release -p bench --bin dates`),
+    and of regular expressions against the crate `regex`, from
+    `crates/bench/apps/regex.ts` (`cargo run --release -p bench --bin regex`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -595,7 +609,9 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/maps.rs`) or `Record`s of each form
   (`crates/harness/src/generator/records.rs`), and one in sixteen with dates of
   every kind in lists, objects and generic calls
-  (`crates/harness/src/generator/dates.rs`);
+  (`crates/harness/src/generator/dates.rs`), and one in sixteen with random
+  regular expressions over random texts
+  (`crates/harness/src/generator/patterns.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -665,6 +681,13 @@ that `crates/harness/package-lock.json` pins.
   both hosts give one fixed time and one time zone, and
   `crates/harness/src/clock.rs` reads the zones from `jiff`'s own copy of the
   time zone database.
+- `crates/tsw/tests/regex.rs`: the errors and fixes of regular expressions,
+  what a match holds, where a pattern with `g` is refused, and only the used
+  patterns in a module. `crates/tsw-host/tests/regex.rs`: on wasmi and on
+  wasmtime, searches of long texts with no budget to spend, a back-reference
+  that spends it, patterns and matches that a kept function holds and that go
+  on after an `await` and a compaction, and a pattern from a list with the
+  wrong flags. `tests/corpus/regex.ts` runs them against Node.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

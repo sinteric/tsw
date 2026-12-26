@@ -164,11 +164,16 @@ interface String {
   lastIndexOf(part: string, from?: i64): i64;
   replace(part: string, to: string | ((found: string) => string)): string;
   replaceAll(part: string, to: string | ((found: string) => string)): string;
+  replace(pattern: RegExp, to: string | ((found: string, ...groups: any[]) => string)): string;
+  replaceAll(pattern: RegExp, to: string | ((found: string, ...groups: any[]) => string)): string;
+  match(pattern: RegExp): RegExpMatchArray | null;
+  matchAll(pattern: RegExp): IterableIterator<RegExpExecArray>;
+  search(pattern: RegExp): i64;
   slice(start?: i64, end?: i64): string;
   trim(): string;
   trimStart(): string;
   trimEnd(): string;
-  split(separator: string, limit?: i64): string[];
+  split(separator: string | RegExp, limit?: i64): string[];
   padStart(length: i64, fill?: string): string;
   padEnd(length: i64, fill?: string): string;
   repeat(count: i64): string;
@@ -220,6 +225,28 @@ interface Array<T> extends ReadonlyArray<T> {
   fill(value: T, start?: i64, end?: i64): T[];
   reverse(): T[];
   sort(compare: (a: T, b: T) => i64): T[];
+}
+
+interface RegExpExecArray extends Array<string> {
+  readonly 0: string;
+  readonly index: i64;
+  readonly input: string;
+  readonly groups?: { readonly [name: string]: string };
+}
+
+interface RegExpMatchArray extends RegExpExecArray {}
+
+interface RegExp {
+  readonly source: string;
+  readonly flags: string;
+  readonly global: boolean;
+  readonly ignoreCase: boolean;
+  readonly multiline: boolean;
+  readonly dotAll: boolean;
+  readonly unicode: boolean;
+  exec(text: string): RegExpExecArray | null;
+  test(text: string): boolean;
+  toString(): string;
 }
 
 interface ArrayConstructor {
@@ -313,7 +340,6 @@ interface Function {}
 interface CallableFunction extends Function {}
 interface NewableFunction extends Function {}
 interface IArguments {}
-interface RegExp {}
 interface Symbol {}
 
 interface SymbolConstructor {

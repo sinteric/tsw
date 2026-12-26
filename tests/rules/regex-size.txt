@@ -1,0 +1,1 @@
+2:10: this pattern is too long once its repeats are written out: make the counts smaller, or check the length of the match in the program [regex-size]

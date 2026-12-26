@@ -178,6 +178,11 @@ impl<'s> Check<'s> {
         {
             return Ok(t);
         }
+        if args.is_none()
+            && let Some(t) = self.pattern_named(n, span)?
+        {
+            return Ok(t);
+        }
         let n = self.library_type(n).unwrap_or(n);
         if let Some(t) = self.generic_ref(n, args, span)? {
             return Ok(t);

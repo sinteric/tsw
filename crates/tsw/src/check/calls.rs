@@ -10,6 +10,7 @@ use crate::types::{FnSig, Num, Ty};
 use super::cond::Test;
 use super::generic::GenKind;
 use super::members::not_null;
+use super::regex::PATTERN;
 use super::rest::Args;
 use super::targs::Around;
 use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
@@ -178,6 +179,9 @@ impl<'s> Check<'s> {
                     Some((Span::empty(c.span.start), "new ".to_owned())),
                 );
             }
+            if name == PATTERN && self.free_name(name) {
+                return self.made_pattern(&c.arguments, c.span);
+            }
             if c.type_arguments.is_some() {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
@@ -292,9 +296,13 @@ impl<'s> Check<'s> {
             return self.filled_list(c, x, args, exp);
         }
         let on = self.object_of(m)?;
+        let on = self.match_texts(on);
         if let Some(own) = self.t.own(&on.ty) {
             self.surely_called(c)?;
             plain_call(c, method)?;
+            if own.kind == PATTERN {
+                return self.pattern_method((on, m), c, args);
+            }
             return match self.dated(&on.ty) {
                 Some(kind) => self.date_method(kind, (on, m), c, args),
                 None => self.own_method(&own, (on, m), c, args, exp),

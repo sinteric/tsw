@@ -9,6 +9,7 @@ use crate::R;
 use crate::check::Checked;
 use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stmt};
 use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
+use crate::regex::Regex;
 use crate::sites::{STACK_SLOTS, TrapSite};
 use crate::sitetable::SiteTable;
 use crate::types::{Ro, Ty};
@@ -40,6 +41,7 @@ mod object;
 mod places;
 mod plan;
 mod reach;
+mod regexes;
 mod shape;
 mod sort;
 mod stmt;
@@ -76,6 +78,9 @@ pub(crate) struct Out<'c> {
     pub(crate) uses_ftos: bool,
     pub(crate) uses_case: bool,
     pub(crate) uses_inbox: bool,
+    pub(crate) regexes: &'c [Regex],
+    pub(crate) regex_slots: Vec<usize>,
+    pub(crate) regex_at: HashMap<usize, i32>,
     pub(crate) lit_ids: LitIds,
     pub(crate) lit_texts: Option<u32>,
     pub(crate) places: Places,
@@ -163,6 +168,9 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         uses_ftos: false,
         uses_case: false,
         uses_inbox: false,
+        regexes: &checked.regexes,
+        regex_slots: vec![],
+        regex_at: HashMap::new(),
         lit_ids: lit_ids(&checked.types),
         lit_texts: None,
         places,

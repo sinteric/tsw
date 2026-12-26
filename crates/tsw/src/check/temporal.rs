@@ -410,7 +410,7 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn date_call(&mut self, name: &'s str, args: Vec<Expr>, span: Span) -> C<Expr> {
+    pub(crate) fn date_call(&mut self, name: &'s str, args: Vec<Expr>, span: Span) -> C<Expr> {
         if self.in_const {
             return super::consts::not_constant(span);
         }
@@ -428,11 +428,11 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Call(func, args), gives.ty, span).with(gives.known))
     }
 
-    pub(crate) fn date_text(&mut self, x: Expr) -> C<Expr> {
-        let kind = self.dated(&x.ty).expect("a date is written as text");
+    pub(crate) fn own_text(&mut self, x: Expr) -> C<Expr> {
+        let own = self.t.own(&x.ty).expect("a date or a pattern has a text");
         let name = self
-            .library_fn(kind, "toString")
-            .expect("each kind of date has a text");
+            .library_fn(own.kind, "toString")
+            .expect("a date or a pattern has a text");
         let span = x.span;
         self.date_call(name, vec![x], span)
     }

@@ -1,0 +1,2 @@
+2:28: `matchAll` goes through every match, and that takes a pattern with the flag `g` [regex-needs-g]
+fix 2:33: `` -> `g`

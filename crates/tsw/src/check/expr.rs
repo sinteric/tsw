@@ -16,6 +16,7 @@ use super::flow::{Fact, Path};
 use super::held::Held;
 use super::infer::Code;
 use super::members::{not_null, nothing};
+use super::regex::PATTERN;
 use super::resolve::too_deep_msg;
 use super::widen::{Origin, number_of};
 use super::{C, Check, Fail, Frame, Name, Var, fail, fail_fix};
@@ -78,6 +79,7 @@ impl<'s> Check<'s> {
                 Ok(Expr::new(Kind::Null, ty, n.span))
             }
             Expression::StringLiteral(s) => self.text_lit(s, exp),
+            Expression::RegExpLiteral(r) => self.regex(r),
             Expression::TemplateLiteral(t) => self.template(t),
             Expression::Identifier(id) => self.ident_value(id, exp),
             Expression::UnaryExpression(u) => self.unary(u, exp),
@@ -489,7 +491,10 @@ impl<'s> Check<'s> {
         let null = left.ty == Ty::NullLit;
         let never = !null && !matches!(left.ty, Ty::Null(..));
         let first = self.own(&left).known.filter(|_| never);
-        let left = peel(left);
+        let left = match unparen(&l.right) {
+            Expression::ArrayExpression(_) => self.texts_or_none(peel(left)),
+            _ => peel(left),
+        };
         let Ty::Null(t, _) = left.ty.clone() else {
             let msg = match left.ty {
                 Ty::NullLit => NULL_LEFT.to_owned(),
@@ -768,7 +773,7 @@ impl<'s> Check<'s> {
         match &x.ty {
             Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Places | Ty::Dec | Ty::Bool => Ok(x),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
-            t if self.dated(t).is_some() => self.date_text(x),
+            t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),
             t if self.t.assignable(t, &Ty::Unknown) => {
                 let span = x.span;
                 Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))

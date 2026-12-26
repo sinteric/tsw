@@ -1,0 +1,1 @@
+2:13: `y` makes a regular expression remember where it stopped, so the same call can answer differently the next time: start the pattern with `^` and cut the text with `slice` [regex-left-out]

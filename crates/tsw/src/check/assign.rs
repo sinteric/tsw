@@ -539,6 +539,7 @@ impl<'s> Check<'s> {
     pub(crate) fn index_spot(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Spot<'s>> {
         self.change_ok(&c.object)?;
         let on = self.expr(&c.object, None)?;
+        let on = self.match_texts(on);
         self.writable(&c.object, &on.ty)?;
         if self.t.tuple(&on.ty).is_some() {
             return self.tuple_spot(on, c);

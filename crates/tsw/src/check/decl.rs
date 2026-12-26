@@ -167,6 +167,7 @@ impl<'s> Check<'s> {
         if self.diags.is_empty() {
             self.run_jobs();
             self.results_cross(&d.funcs);
+            self.no_memory();
         }
         exports
     }
@@ -373,6 +374,7 @@ impl<'s> Check<'s> {
             }
         }
         self.note_dates();
+        self.note_patterns();
     }
 
     fn class_at(&self, c: &Class<'s>) -> Option<usize> {
