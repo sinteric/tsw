@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 5] = [
+const FILES: [&str; 6] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/collections.ts"),
+    include_str!("../lib/math.ts"),
     include_str!("../lib/number.ts"),
     include_str!("../lib/records.ts"),
     include_str!("../lib/string.ts"),
@@ -11,6 +12,7 @@ const FILES: [&str; 5] = [
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
 pub(crate) const PREFIX: &str = "tsw$";
+const POWER: &str = "tsw$Math$pow";
 const BEFORE: &str = "\n;\n";
 const TYPES: [(&str, &[&str]); 4] = [
     ("Map", &["tsw$Map$entries"]),
@@ -198,6 +200,9 @@ pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
     let mut todo: Vec<Use> = words(src).flat_map(|w| lib.named(w)).collect();
+    if src.contains("**") {
+        todo.push(whole(lib.by_name[POWER]));
+    }
     if src.contains("...") {
         todo.push(whole(lib.by_name[CHARACTERS]));
     }

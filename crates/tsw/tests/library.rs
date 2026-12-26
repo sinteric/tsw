@@ -251,8 +251,8 @@ fn numbers_are_tested_by_their_own_names() {
     for (rule, x, says) in [
         (
             "known-name",
-            "Math.cosh(x) > 1",
-            "`Math` has no `cosh` here",
+            "Math.cosine(x) > 1",
+            "`Math` has no `cosine` here",
         ),
         ("known-name", "Number.PI > x", "`Number` has no `PI` here"),
         ("known-name", "String.raw(s) === s", "fromCodePoint"),
@@ -315,4 +315,72 @@ fn a_spread_takes_a_list() {
 ";
     let e = tsw::compile(src).err().expect("refused");
     assert_eq!((e.line, e.col, e.rule), (3, 14, Some("object-spread")));
+}
+
+#[test]
+fn powers_and_the_functions_of_math_say_what_they_take() {
+    let number =
+        |code: &str| format!("export function run(x: number, n: i64): number {{ {code} }}");
+    for (code, rule, says) in [
+        ("return Math.sin();", "argument-count", "Math.sin takes 1"),
+        ("return Math.pow(x);", "argument-count", "Math.pow takes 2"),
+        ("return Math.log(`${x}`);", "type-mismatch", "takes numbers"),
+        ("return Math.random();", "known-name", "ask a host function"),
+        ("return Math.fround(x);", "known-name", "toF32(x)"),
+        ("return Math.sine(x);", "known-name", "sinh"),
+        (
+            "const f = Math.sin; return f(x);",
+            "no-detached-method",
+            "(x) => Math.sin(x)",
+        ),
+        (
+            "let m: i64 = n; m **= 2; return m;",
+            "no-mixed-numbers",
+            "toI64(x ** y)",
+        ),
+        (
+            "const ys: i64[] = [n]; ys[0] **= 2; return x;",
+            "no-mixed-numbers",
+            "`**` gives a number",
+        ),
+        ("return n >>> 1;", "known-operator", "not supported"),
+    ] {
+        refused(rule, &number(code), says);
+    }
+    refused(
+        "constants-from-literals",
+        "const ROOT = 2 ** 0.5;\nexport function run(): number { return ROOT; }",
+        "built from literals",
+    );
+    let held = "const KIB = 2 ** 10;\nexport function run(): number { return KIB; }";
+    assert!(compile(held).is_ok());
+}
+
+#[test]
+fn a_number_as_text_says_what_it_takes() {
+    let text = |code: &str| format!("export function run(x: number): string {{ return {code}; }}");
+    for (code, rule, says) in [
+        ("x.toString(1)", "number-text-count", "a base from 2 to 36"),
+        (
+            "x.toString(2.5)",
+            "number-text-count",
+            "a base from 2 to 36",
+        ),
+        ("x.toPrecision(101)", "number-text-count", "from 1 to 100"),
+        ("x.toExponential(-1)", "number-text-count", "from 0 to 100"),
+        ("x.toPrecision()", "argument-count", "takes 1"),
+        (
+            "x.toLocaleString()",
+            "number-text-without-locale",
+            "toFixed",
+        ),
+        (
+            "x.toText()",
+            "known-method",
+            "toExponential, toFixed, toPrecision and toString",
+        ),
+        ("true.toString(2)", "argument-count", "takes 0"),
+    ] {
+        refused(rule, &text(code), says);
+    }
 }

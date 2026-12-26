@@ -50,6 +50,25 @@ function __rem(a, b, t) {
   if (b === 0n) __trap("division by zero");
   return a % b;
 }
+function __real(x) { return typeof x === "bigint" ? __wide(x) : x; }
+function __pow(a, b, t) { return __fl(__real(a) ** __real(b), t); }
+function __number_text(o, m, args, t) {
+  if (typeof o !== "number" && typeof o !== "bigint") return o[m](...args);
+  if (args.some((a) => typeof a !== "bigint")) throw new __Mixed(m + " of " + args);
+  const [count] = args.map(Number);
+  const past = m === "toString" && count !== undefined && count !== 10 && Number.isFinite(o) && Math.abs(o) >= 2 ** 53;
+  if (past && count >= 2 && count <= 36) return BigInt(o).toString(count);
+  if (m === "toString") return count === undefined && t === "f32" ? __f32s(o) : o.toString(count);
+  if (count !== undefined) return __real(o)[m](count);
+  const text = t === "f32" ? __f32s(o) : String(o);
+  if (typeof o === "number") {
+    const digits = text.replace(/e.*/, "").replace(/[-.]/g, "").replace(/^0+/, "").replace(/0+$/, "").length;
+    return t === "f32" && Number.isFinite(o) ? o.toExponential(Math.max(digits, 1) - 1) : o.toExponential();
+  }
+  const [, sign, first, rest] = /^(-?)(.)(.*)$/.exec(text);
+  const kept = rest.replace(/0+$/, "");
+  return sign + first + (kept === "" ? "" : ".") + kept + "e+" + rest.length;
+}
 function __count(b, t) { if (b < 0n || b >= BigInt(__BITS[t ?? "i64"])) __trap("shift count out of range"); }
 function __shl(a, b, t) { __int(a, b, "<<"); __count(b, t); return __chk(a << b, t); }
 function __shr(a, b, t) { __int(a, b, ">>"); __count(b, t); return a >> b; }

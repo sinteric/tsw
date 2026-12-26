@@ -172,8 +172,11 @@ call, so the budget covers the work between two awaits.
     move elements without a check, and `tsw$find`, `tsw$cut`, `tsw$code` and
     others, which work on a string by the place of its bytes: `Lib::Bytes`,
     `write/strings.rs`). `check/strings.rs` picks the method of a string and
-    refuses the ones that `slice` and a plain `$` replace, and
-    `check/statics.rs` holds the constants and functions of `Math`, `Number`
+    refuses the ones that `slice` and a plain `$` replace,
+    `check/powers.rs` checks `**` and the functions of `lib/math.ts`, which
+    are the methods of `libm` written in tsw (`THIRD_PARTY_NOTICES.md`),
+    `check/formats.rs` the ways to write a number as text
+    (`lib/number.ts`), and `check/statics.rs` holds the constants and functions of `Math`, `Number`
     and `String`. `Map` and `Set` are `lib/collections.ts`: a table that keeps
     its keys in the order they came, looked through one by one up to eight
     keys and by a hash of the key after that, and that a walk follows when it
@@ -499,7 +502,10 @@ call, so the budget covers the work between two awaits.
     (`cargo run --release -p bench --bin records`), of writing amounts as
     text from `crates/bench/apps/money.ts`, decimal `toString`, `toFixed` and
     `places` with `toFixed` next to f64 `toFixed`
-    (`cargo run --release -p bench --bin money`), of calls through
+    (`cargo run --release -p bench --bin money`), of powers, logarithms,
+    trigonometry and numbers written as text against Rust, from
+    `crates/bench/apps/math.ts` (`cargo run --release -p bench --bin math`),
+    of calls through
     `tsw-host` against the same calls made straight on the engine, from
     `crates/bench/apps/host.ts` (`cargo run --release -p bench --bin host`),
     of filtering titles made in
@@ -932,6 +938,14 @@ that `crates/harness/package-lock.json` pins.
   read a million times within a small memory limit.
   `tests/corpus/constants_held.ts` and `tests/corpus/as_const*.ts` run
   constants and `as const` against Node.
+- `crates/tsw-host/tests/math.rs`: on wasmi and on wasmtime, every function
+  of `lib/math.ts` over random numbers and the edges of `f64` against the
+  crate `libm`, bit for bit, or one last digit apart for `cbrt`, `cos`,
+  `hypot`, `sin` and `tan`. `crates/tsw-host/tests/number_text.rs`:
+  `toExponential`, `toPrecision` and `toString` in a base against the exact
+  digits, and a count out of range stopping the program.
+  `tests/corpus/math.ts` and `tests/corpus/number_text.ts` run them against
+  Node, the results of `Math` cut to 12 digits.
 - `crates/tsw-host/tests/high_memory.rs`: ignored by default, since it grows
   guest memory to about 3.5 GiB; `cargo test --release -p tsw-host --test
   high_memory -- --ignored --test-threads=1` runs it. On each engine it keeps

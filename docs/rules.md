@@ -75,6 +75,20 @@ below the code's `###` heading, and their errors carry the code above.
   has a number.
 - `Number.isInteger`, `Number.isSafeInteger`, `Number.isFinite` and
   `Number.isNaN` test a number.
+- `x ** y` and `Math.pow(x, y)` give a `number`, also of two whole numbers,
+  or an `f32` when a side is one. As in JavaScript, `1 ** NaN` and
+  `1 ** Infinity` are NaN. In a module constant both sides are whole and so
+  is the result, `const KIB = 2 ** 10`.
+- `Math.exp`, `Math.expm1`, `Math.log`, `Math.log1p`, `Math.log2`,
+  `Math.log10`, `Math.cbrt`, `Math.hypot`, `Math.sin`, `Math.cos`,
+  `Math.tan`, `Math.asin`, `Math.acos`, `Math.atan`, `Math.atan2`,
+  `Math.sinh`, `Math.cosh`, `Math.tanh`, `Math.asinh`, `Math.acosh` and
+  `Math.atanh` give a `number`, or an `f32` for an `f32`. They are part of the
+  module, so their last digit is the same on every engine; JavaScript leaves
+  it open, and there it may differ. Angles are in radians. `Math.hypot` takes
+  any count of numbers, or a list with `Math.hypot(...xs)`.
+- There is no `Math.random`: a program gives the same result for the same
+  input. Ask a host function for a random number.
 - `Infinity`, `NaN`, `Math.PI`, `Math.E`, `Math.LN2`, `Math.LN10`,
   `Math.LOG2E`, `Math.LOG10E`, `Math.SQRT2`, `Math.SQRT1_2`,
   `Number.EPSILON`, `Number.MAX_VALUE`, `Number.MIN_VALUE`,
@@ -84,7 +98,18 @@ below the code's `###` heading, and their errors carry the code above.
 - `${x}` writes an integer in decimal and an `f64` as JavaScript does. An
   `f32` is written with the fewest digits that read back as the same `f32`,
   laid out as JavaScript lays out a number, so an `f32` of `0.1` is written
-  `0.1`.
+  `0.1`. `x.toString()` and `String(x)` are the same text.
+- `x.toString(base)` writes a number in base 2 to 36 with the letters `a` to
+  `z` after `9`: `(255).toString(16)` is `"ff"`. A fraction gets the fewest
+  digits that tell it from the next `f64`, as in JavaScript. A whole part is
+  exact at any size, where JavaScript's may be off past 2^53. Base 10 is
+  `${x}`.
+- `x.toPrecision(n)` writes `n` digits, from 1 to 100, and
+  `x.toExponential(n)` one digit, the point and `n` more, from 0 to 100, with
+  the power of ten; without `n`, `x.toExponential()` writes the digits that
+  `${x}` would. Both round the exact value of `x` half up, as JavaScript does.
+  A count or a base outside its range that is only known while running stops
+  the program.
 - `parseI64(s)` reads a whole number from a string and gives `i64 | null`,
   and `parseF64(s)` reads an `f64` and gives `f64 | null`. The whole string
   must be the number, with no spaces, so `"12abc"`, `" 1"`, `""`,
@@ -417,6 +442,42 @@ export function long(x: f64): string {
 ```ts fix to-fixed-digits
 export function long(x: f64): string {
   return x.toFixed(28);
+}
+```
+
+### `number-text-count`
+
+`toString` takes a base from 2 to 36, `toPrecision` a count of digits from 1
+to 100 and `toExponential` a count of digits after the point from 0 to 100.
+One written in the code outside that range is an error.
+
+```ts reject number-text-count
+export function short(x: number): string {
+  return x.toPrecision(0);
+}
+```
+
+```ts fix number-text-count
+export function short(x: number): string {
+  return x.toPrecision(1);
+}
+```
+
+### `number-text-without-locale`
+
+`toLocaleString` follows the language settings of the machine it runs on:
+the same number is `1,234.5` on one and `1.234,5` on another. Write the
+digits with `toFixed`, and the separators in the program.
+
+```ts reject number-text-without-locale
+export function price(x: number): string {
+  return x.toLocaleString();
+}
+```
+
+```ts fix number-text-without-locale
+export function price(x: number): string {
+  return x.toFixed(2);
 }
 ```
 
@@ -1121,8 +1182,8 @@ export function top(): u8 {
 
 ### `known-operator`
 
-An operator works on the types it is for, and `in`, `instanceof`, `**` and
-`>>>` are not part of the language.
+An operator works on the types it is for, and `in` and `>>>` are not part of
+the language.
 
 ```ts reject known-operator
 export function both(a: boolean, b: boolean): boolean {

@@ -1,0 +1,1 @@
+2:10: toLocaleString writes a number by the language settings of the machine it runs on, so two machines can disagree: use `toFixed` for the digits, and put the separators in where you want them [number-text-without-locale]

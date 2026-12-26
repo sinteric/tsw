@@ -305,8 +305,12 @@ impl<'s> Check<'s> {
                 self.call_value(f, unparen(&c.callee), args, c.span)
             }
             Ty::Struct(..) => self.class_method(c, m, on, args),
-            Ty::Num(_) | Ty::Dec if method == "toFixed" => {
+            Ty::Dec if method == "toFixed" => {
                 self.fixed_call(&m.object, on, args.counted()?, c.span)
+            }
+            Ty::Num(_) => self.number_method((on, m), c, args.counted()?),
+            Ty::Bool | Ty::Is(_) | Ty::Str | Ty::Lits(_) if method == "toString" => {
+                self.plain_text(on, args.counted()?, c)
             }
             Ty::Dec => self.dec_method(on, method, args.counted()?, c.span),
             Ty::Str | Ty::Lits(_) => {

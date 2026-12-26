@@ -4,9 +4,9 @@ use crate::decops::MAX_SCALE;
 use crate::ir::{Bit, ByteOp, DecOp, Expr, Lib, StrOp};
 use crate::layout::{
     F_ALLOC, F_CPAT, F_DADD, F_DCMP, F_DDIV, F_DFIX, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN,
-    F_DTOS, F_FTOS, F_ITOS, F_PINT, F_PNUM, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SFIND,
-    F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED, F_ULIM,
-    STR_HEAD, TID_RAW, ma,
+    F_DTOS, F_FTOS, F_ITOS, F_PINT, F_PNUM, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SETU,
+    F_SFIND, F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED,
+    F_ULIM, STR_HEAD, TID_RAW, ma,
 };
 use crate::strops::B;
 use crate::types::{Num, Ty};
@@ -303,12 +303,29 @@ impl<'c> Out<'c> {
             ByteOp::Cut => I::Call(self.fb + F_SSUB),
             ByteOp::Code => I::Call(self.fb + F_CPAT),
             ByteOp::Char => I::Call(self.fb + F_SCODE),
+            ByteOp::Written => return self.written_bytes(),
         });
         if matches!(
             op,
             ByteOp::Find | ByteOp::Place | ByteOp::Units | ByteOp::Code
         ) {
             self.e(I::I64ExtendI32S);
+        }
+    }
+
+    fn written_bytes(&mut self) {
+        let [list, size, out, whole] = [(); 4].map(|()| self.tmp(ValType::I32));
+        let mut code = B::default();
+        code.s(list).g(list).i(I::I32Load(ma(0, 2))).s(size);
+        code.alloc_str(self.fb, size, out, whole);
+        code.g(whole).g(list).i(I::I32Load(ma(8, 2))).g(size);
+        code.i(I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        });
+        code.g(out).call(self.fb, F_SETU);
+        for i in code.into_code() {
+            self.e(i);
         }
     }
 

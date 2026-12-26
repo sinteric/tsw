@@ -50,7 +50,7 @@ pub(crate) fn on_bits(op: B) -> bool {
 fn left_hint(op: B, exp: Option<&Ty>) -> Option<Ty> {
     match op {
         _ if is_cmp(op) => None,
-        B::Division if exp.is_none_or(whole) => Some(Ty::F64),
+        B::Division | B::Exponential if exp.is_none_or(whole) => Some(Ty::F64),
         _ => exp.cloned(),
     }
 }
@@ -67,7 +67,7 @@ pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
             "known-operator",
             "`in` is not allowed: ask a `Record` with `Object.hasOwn(record, key)`, and a value that may be left out with `!= null`",
         ),
-        B::Exponential | B::ShiftRightZeroFill => fail(
+        B::ShiftRightZeroFill => fail(
             b.span,
             "known-operator",
             "this operator is not supported yet",
@@ -153,7 +153,7 @@ impl<'s> Check<'s> {
         self.pair(n, l, r)
     }
 
-    fn pair(&self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
+    fn pair(&mut self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
         if n.operator == B::Addition {
             self.mixed_add(&l.ty, &r.ty, n.span)?;
         }
@@ -167,11 +167,15 @@ impl<'s> Check<'s> {
             let r = self.fit(r, &l.ty, n.right.span())?;
             return self.apply(n, l, r);
         };
+        let fractions = matches!(n.operator, B::Division | B::Exponential);
         let ty = match mixed(*a, *b) {
-            Some(k) if n.operator == B::Division && !k.is_float() => Ty::F64,
+            Some(k) if fractions && !k.is_float() => Ty::F64,
             Some(k) => Ty::Num(k),
             None => return self.mixed_numbers(n.span, *a, *b),
         };
+        if n.operator == B::Exponential {
+            return self.power(n, l, r, &ty);
+        }
         let (l, r) = (self.convert(l, &ty), self.convert(r, &ty));
         self.apply(n, l, r)
     }
@@ -302,7 +306,12 @@ impl<'s> Check<'s> {
     fn num_ok(&self, op: B, n: Num, span: Span) -> C<()> {
         let float = n.is_float();
         match op {
-            B::Addition | B::Subtraction | B::Multiplication | B::Division | B::Remainder => Ok(()),
+            B::Addition
+            | B::Subtraction
+            | B::Multiplication
+            | B::Division
+            | B::Remainder
+            | B::Exponential => Ok(()),
             B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::ShiftLeft | B::ShiftRight
                 if !float =>
             {

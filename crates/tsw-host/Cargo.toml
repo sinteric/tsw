@@ -23,5 +23,6 @@ wasmtime = { workspace = true, optional = true }
 workspace = true
 
 [dev-dependencies]
+libm = "0.2.16"
 tsw = { path = "../tsw" }
 wasmparser.workspace = true

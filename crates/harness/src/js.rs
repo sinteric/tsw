@@ -995,6 +995,20 @@ impl Printer<'_> {
             self.w("])");
             return Ok(());
         }
+        if let Expression::StaticMemberExpression(m) = &c.callee
+            && NUMBER_TEXT.contains(&m.property.name.as_str())
+        {
+            self.w("__number_text(");
+            self.on(&m.object, m.optional)?;
+            let _ = write!(self.out, ", \"{}\", [", m.property.name);
+            for a in &c.arguments {
+                self.arg(a)?;
+                self.w(", ");
+            }
+            let t = self.typed(m.object.span());
+            let _ = write!(self.out, "]{t})");
+            return Ok(());
+        }
         if c.optional {
             self.on(&c.callee, true)?;
             return self.args(&c.arguments);
@@ -1203,6 +1217,8 @@ const ARRAY_METHODS: [&str; 27] = [
     "entries",
 ];
 
+const NUMBER_TEXT: [&str; 3] = ["toExponential", "toPrecision", "toString"];
+
 const STRING_METHODS: [&str; 23] = [
     "charAt",
     "charCodeAt",
@@ -1236,6 +1252,7 @@ fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
         BinaryOperator::Multiplication => Some("__mul"),
         BinaryOperator::Division => Some("__div"),
         BinaryOperator::Remainder => Some("__rem"),
+        BinaryOperator::Exponential => Some("__pow"),
         BinaryOperator::ShiftLeft => Some("__shl"),
         BinaryOperator::ShiftRight => Some("__shr"),
         BinaryOperator::BitwiseAnd => Some("__and"),
