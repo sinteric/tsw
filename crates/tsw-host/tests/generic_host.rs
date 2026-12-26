@@ -1,6 +1,7 @@
+use tsw_host::indexmap::IndexMap;
 use tsw_host::{
-    Answer, Cx, Engine, Error, Generic, GuestFn, Host, Res, Resource, Run, Ticket, Val, Value,
-    ts_name,
+    Answer, Cx, Dict, Engine, Error, Generic, GuestFn, Host, Res, Resource, Run, Ticket, Val,
+    Value, ts_name,
 };
 
 struct Cell<V> {
@@ -227,5 +228,129 @@ fn an_instance_with_no_generic_registration_has_no_world() {
             "{m}"
         ),
         Err(e) => panic!("another error: {e}"),
+    }
+}
+
+const PARTS: &str = r#"
+type Pt = { x: i64; at: [i64, i64] };
+export function run(): i64 {
+  const s = cell<[string, f64]>(["p", 1.5]);
+  s.set(["pq", 2.5]);
+  const [word, half] = s.get();
+  const xs = cell<[i64, i64][]>([[1, 2], [3, 4]]);
+  xs.set([...xs.get(), [5, 6]]);
+  const by = cell(new Map<string, [i64, boolean]>([["a", [7, true]]]));
+  const p = cell<Pt | null>({ x: 8, at: [9, 10] });
+  const deep = cell<[[i64, string], (string | null)[]]>([[11, ","], ["]", null]]);
+  const second = pair<[string, "a,b" | "]"], Map<i64, [i64, i64]>>(["x", "]"], new Map([[1, [12, 13]]]));
+  const f = apply<[i64, i64]>([14, 15], ([a, b]) => [b, a]);
+  let sum = word.length * 100 + toI64(half * 2);
+  for (const [a, b] of xs.get()) {
+    sum += a * b;
+  }
+  sum += by.get().get("a")?.[0] ?? 0;
+  sum += p.get()?.at[1] ?? 0;
+  sum += deep.get()[0][0] + deep.get()[1].length;
+  sum += second.get(1)?.[1] ?? 0;
+  return sum * 100 + f[0];
+}
+export async function wait(): Promise<i64> {
+  const got = await later<[i64, string]>([3, "abcd"]);
+  return got[0] * got[1].length;
+}
+"#;
+
+#[test]
+fn a_type_argument_with_commas_of_its_own_is_one_argument() {
+    for e in Engine::ALL {
+        let h = host(*e);
+        let w = h.world().expect("world");
+        let out = tsw::compile_for(PARTS, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
+        let mut p = h
+            .instantiate(&out, St::default())
+            .unwrap_or_else(|err| panic!("{e:?}: {err}"));
+        let sum = 205 + 2 + 12 + 30 + 7 + 10 + 13 + 13;
+        assert_eq!(p.call::<(), i64>("run", ()).expect("run"), sum * 100 + 15);
+        assert_eq!(
+            p.data_mut().seen,
+            [
+                "Cell<[string, f64]>",
+                "Cell<[i64, i64][]>",
+                "Cell<Map<string, [i64, boolean]>>",
+                "Cell<Pt | null>",
+                "Cell<[[i64, string], (string | null)[]]>",
+                "pair<[string, \"a,b\" | \"]\"], Map<i64, [i64, i64]>>",
+            ],
+            "{e:?}"
+        );
+        let Run::Waiting(task) = p.call_async::<(), i64>("wait", ()).expect("wait") else {
+            panic!("{e:?}: wait did not wait");
+        };
+        let (_, v) = p.data_mut().tickets.pop().expect("a ticket");
+        match p.complete(task, Generic::<0>(v)).expect("complete") {
+            Run::Done(n) => assert_eq!(n, 12, "{e:?}"),
+            _ => panic!("{e:?}: wait did not finish"),
+        }
+    }
+}
+
+#[test]
+fn a_type_is_named_the_same_by_the_host_and_the_program() {
+    fn same<V: Value>(written: &str) {
+        let name = ts_name::<V>();
+        let src = format!(
+            "type Pt = {{ x: i64 }};\ndeclare function none<T>(): T | null;\nexport function run(): boolean {{ return none<{written}>() === null; }}\n"
+        );
+        let out = tsw::compile(&src).unwrap_or_else(|err| panic!("{written}: {err:?}"));
+        let all = &out.interface.imports;
+        let want = format!("none<{name}>");
+        assert!(all.iter().any(|i| i.name == want), "{want}: {all:?}");
+    }
+    same::<(String, f64)>("[string, f64]");
+    same::<Vec<(i64, i64)>>("[i64, i64][]");
+    same::<Vec<Vec<(i64, i64)>>>("[i64, i64][][]");
+    same::<Vec<IndexMap<String, (i64, bool)>>>("Map<string, [i64, boolean]>[]");
+    same::<Vec<Dict<IndexMap<String, i64>>>>("Record<string, i64>[]");
+    same::<Vec<Option<(i64, i64)>>>("([i64, i64] | null)[]");
+    same::<GuestFn<(i64,), i64>>("(n: i64) => i64");
+    same::<(Vec<(i64, i64)>, Option<Vec<String>>)>("[[i64, i64][], string[] | null]");
+}
+
+#[test]
+fn a_list_of_a_type_argument_is_named_as_the_program_names_it() {
+    const SRC: &str = r#"
+export function run(): i64 {
+  const xs = twice<i64 | null>(null);
+  const ys = twice<[i64, string]>([4, "b"]);
+  const zs = twice<(n: i64) => i64>((n) => n + 1);
+  return xs.length * 100 + (ys[1]?.[0] ?? 0) * 10 + zs.length;
+}
+export async function wait(): Promise<i64> {
+  return 1;
+}
+"#;
+    for e in Engine::ALL {
+        let mut h = host(*e);
+        h.func(
+            "twice",
+            |cx: &mut Cx<'_, St>, v: Generic<0>| -> Result<Vec<Generic<0>>, Error> {
+                let name = cx.res_name::<Cell<Vec<Generic<0>>>>();
+                cx.data_mut().seen.push(name);
+                Ok(vec![v.clone(), v])
+            },
+        );
+        let w = h.world().expect("world");
+        let out = tsw::compile_for(SRC, &w).unwrap_or_else(|err| panic!("{e:?}: {err:?}"));
+        let mut p = h.instantiate(&out, St::default()).expect("link");
+        assert_eq!(p.call::<(), i64>("run", ()).expect("run"), 242, "{e:?}");
+        assert_eq!(
+            p.data_mut().seen,
+            [
+                "Cell<(i64 | null)[]>",
+                "Cell<[i64, string][]>",
+                "Cell<((a: i64) => i64)[]>",
+            ],
+            "{e:?}"
+        );
     }
 }

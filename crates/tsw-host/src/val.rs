@@ -220,61 +220,8 @@ pub(crate) fn param_index(s: &str) -> Option<usize> {
 }
 
 pub(crate) fn subst(name: &str, args: &[String]) -> String {
-    if args.is_empty() {
-        return name.to_owned();
-    }
-    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let mut out = String::new();
-    let mut rest = name;
-    while let Some(c) = rest.chars().next() {
-        if !ident(c) {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-            continue;
-        }
-        let end = rest.find(|c| !ident(c)).unwrap_or(rest.len());
-        let (word, tail) = rest.split_at(end);
-        match param_index(word).and_then(|i| args.get(i)) {
-            Some(a) if tail.starts_with("[]") && a.contains(" | ") => {
-                out.push('(');
-                out.push_str(a);
-                out.push(')');
-            }
-            Some(a) => out.push_str(a),
-            None => out.push_str(word),
-        }
-        rest = tail;
-    }
-    out
-}
-
-pub(crate) fn type_args(name: &str) -> Option<(&str, Vec<String>)> {
-    let (base, rest) = name.split_once('<')?;
-    let inner = rest.strip_suffix('>')?;
-    let mut args = vec![];
-    let mut depth = 0usize;
-    let mut cur = String::new();
-    let (mut quoted, mut escaped) = (false, false);
-    let mut last = ' ';
-    for c in inner.chars() {
-        quoted ^= c == '"' && !escaped;
-        escaped = c == '\\' && !escaped;
-        match c {
-            _ if quoted => {}
-            '>' if last == '=' => {}
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(std::mem::take(&mut cur).trim().to_owned());
-                continue;
-            }
-            _ => {}
-        }
-        last = c;
-        cur.push(c);
-    }
-    args.push(cur.trim().to_owned());
-    Some((base, args))
+    let arg = |w: &str| args.get(param_index(w)?).map(String::as_str);
+    tsw::fill_name(name, arg)
 }
 
 #[derive(Clone, Debug, PartialEq)]

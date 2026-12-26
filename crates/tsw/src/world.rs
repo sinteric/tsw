@@ -1,3 +1,4 @@
+use crate::typenames::list_name;
 use crate::wit::{Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit, text_ts};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -230,15 +231,10 @@ fn result_ts(result: Option<&Wit>, is_async: bool, way: Way, named: &[WorldType]
 fn moved_ts(w: &Wit, way: Way, named: &[WorldType]) -> String {
     match (w, way) {
         (Wit::List(t), _) => {
-            let el = moved_ts(t, way, named);
-            let el = if el.contains(' ') {
-                format!("({el})")
-            } else {
-                el
-            };
+            let list = list_name(&moved_ts(t, way, named));
             match way {
-                Way::ToHost => format!("readonly {el}[]"),
-                Way::ToProgram | Way::Neither => format!("{el}[]"),
+                Way::ToHost => format!("readonly {list}"),
+                Way::ToProgram | Way::Neither => list,
             }
         }
         (Wit::Option(t), _) if matches!(**t, Wit::Func(_)) => {

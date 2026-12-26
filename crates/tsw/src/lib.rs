@@ -2,6 +2,7 @@ mod decls;
 mod iface;
 mod sites;
 mod templates;
+mod typenames;
 mod version;
 mod wit;
 mod world;
@@ -80,6 +81,7 @@ pub use sites::{
     THROWN_GLOBAL, Thrown, TrapKind, TrapSite, call_stack, lookup_site, site_kind, site_number,
     stack_sites, strip_sites, thrown, trap_site, trap_sites,
 };
+pub use typenames::{fill_name, list_name, type_args};
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{
     DateKind, Field, FuncType, HOST_FN, Interface, Item, MapKind, Tag, Wit, call_export_name,
