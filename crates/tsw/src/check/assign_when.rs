@@ -58,7 +58,7 @@ impl<'s> Check<'s> {
                 self.spot_target(spot, at, out)?
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
-                let spot = self.index_spot(c)?;
+                let spot = self.index_spot(c, true)?;
                 self.spot_target(spot, at, out)?
             }
             other => return fail(other.span(), "known-syntax", "cannot assign to this"),
@@ -166,6 +166,11 @@ impl<'s> Check<'s> {
                 let kind = Kind::Field(Box::new(again), i);
                 let now = Expr::new(kind, spot.to.ty.clone(), at).with(spot.to.known.clone());
                 (Place::Field(on, i), now)
+            }
+            Place::Keyed(on, key, fields) => {
+                let ([on, again], [key, k]) = (self.kept(on, out), self.kept(key, out));
+                let now = self.keyed_now((again, k), &fields, &spot.to, at);
+                (Place::Keyed(on, key, fields), now)
             }
             Place::Index(on, i) => {
                 let ([on, list], [i, again]) = (self.kept(on, out), self.kept(i, out));

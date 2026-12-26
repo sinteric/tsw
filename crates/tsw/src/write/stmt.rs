@@ -127,6 +127,7 @@ impl<'c> Out<'c> {
             }
             Place::Field(on, i) => self.change_field(on, *i, None, x),
             Place::Index(on, at) => self.change_index(on, at, None, x),
+            Place::Keyed(on, key, fields) => self.change_keyed((on, key), fields, None, x),
         }
     }
 
@@ -140,6 +141,7 @@ impl<'c> Out<'c> {
             }
             Place::Field(on, i) => self.change_field(on, *i, Some(op), x),
             Place::Index(on, at) => self.change_index(on, at, Some(op), x),
+            Place::Keyed(on, key, fields) => self.change_keyed((on, key), fields, Some(op), x),
         }
     }
 
@@ -154,17 +156,32 @@ impl<'c> Out<'c> {
     fn change_field(&mut self, on: &'c Expr, i: usize, op: Option<BinaryOperator>, x: &'c Expr) {
         self.expr(on);
         let (off, ft) = self.field_at(&on.ty, i);
+        self.change_at((off, &ft), op, x);
+    }
+
+    fn change_keyed(
+        &mut self,
+        (on, key): (&'c Expr, &'c Expr),
+        fields: &[(usize, usize)],
+        op: Option<BinaryOperator>,
+        x: &'c Expr,
+    ) {
+        let ft = self.field_by_key((on, key), fields);
+        self.change_at((0, &ft), op, x);
+    }
+
+    fn change_at(&mut self, (off, ft): (u32, &Ty), op: Option<BinaryOperator>, x: &'c Expr) {
         let addr = self.tmp(ValType::I32);
         self.e(I::LocalTee(addr));
         if let Some(op) = op {
             self.e(I::LocalGet(addr));
-            self.load(&ft, off);
+            self.load(ft, off);
             self.expr(x);
-            self.arith(op, &ft);
+            self.arith(op, ft);
         } else {
             self.expr(x);
         }
-        self.store(&ft, off);
+        self.store(ft, off);
     }
 
     fn change_index(

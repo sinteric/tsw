@@ -257,6 +257,10 @@ impl<'s> Check<'s> {
             }
             e if self.own_constant(e) => Ok(()),
             Expression::StaticMemberExpression(m) => self.const_shape(&m.object, me),
+            Expression::ComputedMemberExpression(c) => {
+                self.const_shape(&c.object, me)?;
+                self.const_shape(&c.expression, me)
+            }
             Expression::ArrayExpression(a) => {
                 for el in &a.elements {
                     match el {

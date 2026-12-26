@@ -187,6 +187,9 @@ impl<'s> Check<'s> {
         let Some(name) = self.index_name(c)? else {
             return Ok(None);
         };
+        if self.getters.contains(&c.span) {
+            return Ok(None);
+        }
         Ok(self.path_of(&c.object)?.map(|mut p| {
             p.names.push(name);
             p

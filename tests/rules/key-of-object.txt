@@ -1,0 +1,1 @@
+4:17: a key of type string may name no field of Readonly<{ small: i64; large: i64 }>: give it the type `"small" | "large"`, or keep the values in a `Record` or a `Map` [key-of-object]

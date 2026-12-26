@@ -77,7 +77,7 @@ impl Out<'_> {
         }
     }
 
-    fn select_by(&mut self, keys: &[i32], values: &[i32]) {
+    pub(crate) fn select_by(&mut self, keys: &[i32], values: &[i32]) {
         let x = self.tmp(ValType::I32);
         self.e(I::LocalSet(x));
         self.e(I::I32Const(values[0]));

@@ -34,6 +34,7 @@ mod fncalls;
 mod groups;
 mod iface;
 mod ints;
+mod keyed;
 mod keys;
 mod lits;
 mod mixes;

@@ -1534,7 +1534,8 @@ export function run(n: i64): i64 {
 ### `index-arrays`
 
 `a[i]` reads an array or a string, and `a[i] = x` changes an array. A string
-does not change: make a new one.
+does not change: make a new one. An object's field is read by its name or by a
+[key](#object-types).
 
 ```ts reject index-arrays
 export function starred(s: string): string {
@@ -2648,6 +2649,11 @@ export function hex(text: string): boolean {
   shallow. A union is copied after a test says which member it is.
 - A field may be left out when it is written `due?: string`, see
   [Missing values](#missing-values).
+- `p["x"]` is `p.x`. `p[key]` reads the field that `key` names, and `p[key] =
+  v` sets it, when the type of `key` holds only names of fields of `p`:
+  `keyof P`, a string union, or an `as const` list's member. What it reads has
+  the types of all the fields it may be, and the fields it may set share one
+  type. A method is called by its name. See [`key-of-object`](#key-of-object).
 
 ```ts example
 interface Entry {
@@ -2695,6 +2701,44 @@ export function run(n: i64): string {
   ];
   const saved = save(all, n);
   return saved.ok ? `${saved.count} saved` : saved.reason;
+}
+```
+
+```ts example
+type Size = "small" | "large";
+type Box = { left: i64; right: i64; name: string };
+
+const PIXELS = { small: 12, large: 20 } satisfies Record<Size, i64>;
+
+export function grown(size: Size, by: i64): i64 {
+  const box: Box = { left: 1, right: 2, name: "box" };
+  for (const side of ["left", "right"] as const) {
+    box[side] += by;
+  }
+  return PIXELS[size] + box.left * box.right;
+}
+```
+
+### `key-of-object`
+
+An object has the fields that its type names, so a key may read or set one only
+when its type says which names it may be. A `string` may be any text: a
+`Record` or a `Map` finds a value by one, and says when there is none. Fields
+of different types are set by their names, since one value does not fit them all.
+
+```ts reject key-of-object
+const PIXELS = { small: 12, large: 20 };
+
+export function pixels(size: string): i64 {
+  return PIXELS[size];
+}
+```
+
+```ts fix key-of-object
+const PIXELS = { small: 12, large: 20 };
+
+export function pixels(size: keyof typeof PIXELS): i64 {
+  return PIXELS[size];
 }
 ```
 
@@ -3525,9 +3569,9 @@ export function label(x: f64): string {
 
 - Its value is built from literals, `as const`, `null`, `decimal("...")`, the
   constants above it, the operators, templates, `cond ? a : b`, field reads,
-  object and array literals and copies, `[...A, 4]` and `{ ...O, x: 1 }`, and
-  `new Map(...)` and `new Set(...)` of these. Any other call and `new` are not
-  constant values.
+  `STEPS[0]` and `RANGE["lo"]`, object and array literals and copies,
+  `[...A, 4]` and `{ ...O, x: 1 }`, and `new Map(...)` and `new Set(...)` of
+  these. Any other call and `new` are not constant values.
 - `const area = (w: i64, h: i64) => w * h;` declares a function, the same as
   `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
   it to the host.

@@ -107,7 +107,7 @@ fn what_is_not_there_is_named() {
             "5:3 known-method",
             "6:3 statement-does-something",
             "7:3 statement-does-something",
-            "8:3 index-arrays",
+            "8:3 known-field",
             "9:13 no-detached-method",
         ]
     );

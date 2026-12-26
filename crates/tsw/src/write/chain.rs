@@ -54,6 +54,7 @@ impl<'c> Out<'c> {
             }
             Kind::Short(s) => self.short(s, &x.ty),
             Kind::Safe(s) => self.safe(s, &x.ty),
+            Kind::Keyed(k) => self.keyed(k, &x.ty),
             Kind::All(parts) => self.all_or_any(parts, true),
             Kind::Any(parts) => self.all_or_any(parts, false),
             Kind::Pick(arms) => self.pick(arms, &x.ty),

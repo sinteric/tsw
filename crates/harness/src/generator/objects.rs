@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+mod keyed;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
     Int,
@@ -595,7 +597,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(12) {
+        match self.pick(14) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -641,6 +643,7 @@ impl Gen<'_> {
             8 => self.spread(&r),
             9 => self.wider(),
             10 => self.rest(),
+            11 | 12 => self.keyed(),
             _ => self.tagged(),
         }
     }

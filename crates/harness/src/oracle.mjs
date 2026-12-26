@@ -439,8 +439,12 @@ function __inRange(a, i) {
   if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
   return i >= 0n && i < BigInt(a.length);
 }
+function __made(a) {
+  const from = Object.getPrototypeOf(a);
+  return from !== null && from !== Object.prototype;
+}
 function __get(a, i) {
-  if (typeof i === "string") return Object.hasOwn(a, i) ? a[i] : null;
+  if (typeof i === "string") return Object.hasOwn(a, i) || (__made(a) && i in a) ? a[i] : null;
   return __inRange(a, i) ? __whole(a[Number(i)]) : null;
 }
 function __set(a, i, v) {

@@ -46,6 +46,7 @@ impl<'c> Out<'c> {
             | Kind::Truthy(_)
             | Kind::Short(_)
             | Kind::Safe(_)
+            | Kind::Keyed(_)
             | Kind::All(_)
             | Kind::Any(_)
             | Kind::Pick(_)
