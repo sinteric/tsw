@@ -16,7 +16,11 @@ use super::widen::Origin;
 use super::{C, Check, LoopFlow, fail};
 
 impl<'s> Check<'s> {
-    fn run_loop<T>(&mut self, at: Span, mut body: impl FnMut(&mut Self) -> (T, Flow)) -> T {
+    pub(crate) fn run_loop<T>(
+        &mut self,
+        at: Span,
+        mut body: impl FnMut(&mut Self) -> (T, Flow),
+    ) -> T {
         let key = (self.frames.len(), at.start);
         let mut head = self.fr().flow.clone();
         if let Some(known) = self.heads.get(&key).filter(|h| h.live && head.live) {
@@ -40,7 +44,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn join_continues(&mut self) {
+    pub(crate) fn join_continues(&mut self) {
         let own = self.f().loops.last_mut().expect("a loop is being checked");
         let continues = std::mem::take(&mut own.continues);
         self.join_flow(continues);
@@ -177,6 +181,10 @@ impl<'s> Check<'s> {
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
         match &list.ty {
+            t if self.t.own(t).is_some() => {
+                let none = Fact::bare(Ty::Never);
+                Ok((list, none))
+            }
             Ty::Str | Ty::Lits(_) => {
                 let one = Fact::new(Ty::Str, None);
                 Ok((self.convert(list, &Ty::Str), one))
@@ -189,7 +197,7 @@ impl<'s> Check<'s> {
                 e.span(),
                 "for-of-arrays",
                 format!(
-                    "for-of loops over arrays and strings, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
+                    "for-of loops over arrays, strings, maps and sets, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
                     self.name(t)
                 ),
             ),
@@ -205,6 +213,9 @@ impl<'s> Check<'s> {
             self.run_loop(f.span, item);
             return Ok(StmtKind::Block(vec![]));
         };
+        if self.t.own(&list.ty).is_some() {
+            return self.for_of_walk(f, (p, mutable), list);
+        }
         let held = self.new_local(list.ty.clone());
         let at = self.new_local(Ty::I64);
         let frozen = self.alias_frozen(&f.right, &el.ty)?;

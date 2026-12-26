@@ -39,6 +39,14 @@ impl Walk<'_> {
         }
     }
 
+    fn back(&mut self, back: &Back) {
+        match back {
+            Back::Named(t) => self.called(*t),
+            Back::Value(f) => self.value(&f.ty),
+            Back::Inline(_) => {}
+        }
+    }
+
     fn refused(&mut self) {
         self.used = true;
         self.found.throws |= self.caught == 0;
@@ -76,11 +84,8 @@ impl<'a> Visit<'a> for Walk<'a> {
             Kind::Call(f, _) => self.called(Target::Func(*f)),
             Kind::Host(..) => self.refused(),
             Kind::CallValue(f, _) => self.value(&f.ty),
-            Kind::Each(e) => match &e.back {
-                Back::Named(t) => self.called(*t),
-                Back::Value(f) => self.value(&f.ty),
-                Back::Inline(_) => {}
-            },
+            Kind::Each(e) => self.back(&e.back),
+            Kind::Walk(w) => self.back(&w.back),
             Kind::Inline(k, _) if self.caught == 0 && self.seen.insert(*k) => {
                 let func = self.func;
                 self.lam(&func.lams[*k]);

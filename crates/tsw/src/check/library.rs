@@ -5,11 +5,12 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{ByteOp, Expr, Kind, Lib, Piece, Target};
-use crate::library::{CHARACTERS, PREFIX, shown};
+use crate::library::{CHARACTERS, PREFIX, call_name};
 use crate::syntax::unparen;
-use crate::types::{Nil, Ty};
+use crate::types::{Nil, Num, Ty};
 
 use super::calls::Counted;
+use super::collections::walks;
 use super::consts::not_constant;
 use super::flow::Fact;
 use super::infer::Code;
@@ -89,6 +90,9 @@ impl<'s> Check<'s> {
         let gives = self.result_of(target)?;
         let own = usize::from(on.is_some());
         let whole = &sig.params[own..];
+        if walks(name) {
+            self.walked_as(&mut early, &whole[0]);
+        }
         let given: Vec<Ty> = whole
             .iter()
             .enumerate()
@@ -104,14 +108,14 @@ impl<'s> Check<'s> {
                 *x = Some(self.test_value(code, *k)?);
             }
         }
-        if let (Some((on, object)), Ty::Array(..)) = (&on, &sig.params[0])
-            && !sig.params[0].readonly()
+        if let Some((on, object)) = &on
+            && self.changes(&sig.params[0])
         {
             self.change_ok(object)?;
             self.writable(object, &on.ty)?;
         }
         let fills = self.fills_of(target).map(|f| f[own..].into());
-        let shown = format!("`{}`", shown(name));
+        let shown = format!("`{}`", call_name(name));
         let rest = match self.arguments(&shown, fills.as_ref(), &given, args, early, span) {
             Ok(rest) => rest,
             Err(f) => match &on {
@@ -129,6 +133,26 @@ impl<'s> Check<'s> {
         let rest = rest.map(|(x, p)| self.convert(x, p));
         let out = on.into_iter().chain(rest).collect();
         Ok(Expr::new(Kind::Call(func, out), gives.ty, span).with(gives.known))
+    }
+
+    fn walked_as(&mut self, early: &mut [Option<Expr>], list: &Ty) {
+        let want = Fact::element(list).ty;
+        if let Some(first) = early.first_mut()
+            && let Some(x) = first.take()
+        {
+            let el = Fact::element(&x.ty).ty;
+            *first = Some(match self.t.assignable(&el, &want) {
+                true => self.elements_as(x, &want),
+                false => x,
+            });
+        }
+    }
+
+    fn changes(&self, receiver: &Ty) -> bool {
+        match self.t.own(receiver) {
+            Some(own) => !own.seal.readonly(),
+            None => matches!(receiver, Ty::Array(..)) && !receiver.readonly(),
+        }
     }
 
     fn tests(&self, a: &'s Expression<'s>, p: &Ty) -> Option<Code<'s>> {
@@ -213,6 +237,7 @@ impl<'s> Check<'s> {
     pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
+            _ if self.t.own(&x.ty).is_some() => self.walked_list(x),
             _ => Ok(x),
         }
     }
@@ -227,7 +252,7 @@ impl<'s> Check<'s> {
             let kind = Kind::Array(each.collect());
             return Ok(Expr::new(kind, Ty::arr(Ty::Str), span));
         }
-        if !self.gfns.contains_key(CHARACTERS) {
+        if self.in_const {
             return not_constant(span);
         }
         let text = self.convert(text, &Ty::Str);
@@ -400,6 +425,16 @@ impl<'s> Check<'s> {
         fail_fix(value.span(), "fill-shares-nothing", msg, fix)
     }
 
+    fn key_call(&mut self, args: Counted<'_, 's>) -> C<Expr> {
+        let x = self.expr(args[0], None)?;
+        let ty = x.ty.clone();
+        if !ty.there().num().is_some_and(Num::is_float) {
+            return Ok(x);
+        }
+        let span = x.span;
+        Ok(Expr::new(Kind::Lib(Lib::Key, vec![x]), ty, span))
+    }
+
     pub(crate) fn library_call(
         &mut self,
         c: &'s CallExpression<'s>,
@@ -419,12 +454,17 @@ impl<'s> Check<'s> {
             "tsw$cut" => (Lib::Bytes(ByteOp::Cut), Some(Ty::Str)),
             "tsw$code" => (Lib::Bytes(ByteOp::Code), Some(Ty::I64)),
             "tsw$char" => (Lib::Bytes(ByteOp::Char), Some(Ty::Str)),
+            "tsw$hash" => (Lib::Hash, Some(Ty::Num(Num::I32))),
+            "tsw$same" => (Lib::Same, Some(Ty::Bool)),
+            "tsw$forget" => (Lib::Forget, Some(Ty::Void)),
+            "tsw$key" => return self.key_call(args).map(Some),
             _ => return Ok(None),
         };
         let mut out = vec![];
         for a in args {
             let x = self.expr(a, None)?;
-            out.push(if x.ty.int().is_some() {
+            let key = matches!(lib, Lib::Hash | Lib::Same);
+            out.push(if !key && x.ty.int().is_some() {
                 self.fit(x, &Ty::I64, a.span())?
             } else {
                 x

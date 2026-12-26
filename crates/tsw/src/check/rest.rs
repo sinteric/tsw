@@ -179,6 +179,13 @@ impl<'s> Check<'s> {
         }
     }
 
+    fn spread_as(&mut self, e: &'s Expression<'s>, xs: Expr, whole: &Ty) -> C<Expr> {
+        if self.t.assignable(&xs.ty, whole) {
+            return Ok(self.convert(xs, whole));
+        }
+        self.expr_as(e, whole)
+    }
+
     fn rest_list(
         &mut self,
         (args, fixed): (&Args<'s>, usize),
@@ -192,7 +199,12 @@ impl<'s> Check<'s> {
         for (e, spread) in args.after(fixed) {
             let done = early.next().flatten();
             pieces.push(if spread {
-                let xs = self.argument(e, &whole, done)?;
+                let xs = match done {
+                    Some(xs) => xs,
+                    None => self.expr(e, Some(&whole))?,
+                };
+                let xs = self.listed(xs)?;
+                let xs = self.spread_as(e, xs, &whole)?;
                 Piece::Spread(self.elements_as(xs, &el))
             } else {
                 Piece::One(self.argument(e, &el, done)?)

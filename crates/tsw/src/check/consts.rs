@@ -1,5 +1,5 @@
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression,
+    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression, NewExpression,
     ObjectPropertyKind, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
     VariableDeclarator,
 };
@@ -271,6 +271,13 @@ impl<'s> Check<'s> {
                 None => not_constant(a.span),
             },
             Expression::CallExpression(c) if decimal_text(c) => Ok(()),
+            Expression::NewExpression(n) if self.collection_made(n) => n
+                .arguments
+                .iter()
+                .try_for_each(|a| match a.as_expression() {
+                    Some(e) => self.const_shape(e, me),
+                    None => not_constant(a.span()),
+                }),
             Expression::CallExpression(c) if converts(c) => {
                 c.arguments
                     .iter()
@@ -281,6 +288,10 @@ impl<'s> Check<'s> {
             }
             other => not_constant(other.span()),
         }
+    }
+
+    fn collection_made(&self, n: &NewExpression<'_>) -> bool {
+        ident_of(&n.callee).is_some_and(|n| self.library_type(n).is_some())
     }
 
     pub(crate) fn const_use(&mut self, k: usize, exp: Option<&Ty>, span: Span) -> C<Expr> {

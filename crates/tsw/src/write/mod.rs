@@ -32,6 +32,7 @@ mod fncalls;
 mod groups;
 mod iface;
 mod ints;
+mod keys;
 mod lits;
 mod module;
 mod nums;
@@ -43,6 +44,7 @@ mod shape;
 mod sort;
 mod stmt;
 mod strings;
+mod tables;
 mod throws;
 mod values;
 
@@ -78,6 +80,7 @@ pub(crate) struct Out<'c> {
     pub(crate) lit_texts: Option<u32>,
     pub(crate) places: Places,
     pub(crate) constants: HashSet<FuncId>,
+    pub(crate) library_used: HashSet<FuncId>,
     pub(crate) fixed: HashMap<FuncId, Fixed>,
     fixed_room: Cell<usize>,
     pub(crate) fixed_places: HashMap<FuncId, i32>,
@@ -164,6 +167,7 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         lit_texts: None,
         places,
         constants: HashSet::new(),
+        library_used: HashSet::new(),
         fixed: HashMap::new(),
         fixed_room: Cell::new(fixed::FIXED_ROOM),
         fixed_places: HashMap::new(),

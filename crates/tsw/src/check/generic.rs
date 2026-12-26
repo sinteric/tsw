@@ -9,8 +9,9 @@ use crate::CompileError;
 use crate::ir::Target;
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
-use crate::library::shown;
+use crate::library::{PREFIX, call_name, shown};
 
+use super::collections::walks;
 use super::equal::MISSING;
 use super::infer::Code;
 use super::objects::Body;
@@ -204,6 +205,9 @@ impl<'s> Check<'s> {
             return Ok(t.clone());
         }
         let iname = self.inst_name(n, &key.1);
+        if n.starts_with(PREFIX) && !self.in_library(span) {
+            self.keys_ok(&params, &key.1, span)?;
+        }
         let g = self.child_gen(n, &iname, &params, &key.1, "used", span)?;
         if matches!(kind, GenKind::Res(_)) {
             self.never_missing(&iname, &key.1, span)?;
@@ -224,6 +228,7 @@ impl<'s> Check<'s> {
                 Ty::Res(self.new_resource(&iname, host_name))
             }
         };
+        self.note_own(n, &made, &key.1);
         self.note_type(key, &made);
         self.in_gen(g, |s| s.fill_type(&iname, &made, kind))?;
         Ok(made)
@@ -340,8 +345,10 @@ impl<'s> Check<'s> {
             (g.code, g.params.clone())
         };
         let pats = Pats::of(code.params());
+        let called = call_name(n);
         let takes = Takes {
-            name: shown(n),
+            walks: walks(n),
+            name: &called,
             params: &params,
             pats,
             gives: code
@@ -350,6 +357,9 @@ impl<'s> Check<'s> {
             around,
         };
         let (targs, early) = self.type_args(&takes, explicit, args, span)?;
+        if n.starts_with(PREFIX) {
+            self.keys_ok(&params, &targs, span)?;
+        }
         Ok((self.inst_fn(n, targs, span)?, early))
     }
 
@@ -377,6 +387,7 @@ impl<'s> Check<'s> {
         let pats = ctor.map_or_else(Pats::none, |m| Pats::of(&m.value.params));
         let shown = format!("new {}", shown(n));
         let takes = Takes {
+            walks: false,
             name: &shown,
             params: &params,
             pats,

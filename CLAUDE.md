@@ -174,7 +174,16 @@ call, so the budget covers the work between two awaits.
     `write/strings.rs`). `check/strings.rs` picks the method of a string and
     refuses the ones that `slice` and a plain `$` replace, and
     `check/statics.rs` holds the constants and functions of `Math`, `Number`
-    and `String`. `chars.rs` writes the wasm that takes one character out of a
+    and `String`. `Map` and `Set` are `lib/collections.ts`: a table that keeps
+    its keys in the order they came, looked through one by one up to eight
+    keys and by a hash of the key after that, and that a walk follows when it
+    is packed, so a program may change what it walks. A type of theirs is a
+    struct whose `StructDef::own` says which it is and with what arguments;
+    `check/collections.rs` checks `new Map(..)`, their members, what a key may
+    be and a walk of one, `write/keys.rs` writes the hash of a key and the
+    test of two (`Lib::Hash`, `Lib::Same`), and `hash.rs` has the hash in
+    Rust too, for `write/tables.rs`, which lays out a constant one as data.
+    `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
     only when it calls a function of the program. `check/targs.rs` works out
@@ -496,7 +505,10 @@ call, so the budget covers the work between two awaits.
     `crates/bench/apps/text.ts` (`cargo run --release -p bench --bin text`),
     and of calls that may throw, `try`, `finally` and a throw that is caught
     next to calls that cannot, from `crates/bench/apps/errors.ts`
-    (`cargo run --release -p bench --bin errors`), each on wasmi and wasmtime.
+    (`cargo run --release -p bench --bin errors`), and of `Map` and `Set`
+    with number, text and constant keys against Rust's `HashMap`, from
+    `crates/bench/apps/maps.ts` (`cargo run --release -p bench --bin maps`),
+    each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
     and 5,000 functions.
@@ -550,7 +562,9 @@ that `crates/harness/package-lock.json` pins.
   unions with any tag, optional fields read with `?.` and set with `??=`,
   spreads that leave fields out and `...rest`; and `throw`, `try` and
   `finally` with classes made from `Error`, jumps out of each part included
-  (`crates/harness/src/generator/errors.rs`);
+  (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
+  reads and walks `Map`s and `Set`s of every kind of key
+  (`crates/harness/src/generator/maps.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -597,6 +611,13 @@ that `crates/harness/package-lock.json` pins.
   finds from them, a list checked twice leaving no function behind, `as
   const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against
   Node, and generated object types have tuple fields.
+- `crates/tsw/tests/collections.rs`: the errors and fixes of `Map` and `Set`,
+  what a key may be, constant ones and the size of a module that reads one.
+  `crates/tsw-host/tests/collections.rs`: on wasmi and on wasmtime, a kept
+  function that holds them, their walks after an `await` and a compaction,
+  the budget of a walk, the memory of one that keys come to and leave, and a
+  constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
+  `tests/corpus/constant_maps.ts` run them against Node.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

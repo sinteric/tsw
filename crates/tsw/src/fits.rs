@@ -1,5 +1,5 @@
 use crate::known::Known;
-use crate::types::{Elems, Nil, Num, Ro, Seal, Shape, Ty};
+use crate::types::{Elems, Nil, Num, Own, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,6 +172,13 @@ impl Types {
             return made.is_some_and(|c| self.derives(c, to)) && a.ro == b.ro;
         }
         let (from, to) = (&self.structs[a.st], &self.structs[b.st]);
+        if let Some(to) = self.own_at(b.st, b.ro) {
+            let own = self.own_at(a.st, a.ro);
+            return own.is_some_and(|own| by.given((a, b), |by| self.owns_fit(&own, &to, by)));
+        }
+        if from.own.is_some() {
+            return false;
+        }
         if from.shape != to.shape
             || from.shape != Shape::Object && from.fields.len() != to.fields.len()
         {
@@ -180,6 +187,19 @@ impl Types {
         by.given((a, b), |by| {
             (0..self.fields(b.st).len()).all(|j| self.field_fits(a, b, j, by))
         })
+    }
+
+    fn owns_fit(&self, from: &Own, to: &Own, by: &mut Trust) -> bool {
+        let mut args = from.args.iter().zip(&to.args);
+        (from.family() == to.family() || to.kind == "Cursor" && from.steps())
+            && by.sealed(from.seal, to.seal)
+            && args.all(|(a, b)| {
+                if to.seal.readonly() {
+                    self.fits(a, b, false, by)
+                } else {
+                    self.same_in(a, b, by)
+                }
+            })
     }
 
     fn field_fits(&self, a: Obj, b: Obj, j: usize, by: &mut Trust) -> bool {

@@ -144,6 +144,9 @@ impl<'s> Check<'s> {
     fn copy1(&self, x: &str, t: &Ty) -> Option<String> {
         match t {
             Ty::Array(..) => Some(format!("[...{x}]")),
+            Ty::Struct(..) if let Some(own) = self.t.own(t) => {
+                Some(format!("new {}({x})", own.family()))
+            }
             Ty::Struct(i, _) if self.t.plain_struct(*i) => Some(format!("{{ ...{x} }}")),
             Ty::Struct(i, _) if self.t.tuple(t).is_some() && is_path(x) => {
                 Some(self.tuple_copy(x, *i))

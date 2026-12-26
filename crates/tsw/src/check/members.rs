@@ -3,6 +3,7 @@ use oxc_span::Span;
 
 use crate::ir::{Expr, Kind, Lib, StrOp, Target};
 use crate::known::{Known, Value};
+use crate::library::shown;
 use crate::syntax::unparen;
 use crate::types::{Nil, Ro, Ty};
 
@@ -30,6 +31,9 @@ pub(crate) fn nothing(t: &Ty) -> &'static str {
 
 impl<'s> Check<'s> {
     pub(crate) fn field(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
+        if self.t.own(ot).is_some() && !self.in_library(span) {
+            return self.hidden_field(ot, name, span);
+        }
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             Ty::Null(..) => return self.maybe_null(ot, span),
@@ -205,6 +209,9 @@ impl<'s> Check<'s> {
             let kind = Kind::Int(n as i128);
             return Ok(Expr::new(kind, Ty::I64, span).with(Some(known)));
         }
+        if name == "size" && self.has_size(&on.ty) {
+            return self.own_size(on, span);
+        }
         let (i, ty) = self.readable(&on.ty, name, span)?;
         let known = self.known_field(&on.ty, name);
         let x = Expr::new(Kind::Field(Box::new(on), i), ty, span).with(known);
@@ -329,6 +336,9 @@ impl<'s> Check<'s> {
         };
         let name = id.name.as_str();
         let args = Args::of(&x.arguments);
+        if let Some(own) = self.library_type(name) {
+            return self.new_collection(shown(own), x, exp);
+        }
         let types = x.type_arguments.as_deref();
         let (st, early): (Option<usize>, Early) =
             match self.generic_new(name, types, &args, exp, x.span)? {
@@ -363,12 +373,12 @@ impl<'s> Check<'s> {
             );
         }
         let class = std::rc::Rc::clone(&self.t.classes[ci]);
-        let (shown, fills) = (
+        let (called, fills) = (
             format!("`new {name}`"),
             self.fills_of(Target::Func(class.ctor)),
         );
         let ps = &class.ctor_params;
-        let out = self.arguments(&shown, fills.as_ref(), ps, &args, early, x.span)?;
+        let out = self.arguments(&called, fills.as_ref(), ps, &args, early, x.span)?;
         let ty = Ty::Struct(class.st, Ro::Mut);
         Ok(Expr::new(Kind::Call(class.ctor, out), ty, x.span))
     }

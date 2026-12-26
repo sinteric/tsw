@@ -1,1 +1,1 @@
-3:19: for-of loops over arrays and strings, and this is i64: loop with an index, `for (let i = 0; i < n; i++)` [for-of-arrays]
+3:19: for-of loops over arrays, strings, maps and sets, and this is i64: loop with an index, `for (let i = 0; i < n; i++)` [for-of-arrays]

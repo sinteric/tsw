@@ -25,7 +25,11 @@ impl<'a> Visit<'a> for Look {
             | Kind::Host(..)
             | Kind::CallValue(..)
             | Kind::Inline(..)
-            | Kind::Lib(Lib::Push | Lib::Reverse | Lib::Drop | Lib::Resize | Lib::Copy, _) => true,
+            | Kind::Walk(..)
+            | Kind::Lib(
+                Lib::Push | Lib::Reverse | Lib::Drop | Lib::Resize | Lib::Copy | Lib::Forget,
+                _,
+            ) => true,
             Kind::Each(e) => e.op == EachOp::Sort || !matches!(e.back, Back::Inline(_)),
             _ => false,
         };

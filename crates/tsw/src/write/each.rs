@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Back, Each, EachOp, Target};
+use crate::ir::{Back, Each, EachOp, Target, Walked};
 use crate::layout::ma;
 use crate::types::Ty;
 
@@ -112,6 +112,30 @@ impl<'c> Out<'c> {
 
     fn walk_close(&mut self, w: &Walk) {
         self.step_by(w.i, 1);
+        self.e(I::Br(0));
+        self.e(I::End);
+        self.e(I::End);
+    }
+
+    pub(crate) fn walk(&mut self, w: &'c Walked) {
+        self.expr(&w.walk);
+        self.set_local(w.held);
+        let back = self.hold(&w.back);
+        self.e(I::Block(BlockType::Empty));
+        self.e(I::Loop(BlockType::Empty));
+        self.expr(&w.step);
+        self.e(I::I32Eqz);
+        self.e(I::BrIf(1));
+        self.spend();
+        let mut given = vec![];
+        for x in &w.given {
+            self.expr(x);
+            let at = self.new_local(&x.ty);
+            self.set_vals(at, &x.ty);
+            given.push((at, &x.ty));
+        }
+        let got = self.invoke(&w.back, back, &given);
+        self.drop_vals(&got);
         self.e(I::Br(0));
         self.e(I::End);
         self.e(I::End);

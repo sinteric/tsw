@@ -52,7 +52,7 @@ impl<'c> Out<'c> {
         self.load(el, 0);
     }
 
-    fn held_index(&mut self, at: &'c Expr) -> u32 {
+    pub(crate) fn held_index(&mut self, at: &'c Expr) -> u32 {
         self.expr(at);
         let i = self.tmp(ValType::I32);
         self.e(I::I32WrapI64);
@@ -157,7 +157,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn same(&mut self, el: &Ty, x: u32, y: u32, nan_is_nan: bool) {
+    pub(crate) fn same(&mut self, el: &Ty, x: u32, y: u32, nan_is_nan: bool) {
         self.e(I::LocalGet(x));
         self.e(I::LocalGet(y));
         match el {

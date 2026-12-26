@@ -1,0 +1,1 @@
+4:16: a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not User: use what tells one from another, `x.id`, and keep the whole value in the `Map` [keys-are-values]

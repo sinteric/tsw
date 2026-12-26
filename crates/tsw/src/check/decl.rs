@@ -142,11 +142,17 @@ impl<'s> Check<'s> {
         if !self.diags.is_empty() {
             return vec![];
         }
+        let mut exports = vec![];
+        let library = |f: &&Named<'s>| f.span.start >= self.library_from;
+        let (own, rest): (Vec<_>, Vec<_>) = d.funcs.iter().partition(library);
+        for f in own {
+            let r = self.declare_fn(f, &mut exports);
+            self.told(r);
+        }
         self.module_consts(&d.consts);
         self.keep_widened(false);
         self.flush_classes();
-        let mut exports = vec![];
-        for f in &d.funcs {
+        for f in rest {
             let r = self.declare_fn(f, &mut exports);
             self.told(r);
         }

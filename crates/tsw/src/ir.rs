@@ -283,6 +283,7 @@ pub(crate) enum Kind {
     Template(Vec<Bit>),
     Lib(Lib, Vec<Expr>),
     Each(Box<Each>),
+    Walk(Box<Walked>),
     Closure(FuncId),
     IsA(Box<Expr>, usize),
     ErrorText(Box<Expr>),
@@ -298,6 +299,14 @@ pub(crate) struct Each {
     pub(crate) list: Expr,
     pub(crate) back: Back,
     pub(crate) start: Option<Expr>,
+}
+
+pub(crate) struct Walked {
+    pub(crate) held: LocalId,
+    pub(crate) walk: Expr,
+    pub(crate) step: Expr,
+    pub(crate) given: Vec<Expr>,
+    pub(crate) back: Back,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -388,6 +397,10 @@ pub(crate) enum Lib {
     At,
     Resize,
     Copy,
+    Hash,
+    Same,
+    Key,
+    Forget,
     Bytes(ByteOp),
     ParseInt,
     ParseNum,

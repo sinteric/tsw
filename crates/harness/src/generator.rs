@@ -3,10 +3,12 @@ use std::fmt::Write as _;
 mod errors;
 mod forms;
 mod lists;
+mod maps;
 mod mixed;
 mod objects;
 mod texts;
 
+pub use maps::generate_maps;
 pub use objects::generate_objects;
 pub use texts::generate_texts;
 

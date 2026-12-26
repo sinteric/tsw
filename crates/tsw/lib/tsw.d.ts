@@ -160,6 +160,9 @@ interface ReadonlyArray<T> {
   indexOf(value: T, from?: i64): i64;
   lastIndexOf(value: T, from?: i64): i64;
   slice(start?: i64, end?: i64): T[];
+  keys(): IterableIterator<i64>;
+  values(): IterableIterator<T>;
+  entries(): IterableIterator<[i64, T]>;
   concat(...lists: (readonly T[])[]): T[];
   join(this: readonly (string | number | boolean | decimal)[], separator?: string): string;
   flat<U>(this: readonly (readonly U[])[]): U[];
@@ -196,13 +199,65 @@ interface Array<T> extends ReadonlyArray<T> {
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };
-  from(text: string): string[];
-  from<T>(list: readonly T[]): T[];
-  from<T, U>(list: readonly T[], change: (value: T, index: i64) => U): U[];
+  from<T>(values: Iterable<T>): T[];
+  from<T, U>(values: Iterable<T>, change: (value: T, index: i64) => U): U[];
   from<U>(places: { length: i64 }, make: (nothing: unknown, index: i64) => U): U[];
 }
 
 declare const Array: ArrayConstructor;
+
+interface ReadonlyMap<K, V> {
+  readonly size: i64;
+  [Symbol.iterator](): IterableIterator<[K, V]>;
+  get(key: K): V | null;
+  has(key: K): boolean;
+  keys(): IterableIterator<K>;
+  values(): IterableIterator<V>;
+  entries(): IterableIterator<[K, V]>;
+  forEach(visit: (value: V, key: K) => void): void;
+}
+
+interface Map<K, V> extends ReadonlyMap<K, V> {
+  set(key: K, value: V): this;
+  delete(key: K): boolean;
+  clear(): void;
+}
+
+interface MapConstructor {
+  new <K, V>(entries?: Iterable<readonly [K, V]>): Map<K, V>;
+  groupBy<K, T>(values: readonly T[], key: (value: T, index: i64) => K): Map<K, T[]>;
+}
+
+declare const Map: MapConstructor;
+
+interface ReadonlySet<T> {
+  readonly size: i64;
+  [Symbol.iterator](): IterableIterator<T>;
+  has(value: T): boolean;
+  keys(): IterableIterator<T>;
+  values(): IterableIterator<T>;
+  entries(): IterableIterator<[T, T]>;
+  forEach(visit: (value: T, again: T) => void): void;
+  union(other: ReadonlySet<T>): Set<T>;
+  intersection(other: ReadonlySet<T>): Set<T>;
+  difference(other: ReadonlySet<T>): Set<T>;
+  symmetricDifference(other: ReadonlySet<T>): Set<T>;
+  isSubsetOf(other: ReadonlySet<T>): boolean;
+  isSupersetOf(other: ReadonlySet<T>): boolean;
+  isDisjointFrom(other: ReadonlySet<T>): boolean;
+}
+
+interface Set<T> extends ReadonlySet<T> {
+  add(value: T): this;
+  delete(value: T): boolean;
+  clear(): void;
+}
+
+interface SetConstructor {
+  new <T>(values?: Iterable<T>): Set<T>;
+}
+
+declare const Set: SetConstructor;
 
 type Readonly<T> = { readonly [K in keyof T]: T[K] };
 

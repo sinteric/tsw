@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
 use super::objects::{bare, parts_of};
-use super::{C, Check, fail};
+use super::{C, Check, fail, fail_fix};
 
 pub(crate) const LONE: &str = "this string has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character";
 
@@ -176,6 +176,7 @@ impl<'s> Check<'s> {
         {
             return self.readonly_ref(n, &ta.params, span);
         }
+        let n = self.library_type(n).unwrap_or(n);
         if let Some(t) = self.generic_ref(n, args, span)? {
             return Ok(t);
         }
@@ -342,6 +343,19 @@ impl<'s> Check<'s> {
             x => x,
         };
         match base {
+            own if self.t.own(own).is_some() => {
+                let text = self.text(t.span());
+                let plain = text.trim_start_matches("Readonly");
+                fail_fix(
+                    span,
+                    "readonly-types",
+                    format!(
+                        "{} changes through its methods, which `Readonly` leaves as they are: write `Readonly{plain}`, its type without them",
+                        self.name(own),
+                    ),
+                    Some((span, format!("Readonly{plain}"))),
+                )
+            }
             Ty::Struct(i, _) if self.t.structs[*i].cls.is_some() => {
                 let n = &self.t.structs[*i].name;
                 fail(

@@ -8,9 +8,11 @@ use std::rc::Rc;
 
 use crate::fits::part;
 use crate::ir::Expr;
+use crate::library::PREFIX;
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
+use super::collections::kind_named;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenKind};
 use super::infer::Code;
@@ -142,6 +144,7 @@ pub(crate) struct Around<'a> {
 }
 
 pub(crate) struct Takes<'a, 's> {
+    pub(crate) walks: bool,
     pub(crate) name: &'a str,
     pub(crate) params: &'a [&'s str],
     pub(crate) pats: Pats<'s>,
@@ -262,6 +265,9 @@ impl<'s> Check<'s> {
         let mut binds = self.receiver_types(takes, span)?;
         if let Some(ta) = explicit {
             self.written_args(takes, ta, &mut binds)?;
+            if takes.walks {
+                early[0] = self.walked_arg(takes, args, &binds)?;
+            }
             return Ok((bound(binds), early));
         }
         let placed = self.place_types(takes, span);
@@ -300,9 +306,12 @@ impl<'s> Check<'s> {
                     self.alone(a, hint.as_ref())?
                 }
             };
-            let Some(got) = got else {
+            let Some(mut got) = got else {
                 continue;
             };
+            if spread || takes.walks && k == 0 {
+                got = self.listed(got)?;
+            }
             let fact = self.exact(&got.ty.clone().value(), &got);
             let fact = if left_out { fact.not_null() } else { fact };
             self.unify(pat, &fact, takes.params, &mut binds, a.span())?;
@@ -316,6 +325,22 @@ impl<'s> Check<'s> {
             }
         }
         Ok((self.all_known(takes, binds, span)?, early))
+    }
+
+    fn walked_arg(
+        &mut self,
+        takes: &Takes<'_, 's>,
+        args: &Args<'s>,
+        binds: &Binds,
+    ) -> C<Option<Expr>> {
+        let first = args.plain.first().filter(|a| !skip_arg(a));
+        let first = first.filter(|a| !matches!(unparen(a), Expression::ArrayExpression(_)));
+        let (Some(a), Some(pat)) = (first, takes.pats.at(0, false).and_then(|p| p.ty)) else {
+            return Ok(None);
+        };
+        let hint = self.pattern_hint(pat, &env(takes.params, binds, &[]));
+        let got = self.expr(a, hint.as_ref())?;
+        self.listed(got).map(Some)
     }
 
     fn receiver_types(&self, takes: &Takes<'_, 's>, span: Span) -> C<Binds> {
@@ -683,6 +708,18 @@ impl<'s> Check<'s> {
                 let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
                 self.unify(body, got, &aps, &mut inner, span)?;
                 self.unify_args(&ta.params, inner, params, binds, span)
+            }
+            Some(ta) if self.library_type(n).is_some() || kind_named(n).is_some() => {
+                let family =
+                    |k: &'s str| k.trim_start_matches(PREFIX).trim_start_matches("Readonly");
+                let own = self
+                    .t
+                    .own(got.ty.there())
+                    .filter(|own| own.family() == family(n));
+                for (p, a) in ta.params.iter().zip(own.iter().flat_map(|own| &own.args)) {
+                    self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
+                }
+                Ok(())
             }
             Some(ta) => {
                 let whole = got.ty.plain().value();

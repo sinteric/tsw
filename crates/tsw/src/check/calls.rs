@@ -8,6 +8,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
+use super::generic::GenKind;
 use super::members::not_null;
 use super::rest::Args;
 use super::targs::Around;
@@ -165,6 +166,18 @@ impl<'s> Check<'s> {
             {
                 return Ok(x);
             }
+            let class = self.error_named(name).is_some()
+                || self.class_named(name).is_some()
+                || matches!(self.gtypes.get(name), Some(g) if matches!(g.kind, GenKind::Class(_)))
+                || self.library_type(name).is_some();
+            if class {
+                return fail_fix(
+                    c.span,
+                    "known-name",
+                    format!("`{name}` is a class: write `new {name}(...)`"),
+                    Some((Span::empty(c.span.start), "new ".to_owned())),
+                );
+            }
             if c.type_arguments.is_some() {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
@@ -175,14 +188,6 @@ impl<'s> Check<'s> {
             }
             match self.named_target(name) {
                 Some(t) => (t, vec![]),
-                None if self.error_named(name).is_some() => {
-                    return fail_fix(
-                        c.span,
-                        "known-name",
-                        format!("`{name}` is a class: write `new {name}(...)`"),
-                        Some((Span::empty(c.span.start), "new ".to_owned())),
-                    );
-                }
                 None => {
                     return fail(c.span, "known-name", format!("unknown function `{name}`"));
                 }
@@ -263,7 +268,7 @@ impl<'s> Check<'s> {
         }
         if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
-            if space != "Array" {
+            if !matches!(space, "Array" | "Map") {
                 plain_call(c, method)?;
             }
             return self.static_call((space, m), c, args, exp);
@@ -276,6 +281,11 @@ impl<'s> Check<'s> {
             return self.filled_list(c, x, args, exp);
         }
         let on = self.object_of(m)?;
+        if let Some(own) = self.t.own(&on.ty) {
+            self.surely_called(c)?;
+            plain_call(c, method)?;
+            return self.own_method(&own, (on, m), c, args, exp);
+        }
         let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
         if !object || self.has_method(&on.ty, method) {
             self.surely_called(c)?;

@@ -79,6 +79,7 @@ impl<'c> Out<'c> {
             Kind::Join(parts) => self.join_parts(parts),
             Kind::Template(bits) => self.template(bits),
             Kind::Each(each) => self.each(each, &x.ty),
+            Kind::Walk(w) => self.walk(w),
             Kind::Lib(lib, args) => self.lib(*lib, args, x),
             Kind::Call(f, args) => {
                 if let Some(at) = self.fixed_at(*f) {
@@ -360,6 +361,10 @@ impl<'c> Out<'c> {
             Lib::At => self.element_at(&args[0], &args[1]),
             Lib::Resize => self.resize(&args[0], &args[1]),
             Lib::Copy => self.copy_elements(args),
+            Lib::Hash => self.key_hash(&args[0]),
+            Lib::Same => self.same_key(&args[0], &args[1]),
+            Lib::Key => self.key_kept(&args[0]),
+            Lib::Forget => self.forget(args),
             Lib::Bytes(op) => self.byte_op(op, args),
             Lib::Includes => self.array_search(&args[0], &args[1], true),
             Lib::IndexOf => self.array_search(&args[0], &args[1], false),

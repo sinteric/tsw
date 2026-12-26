@@ -132,6 +132,14 @@ fn walk_place<'a>(v: &mut impl Visit<'a>, p: &'a Place) {
     }
 }
 
+fn walk_back<'a>(v: &mut impl Visit<'a>, back: &'a Back) {
+    match back {
+        Back::Inline(l) => v.lam(l),
+        Back::Named(_) => {}
+        Back::Value(x) => v.expr(x),
+    }
+}
+
 pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
     match &x.kind {
         Kind::Int(_)
@@ -210,14 +218,18 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         }
         Kind::Each(e) => {
             v.expr(&e.list);
-            match &e.back {
-                Back::Inline(l) => v.lam(l),
-                Back::Named(_) => {}
-                Back::Value(x) => v.expr(x),
-            }
+            walk_back(v, &e.back);
             if let Some(x) = &e.start {
                 v.expr(x);
             }
+        }
+        Kind::Walk(w) => {
+            v.expr(&w.walk);
+            v.expr(&w.step);
+            for x in &w.given {
+                v.expr(x);
+            }
+            walk_back(v, &w.back);
         }
     }
 }

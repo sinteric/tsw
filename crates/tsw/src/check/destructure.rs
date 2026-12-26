@@ -38,6 +38,15 @@ impl<'s> From<'s> {
         }
     }
 
+    pub(crate) fn part(x: Expr, frozen: bool) -> Self {
+        From {
+            x,
+            path: None,
+            origin: None,
+            frozen,
+        }
+    }
+
     pub(crate) fn item(x: Expr, origin: Origin<'s>, frozen: bool) -> Self {
         From {
             x,
