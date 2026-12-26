@@ -332,6 +332,22 @@ pub(crate) enum MathOp {
     Max,
 }
 
+impl MathOp {
+    pub(crate) fn of(name: &str) -> Option<MathOp> {
+        Some(match name {
+            "sqrt" => MathOp::Sqrt,
+            "floor" => MathOp::Floor,
+            "ceil" => MathOp::Ceil,
+            "abs" => MathOp::Abs,
+            "trunc" => MathOp::Trunc,
+            "round" => MathOp::Round,
+            "min" => MathOp::Min,
+            "max" => MathOp::Max,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum DecOp {
     Add,
@@ -372,6 +388,7 @@ pub(crate) enum Lib {
     At,
     Resize,
     Copy,
+    Bytes(ByteOp),
     ParseInt,
     ParseNum,
     Fixed,
@@ -394,6 +411,19 @@ pub(crate) enum StrOp {
     PadEnd,
     Lower,
     Upper,
+    At,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ByteOp {
+    Length,
+    Find,
+    Holds,
+    Place,
+    Units,
+    Cut,
+    Code,
+    Char,
 }
 
 impl Expr {

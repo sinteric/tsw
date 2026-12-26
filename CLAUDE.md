@@ -164,7 +164,13 @@ call, so the budget covers the work between two awaits.
     a program's lines and sites do not move, and a function that nothing calls
     is not written. `check/library.rs` checks a call of one and the calls that
     only the library makes (`tsw$at`, `tsw$resize`, `tsw$copy`, which read and
-    move elements without a check). In the wasm a library function has no
+    move elements without a check, and `tsw$find`, `tsw$cut`, `tsw$code` and
+    others, which work on a string by the place of its bytes: `Lib::Bytes`,
+    `write/strings.rs`). `check/strings.rs` picks the method of a string and
+    refuses the ones that `slice` and a plain `$` replace, and
+    `check/statics.rs` holds the constants and functions of `Math`, `Number`
+    and `String`. `chars.rs` writes the wasm that takes one character out of a
+    string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
     only when it calls a function of the program. `check/targs.rs` works out
     type arguments: from the receiver, then the plain arguments, then the
@@ -568,10 +574,13 @@ that `crates/harness/package-lock.json` pins.
   because nothing uses their generic class, whose body is checked per use.
 - `crates/tsw/tests/library.rs`: the library's text cannot close what a
   program left open, every method of it is in `tsw.d.ts`, a module holds only
-  the parts it uses, and the errors of its methods, of `new Array` and of
-  `fill`. `tests/corpus/list_methods.ts` and `tests/corpus/list_changes.ts` run
-  them against Node, and generated programs use them too
-  (`crates/harness/src/generator/lists.rs`).
+  the parts it uses, the errors of its methods, of `new Array` and of `fill`,
+  and the fixes of `substring`, `isNaN` and a `$` in new text.
+  `tests/corpus/list_methods.ts`, `tests/corpus/list_changes.ts`,
+  `tests/corpus/text_methods.ts` and `tests/corpus/number_helpers.ts` run them
+  against Node, and generated programs use them too
+  (`crates/harness/src/generator/lists.rs` and
+  `crates/harness/src/generator/texts.rs`).
 - `crates/tsw/tests/function_forms.rs`: the errors of functions without a
   written result, nested functions, patterns, rest parameters and a `switch`
   on values. `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,

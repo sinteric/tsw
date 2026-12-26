@@ -11,6 +11,8 @@ mod casedata;
 #[cfg(feature = "compile")]
 mod casemap;
 #[cfg(feature = "compile")]
+mod chars;
+#[cfg(feature = "compile")]
 mod check;
 #[cfg(feature = "compile")]
 mod compiler;

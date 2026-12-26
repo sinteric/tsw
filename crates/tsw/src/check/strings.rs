@@ -1,12 +1,18 @@
-use oxc_span::Span;
+use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
+use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, StrOp};
 use crate::types::Ty;
 
-use super::calls::Counted;
-use super::{C, Check, fail};
+use super::calls::{Counted, is_fn};
+use super::numbers::int_literal;
+use super::rest::Args;
+use super::{C, Check, fail, fail_fix};
+use crate::known::Value;
+use crate::syntax::unparen;
 
-const STRING_METHODS: &str = "includes, startsWith, endsWith, indexOf, slice, trim, trimStart, trimEnd, split, padStart, padEnd, repeat, toLowerCase, toUpperCase";
+const STRING_METHODS: &str = "at, charAt, charCodeAt, codePointAt, concat, endsWith, includes, indexOf, lastIndexOf, padEnd, padStart, repeat, replace, replaceAll, slice, split, startsWith, toLowerCase, toUpperCase, trim, trimEnd and trimStart";
+const COMMANDS: [&str; 4] = ["$$", "$&", "$`", "$'"];
 
 fn method_of(method: &str) -> Option<(StrOp, &'static [Ty], usize, Ty)> {
     const TEXT: &[Ty] = &[Ty::Str];
@@ -87,11 +93,25 @@ impl<'s> Check<'s> {
 
     pub(crate) fn string_method(
         &mut self,
-        on: Expr,
-        method: &str,
-        args: Counted<'_, 's>,
-        span: Span,
+        (on, m): (Expr, &'s StaticMemberExpression<'s>),
+        c: &'s CallExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
     ) -> C<Expr> {
+        let (method, span) = (m.property.name.as_str(), c.span);
+        let form = match (method, args.plain.len()) {
+            ("includes" | "indexOf" | "startsWith" | "endsWith", 2) => "$from",
+            ("split", 2) => "$limit",
+            ("replace" | "replaceAll", _) if self.put_as_is(args.counted()?)? => "$text",
+            ("substring" | "substr", _) => return self.use_slice(m, args.counted()?),
+            _ => "",
+        };
+        if (!form.is_empty() || method_of(method).is_none())
+            && let Some(name) = self.library_fn("String", &format!("{method}{form}"))
+        {
+            return self.library_named(name, (on, m), c, args, exp);
+        }
+        let args = args.counted()?;
         let Some((op, want, least, ret)) = method_of(method) else {
             return no_string_method(method, span);
         };
@@ -99,4 +119,81 @@ impl<'s> Check<'s> {
         let out = std::iter::once(on).chain(rest).collect();
         Ok(Expr::new(Kind::Lib(Lib::Text(op), out), ret, span))
     }
+
+    fn put_as_is(&mut self, args: Counted<'_, 's>) -> C<bool> {
+        let [_, to] = args else {
+            return Ok(true);
+        };
+        match unparen(to) {
+            Expression::ArrowFunctionExpression(_) => return Ok(false),
+            Expression::TemplateLiteral(t) => {
+                for q in &t.quasis {
+                    no_command(
+                        q.value
+                            .cooked
+                            .as_ref()
+                            .and_then(|t| t.as_str())
+                            .unwrap_or(""),
+                        q.span,
+                        None,
+                    )?;
+                }
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let Some(x) = self.tried(|s| s.expr(to, None)) else {
+            return Ok(true);
+        };
+        for v in x.known.iter().flat_map(|k| k.vals.iter()) {
+            if let Value::Str(t) = v {
+                let written = matches!(unparen(to), Expression::StringLiteral(_));
+                no_command(t, to.span(), written.then(|| self.text(to.span())))?;
+            }
+        }
+        Ok(!is_fn(&x.ty))
+    }
+
+    fn use_slice<T>(&self, m: &'s StaticMemberExpression<'s>, args: Counted<'_, 's>) -> C<T> {
+        let method = m.property.name.as_str();
+        let fix = match (method, args) {
+            ("substring", _) | (_, [_]) => Some((m.property.span, "slice".to_owned())),
+            (_, [from, n]) => {
+                let (from_text, n) = (self.text(from.span()), self.text(n.span()));
+                let to = if int_literal(from) == Some(0.0) {
+                    n.to_owned()
+                } else {
+                    format!("{from_text} + {n}")
+                };
+                let whole = Span::new(m.property.span.start, args[1].span().end);
+                Some((whole, format!("slice({from_text}, {to}")))
+            }
+            _ => None,
+        };
+        fail_fix(
+            m.span,
+            "slice-takes-parts",
+            format!(
+                "`slice(start, end)` is the one way to take a part of a string: `{method}` swaps, counts or cuts its two numbers in a way of its own"
+            ),
+            fix,
+        )
+    }
+}
+
+fn no_command(text: &str, span: Span, written: Option<&str>) -> C<()> {
+    let Some(command) = COMMANDS.into_iter().find(|c| text.contains(c)) else {
+        return Ok(());
+    };
+    let fix = written
+        .filter(|_| command == "$$")
+        .map(|t| (span, t.replace("$$", "$")));
+    fail_fix(
+        span,
+        "replacement-as-written",
+        format!(
+            "the new text goes in as it is written, and JavaScript would read `{command}` in it as a command: write `$` for a `$`, or pass a function that gives the text, `(found) => ...`"
+        ),
+        fix,
+    )
 }

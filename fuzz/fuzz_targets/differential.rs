@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use harness::{Checker, generate, generate_objects, split};
+use harness::{Checker, generate, generate_objects, generate_texts, split};
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {
@@ -11,7 +11,9 @@ thread_local! {
 
 fuzz_target!(|data: &[u8]| {
     let first = data.first().map_or(0, |b| usize::from(*b));
-    let (src, parts) = if first >= 192 {
+    let (src, parts) = if first >= 224 {
+        (generate_texts(data), 0)
+    } else if first >= 160 {
         (generate_objects(data), 0)
     } else {
         (generate(data), first % 4)

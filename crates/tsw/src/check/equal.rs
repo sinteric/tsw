@@ -78,6 +78,7 @@ impl<'s> Check<'s> {
         if is_undefined(&b.left) || is_undefined(&b.right) {
             return undefined_test(b);
         }
+        self.nan_test(b)?;
         super::chain::reject_op(b)?;
         if let Some(side) = null_side(b) {
             return self.null_test(b, side);

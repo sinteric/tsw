@@ -25,7 +25,14 @@ declare function parseI64(s: string): i64 | null;
 declare function parseF64(s: string): f64 | null;
 
 declare function assert(condition: boolean): asserts condition;
-declare function String(value: unknown): string;
+
+interface StringConstructor {
+  (value: unknown): string;
+  fromCharCode(...units: i64[]): string;
+  fromCodePoint(...codes: i64[]): string;
+}
+
+declare const String: StringConstructor;
 
 interface Error {
   name: string;
@@ -78,8 +85,17 @@ interface Math {
   trunc(x: number): number;
   round(x: number): number;
   abs(x: number): number;
-  min(first: number, ...rest: number[]): number;
-  max(first: number, ...rest: number[]): number;
+  sign(x: number): number;
+  min(...values: number[]): number;
+  max(...values: number[]): number;
+  readonly PI: number;
+  readonly E: number;
+  readonly LN2: number;
+  readonly LN10: number;
+  readonly LOG2E: number;
+  readonly LOG10E: number;
+  readonly SQRT2: number;
+  readonly SQRT1_2: number;
 }
 
 declare const Math: Math;
@@ -88,17 +104,46 @@ interface Number {
   toFixed(digits: number | Places): string;
 }
 
+interface NumberConstructor {
+  isFinite(x: number): boolean;
+  isInteger(x: number): boolean;
+  isNaN(x: number): boolean;
+  isSafeInteger(x: number): boolean;
+  readonly EPSILON: number;
+  readonly MAX_SAFE_INTEGER: number;
+  readonly MIN_SAFE_INTEGER: number;
+  readonly MAX_VALUE: number;
+  readonly MIN_VALUE: number;
+  readonly NaN: number;
+  readonly POSITIVE_INFINITY: number;
+  readonly NEGATIVE_INFINITY: number;
+}
+
+declare const Number: NumberConstructor;
+declare const Infinity: number;
+declare const NaN: number;
+
 interface String {
   readonly length: i64;
-  includes(part: string): boolean;
-  startsWith(part: string): boolean;
-  endsWith(part: string): boolean;
-  indexOf(part: string): i64;
+  readonly [index: number]: string;
+  [Symbol.iterator](): IterableIterator<string>;
+  at(index: i64): string | null;
+  charAt(index?: i64): string;
+  charCodeAt(index?: i64): i64 | null;
+  codePointAt(index?: i64): i64 | null;
+  concat(...parts: string[]): string;
+  includes(part: string, from?: i64): boolean;
+  startsWith(part: string, from?: i64): boolean;
+  endsWith(part: string, end?: i64): boolean;
+  indexOf(part: string, from?: i64): i64;
+  lastIndexOf(part: string, from?: i64): i64;
+  replace(part: string, to: string | ((found: string) => string)): string;
+  replaceAll(part: string, to: string | ((found: string) => string)): string;
   slice(start?: i64, end?: i64): string;
   trim(): string;
   trimStart(): string;
   trimEnd(): string;
-  split(separator: string): string[];
+  split(separator: string, limit?: i64): string[];
   padStart(length: i64, fill?: string): string;
   padEnd(length: i64, fill?: string): string;
   repeat(count: i64): string;
@@ -151,6 +196,7 @@ interface Array<T> extends ReadonlyArray<T> {
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };
+  from(text: string): string[];
   from<T>(list: readonly T[]): T[];
   from<T, U>(list: readonly T[], change: (value: T, index: i64) => U): U[];
   from<U>(places: { length: i64 }, make: (nothing: unknown, index: i64) => U): U[];

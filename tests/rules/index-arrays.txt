@@ -1,1 +1,1 @@
-2:10: cannot index string [index-arrays]
+2:3: a string does not change: make a new one, `s.slice(0, i) + c + s.slice(i + 1)` [index-arrays]

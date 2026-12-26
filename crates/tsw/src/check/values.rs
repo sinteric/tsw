@@ -554,7 +554,7 @@ impl<'s> Check<'s> {
             return fail(
                 code.params().span,
                 "argument-count",
-                format!("the host passes {} argument(s)", ps.len()),
+                format!("this function is given {} argument(s)", ps.len()),
             );
         }
         for ((p, t), own) in items.iter().zip(ps).zip(&mut own.params) {

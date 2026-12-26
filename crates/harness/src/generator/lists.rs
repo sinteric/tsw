@@ -160,7 +160,7 @@ impl Gen<'_> {
                 self.w(")");
             }
             _ => {
-                let _ = write!(self.out, "{a}.reduceRight(");
+                let _ = write!(self.out, "{a}.reduceRight<i64>(");
                 self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
                 self.w(", ");
                 self.leaf(Ty::I64);

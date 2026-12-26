@@ -778,7 +778,7 @@ impl Printer<'_> {
             Expression::StaticMemberExpression(m) => self.member(m)?,
             Expression::ComputedMemberExpression(c) => self.index(c)?,
             Expression::CallExpression(c) => self.call(c)?,
-            Expression::NewExpression(n) if is_array(&n.callee) => {
+            Expression::NewExpression(n) if is_named(&n.callee, "Array") => {
                 self.w("__places");
                 self.args(&n.arguments)?;
             }
@@ -903,7 +903,16 @@ impl Printer<'_> {
     }
 
     fn member(&mut self, m: &StaticMemberExpression) -> R {
-        if m.property.name == "length" {
+        let whole = match m.property.name.as_str() {
+            "MAX_SAFE_INTEGER" => Some("9007199254740991n"),
+            "MIN_SAFE_INTEGER" => Some("(-9007199254740991n)"),
+            _ => None,
+        };
+        if let Some(whole) = whole
+            && self.ty(m.span).is_none()
+        {
+            self.w(whole);
+        } else if m.property.name == "length" {
             self.w("__len(");
             self.on(&m.object, m.optional)?;
             self.w(")");
@@ -926,7 +935,7 @@ impl Printer<'_> {
 
     fn call(&mut self, c: &CallExpression) -> R {
         if let Expression::StaticMemberExpression(m) = &c.callee
-            && is_array(&m.object)
+            && is_named(&m.object, "Array")
         {
             self.w("__from");
             return self.args(&c.arguments);
@@ -971,20 +980,32 @@ impl Printer<'_> {
             Expression::Super(_) => self.w("super"),
             Expression::StaticMemberExpression(m)
                 if ty != Some("f32")
-                    && matches!(&m.object, Expression::Identifier(o) if o.name == "Math")
-                    && matches!(m.property.name.as_str(), "min" | "max" | "abs") =>
+                    && is_named(&m.object, "Math")
+                    && matches!(m.property.name.as_str(), "min" | "max" | "abs" | "sign") =>
             {
-                let _ = write!(self.out, "__math.{}", m.property.name);
-                let t = if m.property.name == "abs" {
-                    self.typed(c.span)
-                } else {
-                    String::new()
-                };
-                return self.args_then(&c.arguments, &t);
+                let name = m.property.name.as_str();
+                let t = self.typed(c.span);
+                let _ = write!(self.out, "__math.{name}");
+                if matches!(name, "abs" | "sign") {
+                    return self.args_then(&c.arguments, &t);
+                }
+                self.w("([");
+                for a in &c.arguments {
+                    self.arg(a)?;
+                    self.w(", ");
+                }
+                let _ = write!(self.out, "]{t})");
+                return Ok(());
             }
             Expression::StaticMemberExpression(m)
-                if ty == Some("f32")
-                    && matches!(&m.object, Expression::Identifier(o) if o.name == "Math") =>
+                if is_named(&m.object, "Number") || is_named(&m.object, "String") =>
+            {
+                let number = is_named(&m.object, "Number");
+                self.w(if number { "__number." } else { "__text." });
+                self.w(&m.property.name);
+            }
+            Expression::StaticMemberExpression(m)
+                if ty == Some("f32") && is_named(&m.object, "Math") =>
             {
                 let _ = write!(self.out, "Math.fround(Math.{}", m.property.name);
                 self.args(&c.arguments)?;
@@ -1097,8 +1118,8 @@ impl Printer<'_> {
     }
 }
 
-fn is_array(e: &Expression) -> bool {
-    matches!(e, Expression::Identifier(id) if id.name == "Array")
+fn is_named(e: &Expression, name: &str) -> bool {
+    matches!(e, Expression::Identifier(id) if id.name == name)
 }
 
 const ARRAY_METHODS: [&str; 24] = [
@@ -1128,7 +1149,12 @@ const ARRAY_METHODS: [&str; 24] = [
     "reduceRight",
 ];
 
-const STRING_METHODS: [&str; 18] = [
+const STRING_METHODS: [&str; 23] = [
+    "charAt",
+    "charCodeAt",
+    "codePointAt",
+    "replace",
+    "replaceAll",
     "toFixed",
     "includes",
     "startsWith",

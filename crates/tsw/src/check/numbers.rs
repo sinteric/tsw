@@ -7,10 +7,11 @@ use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Num, Ty};
 
 use super::calls::{Counted, takes};
+use super::rest::Args;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
-fn int_literal(e: &Expression) -> Option<f64> {
+pub(crate) fn int_literal(e: &Expression) -> Option<f64> {
     match unparen(e) {
         Expression::NumericLiteral(n) => Some(n.value),
         _ => None,
@@ -272,28 +273,27 @@ impl<'s> Check<'s> {
     pub(crate) fn math_call(
         &mut self,
         c: &'s CallExpression<'s>,
-        method: &str,
+        method: &'s str,
         span: Span,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let Some(op) = MathOp::of(method) else {
+            return self.no_static("Math", method, span);
+        };
+        if matches!(op, MathOp::Min | MathOp::Max) && args.counted().is_err() {
+            return self.extreme_of(c, op, args);
+        }
+        self.math_of(c, (method, op), args.counted()?, exp)
+    }
+
+    pub(crate) fn math_of(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        (method, op): (&str, MathOp),
         args: Counted<'_, 's>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
-        let op = match method {
-            "sqrt" => MathOp::Sqrt,
-            "floor" => MathOp::Floor,
-            "ceil" => MathOp::Ceil,
-            "abs" => MathOp::Abs,
-            "trunc" => MathOp::Trunc,
-            "round" => MathOp::Round,
-            "min" => MathOp::Min,
-            "max" => MathOp::Max,
-            _ => {
-                return fail(
-                    span,
-                    "known-method",
-                    format!("Math.{method} is not supported"),
-                );
-            }
-        };
         let many = matches!(op, MathOp::Min | MathOp::Max);
         if args.is_empty() || !many && args.len() > 1 {
             let count = if many { "at least 1" } else { "1" };
@@ -340,7 +340,7 @@ impl<'s> Check<'s> {
                 None => self.expr(a, hint.as_ref())?,
             };
             let Ty::Num(n) = x.ty else {
-                self.maybe_number(&x, method)?;
+                self.maybe_number(&x.ty, x.span, method)?;
                 unreachable!("a value that is not a number is refused")
             };
             let both = all.map_or(Some(n), |all| mixed(all, n));
@@ -353,14 +353,14 @@ impl<'s> Check<'s> {
         Ok((out, Ty::Num(all.unwrap_or(Num::F64))))
     }
 
-    fn maybe_number(&self, x: &Expr, method: &str) -> C<()> {
-        if let Ty::Null(..) = x.ty {
-            return self.maybe_null(&x.ty, x.span);
+    pub(crate) fn maybe_number(&self, t: &Ty, span: Span, method: &str) -> C<()> {
+        if let Ty::Null(..) = t {
+            return self.maybe_null(t, span);
         }
         fail(
-            x.span,
+            span,
             "type-mismatch",
-            format!("Math.{method} takes numbers, not {}", self.name(&x.ty)),
+            format!("Math.{method} takes numbers, not {}", self.name(t)),
         )
     }
 }

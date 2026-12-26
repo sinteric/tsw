@@ -66,8 +66,21 @@ below the code's `###` heading, and their errors carry the code above.
 - `Math.sqrt`, `Math.floor`, `Math.ceil`, `Math.trunc` and `Math.round` give
   a `number`, or an `f32` for an `f32`. `Math.abs`, `Math.min` and
   `Math.max` give the type of their numbers, so `Math.max(n, 0)` of an `i64`
-  is an `i64`; `Math.min` and `Math.max` take one number or more. `Math.round` rounds as JavaScript does: a half goes up, so
-  `-2.5` gives `-2`.
+  is an `i64`, and so does `Math.sign`. `Math.round` rounds as JavaScript
+  does: a half goes up, so `-2.5` gives `-2`.
+- `Math.min` and `Math.max` take one number or more, or a list with
+  `Math.max(...xs)`. Of no numbers at all, `Math.max` gives `-Infinity` and
+  `Math.min` `Infinity`, as in JavaScript; a list of an integer type cannot
+  hold those, so an empty one stops the program. `Math.max(0, ...xs)` always
+  has a number.
+- `Number.isInteger`, `Number.isSafeInteger`, `Number.isFinite` and
+  `Number.isNaN` test a number.
+- `Infinity`, `NaN`, `Math.PI`, `Math.E`, `Math.LN2`, `Math.LN10`,
+  `Math.LOG2E`, `Math.LOG10E`, `Math.SQRT2`, `Math.SQRT1_2`,
+  `Number.EPSILON`, `Number.MAX_VALUE`, `Number.MIN_VALUE`,
+  `Number.POSITIVE_INFINITY`, `Number.NEGATIVE_INFINITY` and `Number.NaN` are
+  numbers. `Number.MAX_SAFE_INTEGER` and `Number.MIN_SAFE_INTEGER` are whole
+  numbers, as if their digits were written there.
 - `${x}` writes an integer in decimal and an `f64` as JavaScript does. An
   `f32` is written with the fewest digits that read back as the same `f32`,
   laid out as JavaScript lays out a number, so an `f32` of `0.1` is written
@@ -124,6 +137,8 @@ below the code's `###` heading, and their errors carry the code above.
 - `for (const x of xs)` visits the elements of an array in order, as
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
+  Over a string it visits the characters, `"a😀"` in two steps, and
+  `[...s]` and `Array.from(s)` make a list of them.
 - Object types: `type P = { x: i64; y: i64 }`, made with `{ x: 1, y: 2 }`, see
   [Object types](#object-types).
 - A union of string literals, `type Size = "small" | "large"`, see
@@ -322,7 +337,8 @@ export function hash(xs: i64[]): i64 {
 JavaScript's `parseInt`, `parseFloat` and `Number` make a number out of text
 that is not one: `parseInt("12abc")` is `12` and `Number("")` is `0`.
 `parseI64` and `parseF64` read the whole text and give `null` when it is not a
-number.
+number. `isNaN` and `isFinite` make a number of what they are given too:
+`Number.isNaN` and `Number.isFinite` test a number.
 
 ```ts reject strict-parse
 export function age(text: string): i64 {
@@ -333,6 +349,23 @@ export function age(text: string): i64 {
 ```ts fix strict-parse
 export function age(text: string): i64 {
   return parseI64(text) ?? 0;
+}
+```
+
+### `compare-with-nan`
+
+`NaN` is not equal to anything, itself included, so `x === NaN` is always
+false. `Number.isNaN` finds it.
+
+```ts reject compare-with-nan
+export function missing(x: number): boolean {
+  return x === NaN;
+}
+```
+
+```ts fix compare-with-nan
+export function missing(x: number): boolean {
+  return Number.isNaN(x);
 }
 ```
 
@@ -1445,17 +1478,19 @@ export function run(n: i64): i64 {
 
 ### `index-arrays`
 
-`a[i]` reads an array. A string gives a part of itself with `slice`.
+`a[i]` reads an array or a string, and `a[i] = x` changes an array. A string
+does not change: make a new one.
 
 ```ts reject index-arrays
-export function initial(s: string): string {
-  return s[0];
+export function starred(s: string): string {
+  s[0] = "*";
+  return s;
 }
 ```
 
 ```ts fix index-arrays
-export function initial(s: string): string {
-  return s.slice(0, 1);
+export function starred(s: string): string {
+  return "*" + s.slice(1);
 }
 ```
 
@@ -1856,15 +1891,31 @@ export function price(amount: string): string {
 - `<`, `<=`, `>` and `>=` order strings by their UTF-16 units, as
   JavaScript does: `"B" < "a"`, `"가" < "나"`, and `"\uFFFF"` comes after
   `"😀"`, whose first unit is a surrogate.
-- `includes(t)`, `startsWith(t)`, `endsWith(t)` and `indexOf(t)` look for
-  `t`; `indexOf` gives the position in UTF-16 units, or `-1`.
+- `s[i]` and `s.at(i)` give the character at a position, `null` where there is
+  none; `at` counts a negative position from the end. `s.charAt(i)` gives `""`
+  instead of `null`.
+- `s.charCodeAt(i)` gives the UTF-16 unit and `s.codePointAt(i)` the whole
+  character's number, `null` where there is none (JavaScript gives `NaN` and
+  `undefined`). `String.fromCharCode(...units)` and
+  `String.fromCodePoint(...points)` make a string of them, and stop the
+  program for a number that is no character or for half of one.
+- `includes(t)`, `startsWith(t)`, `endsWith(t)`, `indexOf(t)` and
+  `lastIndexOf(t)` look for `t`; the last two give the position in UTF-16
+  units, or `-1`. Each takes a second value, where to start looking (where the
+  text ends for `endsWith`).
+- `replace(part, to)` puts `to` in place of the first `part`, and
+  `replaceAll(part, to)` of each one. `to` goes in as it is written, see
+  [`replacement-as-written`](#replacement-as-written), or is a function that
+  gets the part and returns the new text.
+- `a.concat(b, c)` joins strings.
 - `slice(start, end)` counts in UTF-16 units; both are optional, and a
-  negative one counts from the end, as in JavaScript.
+  negative one counts from the end, as in JavaScript. `substring` and
+  `substr` are refused, see [`slice-takes-parts`](#slice-takes-parts).
 - `trim()`, `trimStart()` and `trimEnd()` remove what JavaScript calls white
   space, including line breaks, `\u00A0`, `\u3000` and `\uFEFF`.
-- `split(sep)` gives a `string[]`; `split("")` gives one string per
-  character. `xs.join(sep)` joins a `string[]`, with `","` when `sep` is
-  left out.
+- `split(sep)` gives a `string[]`, and `split(sep, n)` its first `n` parts;
+  `split("")` gives one string per character. `xs.join(sep)` joins a `string[]`,
+  with `","` when `sep` is left out.
 - `padStart(n, fill)` and `padEnd(n, fill)` fill to `n` UTF-16 units, with
   `" "` when `fill` is left out. `repeat(n)` repeats; a negative `n` traps,
   as JavaScript throws.
@@ -1873,9 +1924,10 @@ export function price(amount: string): string {
   `toLowerCase` and `toUpperCase` stop the program when the result would be
   longer, where JavaScript throws.
 - A string never holds half of a character outside the Basic Multilingual
-  Plane, such as an emoji, which JavaScript stores as two units. `slice`,
-  `split("")`, `padStart` and `padEnd` trap where JavaScript would cut such a
-  character in two.
+  Plane, such as an emoji, which JavaScript stores as two units. `s[i]`, `at`,
+  `charAt`, `slice`, `split("")`, `replaceAll("", t)`, `padStart` and `padEnd`
+  trap where JavaScript would cut such a character in two. `for (const c of s)`
+  and `[...s]` never do.
 - `toLowerCase()` and `toUpperCase()` change case as JavaScript does, by
   Unicode's rules for every language at once: `"straße".toUpperCase()` is
   `"STRASSE"`, `"İ".toLowerCase()` is `"i̇"`, and a `Σ` at the end of a
@@ -1908,6 +1960,44 @@ export function after(n: i64): boolean {
 export function after(n: i64): boolean {
   const name = `b${n}`;
   return name > "b";
+}
+```
+
+### `replacement-as-written`
+
+JavaScript reads `$$`, `$&`, `` $` `` and `$'` in the new text of `replace` and
+`replaceAll` as commands, so a price can lose its `$`. Here the new text goes
+in as it is, and one written with such a command is refused, since it would
+not do what it does in JavaScript. A function gives a text made from the part.
+
+```ts reject replacement-as-written
+export function quoted(s: string, word: string): string {
+  return s.replaceAll(word, "<$&>");
+}
+```
+
+```ts fix replacement-as-written
+export function quoted(s: string, word: string): string {
+  return s.replaceAll(word, (found) => `<${found}>`);
+}
+```
+
+### `slice-takes-parts`
+
+JavaScript has three ways to take a part of a string. `substring` swaps its
+two positions when the first is larger and reads a negative one as `0`, and
+`substr` takes a length. `slice(start, end)` is the one kept: a negative
+position counts from the end, as it does for a list.
+
+```ts reject slice-takes-parts
+export function month(day: string): string {
+  return day.substr(5, 2);
+}
+```
+
+```ts fix slice-takes-parts
+export function month(day: string): string {
+  return day.slice(5, 5 + 2);
 }
 ```
 
@@ -2105,22 +2195,26 @@ export function grid(n: i64): i64[][] {
 
 ### `for-of-arrays`
 
-`for-of` loops over an array. A string has no loop over its characters; for
-anything else, loop with an index.
+`for-of` loops over an array or the characters of a string. For anything
+else, loop with an index.
 
 ```ts reject for-of-arrays
-export function letters(word: string): i64 {
-  let n = 0;
-  for (const c of word) {
-    n += 1;
+export function sum(n: i64): i64 {
+  let total = 0;
+  for (const i of n) {
+    total += i;
   }
-  return n;
+  return total;
 }
 ```
 
 ```ts fix for-of-arrays
-export function letters(word: string): i64 {
-  return word.length;
+export function sum(n: i64): i64 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += i;
+  }
+  return total;
 }
 ```
 

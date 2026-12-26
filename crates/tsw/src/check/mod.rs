@@ -54,6 +54,7 @@ mod readonly;
 mod resolve;
 mod rest;
 mod sigs;
+mod statics;
 mod stmt;
 mod strings;
 mod switch;

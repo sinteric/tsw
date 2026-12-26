@@ -83,7 +83,7 @@ impl<'s> Check<'s> {
             Expression::BinaryExpression(b) => self.binary(b, exp),
             Expression::LogicalExpression(l) => self.logical(l, exp),
             Expression::ConditionalExpression(c) => self.ternary(c, exp),
-            Expression::StaticMemberExpression(m) => self.static_member(m),
+            Expression::StaticMemberExpression(m) => self.static_member(m, exp),
             Expression::ComputedMemberExpression(c) => self.index_get(c),
             Expression::CallExpression(c) => self.call(c, exp),
             Expression::ObjectExpression(o) => self.object(o, exp),
@@ -242,6 +242,11 @@ impl<'s> Check<'s> {
         }
         if let Some(k) = self.const_names.get(n).copied() {
             return self.const_use(k, exp, id.span);
+        }
+        if self.named_target(n).is_none()
+            && let Some(x) = self.named_number(n, exp, id.span)
+        {
+            return Ok(x);
         }
         self.own_value(n, id.span)
     }
@@ -578,6 +583,7 @@ impl<'s> Check<'s> {
                     Some(x) => x,
                     None => self.expr(e, None)?,
                 };
+                let at = self.listed(at)?;
                 let at = self.spread(a, e, at, &el.ty)?;
                 held.add(self, Fact::element(&at.ty));
                 pieces.push(Piece::Spread(at));
@@ -665,6 +671,7 @@ impl<'s> Check<'s> {
             ArrayExpressionElement::Elision(x) => return hole(x.span),
             ArrayExpressionElement::SpreadElement(s) => {
                 let x = self.expr(&s.argument, None)?;
+                let x = self.listed(x)?;
                 return match &x.ty {
                     Ty::Array(t, ..) => Ok(((**t).clone(), x)),
                     t => fail(s.span, "object-spread", spreads_arrays(&self.name(t))),
@@ -778,7 +785,7 @@ impl<'s> Check<'s> {
 }
 
 fn spreads_arrays(got: &str) -> String {
-    format!("`...` spreads an array, not {got}")
+    format!("`...` spreads an array or a string, not {got}")
 }
 
 pub(crate) fn hole<T>(span: Span) -> C<T> {
