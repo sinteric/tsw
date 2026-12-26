@@ -1,0 +1,1 @@
+2:10: `match` gives every text it finds with the flag `g` and one match without it, and this pattern comes from elsewhere: take the first with `p.exec(text)`, or go through all with `text.matchAll(p)` [match-knows-its-pattern]

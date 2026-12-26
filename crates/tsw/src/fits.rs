@@ -1,3 +1,4 @@
+use crate::check::PATTERN;
 use crate::known::Known;
 use crate::library::DATES;
 use crate::types::{Elems, Nil, Num, Own, Ro, Seal, Shape, Ty};
@@ -165,7 +166,7 @@ impl Types {
     }
 
     fn object_fits(&self, a: Obj, b: Obj, by: &mut Trust) -> bool {
-        let dated = |own: &Own| DATES.contains(&own.kind);
+        let dated = |own: &Own| own.kind == PATTERN || DATES.contains(&own.kind);
         if a.st == b.st && self.structs[a.st].own.as_deref().is_some_and(dated) {
             return true;
         }

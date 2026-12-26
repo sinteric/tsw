@@ -1,0 +1,2 @@
+2:26: `\p{L}` means a character only with the `u` flag, and is plain letters without it: add `u` after the pattern [regex-needs-u]
+fix 2:34: `` -> `u`

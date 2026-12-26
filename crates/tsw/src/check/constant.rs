@@ -23,6 +23,7 @@ fn text(v: &Value) -> String {
         Value::Str(s) => s.to_string(),
         Value::Num(bits) => number_text(f64::from_bits(*bits)),
         Value::Bool(b) => b.to_string(),
+        Value::Regex(_, text) => text.to_string(),
     }
 }
 

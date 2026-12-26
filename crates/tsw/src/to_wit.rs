@@ -59,7 +59,7 @@ impl Types {
                     bools = true;
                     b.to_string()
                 }
-                Value::Num(_) => return None,
+                Value::Num(_) | Value::Regex(..) => return None,
             };
             cases.push((kind, self.wit_fields(*st, Some(&def.tag))?));
         }

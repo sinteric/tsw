@@ -1970,6 +1970,8 @@ export function price(amount: string): string {
   `replaceAll(part, to)` of each one. `to` goes in as it is written, see
   [`replacement-as-written`](#replacement-as-written), or is a function that
   gets the part and returns the new text.
+- `replace`, `replaceAll` and `split` take a pattern too, see
+  [Regular expressions](#regular-expressions).
 - `a.concat(b, c)` joins strings.
 - `slice(start, end)` counts in UTF-16 units; both are optional, and a
   negative one counts from the end, as in JavaScript. `substring` and
@@ -2029,9 +2031,11 @@ export function after(n: i64): boolean {
 ### `replacement-as-written`
 
 JavaScript reads `$$`, `$&`, `` $` `` and `$'` in the new text of `replace` and
-`replaceAll` as commands, so a price can lose its `$`. Here the new text goes
+`replaceAll` as commands, and `$1` and `$<name>` when they look for a pattern, so a price
+can lose its `$`. Here the new text goes
 in as it is, and one written with such a command is refused, since it would
-not do what it does in JavaScript. A function gives a text made from the part.
+not do what it does in JavaScript. A function gives a text made from the part: `"$2 $1"` is
+`(found, a, b) => ` followed by `` `${b} ${a}` ``.
 
 ```ts reject replacement-as-written
 export function quoted(s: string, word: string): string {
@@ -2303,6 +2307,272 @@ type P = { x: i64; y: i64 };
 export function has(n: i64): boolean {
   const ps: P[] = [{ x: 1, y: 2 }];
   return ps.some(p => p.x === n && p.y === 2);
+}
+```
+
+## Regular expressions
+
+A pattern is written between slashes, as in JavaScript, and its type is
+`RegExp`. It is checked and turned into code when the program compiles, so a
+mistake in it is an error of the compiler, and a module holds code for its own
+patterns and no engine for others.
+
+```ts example
+const DAY = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/;
+
+export function month(text: string): string {
+  const m = DAY.exec(text.trim());
+  if (m === null) return "";
+  const [, year, month, day] = m;
+  return `${month}/${year}, day ${day ?? "?"}`;
+}
+
+export function slug(title: string): string {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+}
+
+export function links(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\[(?<name>[^\]]+)\]\((?<to>[^)]+)\)/g)) {
+    out.push(`${m[1]} at ${m.index} goes to ${m[2]}`);
+  }
+  return out;
+}
+```
+
+- `p.test(s)` tells whether `s` has a match and `p.exec(s)` gives the first
+  one, or `null`. `s.matchAll(p)` goes through every match, `s.match(p)` gives
+  the texts of every match when `p` has the flag `g` and the first match when it
+  has not, and `s.search(p)` the position of the first match, or `-1`.
+- `s.replace(p, to)` puts `to` in place of the first match, and of every match
+  with the flag `g`; `s.replaceAll(p, to)` takes a pattern with `g`. `to` is a
+  text, which goes in as it is written, or a function that gets what matched,
+  the text of each group, the position, the whole text and the named groups:
+  `(found, year, month) => ...`. `s.split(p)` cuts the text at every match.
+- A match, `RegExpExecArray`, is a readonly list: `m[0]` is all that matched and
+  `m[1]` the text of the first group, or `null` when that group took no part.
+  Where the pattern is known and the group always takes part, `m[1]` is a
+  `string`. `m.index` is where it starts, `m.input` the text, and `m.groups` a
+  readonly `Record` with the named groups that took part. `m.groups` may be
+  missing, `m.groups?.year ?? ""`, and `m[1]` is shorter.
+- `p.source`, `p.flags`, `p.global`, `p.ignoreCase`, `p.multiline`, `p.dotAll`
+  and `p.unicode` tell how `p` is written, and `${p}` writes it whole.
+- The flags are `g`, `i`, `m`, `s` and `u`. Positions count UTF-16 units, as
+  for strings, but a pattern always reads whole characters, so
+  `/^.$/.test("😀")` is `true` with and without `u`, which is so only with `u`
+  in JavaScript. `\p{...}` follows Unicode 16.
+- The time to look for a match grows evenly with the length of the text, and
+  no text can make a pattern run for minutes, as `/^(a+)+$/` does in
+  JavaScript on thirty letters and a `!`. The one part for which this cannot
+  hold is a back-reference, `\1`: a pattern with one spends the budget of the
+  run when it searches long, so a host that sets a budget can stop it.
+- A pattern and a match do not cross to the host; their texts do, see
+  [`no-maps-across`](#no-maps-across).
+
+### `regex-in-program`
+
+`new RegExp(text)` makes a pattern while the program runs, so a mistake in it
+shows only then, and a text that a person typed can change what it means. Write
+the pattern in the program. To look for a text, `includes`, `indexOf`, `split`
+and `replaceAll` take it as it is, with nothing to escape.
+
+```ts reject regex-in-program
+export function hidden(text: string, word: string): string {
+  return text.replace(new RegExp(word, "g"), "***");
+}
+```
+
+```ts fix regex-in-program
+export function hidden(text: string, word: string): string {
+  return text.replaceAll(word, "***");
+}
+```
+
+### `regex-no-memory`
+
+In JavaScript a pattern with the flag `g` remembers where its last match
+ended, and `test` and `exec` go on from there: the same call on the same text
+gives `true` the first time and `false` the second. Here a pattern remembers
+nothing, so `test` and `exec` take one without `g`, and `lastIndex` is not
+there. `matchAll` goes through every match.
+
+```ts reject regex-no-memory
+const DIGIT = /\d/g;
+
+export function hasDigit(text: string): boolean {
+  return DIGIT.test(text);
+}
+```
+
+```ts fix regex-no-memory
+const DIGIT = /\d/;
+
+export function hasDigit(text: string): boolean {
+  return DIGIT.test(text);
+}
+```
+
+A function that calls `test` or `exec` on a pattern it is given takes only
+patterns without `g`, and the error is where one with `g` is passed. A pattern
+that comes another way, out of a list for one, is looked at when the program
+runs: `test` and `exec` throw an `Error` when it has the flag `g`.
+
+### `regex-needs-g`
+
+`matchAll` and `replaceAll` go through every match, and JavaScript throws when
+their pattern has no flag `g`. For a pattern that comes from elsewhere, a
+parameter for one, they throw an `Error` here too.
+
+```ts reject regex-needs-g
+export function words(text: string): i64 {
+  return [...text.matchAll(/\w+/)].length;
+}
+```
+
+```ts fix regex-needs-g
+export function words(text: string): i64 {
+  return [...text.matchAll(/\w+/g)].length;
+}
+```
+
+### `match-knows-its-pattern`
+
+`match` gives a list of texts for a pattern with `g` and one match for a
+pattern without it, so the type of its result depends on the pattern. For a
+pattern that is not known where `match` is called, use `exec` or `matchAll`,
+whose results have one type. A function given to `replace` gets one value for
+each group, so it takes them only from a known pattern.
+
+```ts reject match-knows-its-pattern
+function count(text: string, p: RegExp): i64 {
+  return text.match(p)?.length ?? 0;
+}
+
+export function words(text: string): i64 {
+  return count(text, /\w+/g);
+}
+```
+
+```ts fix match-knows-its-pattern
+function count(text: string, p: RegExp): i64 {
+  return [...text.matchAll(p)].length;
+}
+
+export function words(text: string): i64 {
+  return count(text, /\w+/g);
+}
+```
+
+### `match-has-group`
+
+A match has one text for each group of its pattern, after the whole match at
+`0`. A place past them is always missing.
+
+```ts reject match-has-group
+export function area(phone: string): string {
+  const m = /^\d{3}-/.exec(phone);
+  return m === null ? "" : m[1];
+}
+```
+
+```ts fix match-has-group
+export function area(phone: string): string {
+  const m = /^(\d{3})-/.exec(phone);
+  return m === null ? "" : m[1];
+}
+```
+
+### `split-without-groups`
+
+JavaScript's `split` puts what each group of the pattern matched between the
+parts, so a pair of parentheses adds values to the list. Group with `(?:...)`,
+which keeps nothing.
+
+```ts reject split-without-groups
+export function parts(text: string): string[] {
+  return text.split(/\s*(,|;)\s*/);
+}
+```
+
+```ts fix split-without-groups
+export function parts(text: string): string[] {
+  return text.split(/\s*(?:,|;)\s*/);
+}
+```
+
+### `regex-well-formed`
+
+The compiler reads the pattern, so a parenthesis that nothing closes is an
+error in the program. So is an escape that means nothing: JavaScript takes
+`\h` for the letter `h`, `\Z` for `Z` and `{,3}` for those four characters
+when the pattern has no flag `u`, which other languages do not.
+
+```ts reject regex-well-formed
+export function indent(line: string): i64 {
+  return line.search(/[^\t ]\Z/);
+}
+```
+
+```ts fix regex-well-formed
+export function indent(line: string): i64 {
+  return line.search(/[^\t ]$/);
+}
+```
+
+### `regex-needs-u`
+
+`\p{L}` is any letter only with the flag `u`. Without it, JavaScript looks for
+the text `p{L}`.
+
+```ts reject regex-needs-u
+export function letters(text: string): string {
+  return text.replace(/[^\p{L}]/g, "");
+}
+```
+
+```ts fix regex-needs-u
+export function letters(text: string): string {
+  return text.replace(/[^\p{L}]/gu, "");
+}
+```
+
+### `regex-left-out`
+
+Some parts of JavaScript's patterns are not in the language: the flags `y`,
+`d` and `v`, flags for a part of a pattern (`(?i:a)`), two groups of one name, a
+back-reference together with the flag `i`, and half of a character
+(`\ud83d`), which no string holds.
+
+```ts reject regex-left-out
+export function command(line: string): string {
+  const m = /\/(\w+)/y.exec(line);
+  return m === null ? "" : m[1];
+}
+```
+
+```ts fix regex-left-out
+export function command(line: string): string {
+  const m = /^\/(\w+)/.exec(line);
+  return m === null ? "" : m[1];
+}
+```
+
+### `regex-size`
+
+A repeat of a part with a choice in it is written out as many times as it says,
+so one of a large count would make a large module. One character or class
+repeated, such as `\d{1,5000}`, is counted and costs nothing. A pattern has at
+most 2,000 groups, of which 100 inside one another.
+
+```ts reject regex-size
+export function hex(text: string): boolean {
+  return /^(?:[0-9a-f]{2} ?){4000}$/.test(text);
+}
+```
+
+```ts fix regex-size
+export function hex(text: string): boolean {
+  return /^(?:[0-9a-f]{2} ?)+$/.test(text) && text.replaceAll(" ", "").length === 8000;
 }
 ```
 

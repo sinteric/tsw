@@ -759,6 +759,10 @@ impl Printer<'_> {
             }
             Expression::BooleanLiteral(b) => self.w(if b.value { "true" } else { "false" }),
             Expression::NullLiteral(_) => self.w("null"),
+            Expression::RegExpLiteral(r) => {
+                let text = &self.src[r.span.start as usize..r.span.end as usize];
+                self.out.push_str(text);
+            }
             Expression::StringLiteral(s) => {
                 let lit = json_string(s.value.as_str().unwrap_or(""));
                 self.w(&lit);
@@ -1237,7 +1241,12 @@ const ARRAY_METHODS: [&str; 27] = [
 
 const NUMBER_TEXT: [&str; 3] = ["toExponential", "toPrecision", "toString"];
 
-const STRING_METHODS: [&str; 23] = [
+const STRING_METHODS: [&str; 28] = [
+    "exec",
+    "test",
+    "match",
+    "matchAll",
+    "search",
     "charAt",
     "charCodeAt",
     "codePointAt",

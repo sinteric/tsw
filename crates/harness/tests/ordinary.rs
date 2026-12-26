@@ -2,7 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use harness::{Checker, Source, root, tsc};
 
-const COMPILE: &[&str] = &["meeting-slots", "percent-done", "permission-check"];
+const COMPILE: &[&str] = &[
+    "meeting-slots",
+    "percent-done",
+    "permission-check",
+    "word-stats",
+];
 
 const UNUSED_GENERIC_CLASS: &[&str] = &["event-emitter"];
 

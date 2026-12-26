@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 10] = [
+const FILES: [&str; 11] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
@@ -10,6 +10,7 @@ const FILES: [&str; 10] = [
     include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
     include_str!("../lib/records.ts"),
+    include_str!("../lib/regex.ts"),
     include_str!("../lib/string.ts"),
     include_str!("../lib/temporal.ts"),
 ];
@@ -44,6 +45,9 @@ const RECORDS: [&str; 7] = [
     "tsw$Map$set",
     "tsw$Map$delete",
 ];
+const PATTERN: &str = "tsw$RegExp";
+const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
+const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
 const RECORD_WORDS: [&str; 3] = ["Record", "Partial", "Object"];
 const STARTS: [&str; 4] = ["function tsw$", "class tsw$", "const tsw$", "type tsw$"];
 
@@ -162,6 +166,14 @@ impl Library {
             let uses: Vec<Use> = uses.iter().map(|n| whole(out.by_name[n])).collect();
             out.parts[of].uses.extend(uses);
         }
+        let regex = out.by_name[PATTERN];
+        let uses = [
+            whole(out.by_name["tsw$Match"]),
+            whole(out.by_name["tsw$Items"]),
+        ];
+        out.parts[regex].uses.extend(uses);
+        let text = whole(out.by_name["tsw$RegExp$toString"]);
+        out.parts[regex].uses.push(text);
         for kind in DATES {
             let text = whole(out.by_name[format!("{PREFIX}{kind}$toString").as_str()]);
             let of = out.by_name[format!("{PREFIX}{kind}").as_str()];
@@ -189,6 +201,9 @@ impl Library {
                 .into_iter()
                 .collect();
         }
+        if !w.member && PATTERN_WORDS.contains(&w.text) {
+            return vec![whole(self.by_name[PATTERN])];
+        }
         if !w.member && RECORD_WORDS.contains(&w.text) {
             return vec![whole(self.by_name[RECORD])];
         }
@@ -209,6 +224,26 @@ impl Library {
         let read = |p: &usize| declared(self.parts[*p].text).ends_with(READER);
         parts.copied().filter(read).map(one)
     }
+}
+
+fn has_pattern(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    src.match_indices('/').any(|(at, _)| {
+        let next = bytes.get(at + 1).copied();
+        if matches!(next, None | Some(b'/' | b'*' | b'\n')) {
+            return false;
+        }
+        let head = src[..at].trim_end();
+        match head.bytes().last() {
+            Some(b')' | b']' | b'/' | b'*' | b'"' | b'\'') => false,
+            Some(b) if name_byte(b) => {
+                let from = head.bytes().rposition(|b| !name_byte(b));
+                let word = &head[from.map_or(0, |i| i + 1)..];
+                BEFORE_PATTERN.contains(&word)
+            }
+            _ => true,
+        }
+    })
 }
 
 fn one(part: usize) -> Use {
@@ -235,6 +270,9 @@ pub(crate) fn used_by(src: &str) -> String {
     }
     if src.contains("console") {
         todo.push(whole(lib.by_name[SHOWN]));
+    }
+    if has_pattern(src) {
+        todo.push(whole(lib.by_name[PATTERN]));
     }
     if src.contains("...") {
         todo.push(whole(lib.by_name[CHARACTERS]));

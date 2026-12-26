@@ -10,6 +10,7 @@ use crate::CompileError;
 use crate::ir::{self, FuncId, HostId, Lam, LocalId};
 use crate::known::{Known, Value};
 use crate::leaves::Sharing;
+use crate::regex::Regex;
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
 use crate::widenings::Widenings;
@@ -55,7 +56,9 @@ mod objlit;
 mod optional;
 mod powers;
 mod readonly;
+mod recall;
 mod records;
+pub(crate) mod regex;
 mod resolve;
 mod rest;
 mod sigs;
@@ -75,6 +78,7 @@ mod widen;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;
+pub(crate) use regex::PATTERN;
 pub(crate) use values::kept_in_env;
 
 use consts::ConstDef;
@@ -322,6 +326,9 @@ pub(crate) struct Check<'s> {
     pub(crate) slot: Option<(Span, bool)>,
     pub(crate) heads: HashMap<(usize, u32), Flow>,
     pub(crate) frames: Vec<Frame<'s>>,
+    pub(crate) regexes: Vec<Regex>,
+    pub(crate) regex_at: HashMap<&'s str, usize>,
+    pub(crate) recalls: HashMap<usize, &'s str>,
 }
 
 pub(crate) struct Checked {
@@ -333,6 +340,7 @@ pub(crate) struct Checked {
     pub(crate) spaces: HashSet<String>,
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
     pub(crate) widenings: Widenings,
+    pub(crate) regexes: Vec<Regex>,
 }
 
 pub(crate) struct Input<'s> {
@@ -419,6 +427,9 @@ impl<'s> Check<'s> {
             slot: None,
             heads: HashMap::new(),
             frames: vec![],
+            regexes: vec![],
+            regex_at: HashMap::new(),
+            recalls: HashMap::new(),
         }
     }
 
@@ -442,6 +453,7 @@ impl<'s> Check<'s> {
                 .collect(),
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
             widenings: std::mem::take(&mut self.widenings),
+            regexes: std::mem::take(&mut self.regexes),
         };
         out.named = named::name_types(self, &out);
         Ok(out)

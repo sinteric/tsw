@@ -3,6 +3,7 @@ use oxc_span::Span;
 use crate::library::DATES;
 use crate::types::{Ro, Shape, Ty};
 
+use super::regex::{MATCH, PATTERN};
 use super::{C, Check, fail};
 
 impl Check<'_> {
@@ -99,6 +100,8 @@ impl Check<'_> {
                     st.name,
                     match own.family() {
                         kind if DATES.contains(&kind) => "its text, `${x}`",
+                        PATTERN => "its text, `x.source`",
+                        MATCH => "a list of its texts, `[...m]`",
                         "Map" => "a list of records with the key in a field",
                         "Set" => "a list, `[...s]`",
                         "Record" | "Partial" => "a list of records with the key in a field",

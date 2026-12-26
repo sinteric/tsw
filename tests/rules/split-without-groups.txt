@@ -1,0 +1,1 @@
+2:21: JavaScript's `split` puts what each group found between the parts: group with `(?:...)`, which finds the same and keeps nothing [split-without-groups]

@@ -7,12 +7,14 @@ mod lists;
 mod maps;
 mod mixed;
 mod objects;
+mod patterns;
 mod records;
 mod texts;
 
 pub use dates::generate_dates;
 pub use maps::generate_maps;
 pub use objects::generate_objects;
+pub use patterns::generate_patterns;
 pub use records::generate_records;
 pub use texts::generate_texts;
 

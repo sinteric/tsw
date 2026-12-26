@@ -98,6 +98,10 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
+        let on = match self.pattern_call(on, m, c, args)? {
+            Ok(found) => return Ok(found),
+            Err(on) => on,
+        };
         let (method, span) = (m.property.name.as_str(), c.span);
         let form = match (method, args.plain.len()) {
             ("includes" | "indexOf" | "startsWith" | "endsWith", 2) => "$from",

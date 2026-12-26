@@ -7,6 +7,7 @@ pub(crate) enum Value {
     Str(Rc<str>),
     Num(u64),
     Bool(bool),
+    Regex(usize, Rc<str>),
 }
 
 impl Value {
@@ -19,6 +20,7 @@ impl Value {
             Value::Str(s) => !s.is_empty(),
             Value::Num(bits) => *bits != 0,
             Value::Bool(b) => *b,
+            Value::Regex(..) => true,
         }
     }
 
@@ -27,6 +29,7 @@ impl Value {
             Value::Str(s) => text_ts(s),
             Value::Num(bits) => f64::from_bits(*bits).to_string(),
             Value::Bool(b) => b.to_string(),
+            Value::Regex(_, text) => text.to_string(),
         }
     }
 }

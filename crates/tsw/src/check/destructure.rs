@@ -15,6 +15,7 @@ use super::assign::Rhs;
 use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
+use super::regex::MATCH;
 use super::stmt::NewVar;
 use super::widen::Origin;
 use super::{C, Check, fail};
@@ -241,6 +242,17 @@ impl<'s> Check<'s> {
         })
     }
 
+    fn or_group(&mut self, from: From<'s>, or: &'s Expression<'s>) -> C<From<'s>> {
+        let x = match &from.x.ty {
+            Ty::Null(t, _) => Expr {
+                ty: Ty::Null(t.clone(), Nil::Missing),
+                ..from.x
+            },
+            _ => from.x,
+        };
+        self.or_default(From { x, ..from }, or)
+    }
+
     fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> Source<'s> {
         let From {
             x,
@@ -320,6 +332,7 @@ impl<'s> Check<'s> {
                 None => Ok(()),
             },
             Ty::Array(..) => Ok(()),
+            t if self.patterned(t) == Some(MATCH) => Ok(()),
             Ty::Null(..) => self.maybe_null(t, span),
             t => fail(
                 span,
@@ -362,22 +375,31 @@ impl<'s> Check<'s> {
             return self.value_of_tuple(src, i, or, span);
         }
         let origin = src.origin.as_ref().map(Origin::element);
-        if let Some(spots) = src.ty.spots() {
-            let x = self.spot_at(src.whole(span), spots, i as f64, span)?;
-            return Ok(From {
-                x,
-                path: None,
-                origin,
-                frozen: src.frozen,
-            });
-        }
-        let el = Fact::element(&src.ty);
+        let list = self.match_texts(src.whole(span));
+        let of_match = self.patterned(&src.ty) == Some(MATCH);
+        let list = match self.surely_at(list, i as f64, span)? {
+            Ok(x) => {
+                let from = From {
+                    x,
+                    path: None,
+                    origin,
+                    frozen: src.frozen,
+                };
+                return match or {
+                    Some(or) if of_match => self.or_group(from, or),
+                    Some(or) => self.or_default(from, or),
+                    None => Ok(from),
+                };
+            }
+            Err(list) => list,
+        };
+        let el = Fact::element(&list.ty);
         let at = Expr::new(Kind::Int(i as i128), Ty::I64, span);
-        let kind = Kind::Index(Box::new(src.whole(span)), Box::new(at));
+        let kind = Kind::Index(Box::new(list), Box::new(at));
         let maybe = el.clone().or_null();
         let x = Expr::new(kind, maybe.ty, span).with(maybe.known);
         if let Some(or) = or {
-            if el.ty.nil() == Some(Nil::Null) {
+            if el.ty.nil() == Some(Nil::Null) && !of_match {
                 return fail(
                     or.span(),
                     RULE,
@@ -435,16 +457,17 @@ impl<'s> Check<'s> {
 
     fn rest_of(&self, src: &Source<'s>, from: usize, span: Span) -> From<'s> {
         let at = Expr::new(Kind::Int(from as i128), Ty::I64, span);
-        let kind = Kind::Lib(Lib::Slice, vec![src.whole(span), at]);
-        let left = src
+        let list = self.match_texts(src.whole(span));
+        let left = list
             .ty
             .spots()
             .map(|s| s.iter().skip(from).cloned().collect());
-        let el = Fact::element(&src.ty);
+        let el = Fact::element(&list.ty);
         let ty = match left {
             Some(left) => Ty::fixed_list(&el.ty, el.known, left),
             None => el.list(),
         };
+        let kind = Kind::Lib(Lib::Slice, vec![list, at]);
         From {
             x: Expr::new(kind, ty, span),
             path: None,

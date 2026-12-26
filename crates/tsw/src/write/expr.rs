@@ -34,6 +34,7 @@ impl<'c> Out<'c> {
             | Kind::Str(_)
             | Kind::Dec(_)
             | Kind::Null
+            | Kind::Regex(_)
             | Kind::Lit(_) => self.constant(x),
             Kind::Not(_)
             | Kind::Neg(_)
@@ -134,6 +135,10 @@ impl<'c> Out<'c> {
                 let set = t.plain_lits().expect("a literal has its set");
                 let id = self.lit_id(&self.t.lits[set].members[*k]);
                 self.e(I::I32Const(id));
+            }
+            (Kind::Regex(r), Ty::Struct(st, _)) => {
+                let at = self.regex_place(*r, *st);
+                self.e(I::I32Const(at));
             }
             _ => {
                 for v in x.ty.vals() {
@@ -366,6 +371,7 @@ impl<'c> Out<'c> {
             Lib::Key => self.key_kept(&args[0]),
             Lib::Forget => self.forget(args),
             Lib::Rank => self.rank(&args[0]),
+            Lib::Found => self.found(args),
             Lib::ToBits => {
                 self.expr(&args[0]);
                 self.e(I::I64ReinterpretF64);

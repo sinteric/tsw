@@ -236,9 +236,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
+        let x = self.match_texts(x);
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
-            _ if self.t.own(&x.ty).is_some() && self.dated(&x.ty).is_none() => self.walked_list(x),
+            _ if self.walkable(&x.ty) => self.walked_list(x),
             _ if self.t.record(&x.ty).is_some() => self.no_list(&x, "entries"),
             _ => Ok(x),
         }
@@ -497,6 +498,7 @@ impl<'s> Check<'s> {
             "tsw$bits" => (Lib::ToBits, Some(Ty::I64)),
             "tsw$real" => (Lib::FromBits, Some(Ty::F64)),
             "tsw$rank" => (Lib::Rank, Some(Ty::I64)),
+            "tsw$found" => (Lib::Found, Some(Ty::Bool)),
             "tsw$forget" => (Lib::Forget, Some(Ty::Void)),
             "tsw$key" => return self.key_call(args).map(Some),
             _ => return Ok(None),
@@ -505,6 +507,10 @@ impl<'s> Check<'s> {
         for a in args {
             let x = self.expr(a, None)?;
             let key = matches!(lib, Lib::Hash | Lib::Same);
+            if x.ty == Ty::NullLit {
+                out.push(self.convert(x, &Ty::arr(Ty::I64).or_null()));
+                continue;
+            }
             out.push(if !key && x.ty.int().is_some() {
                 self.fit(x, &Ty::I64, a.span())?
             } else {

@@ -1,0 +1,1 @@
+4:10: with the flag `g`, JavaScript's `test` goes on from where the last call stopped, so the same call gives another answer the next time: leave `g` out [regex-no-memory]

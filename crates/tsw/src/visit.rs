@@ -149,6 +149,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Dec(_)
         | Kind::Null
         | Kind::Lit(_)
+        | Kind::Regex(_)
         | Kind::Local(_)
         | Kind::Closure(_) => {}
         Kind::Fit(a)

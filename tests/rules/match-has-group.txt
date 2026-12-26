@@ -1,0 +1,1 @@
+3:28: this pattern has 0 group(s), so the match has nothing at 1: put `(...)` around the part to take out [match-has-group]
