@@ -322,6 +322,9 @@ call, so the budget covers the work between two awaits.
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
     or the whole program when they are in a module constant.
+    `check/labels.rs` checks labels and every `break` and `continue`: one with a
+    label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
+    labelled statement or one round of its loop.
     An `await` is `Kind::Await` in what the checker gives, wherever it stands.
     `waits.rs` then takes each async function apart, so that every wait is a
     statement of its own (`StmtKind::Wait`): what was worked out before one goes

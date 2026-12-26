@@ -117,6 +117,7 @@ impl Lift<'_> {
             StmtKind::Return(Some(x)) => StmtKind::Return(Some(self.lift(x, early))),
             StmtKind::Throw(x) => StmtKind::Throw(self.lift(x, early)),
             StmtKind::Block(ss) => StmtKind::Block(self.stmts(ss)),
+            StmtKind::Part(id, ss) => StmtKind::Part(id, self.stmts(ss)),
             StmtKind::Catch(mut c) => {
                 c.body = self.stmts(c.body);
                 c.handler = self.stmts(c.handler);

@@ -123,6 +123,7 @@ fn returns_value(s: &Statement<'_>) -> bool {
         }
         Statement::WhileStatement(w) => returns_value(&w.body),
         Statement::DoWhileStatement(w) => returns_value(&w.body),
+        Statement::LabeledStatement(l) => returns_value(&l.body),
         Statement::ForStatement(f) => returns_value(&f.body),
         Statement::ForOfStatement(f) => returns_value(&f.body),
         Statement::SwitchStatement(s) => s
@@ -417,7 +418,7 @@ impl<'s> Check<'s> {
                         self.fit_returns(rest, ret)?;
                     }
                 }
-                StmtKind::Block(b) => self.fit_returns(b, ret)?,
+                StmtKind::Block(b) | StmtKind::Part(_, b) => self.fit_returns(b, ret)?,
                 StmtKind::Catch(c) => {
                     self.fit_returns(&mut c.body, ret)?;
                     self.fit_returns(&mut c.handler, ret)?;

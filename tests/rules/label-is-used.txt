@@ -1,0 +1,2 @@
+2:3: no `break` or `continue` names the label `outer`: drop it, or write `({ outer: ... })` if this is an object [label-is-used]
+fix 2:3: `outer: ` -> ``

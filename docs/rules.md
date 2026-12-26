@@ -5327,18 +5327,20 @@ export function arm(k: i64): i64 {
 }
 ```
 
-### `no-labels`
+### `label-is-used`
 
-Labels are rejected, `stage:` included. `break` and `continue` act on the
-nearest loop. To leave an outer loop, move the inner loop into a function and
-return from it.
+A label names a loop or a block, and `break outer;` leaves it from anywhere
+inside, as in TypeScript; `continue outer;` goes on with the next round of the
+loop it names. A label that no `break` or `continue` names is refused: most
+often it is an object literal that was read as a block, as in
+`map((x) => { size: x })`, which needs `({ size: x })`.
 
-```ts reject no-labels
+```ts reject label-is-used
 export function find(n: i64): i64 {
   outer: for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
       if (i * j === 6) {
-        break outer;
+        break;
       }
     }
   }
@@ -5346,20 +5348,13 @@ export function find(n: i64): i64 {
 }
 ```
 
-```ts fix no-labels
-function hit(i: i64, n: i64): boolean {
-  for (let j = 0; j < n; j++) {
-    if (i * j === 6) {
-      return true;
-    }
-  }
-  return false;
-}
-
+```ts fix label-is-used
 export function find(n: i64): i64 {
-  for (let i = 0; i < n; i++) {
-    if (hit(i, n)) {
-      return i;
+  outer: for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i * j === 6) {
+        break outer;
+      }
     }
   }
   return 0;

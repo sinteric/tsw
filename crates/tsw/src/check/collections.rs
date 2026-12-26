@@ -468,7 +468,7 @@ impl<'s> Check<'s> {
                 s.told(r);
                 s.no_names(name);
             }
-            body.extend(s.block(&f.body));
+            body.extend(s.round(&f.body));
             s.join_continues();
             (body, done)
         });

@@ -2,6 +2,8 @@ use std::fmt::Write as _;
 
 use super::{Func, Gen, Ty, Var};
 
+pub(super) type Inside = ([bool; 3], Vec<(String, bool)>);
+
 impl Gen<'_> {
     pub(super) fn form(&mut self, ret: Ty) {
         let nested = self.depth < 3;
@@ -19,14 +21,15 @@ impl Gen<'_> {
         }
     }
 
-    pub(super) fn enter(&mut self) -> [bool; 3] {
-        let was = [self.in_loop, self.in_switch, self.in_finally];
-        self.leave([false; 3]);
+    pub(super) fn enter(&mut self) -> Inside {
+        let ways = [self.in_loop, self.in_switch, self.in_finally];
+        let was = (ways, std::mem::take(&mut self.labels));
+        self.leave(([false; 3], vec![]));
         was
     }
 
-    pub(super) fn leave(&mut self, was: [bool; 3]) {
-        [self.in_loop, self.in_switch, self.in_finally] = was;
+    pub(super) fn leave(&mut self, was: Inside) {
+        ([self.in_loop, self.in_switch, self.in_finally], self.labels) = was;
     }
 
     fn named(&mut self, prefix: &str, ty: Ty, mutable: bool) -> String {
@@ -44,13 +47,17 @@ impl Gen<'_> {
         let bound = 1 + self.pick(5);
         let _ = writeln!(self.out, "let {i} = 0;");
         self.indent();
+        self.labelled(|g| g.turns(ret, &i, bound));
+    }
+
+    fn turns(&mut self, ret: Ty, i: &str, bound: usize) {
         self.w("do {\n");
         self.depth += 1;
         self.indent();
         let _ = writeln!(self.out, "{i}++;");
         let mark = (self.vars.len(), self.arrays.len(), self.funcs.len());
         self.vars.push(Var {
-            name: i.clone(),
+            name: i.to_owned(),
             ty: Ty::I64,
             mutable: false,
         });

@@ -80,7 +80,20 @@ impl Gen<'_> {
         self.when(Self::throw);
     }
 
+    pub(super) fn jump_out(&mut self) {
+        let k = self.pick(self.labels.len());
+        let word = ["continue", "break"][self.pick(2)];
+        self.when(|g| {
+            let way = &mut g.labels[k];
+            way.1 = true;
+            let _ = writeln!(g.out, "{word} {};", way.0);
+        });
+    }
+
     pub(super) fn jump(&mut self) {
+        if !self.labels.is_empty() && self.chance(50) {
+            return self.jump_out();
+        }
         let words: &[&str] = match (self.in_loop, self.in_switch) {
             (true, true) => &["continue"],
             (true, false) => &["continue", "break"],

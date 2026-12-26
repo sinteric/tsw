@@ -69,6 +69,13 @@ impl<'c> Out<'c> {
             StmtKind::Continue => self.jump(Label::Continue),
             StmtKind::Return(x) => self.return_stmt(x.as_ref()),
             StmtKind::Block(ss) => self.stmts(ss),
+            StmtKind::Part(id, ss) => {
+                self.e(I::Block(BlockType::Empty));
+                self.label(Label::Part(*id));
+                self.stmts(ss);
+                self.e(I::End);
+            }
+            StmtKind::Leave(id) => self.jump(Label::Part(*id)),
             StmtKind::Throw(x) => self.throw(x),
             StmtKind::Catch(c) => self.catch(c, waits(s)),
             StmtKind::Finally(f) => self.finally(f, waits(s)),

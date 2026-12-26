@@ -52,6 +52,7 @@ mod infer;
 mod inherit;
 mod json;
 mod keyed;
+mod labels;
 mod left_out;
 mod library;
 mod literal;
@@ -226,11 +227,29 @@ pub(crate) struct Returns<'s> {
     pub(crate) last: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Body {
+    Loop,
+    Switch,
+    Block,
+}
+
 pub(crate) struct LoopFlow {
     pub(crate) breaks: Flow,
     pub(crate) continues: Flow,
-    pub(crate) switch: bool,
+    pub(crate) body: Body,
+    pub(crate) at: u32,
+}
+
+impl LoopFlow {
+    pub(crate) fn new(body: Body, at: u32) -> Self {
+        LoopFlow {
+            breaks: Flow::default(),
+            continues: Flow::default(),
+            body,
+            at,
+        }
+    }
 }
 
 pub(crate) struct Closure {
@@ -260,6 +279,8 @@ pub(crate) struct Frame<'s> {
     pub(crate) before: Option<inherit::Before<'s>>,
     pub(crate) returns: Vec<Returns<'s>>,
     pub(crate) loops: Vec<LoopFlow>,
+    pub(crate) labels: Vec<(&'s str, u32)>,
+    pub(crate) left: HashSet<ir::PartId>,
     pub(crate) closure: Option<Closure>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) lets: Vec<(LocalId, u32)>,
@@ -288,6 +309,8 @@ impl Frame<'_> {
             before: None,
             returns: vec![],
             loops: vec![],
+            labels: vec![],
+            left: HashSet::new(),
             closure: None,
             sets: vec![],
             lets: vec![],

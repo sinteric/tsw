@@ -10,7 +10,7 @@ use super::cond::Test;
 use super::equal::{MISSING, Pair};
 use super::flow::{Fact, Flow, Owner, Path, owner};
 use super::typeofs::{WORDS, typeof_on};
-use super::{C, Check, LoopFlow, fail};
+use super::{Body, C, Check, LoopFlow, fail};
 
 enum On<'s> {
     Lits {
@@ -145,10 +145,9 @@ impl<'s> Check<'s> {
         let known = value.known.clone();
         let value = self.held(value, out).with(known);
         let start = self.fr().flow.clone();
-        self.f().loops.push(LoopFlow {
-            switch: true,
-            ..LoopFlow::default()
-        });
+        self.f()
+            .loops
+            .push(LoopFlow::new(Body::Switch, sw.span.start));
         let made = match on {
             On::Values => self.value_arms(sw, &value),
             _ => self.arms(sw, &on, &start),

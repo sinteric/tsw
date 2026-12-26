@@ -43,7 +43,7 @@ pub(crate) fn waits(s: &Stmt) -> i64 {
             let arms: i64 = arms.sum();
             arms + sw.rest.as_ref().map_or(0, |b| count(b))
         }
-        StmtKind::Block(ss) => count(ss),
+        StmtKind::Block(ss) | StmtKind::Part(_, ss) => count(ss),
         StmtKind::Catch(c) => count(&c.body) + count(&c.handler),
         StmtKind::Finally(f) => count(&f.body) + count(&f.last),
         _ => 0,

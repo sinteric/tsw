@@ -122,28 +122,14 @@ impl<'s> Check<'s> {
             Statement::DoWhileStatement(w) => self.do_while(w),
             Statement::ForStatement(f) => self.for_stmt(f)?,
             Statement::ForOfStatement(f) => self.for_of(f)?,
-            Statement::BreakStatement(b) => {
-                self.no_label(b.label.is_some(), span)?;
-                self.leave_loop(true, span)?;
-                StmtKind::Break
-            }
-            Statement::ContinueStatement(c) => {
-                self.no_label(c.label.is_some(), span)?;
-                self.leave_loop(false, span)?;
-                StmtKind::Continue
-            }
+            Statement::BreakStatement(b) => self.leave_loop(true, b.label.as_ref(), span)?,
+            Statement::ContinueStatement(c) => self.leave_loop(false, c.label.as_ref(), span)?,
+            Statement::LabeledStatement(l) => self.labelled_stmt(l)?,
             Statement::ThrowStatement(t) => self.throw_stmt(t)?,
             Statement::TryStatement(t) => self.try_stmt(t)?,
             other => return refused(other),
         };
         out.push(Stmt { kind, span });
-        Ok(())
-    }
-
-    fn no_label(&self, label: bool, span: Span) -> C<()> {
-        if label {
-            return fail(span, "no-labels", "labels are not supported");
-        }
         Ok(())
     }
 
@@ -476,11 +462,6 @@ impl<'s> Check<'s> {
 fn refused(s: &Statement<'_>) -> C<()> {
     let span = s.span();
     match s {
-        Statement::LabeledStatement(_) => fail(
-            span,
-            "no-labels",
-            "labels are not supported: `break` and `continue` act on the nearest loop; to leave an outer loop, move the inner loop into a function and return",
-        ),
         Statement::ForInStatement(_) => fail(
             span,
             "known-statement",
