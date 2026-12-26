@@ -3,14 +3,14 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType, TSTypeName, TSTypeReference,
-    TSUnionType,
+    Class, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType, TSTypeName,
+    TSTypeReference, TSUnionType,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::types::{Fields, Ro, Shape, StructDef, Ty, UnionDef};
 
-use super::generic::GenKind;
+use super::generic::{GenCx, GenKind};
 use super::records::sole_index;
 use super::resolve::Alias;
 use super::{C, Check, fail};
@@ -57,11 +57,18 @@ fn names_from(shown: &str) -> impl Iterator<Item = String> {
 pub(crate) enum Body<'s> {
     Literal(&'s [TSSignature<'s>]),
     Iface(&'s TSInterfaceDeclaration<'s>),
+    Class(&'s Class<'s>),
+}
+
+pub(crate) struct Filling<'s> {
+    pub(crate) st: usize,
+    pub(crate) body: Body<'s>,
+    pub(crate) gcx: GenCx<'s>,
 }
 
 pub(crate) struct Unsettled {
-    parts: Vec<(Ty, Span)>,
-    span: Span,
+    pub(crate) parts: Vec<(Ty, Span)>,
+    pub(crate) span: Span,
 }
 
 fn is_null(t: &TSType<'_>) -> bool {
@@ -192,6 +199,14 @@ impl<'s> Check<'s> {
 
     pub(crate) fn fill_struct(&mut self, i: usize, body: Body<'s>) -> C<()> {
         self.bodies.remove(&i);
+        let gcx = self.gcx.clone();
+        self.filling.push(Filling { st: i, body, gcx });
+        let r = self.fill_body(i, body);
+        self.filling.pop();
+        r
+    }
+
+    fn fill_body(&mut self, i: usize, body: Body<'s>) -> C<()> {
         let fields = match body {
             Body::Literal(members) => self.fields(members)?,
             Body::Iface(d) => {
@@ -200,6 +215,10 @@ impl<'s> Check<'s> {
                 let r = self.with_parents(d, own);
                 self.extending.pop();
                 r?
+            }
+            Body::Class(c) => {
+                let class = self.t.structs[i].cls.expect("a class has its struct");
+                return self.class_fields(class, c);
             }
         };
         Rc::make_mut(&mut self.t.structs[i]).fill(fields);
@@ -250,7 +269,7 @@ impl<'s> Check<'s> {
         Ok(out)
     }
 
-    fn parent(&mut self, h: &'s TSInterfaceHeritage<'s>) -> C<usize> {
+    pub(crate) fn parent(&mut self, h: &'s TSInterfaceHeritage<'s>) -> C<usize> {
         let TSTypeName::IdentifierReference(id) = &h.type_name else {
             return fail(
                 h.span,
@@ -265,9 +284,7 @@ impl<'s> Check<'s> {
         if !self.t.plain_struct(i) {
             return self.not_a_parent(&t, h.span);
         }
-        if let Some(body) = self.bodies.get(&i).copied() {
-            self.fill_struct(i, body)?;
-        }
+        self.whole(&t, h.span)?;
         if self.extending.contains(&i) {
             return fail(
                 h.span,
@@ -368,6 +385,10 @@ impl<'s> Check<'s> {
         for m in all {
             parts.push((self.resolve(m)?, m.span()));
         }
+        self.union_of(parts, span)
+    }
+
+    pub(crate) fn union_of(&mut self, parts: Vec<(Ty, Span)>, span: Span) -> C<Ty> {
         let shown: Vec<String> = parts.iter().map(|(t, _)| self.name(t)).collect();
         let types: Vec<Ty> = parts.iter().map(|(t, _)| t.clone()).collect();
         for name in names_from(&shown.join(" | ")) {
@@ -390,7 +411,13 @@ impl<'s> Check<'s> {
         unreachable!("one of the names is free")
     }
 
-    fn fill_union(&mut self, u: usize, name: &str, all: &[&'s TSType<'s>], span: Span) -> C<()> {
+    pub(crate) fn fill_union(
+        &mut self,
+        u: usize,
+        name: &str,
+        all: &[&'s TSType<'s>],
+        span: Span,
+    ) -> C<()> {
         let mut parts = vec![];
         for m in all {
             let ty = match m {
@@ -422,20 +449,14 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn settle_one(&mut self, union: usize, u: Unsettled) -> C<()> {
+    pub(crate) fn settle_one(&mut self, union: usize, u: Unsettled) -> C<()> {
         let mut all: Vec<(usize, Span)> = vec![];
         for (t, span) in &u.parts {
             if let Ty::Union(w, _) = t {
                 if let Some(first) = self.unsettled.remove(w) {
                     self.settle_one(*w, first)?;
                 }
-                if self.t.unions[*w].variants.is_empty() {
-                    return fail(
-                        *span,
-                        "type-depth",
-                        format!("`{}` is one of its own members", self.t.unions[*w].name),
-                    );
-                }
+                self.has_members(*w, *span)?;
             }
             for i in self.t.members(t) {
                 if !all.iter().any(|(j, _)| *j == i) {
@@ -457,6 +478,18 @@ impl<'s> Check<'s> {
         let all = all.into_iter().map(|(i, _)| i).collect();
         self.t.union_holds(union, all);
         Ok(())
+    }
+
+    pub(crate) fn has_members(&self, union: usize, span: Span) -> C<()> {
+        let def = &self.t.unions[union];
+        if !def.variants.is_empty() {
+            return Ok(());
+        }
+        fail(
+            span,
+            "type-depth",
+            format!("`{}` is one of its own members", def.name),
+        )
     }
 
     fn tag_of(&self, all: &[(usize, Span)], span: Span) -> C<String> {

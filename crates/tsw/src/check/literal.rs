@@ -8,6 +8,7 @@ use crate::types::{Num, Ty};
 
 use super::flow::Fact;
 use super::resolve::LONE;
+use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
 fn distance(a: &str, b: &str) -> usize {
@@ -138,6 +139,18 @@ impl<'s> Check<'s> {
         all.then_some(set)
     }
 
+    pub(crate) fn fits_nums(&self, f: &Fact, want: &Ty) -> bool {
+        let Ty::Nums(m, vals) = want.there() else {
+            return false;
+        };
+        let nil =
+            f.ty.nil()
+                .is_none_or(|n| want.nil().is_some_and(|m| n.fits(m)));
+        let base = f.ty.there().num().is_some_and(|n| mixed(n, *m) == Some(*m));
+        let all = |k: &Known| !k.is_empty() && k.vals.iter().all(|v| vals.contains(v));
+        nil && base && f.known.as_ref().is_some_and(all)
+    }
+
     pub(crate) fn as_lits(&self, x: Expr, want: Option<&Ty>) -> Expr {
         let Some(set) = want.and_then(|t| self.fits_lits(&Fact::of(&x), t)) else {
             return x;
@@ -192,7 +205,20 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn lits_mismatch(&self, got: &Ty, want: &Ty, span: Span) -> C<()> {
+    fn held_name(&self, t: &Ty, known: Option<&Known>) -> String {
+        match known.filter(|k| !k.is_empty()) {
+            Some(k) if t.nil().is_none() => k.shown(" | "),
+            _ => self.name(&t.clone().held_to(known)),
+        }
+    }
+
+    pub(crate) fn lits_mismatch(
+        &self,
+        got: &Ty,
+        known: Option<&Known>,
+        want: &Ty,
+        span: Span,
+    ) -> C<()> {
         let msg = match (got, want.plain_lits()) {
             (Ty::Lits(a), Some(b)) => {
                 let Some(extra) = self.t.lits_extra(*a, b) else {
@@ -217,6 +243,11 @@ impl<'s> Check<'s> {
                     self.t.lits[b].members[0]
                 )
             }
+            (t, _) if t.there().num().is_some() && matches!(want.there(), Ty::Nums(..)) => format!(
+                "expected {}, got {}: compare it with each of them first, or write one of them",
+                self.name(want),
+                self.held_name(t, known)
+            ),
             _ => return Ok(()),
         };
         fail(span, "known-literal", msg)

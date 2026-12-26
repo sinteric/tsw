@@ -107,7 +107,7 @@ impl<'s> Check<'s> {
             let lits = self.as_lits(got, Some(want));
             return Ok(self.convert(lits, want));
         }
-        if self.fits_flag(&got, want) {
+        if self.fits_nums(&Fact::of(&got), want) || self.fits_flag(&got, want) {
             return Ok(self.convert(got, want));
         }
         let t = &got.ty;
@@ -115,7 +115,7 @@ impl<'s> Check<'s> {
         if self.t.assignable(&t.plain(), &want.plain()) {
             return self.ro_mismatch(t, want, span, fixable);
         }
-        self.lits_mismatch(t, want, span)?;
+        self.lits_mismatch(t, got.known.as_ref(), want, span)?;
         let (rule, hint) = match (t, want) {
             (Ty::Null(_, n), Ty::Null(_, m)) if !n.fits(*m) => {
                 let text = self.text(span);
@@ -233,6 +233,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn convert(&self, got: Expr, want: &Ty) -> Expr {
+        let (want, _) = &want.clone().opened();
         if got.ty == *want {
             return got;
         }

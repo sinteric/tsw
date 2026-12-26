@@ -176,7 +176,7 @@ impl Out<'_> {
             (Ty::Str, Ty::Lits(b)) => self.find_lit(*b),
             (Ty::Bool, Ty::Is(b)) => self.is_flag(*b),
             (Ty::Never, _) => self.trap(TrapKind::Assert),
-            (Ty::Num(a), Ty::Num(Num::F64)) if from.int().is_some() => self.exact_number(*a),
+            _ if let (Some(a), Some(Num::F64)) = (from.int(), to.num()) => self.exact_number(a),
             (Ty::Null(x, _), Ty::Null(y, _)) => self.coerce_inside(x, y),
             (Ty::NullLit, Ty::Null(..)) => {
                 for v in to.vals() {
@@ -196,7 +196,7 @@ impl Out<'_> {
     fn coerce_inside(&mut self, from: &Ty, to: &Ty) {
         let same = !matches!(
             (from, to),
-            (Ty::Lits(_) | Ty::Num(_), _) | (_, Ty::Lits(_) | Ty::Is(_))
+            (Ty::Lits(_) | Ty::Num(_) | Ty::Nums(..), _) | (_, Ty::Lits(_) | Ty::Is(_))
         );
         if from == to || same {
             return;

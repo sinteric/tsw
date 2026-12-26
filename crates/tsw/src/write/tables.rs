@@ -23,11 +23,11 @@ impl Key {
         let Some(v) = inside(v) else {
             return Some(Key::Nothing);
         };
-        Some(match (v, t.there()) {
+        Some(match (v, t.there().num()) {
             (Fixed::Text(s), _) => Key::Text(s),
-            (Fixed::Bits(b), Ty::Num(Num::F64)) => Key::float(f64::from_bits(b)),
-            (Fixed::Bits(b), Ty::Num(Num::F32)) => Key::float(f64::from(f32::from_bits(b as u32))),
-            (Fixed::Bits(b), Ty::Num(n)) if n.bits() == 64 => Key::Bits(b),
+            (Fixed::Bits(b), Some(Num::F64)) => Key::float(f64::from_bits(b)),
+            (Fixed::Bits(b), Some(Num::F32)) => Key::float(f64::from(f32::from_bits(b as u32))),
+            (Fixed::Bits(b), Some(n)) if n.bits() == 64 => Key::Bits(b),
             (Fixed::Bits(b), _) => Key::Bits(u64::from(b as u32)),
             _ => return None,
         })
@@ -266,9 +266,9 @@ impl<'c> Out<'c> {
     }
 
     fn kept_key(&self, v: Fixed, t: &Ty) -> Fixed {
-        let minus = match t.there() {
-            Ty::Num(Num::F64) => (-0.0_f64).to_bits(),
-            Ty::Num(Num::F32) => u64::from((-0.0_f32).to_bits()),
+        let minus = match t.there().num() {
+            Some(Num::F64) => (-0.0_f64).to_bits(),
+            Some(Num::F32) => u64::from((-0.0_f32).to_bits()),
             _ => return v,
         };
         match v {

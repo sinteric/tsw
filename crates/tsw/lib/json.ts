@@ -411,6 +411,16 @@ function tsw$readName<K>(r: tsw$JsonIn, what: string): K {
   return key;
 }
 
+function tsw$readAmong<N>(r: tsw$JsonIn, all: N[], what: string): N {
+  tsw$readSpace(r);
+  const from = r.at;
+  const n = tsw$readJson<N>(r);
+  if (!all.includes(n)) {
+    throw tsw$unlike(r, from, what);
+  }
+  return n;
+}
+
 function tsw$readBoolean(r: tsw$JsonIn): boolean {
   const c = tsw$readSpace(r);
   if (c === 116 && tsw$holds(r.text, "true", r.at)) {

@@ -1,1 +1,1 @@
-1:1: abstract classes are not supported (there is no inheritance) [no-abstract]
+1:1: `abstract` is not part of the language: write what the classes share as an `interface`, and let each class `implements` it [no-abstract]

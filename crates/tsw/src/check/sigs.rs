@@ -67,7 +67,7 @@ impl<'s> Check<'s> {
             return Ok(t);
         }
         if let Some(d) = &prm.initializer
-            && self.const_shape(d, "").is_ok()
+            && self.const_shape(d, None).is_ok()
         {
             return Ok(match self.apart(d, None, false)?.1.ty.value() {
                 Ty::NullLit => return self.untyped_param(prm),
@@ -147,7 +147,7 @@ impl<'s> Check<'s> {
         let Fill::Value(d) = Fill::of(prm) else {
             return Ok(Fill::of(prm));
         };
-        if self.const_shape(d, "").is_err() {
+        if self.const_shape(d, None).is_err() {
             return fail(
                 d.span(),
                 "default-from-literals",

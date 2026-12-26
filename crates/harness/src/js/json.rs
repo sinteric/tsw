@@ -78,6 +78,35 @@ fn reference(r: &TSTypeReference) -> Shape {
     }
 }
 
+fn number(ty: &TSType) -> Option<f64> {
+    let TSType::TSLiteralType(t) = ty else {
+        return None;
+    };
+    match &t.literal {
+        TSLiteral::NumericLiteral(n) => Some(n.value),
+        TSLiteral::UnaryExpression(u) => match &u.argument {
+            Expression::NumericLiteral(n) => Some(-n.value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn among(all: &[&TSType]) -> Option<String> {
+    let all: Vec<f64> = all.iter().filter_map(|t| number(t)).collect();
+    if all.is_empty() {
+        return None;
+    }
+    let whole = all.iter().all(|v| v.fract() == 0.0);
+    let (after, base) = if whole {
+        ("n", "\"whole\", \"i64\"")
+    } else {
+        ("", "\"f64\"")
+    };
+    let shown: Vec<String> = all.iter().map(|v| format!("{v}{after}")).collect();
+    Some(format!("[\"among\", [{}], [{base}]]", shown.join(", ")))
+}
+
 fn shape(ty: &TSType) -> Shape {
     Ok(match ty {
         TSType::TSStringKeyword(_) => "[\"text\"]".into(),
@@ -96,14 +125,25 @@ fn shape(ty: &TSType) -> Shape {
             });
             format!("[\"tuple\", [{}]]", listed(parts)?)
         }
-        TSType::TSUnionType(t) => format!("[\"either\", [{}]]", listed(t.types.iter())?),
+        TSType::TSUnionType(t) => {
+            let (numbers, rest): (Vec<_>, Vec<_>) =
+                t.types.iter().partition(|t| number(t).is_some());
+            match (among(&numbers), rest.is_empty()) {
+                (None, _) => format!("[\"either\", [{}]]", listed(rest.into_iter())?),
+                (Some(all), true) => all,
+                (Some(all), false) => {
+                    format!("[\"either\", [{all}, {}]]", listed(rest.into_iter())?)
+                }
+            }
+        }
+        TSType::TSLiteralType(_) if number(ty).is_some() => among(&[ty]).expect("it is a number"),
         TSType::TSTypeLiteral(t) => fields(&t.members)?,
         TSType::TSLiteralType(t) => match &t.literal {
             TSLiteral::StringLiteral(s) => {
                 format!("[\"is\", {}]", json_string(s.value.as_str().unwrap_or("")))
             }
             TSLiteral::BooleanLiteral(b) => format!("[\"is\", {}]", b.value),
-            _ => return Err("a number as a type is not described".into()),
+            _ => return Err("this literal as a type is not described".into()),
         },
         TSType::TSTypeReference(r) => reference(r)?,
         other => return Err(format!("cannot describe the type at {:?}", other.span())),

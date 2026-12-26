@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ir::FuncId;
-use crate::known::Value;
+use crate::known::{Known, Value};
 use crate::typenames::list_name;
 use crate::types::{
     ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
@@ -101,6 +101,7 @@ impl Types {
     fn shown(&self, t: &Ty, to: Reader) -> String {
         match t {
             Ty::Num(n) => n.name().into(),
+            Ty::Nums(_, vals) => Known::listed(Rc::clone(vals)).shown(" | "),
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
             Ty::Dec => "decimal".into(),
@@ -221,6 +222,7 @@ impl Types {
         match t.plain() {
             Ty::Fn(k) => Ty::Fn(self.bare_fn(k)),
             Ty::Method(k) => Ty::Method(self.bare_fn(k)),
+            Ty::Nums(n, _) => Ty::Num(n),
             Ty::Array(el, seal, elems) => Ty::Array(Box::new(self.bare(&el)), seal, elems),
             Ty::Null(t, n) => Ty::Null(Box::new(self.bare(&t)), n),
             t => t,

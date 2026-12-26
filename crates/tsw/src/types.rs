@@ -4,7 +4,7 @@ use wasm_encoder::{Instruction, ValType};
 
 use oxc_span::Span;
 
-use crate::known::Known;
+use crate::known::{Known, Value};
 use crate::layout::ma;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -87,6 +87,7 @@ impl Own {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ty {
     Num(Num),
+    Nums(Num, Rc<[Value]>),
     Bool,
     Str,
     Dec,
@@ -128,8 +129,43 @@ impl Ty {
 
     pub(crate) fn num(&self) -> Option<Num> {
         match self {
-            Ty::Num(n) => Some(*n),
+            Ty::Num(n) | Ty::Nums(n, _) => Some(*n),
             _ => None,
+        }
+    }
+
+    pub(crate) fn compared(&self) -> bool {
+        matches!(
+            self,
+            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Lits(_)
+        )
+    }
+
+    pub(crate) fn nums(base: Num, vals: &[Value]) -> Ty {
+        let mut vals = vals.to_vec();
+        vals.sort_by(|a, b| a.number().total_cmp(&b.number()));
+        vals.dedup();
+        Ty::Nums(base, vals.into())
+    }
+
+    pub(crate) fn opened(self) -> (Ty, Option<Known>) {
+        let held = |vals: Rc<[Value]>| Some(Known::listed(vals));
+        match self {
+            Ty::Nums(n, vals) => (Ty::Num(n), held(vals)),
+            Ty::Null(t, nil) => match *t {
+                Ty::Nums(n, vals) => (Ty::Num(n).or(Some(nil)), held(vals)),
+                t => (Ty::Null(Box::new(t), nil), None),
+            },
+            t => (t, None),
+        }
+    }
+
+    pub(crate) fn held_to(self, known: Option<&Known>) -> Ty {
+        let vals = known.filter(|k| !k.fresh && !k.is_empty());
+        let nil = self.nil();
+        match (self.there(), vals) {
+            (Ty::Num(n), Some(k)) => Ty::nums(*n, &k.vals).or(nil),
+            _ => self,
         }
     }
 
@@ -284,7 +320,7 @@ impl Ty {
 
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {
         match self {
-            Ty::Num(n) => Some(n.val()),
+            Ty::Num(n) | Ty::Nums(n, _) => Some(n.val()),
             Ty::Bool | Ty::Is(_) | Ty::Res(_) | Ty::Lits(_) | Ty::Places => Some(ValType::I32),
             _ => None,
         }
@@ -309,7 +345,7 @@ impl Ty {
     pub(crate) fn elem_shift(&self) -> u32 {
         match self {
             Ty::Null(t, _) if !t.is_ptr() => 4,
-            Ty::Num(n) => n.shift(),
+            Ty::Num(n) | Ty::Nums(n, _) => n.shift(),
             _ => 2,
         }
     }

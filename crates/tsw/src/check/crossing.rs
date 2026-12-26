@@ -32,6 +32,14 @@ impl Check<'_> {
                 }
                 Ok(())
             }
+            Ty::Nums(..) => fail(
+                span,
+                "stays-in-program",
+                format!(
+                    "{} stays in the program: give the host the whole number type, and take each number apart where it comes in",
+                    self.name(t)
+                ),
+            ),
             Ty::Method(_) => fail(
                 span,
                 "stays-in-program",

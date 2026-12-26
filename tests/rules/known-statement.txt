@@ -1,1 +1,1 @@
-4:3: `for ... in` is not supported: go through the values with `for (const x of xs)` [known-statement]
+4:3: `for ... in` is not part of the language: go through the values with `for (const x of xs)`, and through the keys of a `Record` with `for (const k of Object.keys(r))` [known-statement]

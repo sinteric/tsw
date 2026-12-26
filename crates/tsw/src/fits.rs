@@ -1,4 +1,4 @@
-use crate::check::PATTERN;
+use crate::check::{PATTERN, mixed};
 use crate::ir::FuncId;
 use crate::known::Known;
 use crate::library::DATES;
@@ -56,6 +56,13 @@ fn holds(from: Option<&Known>, to: Option<&Known>) -> bool {
     }
 }
 
+fn narrowed(from: &Ty, known: Option<&Known>, to: &Ty) -> Ty {
+    match to.there() {
+        Ty::Nums(..) => from.clone().held_to(known),
+        _ => from.clone(),
+    }
+}
+
 fn is_object(t: &Ty) -> bool {
     matches!(t, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
 }
@@ -92,6 +99,7 @@ impl Types {
         match (from, to) {
             (from, to) if is_object(from) && is_object(to) => self.objects_fit(from, to, by),
             (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
+                let a = &narrowed(a, from.elem_known(), b);
                 holds(from.elem_known(), to.elem_known())
                     && self.spots_fit(k.as_deref(), w.as_deref(), by)
                     && by.sealed(*f, *t)
@@ -107,6 +115,10 @@ impl Types {
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => value,
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
+            (Ty::Nums(n, _), Ty::Num(m)) => n == m || value && mixed(*n, *m) == Some(*m),
+            (Ty::Nums(n, a), Ty::Nums(m, b)) => {
+                (n == m || value && mixed(*n, *m) == Some(*m)) && a.iter().all(|v| b.contains(v))
+            }
             (Ty::Is(_), Ty::Bool) => true,
             (from, Ty::Unknown) => ro_of(from) == Ro::Mut && self.error_class(from).is_some(),
             (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
@@ -235,6 +247,7 @@ impl Types {
         }
         let from = part(&self.fields(a.st)[i].1, a.ro);
         let to = part(to, b.ro);
+        let from = narrowed(&from, self.field_known(a.st, i), &to);
         let only_read = b.ro == Ro::Deep || self.structs[b.st].ro.get(j) == Some(&true);
         if only_read {
             return self.fits(&from, &to, false, by);
@@ -305,7 +318,7 @@ impl Types {
 
     fn literals_in(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
         match t {
-            Ty::Lits(_) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
+            Ty::Lits(_) | Ty::Nums(..) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
             Ty::Array(el, _, elems) => elems.is_some() || self.literals_in(el, seen),
             Ty::Null(t, _) => self.literals_in(t, seen),
             Ty::Struct(i, _) if !seen.contains(i) => {

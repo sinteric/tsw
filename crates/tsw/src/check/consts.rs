@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression, NewExpression,
-    ObjectPropertyKind, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
-    VariableDeclarator,
+    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression,
+    IdentifierReference, NewExpression, ObjectPropertyKind, UnaryOperator, VariableDeclaration,
+    VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -19,12 +19,22 @@ use super::resolve::Alias;
 use super::widen::Origin;
 use super::{C, Check, Fail, Frame, fail};
 
+type Me<'s> = Option<&'s VariableDeclarator<'s>>;
+
+fn name_of<'s>(d: &'s VariableDeclarator<'s>) -> Option<&'s str> {
+    match &d.id {
+        BindingPattern::BindingIdentifier(b) => Some(b.name.as_str()),
+        _ => None,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ConstDef<'s> {
     pub(crate) init: &'s Expression<'s>,
     pub(crate) ty: Ty,
     pub(crate) written: bool,
-    held: Option<(FuncId, Option<Known>)>,
+    pub(crate) known: Option<Known>,
+    held: Option<FuncId>,
 }
 
 fn holds_object(t: &Ty) -> bool {
@@ -38,14 +48,17 @@ fn holds_object(t: &Ty) -> bool {
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>]) {
+    pub(crate) fn note_consts(&mut self, decls: &[&'s VariableDeclaration<'s>]) {
         for v in decls {
             for d in v.declarations.iter().filter(|d| const_fn(v, d).is_none()) {
                 if let BindingPattern::BindingIdentifier(b) = &d.id {
-                    self.later_consts.push(b.name.as_str());
+                    self.const_decls.entry(b.name.as_str()).or_insert(d);
                 }
             }
         }
+    }
+
+    pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>]) {
         for v in decls {
             if v.kind != VariableDeclarationKind::Const {
                 let r = fail(
@@ -72,7 +85,16 @@ impl<'s> Check<'s> {
             );
         };
         let name = b.name.as_str();
+        let first = self
+            .const_decls
+            .get(name)
+            .is_some_and(|x| std::ptr::eq(*x, d));
+        if first && self.const_names.contains_key(name) {
+            return Ok(());
+        }
+        self.defining.push(d);
         let def = self.const_def(d, b.span, name);
+        self.defining.pop();
         if self.const_names.contains_key(name) {
             return def.map(|_| ());
         }
@@ -86,6 +108,22 @@ impl<'s> Check<'s> {
         self.const_names.insert(name, self.consts.len());
         self.consts.push(def);
         r
+    }
+
+    pub(crate) fn const_named(&mut self, name: &str, span: Span) -> C<Option<usize>> {
+        if let Some(d) = self.const_decls.get(name).copied()
+            && !self.const_names.contains_key(name)
+        {
+            if self.defining.iter().any(|x| std::ptr::eq(*x, d)) {
+                return fail(
+                    span,
+                    "type-depth",
+                    format!("the type of `{name}` needs itself here: write its type"),
+                );
+            }
+            self.module_const(d)?;
+        }
+        Ok(self.const_names.get(name).copied())
     }
 
     fn const_def(
@@ -109,7 +147,7 @@ impl<'s> Check<'s> {
         if taken {
             return taken_name(span, name);
         }
-        self.const_shape(init, name)?;
+        self.const_shape(init, Some(d))?;
         let want = match &d.type_annotation {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
             None => None,
@@ -132,14 +170,13 @@ impl<'s> Check<'s> {
             );
         }
         widenings::in_expr(&self.t, &x, &mut self.widenings);
-        let held = holds_object(&ty).then(|| {
-            let known = x.known.clone().filter(|_| !written);
-            (self.held_const(name, d.span, frame, x, ty.deep()), known)
-        });
+        let known = x.known.clone().filter(|_| !written);
+        let held = holds_object(&ty).then(|| self.held_const(name, d.span, frame, x, ty.deep()));
         Ok(ConstDef {
             init,
             ty,
             written,
+            known,
             held,
         })
     }
@@ -189,7 +226,7 @@ impl<'s> Check<'s> {
         r.map(|x| (frame, x))
     }
 
-    pub(crate) fn const_shape(&self, e: &'s Expression<'s>, me: &str) -> C<()> {
+    pub(crate) fn const_shape(&mut self, e: &'s Expression<'s>, me: Me<'s>) -> C<()> {
         match unparen(e) {
             Expression::NumericLiteral(_)
             | Expression::StringLiteral(_)
@@ -245,34 +282,15 @@ impl<'s> Check<'s> {
                 }
                 Ok(())
             }
-            Expression::Identifier(id) => {
-                let n = id.name.as_str();
-                if n == me {
-                    fail(
-                        id.span,
-                        "constants-above",
-                        format!("`{n}` cannot use itself"),
-                    )
-                } else if self.const_names.contains_key(n) {
-                    Ok(())
-                } else if self.later_consts.contains(&n) {
-                    fail(
-                        id.span,
-                        "constants-above",
-                        format!(
-                            "`{n}` is declared further down: a constant uses only the constants above it"
-                        ),
-                    )
-                } else {
-                    not_constant(id.span)
-                }
-            }
+            Expression::Identifier(id) => self.const_above(id, me),
             Expression::TSAsExpression(a) => match const_inner(a) {
                 Some(e) => self.const_shape(e, me),
                 None => not_constant(a.span),
             },
             Expression::CallExpression(c) if decimal_text(c) => Ok(()),
-            Expression::NewExpression(n) if ident_of(&n.callee) == Some(me) => {
+            Expression::NewExpression(n)
+                if ident_of(&n.callee).is_some_and(|n| Some(n) == me.and_then(name_of)) =>
+            {
                 self.const_shape(&n.callee, me)
             }
             Expression::NewExpression(n) if self.collection_made(n) => {
@@ -283,7 +301,32 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn const_args(&self, args: &'s [Argument<'s>], me: &str) -> C<()> {
+    fn const_above(&mut self, id: &'s IdentifierReference<'s>, me: Me<'s>) -> C<()> {
+        let n = id.name.as_str();
+        if Some(n) == me.and_then(name_of) {
+            return fail(
+                id.span,
+                "constants-above",
+                format!("`{n}` cannot use itself"),
+            );
+        }
+        let at = self.const_decls.get(n).map(|d| d.span.start);
+        if at.zip(me).is_some_and(|(at, me)| at > me.span.start) {
+            return fail(
+                id.span,
+                "constants-above",
+                format!(
+                    "`{n}` is declared further down: a constant uses only the constants above it"
+                ),
+            );
+        }
+        match self.const_named(n, id.span)? {
+            Some(_) => Ok(()),
+            None => not_constant(id.span),
+        }
+    }
+
+    fn const_args(&mut self, args: &'s [Argument<'s>], me: Me<'s>) -> C<()> {
         args.iter().try_for_each(|a| match a.as_expression() {
             Some(e) => self.const_shape(e, me),
             None => not_constant(a.span()),
@@ -298,9 +341,9 @@ impl<'s> Check<'s> {
         let Some(def) = self.consts[k].clone() else {
             return Err(Fail::Told);
         };
-        if let Some((func, known)) = def.held {
+        if let Some(func) = def.held {
             let ty = if self.in_const { def.ty } else { def.ty.deep() };
-            return Ok(Expr::new(Kind::Call(func, vec![]), ty, span).with(known));
+            return Ok(Expr::new(Kind::Call(func, vec![]), ty, span).with(def.known));
         }
         let outer = std::mem::replace(&mut self.in_const, true);
         let r = self.expr_as(def.init, &def.ty);

@@ -95,8 +95,10 @@ impl<'s> Check<'s> {
     fn literal_part(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let x = self.frozen(e, exp)?;
         match exp {
-            Some(Ty::Str) if x.ty == Ty::Str => Ok(x.with(None)),
-            Some(Ty::Null(t, _)) if **t == Ty::Str && x.ty == Ty::Str => Ok(x.with(None)),
+            Some(Ty::Str) if x.ty == Ty::Str => Ok(Expr { known: None, ..x }),
+            Some(Ty::Null(t, _)) if **t == Ty::Str && x.ty == Ty::Str => {
+                Ok(Expr { known: None, ..x })
+            }
             Some(t) if self.t.assignable(&x.ty, t) && !self.t.stored_alike(&x.ty, t) => {
                 Ok(self.convert(x, t))
             }

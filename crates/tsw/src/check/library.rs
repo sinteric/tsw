@@ -413,7 +413,7 @@ impl<'s> Check<'s> {
         m: &'s StaticMemberExpression<'s>,
         span: Span,
     ) -> C<()> {
-        if matches!(el, Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_)) {
+        if el.compared() {
             return Ok(());
         }
         fail(
@@ -462,12 +462,12 @@ impl<'s> Check<'s> {
 
     fn key_call(&mut self, args: Counted<'_, 's>) -> C<Expr> {
         let x = self.expr(args[0], None)?;
-        let ty = x.ty.clone();
+        let (ty, known) = (x.ty.clone(), x.known.clone());
         if !ty.there().num().is_some_and(Num::is_float) {
             return Ok(x);
         }
         let span = x.span;
-        Ok(Expr::new(Kind::Lib(Lib::Key, vec![x]), ty, span))
+        Ok(Expr::new(Kind::Lib(Lib::Key, vec![x]), ty, span).with(known))
     }
 
     fn found_in(&mut self, args: Counted<'_, 's>, span: Span) -> C<Expr> {

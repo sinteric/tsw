@@ -121,7 +121,7 @@ impl<'s> Check<'s> {
     }
 
     fn value_here(&self, name: &str) -> bool {
-        self.later_consts.contains(&name)
+        self.const_decls.contains_key(name)
             || self.const_names.contains_key(name)
             || self.named_target(name).is_some()
     }

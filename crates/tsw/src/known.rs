@@ -15,6 +15,13 @@ impl Value {
         Value::Num(if v == 0.0 { 0 } else { v.to_bits() })
     }
 
+    pub(crate) fn number(&self) -> f64 {
+        match self {
+            Value::Num(bits) => f64::from_bits(*bits),
+            _ => f64::NAN,
+        }
+    }
+
     pub(crate) fn truthy(&self) -> bool {
         match self {
             Value::Str(s) => !s.is_empty(),
@@ -62,6 +69,14 @@ impl Known {
         Known {
             vals: vals.into(),
             fresh,
+            sure: true,
+        }
+    }
+
+    pub(crate) fn listed(vals: Rc<[Value]>) -> Known {
+        Known {
+            vals,
+            fresh: false,
             sure: true,
         }
     }

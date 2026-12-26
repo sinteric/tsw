@@ -226,7 +226,7 @@ impl<'s> Check<'s> {
                     return Ok(());
                 };
                 let x = self.stepped(now, op, right, span)?;
-                self.convert(x, &declared)
+                self.fit(x, &declared, span)?
             }
         };
         self.set_local(&v, x, span, out)
@@ -398,6 +398,9 @@ impl<'s> Check<'s> {
             Some(op) => {
                 if let Some(k) = &to.known {
                     return self.outside(k, t, span);
+                }
+                if let (_, Some(_)) = t.clone().opened() {
+                    return self.lits_mismatch(&Ty::I64, None, t, span).map(|()| None);
                 }
                 let loose = from.as_ref().is_some_and(|from| self.loose_origin(from));
                 let Some(x) = self.operand((op, t), rhs, from, loose, span)? else {

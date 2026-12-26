@@ -213,7 +213,7 @@ impl<'s> Check<'s> {
             _ => fail(
                 at,
                 EXTENDS,
-                "a class extends only `Error` or a class made from it: keep any other object in a field, or use a union with `kind`",
+                "a class extends only `Error` or a class made from it: keep the other object in a field, or write what the two share as an `interface` that each `implements`",
             ),
         }
     }

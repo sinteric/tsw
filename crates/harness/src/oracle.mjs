@@ -743,12 +743,16 @@ function __single(word) {
 }
 function __fit(x, how) {
   const shape = __shape(how);
-  const [kind, a] = shape;
+  const [kind, a, b] = shape;
   switch (kind) {
     case "text": return x.text ?? __unfit();
     case "flag": return x.word === "true" || (x.word !== "false" && __unfit());
     case "null": return x.word === "null" ? null : __unfit();
     case "is": return (typeof a === "string" ? x.text === a : x.word === String(a)) ? a : __unfit();
+    case "among": {
+      const v = __fit(x, b);
+      return a.includes(v) ? v : __unfit();
+    }
     case "whole": {
       const [n, after] = __exact(x.word);
       const v = n / 10n ** BigInt(after);
@@ -814,7 +818,7 @@ function __written(x, how, gap, lead, deep) {
     case "null": return "null";
     case "text": case "is": case "flag": case "f64": return JSON.stringify(x);
     case "f32": return Number.isFinite(x) ? __f32s(x === 0 ? 0 : x) : "null";
-    case "whole": case "decimal": return String(x);
+    case "whole": case "decimal": case "among": return String(x);
     case "date": return JSON.stringify(String(x));
     case "list": return group("[", (w) => x.map((v) => w(v, a)), "]");
     case "tuple": return group("[", (w) => x.map((v, i) => w(v, a[i])), "]");

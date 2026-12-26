@@ -230,7 +230,7 @@ impl<'s> Check<'s> {
                 "`===` would ask whether two patterns are the same object: compare their texts, `a.source === b.source`",
             );
         }
-        if !matches!(ty, Ty::Str | Ty::Num(_) | Ty::Bool | Ty::Lits(_)) {
+        if !ty.compared() {
             return fail(
                 b.span,
                 "comparable-values",

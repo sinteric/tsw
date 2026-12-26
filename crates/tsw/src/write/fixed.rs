@@ -370,7 +370,7 @@ impl<'c> Out<'c> {
                 matches!(v, Fixed::Bits(x) if x == u64::from(*b)).then_some(v)?
             }
             (Ty::Never, _) => return None,
-            (Ty::Num(a), Ty::Num(Num::F64)) if !a.is_float() => {
+            _ if let (Some(a), Some(Num::F64)) = (from.int(), to.num()) => {
                 let Fixed::Bits(x) = v else { return None };
                 let v = if a.signed() {
                     i128::from(x as i64)

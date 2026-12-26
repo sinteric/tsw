@@ -21,8 +21,9 @@ use super::given::GIVEN;
 use super::infer::Code;
 use super::inherit::ERROR;
 use super::json::Coder;
+use super::left_out::{no_enum, one_signature};
 use super::named::param_names;
-use super::objects::{Body, bare};
+use super::objects::{Body, parts_of};
 use super::resolve::{Alias, is_lit_union};
 use super::sigs::host_rest;
 use super::stmt::NewVar;
@@ -132,19 +133,15 @@ pub(crate) fn taken_name<T>(span: Span, n: &str) -> C<T> {
 impl<'s> Check<'s> {
     pub(crate) fn program(&mut self, p: &'s Program<'s>) -> Vec<Export> {
         let mut d = Decls::default();
-        for st in &p.body {
+        for (i, st) in p.body.iter().enumerate() {
             if self.in_library(st.span()) && matches!(st, Statement::EmptyStatement(_)) {
                 continue;
             }
-            let r = self.collect(st, &mut d);
+            let one = one_signature(st, p.body.get(i + 1));
+            let r = one.and_then(|()| self.collect(st, &mut d));
             self.told(r);
         }
         self.register(&d);
-        if !self.diags.is_empty() {
-            return vec![];
-        }
-        self.fill(&d);
-        self.host_decls(&d);
         if !self.diags.is_empty() {
             return vec![];
         }
@@ -154,6 +151,12 @@ impl<'s> Check<'s> {
         for f in own {
             let r = self.declare_fn(f, &mut exports);
             self.told(r);
+        }
+        self.note_consts(&d.consts);
+        self.fill(&d);
+        self.host_decls(&d);
+        if !self.diags.is_empty() {
+            return vec![];
         }
         self.module_consts(&d.consts);
         self.keep_widened(false);
@@ -233,6 +236,7 @@ impl<'s> Check<'s> {
                 }
             }
             Declaration::VariableDeclaration(v) => collect_consts(v, exported, d),
+            Declaration::TSEnumDeclaration(e) => return no_enum(e),
             other => return fail(other.span(), "top-level-declarations", TOP_LEVEL),
         }
         Ok(())
@@ -367,6 +371,7 @@ impl<'s> Check<'s> {
             let r = self.fresh(n, id.span);
             if self.told(r).is_some() {
                 let st = self.new_class(n, c.span);
+                self.bodies.insert(st, Body::Class(c));
                 self.made_type(n, Ty::Struct(st, Ro::Mut));
             }
         }
@@ -375,14 +380,24 @@ impl<'s> Check<'s> {
                 && std::ptr::eq(*p, *t)
                 && let Some(ty) = self.object_type(name, t)
             {
-                if let (Ty::Struct(i, _), TSType::TSTypeLiteral(l)) = (&ty, bare(t)) {
-                    self.bodies.insert(*i, Body::Literal(&l.members));
-                }
+                self.note_body(name, &ty, t);
                 self.made_type(name, ty);
             }
         }
         self.note_dates();
         self.note_patterns();
+    }
+
+    fn note_body(&mut self, name: &'s str, ty: &Ty, t: &'s TSType<'s>) {
+        match (ty.there(), &parts_of(t).0[..]) {
+            (Ty::Struct(i, _), [TSType::TSTypeLiteral(l)]) => {
+                self.bodies.insert(*i, Body::Literal(&l.members));
+            }
+            (Ty::Union(u, _), _) => {
+                self.cases.insert(*u, (name, t));
+            }
+            _ => unreachable!("object_type made the type"),
+        }
     }
 
     fn class_at(&self, c: &Class<'s>) -> Option<usize> {
@@ -411,23 +426,19 @@ impl<'s> Check<'s> {
         }
         for (name, t, _) in &d.aliases {
             let r = match self.aliases.get(name).cloned() {
-                Some(Alias::Made(ty)) => self.fill_object(name, &ty, t),
+                Some(Alias::Made(ty)) => self.fill_once(&ty),
                 _ => self.resolve(t).map(|_| ()),
             };
             self.told(r);
         }
-        for i in &d.ifaces {
-            if let Some(Alias::Made(Ty::Struct(x, _))) = self.aliases.get(i.id.name.as_str())
-                && let Some(body) = self.bodies.get(x).copied()
-            {
-                let x = *x;
-                let r = self.fill_struct(x, body);
-                self.told(r);
-            }
-        }
-        for c in &d.uclasses {
-            if let Some(ci) = self.class_at(c) {
-                let r = self.class_fields(ci, c);
+        let ifaces = d.ifaces.iter().map(|i| i.id.name.as_str());
+        let classes = d
+            .uclasses
+            .iter()
+            .filter_map(|c| Some(c.id.as_ref()?.name.as_str()));
+        for name in ifaces.chain(classes) {
+            if let Some(Alias::Made(ty)) = self.aliases.get(name).cloned() {
+                let r = self.fill_once(&ty);
                 self.told(r);
             }
         }
