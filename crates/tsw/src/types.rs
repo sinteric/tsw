@@ -107,6 +107,7 @@ pub(crate) enum Ty {
     Is(bool),
     Places,
     Unknown,
+    Param(usize),
     Open,
 }
 
@@ -264,6 +265,7 @@ impl Ty {
                 | Ty::Fn(_)
                 | Ty::Method(_)
                 | Ty::Unknown
+                | Ty::Param(_)
         )
     }
 
@@ -467,6 +469,21 @@ pub(crate) struct UnionDef {
     pub(crate) tag: String,
     pub(crate) in_place: bool,
     pub(crate) variants: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Rigid {
+    Named(String, u32),
+    Part(usize, Ty),
+    Keys(Ty),
+    At(Ty, Ty),
+    Made(String, Vec<Ty>),
+}
+
+#[derive(Clone)]
+pub(crate) struct ParamDef {
+    pub(crate) rigid: Rigid,
+    pub(crate) bound: Option<Ty>,
 }
 
 #[derive(Clone)]

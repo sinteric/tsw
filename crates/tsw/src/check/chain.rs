@@ -144,8 +144,8 @@ impl<'s> Check<'s> {
     }
 
     fn step(&mut self, n: &'s BinaryExpression<'s>, l: Expr) -> C<Expr> {
-        let l = match l.ty {
-            Ty::Lits(_) => self.convert(l, &Ty::Str),
+        let l = match self.t.bound(&l.ty) {
+            Ty::Lits(_) => self.convert(self.apparent(l), &Ty::Str),
             _ => l,
         };
         let hint = (l.ty != Ty::Dec && !self.loose(&n.left, &l)).then(|| l.ty.clone());
@@ -154,7 +154,14 @@ impl<'s> Check<'s> {
     }
 
     fn pair(&mut self, n: &'s BinaryExpression<'s>, l: Expr, r: Expr) -> C<Expr> {
+        if is_cmp(n.operator) && self.any_order(&l.ty, &r.ty) {
+            return Ok(compare(n, l, r));
+        }
+        let (l, r) = (self.apparent(l), self.apparent(r));
         for (x, e) in [(&l, &n.left), (&r, &n.right)] {
+            if let Ty::Param(_) = x.ty.there() {
+                return self.no_sum(&x.ty, e.span());
+            }
             if let Ty::Mix(..) = x.ty.there() {
                 return self.one_part_first(&x.ty, e.span());
             }

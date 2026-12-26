@@ -91,6 +91,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn cut(&mut self, on: Expr, e: &'s Expression<'s>, dot: &str) -> C<Expr> {
+        let on = self.holding(on);
         let asked = matches!(&on.kind, Kind::Narrow(x, _) if x.ty.nil().is_some());
         let Ty::Null(t, _) = on.ty.clone() else {
             if asked && on.ty != Ty::NullLit {

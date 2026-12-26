@@ -539,7 +539,8 @@ impl<'s> Check<'s> {
             let from = Origin::of(object).field(name);
             return Ok(self.record_spot(&own, (on, key), from, None));
         }
-        on.ty = changing(on.ty);
+        on.ty = changing(self.t.bound(&on.ty));
+        self.has_name(&on.ty, name, span)?;
         if read && on_this.is_some() && self.fr().flow.is_unset(name) {
             return fail(
                 span,
@@ -595,6 +596,18 @@ impl<'s> Check<'s> {
         }
         self.change_ok(&c.object)?;
         let on = self.expr(&c.object, None)?;
+        if let Some(ty) = self.rigid_at(&on.ty, &c.expression, c.span)? {
+            let at = Expr::new(Kind::Null, Ty::I64, c.span);
+            return Ok(Spot {
+                to: Fact::bare(ty),
+                place: To::Place(Place::Index(on, at)),
+                from: None,
+                path: None,
+                of_this: None,
+                element: false,
+                touches: vec![],
+            });
+        }
         let on = self.match_texts(on);
         self.writable(&c.object, &on.ty)?;
         if self.t.tuple(&on.ty).is_some() {

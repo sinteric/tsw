@@ -131,6 +131,10 @@ impl<'s> Check<'s> {
         let kind = match &key {
             Ty::Str => RECORD,
             Ty::Lits(_) => KEYED,
+            Ty::Param(_) => {
+                let bound = self.record_type(Ty::Str, value.clone(), span)?;
+                return Ok(self.rigid_made(RECORD, vec![key, value], Some(bound)));
+            }
             t => {
                 let shown = self.name(t);
                 let instead = match t {
@@ -601,6 +605,8 @@ impl<'s> Check<'s> {
             ("keys" | "values" | "entries", [on]) => {
                 plain_call(c, name)?;
                 let x = self.expr(on, None)?;
+                self.keys_only(&x.ty, name, c.span)?;
+                let x = self.apparent(x);
                 let Some(own) = self.t.record(&x.ty) else {
                     return self.not_a_record(&x.ty, name, on, c.span);
                 };
@@ -610,6 +616,7 @@ impl<'s> Check<'s> {
             ("hasOwn", [on, key]) => {
                 plain_call(c, name)?;
                 let x = self.expr(on, None)?;
+                let x = self.apparent(x);
                 let Some(own) = self.t.record(&x.ty) else {
                     return self.not_a_record(&x.ty, name, on, c.span);
                 };

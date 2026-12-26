@@ -11,8 +11,6 @@ const COMPILE: &[&str] = &[
     "word-stats",
 ];
 
-const UNUSED_GENERIC_CLASS: &[&str] = &["event-emitter"];
-
 fn programs() -> BTreeMap<String, String> {
     std::fs::read_dir(root().join("tests/ordinary"))
         .expect("tests/ordinary exists")
@@ -42,9 +40,6 @@ fn ordinary_programs_that_compile() {
     let mut passed = vec![];
     for (name, src) in &programs {
         match tsw::compile(src) {
-            Ok(_) if UNUSED_GENERIC_CLASS.contains(&name.as_str()) => {
-                eprintln!("{name}: nothing in it is checked before a program uses its class");
-            }
             Ok(_) => passed.push(name.as_str()),
             Err(e) => eprintln!("{name}: {e}"),
         }

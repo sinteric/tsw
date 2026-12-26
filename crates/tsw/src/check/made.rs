@@ -121,7 +121,7 @@ impl<'s> Check<'s> {
     }
 
     fn always_made(&self, t: &Ty, name: &str, yes: bool, span: Span) -> C<()> {
-        if self.gcx.label.is_some() {
+        if self.in_instance() {
             return Ok(());
         }
         let always = if yes { "always" } else { "never" };

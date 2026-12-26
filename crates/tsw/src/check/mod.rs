@@ -64,6 +64,7 @@ mod objects;
 mod objlit;
 mod operators;
 mod optional;
+mod params;
 mod parts;
 mod powers;
 mod readonly;
@@ -73,6 +74,7 @@ pub(crate) mod regex;
 mod reshape;
 mod resolve;
 mod rest;
+mod rigid;
 mod sigs;
 mod statics;
 mod stmt;
@@ -104,6 +106,7 @@ use consts::ConstDef;
 use flow::{Fact, Flow};
 use generic::{GenCx, GenDecl, GenFn};
 use optional::{Cut, Learned};
+use params::Ask;
 use resolve::Alias;
 use widen::Origin;
 
@@ -310,6 +313,9 @@ pub(crate) struct Check<'s> {
     pub(crate) unsettled: BTreeMap<usize, objects::Unsettled>,
     pub(crate) variants: HashSet<usize>,
     pub(crate) filled: bool,
+    pub(crate) asks: Vec<Ask<'s>>,
+    pub(crate) asks_wait: bool,
+    pub(crate) for_all: Option<(&'s str, Vec<Ty>)>,
     pub(crate) inline_structs: objects::Names,
     pub(crate) inline_unions: objects::Names,
     pub(crate) union_parts: Vec<(usize, Vec<Ty>)>,
@@ -319,6 +325,7 @@ pub(crate) struct Check<'s> {
     pub(crate) host_fns: HashMap<&'s str, HostId>,
     pub(crate) hosts: Vec<ir::Host>,
     pub(crate) gcx: GenCx<'s>,
+    pub(crate) rigid: bool,
     pub(crate) gtypes: HashMap<&'s str, GenDecl<'s>>,
     pub(crate) gfns: HashMap<&'s str, GenFn<'s>>,
     pub(crate) ty_insts: HashMap<(&'s str, Vec<Ty>), Ty>,
@@ -384,11 +391,13 @@ pub(crate) fn check<'s>(
     p: &'s Program<'s>,
     input: &Input<'s>,
 ) -> Result<Checked, Vec<CompileError>> {
+    let faults = Check::faults_for_every_type(p, input);
     let mut wide = HashSet::new();
     loop {
         let mut cx = Check::new(input, wide);
         let exports = cx.program(p);
         if !cx.again {
+            faults.join(&mut cx.diags);
             return cx.checked(exports);
         }
         wide = cx.wide;
@@ -417,6 +426,9 @@ impl<'s> Check<'s> {
             unsettled: BTreeMap::new(),
             variants: HashSet::new(),
             filled: false,
+            asks: vec![],
+            asks_wait: false,
+            for_all: None,
             inline_structs: objects::Names::default(),
             inline_unions: objects::Names::default(),
             union_parts: vec![],
@@ -426,6 +438,7 @@ impl<'s> Check<'s> {
             host_fns: HashMap::new(),
             hosts: vec![],
             gcx: GenCx::default(),
+            rigid: false,
             gtypes: HashMap::new(),
             gfns: HashMap::new(),
             ty_insts: HashMap::new(),

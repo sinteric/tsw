@@ -6909,11 +6909,29 @@ export function f(): i64 {
   types, classes, arrays, `T | null`, resources, and other generic types,
   `Box<Box<i64>>`, `Pair<i64, string>[]`. A generic type can hold itself
   through an array or `| null`, `type Tree<T> = { v: T; kids: Tree<T>[] }`.
-- A generic type is always written with its type arguments, `Box<i64>`.
-- A call writes the type arguments, `first<i64>(xs)`, or leaves them to the
-  arguments, `first(xs)`. They come from the arguments alone: not from the
-  type the result is given to, and not from an arrow function's body. `new`
-  works the same way, `new Stack<i64>()` or `new Node(x, null)`.
+- A type parameter says what it needs with `extends`, its constraint:
+  `<T extends { id: string }>`, `<K extends string>`, `<K extends keyof T>`,
+  `<T extends Shape>`. The body may use what the constraint promises, and a
+  type argument that does not keep the promise is an error where it is given.
+  A string and a list keep `{ length: number }`, and `unknown[]` is a list of
+  anything.
+- A type parameter may have a default, `<T = i64>`, which is used where the
+  type argument is left out: `Box` is then `Box<i64>`. The ones with a default
+  come last.
+- A generic type is written with its type arguments, `Box<i64>`, unless each
+  has a default.
+- A call writes the type arguments, `first<i64>(xs)`, or leaves them out,
+  `first(xs)`. They come from the arguments first, then from the type that the
+  result is given to, then from what an arrow function returns, then from the
+  default, and at last from the constraint. `new` works the same way,
+  `new Stack<i64>()` or `new Node(x, null)`.
+- A parameter that extends strings, numbers, booleans or `keyof T` takes a
+  literal as its own type: with `K extends string`, `tag("a")` has `K` as
+  `"a"`, and with `K extends keyof T`, `pick(row, "id")` gives a `T["id"]`.
+- With `x: T` and `k: K`, where `K extends keyof T`, `x[k]` reads a `T[K]` and
+  `x[k] = v` sets one. `{ ...x, name: "b" }` of an `x: T` is a `T` again when
+  the constraint has a field `name` of that type, and so is
+  `{ ...x, ...changes }` with `changes: Partial<T>`.
 - A type argument can be readonly, `Box<Readonly<Point>>`, and a parameter
   can be read through `Readonly<Box<T>>`, `readonly T[]` or
   `ReadonlyArray<T>`. A `T` taken from a readonly argument stays readonly:
@@ -6922,22 +6940,23 @@ export function f(): i64 {
   by hand: `Box<i64>` and `Box<string>` are two object types, and
   `first<i64>` and `first<string>` are two functions. Nothing is boxed and
   no type is looked up while the program runs.
-- The body of a generic function or class is checked once for each set of
-  type arguments it is used with, so an operation on a `T` value has to
-  work for every type it is used with. When one does not, the error names
-  the use and where it is, `in \`total<string>\` called at 12:3: ...`. A
-  generic function, class or type that is never used is not checked.
+- The body of a generic function, class or type is checked once for every type
+  that its parameters may be, whether anything uses it or not. A `T` without a
+  constraint may be anything, so the body can keep it, pass it on, compare it
+  and test it with `typeof`, but not read a field of it.
+- It is then compiled for each set of type arguments, and a type can still ask
+  for more than the constraint says: `${x}` writes a number and not an object.
+  The error then names the use and where it is,
+  `in \`label<Point>\` called at 12:3: ...`. A test that is always the same for
+  one type argument is no error there, and the code behind it is left out.
 - `T | null` where `T` is already `X | null` is `X | null`.
 
-### `no-type-constraints`
+### `type-constraints`
 
-There are no constraints on type parameters: the body is checked for each
-type it is used with instead.
+The body of a generic uses only what every type its parameter may be has.
 
-```ts reject no-type-constraints
-type Named = { name: string };
-
-function nameOf<T extends Named>(x: T): string {
+```ts reject type-constraints
+function nameOf<T>(x: T): string {
   return x.name;
 }
 
@@ -6946,36 +6965,35 @@ export function f(): i64 {
 }
 ```
 
-```ts fix no-type-constraints
-type Named = { name: string };
-
-function nameOf<T>(x: T): string {
+```ts fix type-constraints
+function nameOf<T extends { name: string }>(x: T): string {
   return x.name;
 }
 
 export function f(): i64 {
-  const n: Named = { name: "ab" };
-  return nameOf(n).length;
+  return nameOf({ name: "ab" }).length;
 }
 ```
 
-### `no-default-type-arguments`
+### `outside-constraint`
 
-```ts reject no-default-type-arguments
-type Box<T = i64> = { v: T };
+```ts reject outside-constraint
+function longest<T extends { length: i64 }>(a: T, b: T): T {
+  return a.length < b.length ? b : a;
+}
 
 export function f(): i64 {
-  const b: Box<i64> = { v: 2 };
-  return b.v;
+  return longest(1, 2);
 }
 ```
 
-```ts fix no-default-type-arguments
-type Box<T> = { v: T };
+```ts fix outside-constraint
+function longest<T extends { length: i64 }>(a: T, b: T): T {
+  return a.length < b.length ? b : a;
+}
 
 export function f(): i64 {
-  const b: Box<i64> = { v: 2 };
-  return b.v;
+  return longest("ab", "abc").length;
 }
 ```
 
@@ -7024,39 +7042,6 @@ function empty<T>(): T[] {
 export function f(): i64 {
   const xs = empty<i64>();
   return xs.length;
-}
-```
-
-### `checked-per-use`
-
-`total<string>` makes the body add strings to an `i64`, so that use is the
-error.
-
-```ts reject checked-per-use
-function total<T>(xs: T[]): i64 {
-  let t = 0;
-  for (const x of xs) {
-    t += x;
-  }
-  return t;
-}
-
-export function f(): i64 {
-  return total(["a", "b"]);
-}
-```
-
-```ts fix checked-per-use
-function total<T>(xs: T[]): i64 {
-  let t = 0;
-  for (const x of xs) {
-    t += x;
-  }
-  return t;
-}
-
-export function f(): i64 {
-  return total([1, 2]);
 }
 ```
 

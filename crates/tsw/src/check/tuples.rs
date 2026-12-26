@@ -160,7 +160,7 @@ impl<'s> Check<'s> {
             return Ty::Open;
         };
         let args: Vec<Ty> = args.iter().map(|t| self.shaped(t, env, depth)).collect();
-        let inner: Vec<_> = params.into_iter().zip(args).collect();
+        let inner: Vec<_> = params.names.iter().copied().zip(args).collect();
         self.shaped(body, &inner, depth)
     }
 

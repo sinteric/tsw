@@ -11,6 +11,7 @@ impl Types {
             | Ty::Never
             | Ty::Is(_)
             | Ty::Unknown
+            | Ty::Param(_)
             | Ty::Mix(..)
             | Ty::Open
             | Ty::Method(_) => return None,

@@ -75,6 +75,9 @@ impl<'s> Check<'s> {
         let later = self.local_order(ss);
         for (i, s) in ss.iter().enumerate() {
             self.define_locals(&later, i, &mut out);
+            if self.never_runs() {
+                continue;
+            }
             let r = self.stmt(s, &mut out);
             self.told(r);
         }

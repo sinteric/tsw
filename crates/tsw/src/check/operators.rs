@@ -9,7 +9,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::fits::part;
 use crate::known::{Known, Value};
-use crate::types::{MAX_TYPE_DEPTH, Ro, Ty};
+use crate::types::{MAX_TYPE_DEPTH, Rigid, Ro, Ty};
 
 use super::flow::{Fact, Path};
 use super::generic::GenCx;
@@ -145,6 +145,9 @@ impl<'s> Check<'s> {
 
     pub(crate) fn keyof(&mut self, o: &'s TSTypeOperator<'s>) -> C<Ty> {
         let t = self.resolve(&o.type_annotation)?;
+        if let Ty::Param(_) = t {
+            return Ok(self.t.rigid(Rigid::Keys(t), None));
+        }
         if let Some(own) = self.t.record(&t) {
             return Ok(own.args[0].clone());
         }
@@ -225,26 +228,39 @@ impl<'s> Check<'s> {
         {
             return self.place_type(&on, n.value, x.span);
         }
-        match (self.resolve(index)?, self.t.record(&on)) {
-            (Ty::Num(_), _) => self.held_type(&on, x.span),
-            (key, Some(own)) if self.t.assignable(&key, &own.args[0]) => Ok(own.args[1].clone()),
+        let key = self.resolve(index)?;
+        let at = (index.span(), x.span);
+        if matches!(on, Ty::Param(_)) || matches!(key, Ty::Param(_)) {
+            return self.rigid_index(&on, &key, at);
+        }
+        self.type_at(&on, &key, at)
+    }
+
+    pub(crate) fn type_at(&mut self, on: &Ty, key: &Ty, (at, span): (Span, Span)) -> C<Ty> {
+        match (key, self.t.record(on)) {
+            (Ty::Num(_), _) => self.held_type(on, span),
+            (key, Some(own)) if self.t.assignable(key, &own.args[0]) => Ok(own.args[1].clone()),
             (Ty::Lits(set), None) => {
                 let mut all = vec![];
-                for name in self.t.lits[set].members.clone() {
-                    all.push((self.member_type(&on, &name, x.span)?, x.span));
+                for name in self.t.lits[*set].members.clone() {
+                    all.push((self.member_type(on, &name, span)?, span));
                 }
-                self.one_type_of(all, x.span)
+                self.one_type_of(all, span)
             }
-            (key, _) => fail(
-                index.span(),
-                KEYS_RULE,
-                format!(
-                    "{} is not a key of {}: write a field, `T[\"name\"]`, or `T[number]` for what a list holds",
-                    self.name(&key),
-                    self.name(&on)
-                ),
-            ),
+            (key, _) => self.no_key(on, key, at),
         }
+    }
+
+    pub(crate) fn no_key<T>(&self, on: &Ty, key: &Ty, at: Span) -> C<T> {
+        fail(
+            at,
+            KEYS_RULE,
+            format!(
+                "{} is not a key of {}: write a field, `T[\"name\"]`, or `T[number]` for what a list holds",
+                self.name(key),
+                self.name(on)
+            ),
+        )
     }
 
     fn place_type(&mut self, on: &Ty, i: f64, span: Span) -> C<Ty> {

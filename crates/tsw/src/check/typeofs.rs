@@ -54,6 +54,10 @@ impl Types {
     pub(crate) fn with_words(&self, t: &Ty, words: &[&str], kept: bool) -> Ty {
         let none = t.nil().map(none_word);
         self.only(t, &|part| match part {
+            Some(t @ Ty::Param(_)) => Some(match words {
+                [word] if kept => typeof_part(word).unwrap_or_else(|| t.clone()),
+                _ => t.clone(),
+            }),
             Some(t) => (words.contains(&self.word(t)) == kept).then(|| t.clone()),
             None => none
                 .is_some_and(|w| words.contains(&w) == kept)
@@ -62,10 +66,26 @@ impl Types {
     }
 
     fn lists(&self, t: &Ty, kept: bool) -> Ty {
+        let listed = self
+            .parts(t.there())
+            .iter()
+            .any(|t| self.sort(t) == Some(Sort::List));
         self.only(t, &|part| {
+            if let Some(t @ Ty::Param(_)) = part {
+                return (!kept || !listed).then(|| t.clone());
+            }
             let list = part.is_some_and(|t| self.sort(t) == Some(Sort::List));
             (list == kept).then(|| part.cloned().unwrap_or(Ty::NullLit))
         })
+    }
+}
+
+fn typeof_part(word: &str) -> Option<Ty> {
+    match word {
+        "string" => Some(Ty::Str),
+        "number" => Some(Ty::F64),
+        "boolean" => Some(Ty::Bool),
+        _ => None,
     }
 }
 
@@ -88,6 +108,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn typeof_arg(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
+        let x = self.apparent(x);
         match x.ty {
             Ty::Void => fail(e.span(), "void-is-not-a-value", "void value"),
             Ty::Unknown => fail(
@@ -164,7 +185,7 @@ impl<'s> Check<'s> {
     }
 
     fn same_word(&self, x: &Expr, word: &str, span: Span) -> C<()> {
-        if self.gcx.label.is_some() {
+        if self.in_instance() {
             return Ok(());
         }
         let words = self.t.words(&x.ty).into_iter();
@@ -196,6 +217,7 @@ impl<'s> Check<'s> {
             && !cut
         {
             let known = whole.known.clone().filter(|_| *ty == *whole.ty.there());
+            self.end_at_never(flow, ty);
             flow.learn(p, Fact::new(ty.clone(), known));
         }
         Ok(())
@@ -244,7 +266,7 @@ impl<'s> Check<'s> {
         };
         let x = self.typeof_arg(on)?;
         let (is, not) = (self.t.lists(&x.ty, true), self.t.lists(&x.ty, false));
-        if (is == Ty::Never || not == Ty::Never) && self.gcx.label.is_none() {
+        if (is == Ty::Never || not == Ty::Never) && !self.in_instance() {
             return fail(
                 c.span,
                 "known-literal",

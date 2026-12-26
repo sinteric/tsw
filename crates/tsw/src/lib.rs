@@ -55,6 +55,8 @@ mod regex;
 #[cfg(feature = "compile")]
 mod remainder;
 #[cfg(feature = "compile")]
+mod rigid;
+#[cfg(feature = "compile")]
 mod runtime;
 #[cfg(feature = "compile")]
 mod sitetable;

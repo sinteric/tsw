@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use oxc_span::Span;
+
 use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
 use crate::types::{Nil, Ty};
@@ -288,6 +290,7 @@ impl Check<'_> {
                     root: p.root,
                     names: rest.to_vec(),
                 };
+                self.end_at_never(flow, &on);
                 flow.learn(&whole, Fact::bare(on));
                 flow.forget(p);
                 if one {
@@ -295,7 +298,27 @@ impl Check<'_> {
                 }
             }
         }
+        self.end_at_never(flow, &f.ty);
         flow.learn(p, f);
+    }
+
+    pub(crate) fn end_at_never(&self, flow: &mut Flow, t: &Ty) {
+        if *t == Ty::Never && self.in_instance() {
+            *flow = Flow::dead();
+        }
+    }
+
+    pub(crate) fn in_instance(&self) -> bool {
+        self.gcx.label.is_some()
+    }
+
+    pub(crate) fn never_runs(&self) -> bool {
+        self.in_instance() && !self.live()
+    }
+
+    pub(crate) fn never_here(span: Span) -> Expr {
+        let x = Expr::new(Kind::Bool(false), Ty::Bool, span);
+        Expr::new(Kind::Narrow(Box::new(x), true), Ty::Never, span)
     }
 
     pub(crate) fn join(&self, a: Flow, b: Flow) -> Flow {

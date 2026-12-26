@@ -30,11 +30,13 @@ pub(crate) struct Mark {
     inline_structs: usize,
     inline_unions: usize,
     lits: usize,
+    params: usize,
+    asks: usize,
     classes: usize,
     resources: usize,
     hosts: usize,
     frames: Vec<FrameMark>,
-    pub(crate) flow: Flow,
+    pub(crate) flow: Option<Flow>,
 }
 
 impl Check<'_> {
@@ -51,6 +53,8 @@ impl Check<'_> {
             inline_structs: self.inline_structs.len(),
             inline_unions: self.inline_unions.len(),
             lits: self.t.lits.len(),
+            params: self.t.params.borrow().len(),
+            asks: self.asks.len(),
             classes: self.t.classes.len(),
             resources: self.t.resources.len(),
             hosts: self.hosts.len(),
@@ -65,7 +69,7 @@ impl Check<'_> {
                     sets: f.sets.len(),
                 })
                 .collect(),
-            flow: self.fr().flow.clone(),
+            flow: self.frames.last().map(|f| f.flow.clone()),
         }
     }
 
@@ -104,6 +108,8 @@ impl Check<'_> {
         self.inline_unions.truncate(m.inline_unions);
         self.union_parts.truncate(m.inline_unions);
         self.t.lits.truncate(m.lits);
+        self.t.params.borrow_mut().truncate(m.params);
+        self.asks.truncate(m.asks);
         self.t.classes.truncate(m.classes);
         self.t.resources.truncate(m.resources);
         self.hosts.truncate(m.hosts);
@@ -126,7 +132,9 @@ impl Check<'_> {
                 c.caps.truncate(at.caps);
             }
         }
-        self.f().flow = m.flow.clone();
+        if let (Some(f), Some(flow)) = (self.frames.last_mut(), &m.flow) {
+            f.flow = flow.clone();
+        }
     }
 }
 

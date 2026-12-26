@@ -259,7 +259,19 @@ call, so the budget covers the work between two awaits.
     sites of its own: a stop in it is at the call of it, and it spends budget
     only when it calls a function of the program. `check/targs.rs` works out
     type arguments: from the receiver, then the plain arguments, then the
-    place the result goes to, then what an arrow returns. `check/adapt.rs`
+    place the result goes to, then what an arrow returns, then the parameter's
+    default and at last its constraint. `check/params.rs` holds a generic's
+    parameters (`Params`) with what each one `extends` and its default, and
+    refuses a type argument that does not keep a constraint; one asked for while
+    the declarations are still being read waits in `asks`. A generic body is
+    compiled for each set of type arguments (`check/generic.rs`). Beside that a
+    second `Check`, with `rigid` set, checks each generic of the program once
+    for every type, with `Ty::Param` where its parameters stand, and keeps only
+    the errors: `check/rigid.rs` says what such a value can do, and `rigid.rs`
+    holds what is known of each (`ParamDef`), a parameter itself or a type made
+    from one, `keyof T`, `T[K]`, `Partial<T>`, `NonNullable<T>` or the part of
+    a `T` that a test left. In an instance a test that always gives the same is
+    no error, and what is behind it is not written. `check/adapt.rs`
     passes a function where more arguments are given than it takes, or values of
     a narrower type, `string` where it takes `string | i64`; a whole number does
     not become a `number` this way. `write/throws.rs`
@@ -744,8 +756,7 @@ that `crates/harness/package-lock.json` pins.
   with JavaScript's library. `COMPILE` names those that tsw compiles as they
   are, and those must pass `tsc` with tsw's library too and match Node when
   `tests/ordinary/runs/<name>.ts` calls them; the test prints the first error
-  of each of the others. `UNUSED_GENERIC_CLASS` names those that compile only
-  because nothing uses their generic class, whose body is checked per use.
+  of each of the others.
 - `crates/harness/tests/test262.rs`: every function in `tests/test262/` in wasm
   and in Node, and `tsc --strict` over them. `differs.ts` holds those that
   must differ, since tsw keeps the counts of a duration exact where JavaScript
@@ -822,6 +833,14 @@ that `crates/harness/package-lock.json` pins.
   getter that runs only when it is named, and a loop that leaves no memory
   behind. `tests/corpus/object_keys.ts` runs them against Node, and so do the
   generated object types (`crates/harness/src/generator/objects/keyed.rs`).
+- `crates/tsw/tests/generics.rs`: the errors of a generic that nothing uses, of
+  a type argument outside its constraint and of defaults, the use that an error
+  names, and what the check for every type leaves in a module, which is
+  nothing. `crates/tsw-host/tests/generics.rs`: on wasmi and on wasmtime,
+  records of the host through generics and back, a kept function and an `await`
+  with a compaction, `x as T` and the memory of a loop of spreads.
+  `tests/corpus/constraints.ts` runs them against Node, and so do the generated
+  object types (`crates/harness/src/generator/objects/generics.rs`).
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as
   const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against

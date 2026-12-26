@@ -1,6 +1,6 @@
 use oxc_ast::ast::{
     Class, ClassElement, MethodDefinitionKind, TSInterfaceDeclaration, TSType,
-    TSTypeParameterDeclaration, TSTypeParameterInstantiation,
+    TSTypeParameterInstantiation,
 };
 use oxc_span::Span;
 use std::rc::Rc;
@@ -15,7 +15,9 @@ use super::collections::walks;
 use super::equal::MISSING;
 use super::infer::Code;
 use super::objects::Body;
+use super::params::Params;
 use super::rest::Args;
+use super::rigid::ELSEWHERE;
 use super::targs::{Around, Early, Gives, Pats, Takes};
 use super::undo::Made;
 use super::{C, Check, Fail, fail};
@@ -46,7 +48,7 @@ pub(crate) enum GenKind<'s> {
 
 #[derive(Clone)]
 pub(crate) struct GenDecl<'s> {
-    pub(crate) params: Vec<&'s str>,
+    pub(crate) params: Params<'s>,
     pub(crate) kind: GenKind<'s>,
 }
 
@@ -59,58 +61,11 @@ pub(crate) struct Pending<'s> {
 #[derive(Clone)]
 pub(crate) struct GenFn<'s> {
     pub(crate) code: Code<'s>,
-    pub(crate) params: Vec<&'s str>,
+    pub(crate) params: Params<'s>,
     pub(crate) host: bool,
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn type_params(
-        &self,
-        tp: Option<&'s TSTypeParameterDeclaration<'s>>,
-    ) -> C<Vec<&'s str>> {
-        let mut out: Vec<&'s str> = vec![];
-        let Some(tp) = tp else {
-            return Ok(out);
-        };
-        for p in &tp.params {
-            let n = p.name.name.as_str();
-            if p.constraint.is_some() {
-                return fail(
-                    p.span,
-                    "no-type-constraints",
-                    format!(
-                        "type parameter constraints (`{n} extends ...`) are not supported: write `<{n}>`; each use is checked with its own type"
-                    ),
-                );
-            }
-            if p.default.is_some() {
-                return fail(
-                    p.span,
-                    "no-default-type-arguments",
-                    format!(
-                        "default type arguments (`{n} = ...`) are not supported: write `<{n}>` and give the type at each use"
-                    ),
-                );
-            }
-            if p.r#in || p.out || p.r#const {
-                return fail(
-                    p.span,
-                    "plain-parameters",
-                    format!("write the type parameter as plain `{n}`"),
-                );
-            }
-            if out.contains(&n) {
-                return fail(
-                    p.span,
-                    "one-definition",
-                    format!("duplicate type parameter `{n}`"),
-                );
-            }
-            out.push(n);
-        }
-        Ok(out)
-    }
-
     pub(crate) fn in_gen<T>(&mut self, g: GenCx<'s>, f: impl FnOnce(&mut Self) -> C<T>) -> C<T> {
         let saved = std::mem::replace(&mut self.gcx, g);
         let r = f(self);
@@ -120,13 +75,12 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn labelled(&self, mut e: CompileError) -> CompileError {
-        if let Some(l) = &self.gcx.label
+        if self.rigid && self.gcx.label.is_some() {
+            e.rule = Some(ELSEWHERE);
+        } else if let Some(l) = &self.gcx.label
             && e.rule != Some("generic-depth")
         {
             e.msg = format!("in {l}: {}", e.msg);
-            if e.rule == Some("type-mismatch") {
-                e.rule = Some("checked-per-use");
-            }
         }
         e
     }
@@ -147,13 +101,23 @@ impl<'s> Check<'s> {
 
     fn child_gen(
         &self,
-        n: &str,
+        (n, args): &(&'s str, Vec<Ty>),
         iname: &str,
         params: &[&'s str],
-        args: &[Ty],
         how: &str,
         span: Span,
     ) -> C<GenCx<'s>> {
+        let subst = params.iter().copied().zip(args.iter().cloned()).collect();
+        if self
+            .for_all
+            .as_ref()
+            .is_some_and(|own| own == &(*n, args.clone()))
+        {
+            return Ok(GenCx {
+                subst,
+                ..GenCx::default()
+            });
+        }
         if let Some(t) = args.iter().find(|t| matches!(t, Ty::Void | Ty::NullLit)) {
             return fail(
                 span,
@@ -178,7 +142,7 @@ impl<'s> Check<'s> {
             None => here,
         };
         Ok(GenCx {
-            subst: params.iter().copied().zip(args.iter().cloned()).collect(),
+            subst,
             label: Some(label),
             depth,
             at: self.gcx.at.or(Some(span)),
@@ -190,33 +154,36 @@ impl<'s> Check<'s> {
             let d = &self.gtypes[n];
             (d.params.clone(), d.kind)
         };
-        if args.len() != params.len() {
-            return fail(
-                span,
-                "type-argument-count",
-                format!(
-                    "`{}` takes {} type argument(s), got {}",
-                    shown(n),
-                    params.len(),
-                    args.len()
-                ),
-            );
-        }
+        let args = self.with_defaults(shown(n), &params, args, span)?;
         let key = (n, args);
         if let Some(t) = self.ty_insts.get(&key) {
             return Ok(t.clone());
         }
         let iname = self.inst_name(n, &key.1);
         if n.starts_with(PREFIX) && !self.in_library(span) {
-            self.keys_ok(&params, &key.1, span)?;
+            self.keys_ok(&params.names, &key.1, span)?;
         }
-        let g = self.child_gen(n, &iname, &params, &key.1, "used", span)?;
+        let g = self.child_gen(&key, &iname, &params.names, "used", span)?;
         if matches!(kind, GenKind::Res(_)) {
             self.never_missing(&iname, &key.1, span)?;
         }
+        let from = self.asks.len();
+        self.ask(&params, &key, &g, span);
+        let made = self.made_type_of(key, &iname, kind, g);
+        self.asked(from, made)
+    }
+
+    fn made_type_of(
+        &mut self,
+        key: (&'s str, Vec<Ty>),
+        iname: &str,
+        kind: GenKind<'s>,
+        g: GenCx<'s>,
+    ) -> C<Ty> {
+        let n = key.0;
         let made = match kind {
-            GenKind::Iface(_) => Ty::Struct(self.new_struct(&iname, None), Ro::Mut),
-            GenKind::Alias(t) => match self.in_gen(g.clone(), |s| Ok(s.object_type(&iname, t)))? {
+            GenKind::Iface(_) => Ty::Struct(self.new_struct(iname, None), Ro::Mut),
+            GenKind::Alias(t) => match self.in_gen(g.clone(), |s| Ok(s.object_type(iname, t)))? {
                 Some(made) => made,
                 None => {
                     let r = self.in_gen(g, |s| s.resolve(t))?;
@@ -224,15 +191,15 @@ impl<'s> Check<'s> {
                     return Ok(r);
                 }
             },
-            GenKind::Class(c) => return self.inst_class(c, &iname, key, g),
+            GenKind::Class(c) => return self.inst_class(c, iname, key, g),
             GenKind::Res(_) => {
                 let host_name = self.host_inst_name(n, &key.1);
-                Ty::Res(self.new_resource(&iname, host_name))
+                Ty::Res(self.new_resource(iname, host_name))
             }
         };
         self.note_own(n, &made, &key.1);
         self.note_type(key, &made);
-        self.in_gen(g, |s| s.fill_type(&iname, &made, kind))?;
+        self.in_gen(g, |s| s.fill_type(iname, &made, kind))?;
         Ok(made)
     }
 
@@ -323,7 +290,10 @@ impl<'s> Check<'s> {
         let GenFn { code, params, host } = self.gfns[n].clone();
         let iname = self.inst_name(n, &key.1);
         let host_name = self.host_inst_name(n, &key.1);
-        let g = self.child_gen(n, &iname, &params, &key.1, "called", span)?;
+        let g = self.child_gen(&key, &iname, &params.names, "called", span)?;
+        let from = self.asks.len();
+        self.ask(&params, &key, &g, span);
+        self.asked(from, Ok(()))?;
         let t = self.in_gen(g, |s| {
             if let (true, Code::Fn(f)) = (host, code) {
                 s.never_missing(&iname, &key.1, span)?;
@@ -354,7 +324,9 @@ impl<'s> Check<'s> {
         let takes = Takes {
             walks: walks(n),
             name: &called,
-            params: &params,
+            keeps: self.keep_literals(&params),
+            own: &params,
+            params: &params.names,
             pats,
             gives: code
                 .ret()
@@ -363,7 +335,7 @@ impl<'s> Check<'s> {
         };
         let (targs, early) = self.type_args(&takes, explicit, args, span)?;
         if n.starts_with(PREFIX) {
-            self.keys_ok(&params, &targs, span)?;
+            self.keys_ok(&params.names, &targs, span)?;
         }
         Ok((self.inst_fn(n, targs, span)?, early))
     }
@@ -394,7 +366,9 @@ impl<'s> Check<'s> {
         let takes = Takes {
             walks: false,
             name: &shown,
-            params: &params,
+            keeps: self.keep_literals(&params),
+            own: &params,
+            params: &params.names,
             pats,
             gives: Gives::New(n),
             around: Around { on: None, exp },
@@ -437,6 +411,7 @@ impl<'s> Check<'s> {
                 format!("`{n}` takes no type arguments"),
             ),
             (Some(_), false) => fail(span, "known-name", format!("unknown type `{n}`")),
+            (None, true) if self.all_default(n) => self.inst_type(n, vec![], span).map(Some),
             (None, true) => fail(
                 span,
                 "generic-needs-arguments",

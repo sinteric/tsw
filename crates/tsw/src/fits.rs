@@ -2,7 +2,7 @@ use crate::check::{PATTERN, mixed};
 use crate::ir::FuncId;
 use crate::known::Known;
 use crate::library::DATES;
-use crate::types::{Elems, Method, Nil, Num, Own, Ro, Seal, Shape, Ty};
+use crate::types::{Elems, Method, Nil, Num, Own, Rigid, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,6 +107,8 @@ impl Types {
         }
         let value = value || by.any_form;
         match (from, to) {
+            (from, Ty::Param(p)) if self.fits_rigid(from, *p, by) => true,
+            (Ty::Param(p), to) => self.rigid_fits(*p, to, value, by),
             (from, to) if is_object(from) && is_object(to) => self.objects_fit(from, to, by),
             (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {
                 let a = &narrowed(a, from.elem_known(), b);
@@ -147,6 +149,52 @@ impl Types {
             (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.fits(a, b, value, by),
             (f, Ty::Null(t, _)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
+            _ => false,
+        }
+    }
+
+    fn rigid_fits(&self, p: usize, to: &Ty, value: bool, by: &mut Trust) -> bool {
+        if let Ty::Null(t, _) = to
+            && self.rigid_fits(p, t, value, by)
+        {
+            return true;
+        }
+        let def = self.param(p);
+        match &def.rigid {
+            _ if *to == Ty::Param(p) => return true,
+            Rigid::Part(whole, _) if self.rigid_fits(*whole, to, value, by) => return true,
+            Rigid::Made(name, args)
+                if name == "NonNullable" && self.fits(&args[0], to, value, by) =>
+            {
+                return true;
+            }
+            Rigid::At(on, key) => {
+                if let Ty::Param(q) = to
+                    && let Rigid::At(other, all) = &self.param(*q).rigid
+                {
+                    return on == other && self.fits(key, all, value, by);
+                }
+            }
+            _ => {}
+        }
+        let bound = def.bound.as_ref();
+        bound.is_some_and(|b| self.fits(b, to, value, by))
+    }
+
+    fn fits_rigid(&self, from: &Ty, p: usize, by: &mut Trust) -> bool {
+        let def = self.param(p);
+        match (from, &def.rigid) {
+            (Ty::Lits(set), Rigid::Keys(on)) => {
+                let on = self.bound(on);
+                let all = self.members(&on);
+                let has = |n: &String| all.iter().all(|i| self.field_named(*i, n).is_some());
+                !all.is_empty() && self.lits[*set].members.iter().all(has)
+            }
+            (from, Rigid::Made(name, args))
+                if matches!(&name[..], "Partial" | "Pick" | "Omit" | "Readonly") =>
+            {
+                self.fits(from, &args[0], false, by)
+            }
             _ => false,
         }
     }

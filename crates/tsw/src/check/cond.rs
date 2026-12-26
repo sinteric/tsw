@@ -96,6 +96,7 @@ impl<'s> Check<'s> {
             _ => {}
         }
         let x = self.expr(e, None)?;
+        let x = self.testable(x);
         self.can_test(&x.ty, e.span())?;
         if let Some(ask) = ask {
             let clear = self.clear_test(&x, ask);
@@ -118,6 +119,7 @@ impl<'s> Check<'s> {
         let name = self.name(t);
         match inner {
             Ty::Bool | Ty::Str | Ty::Num(_) | Ty::Lits(_) | Ty::NullLit | Ty::Never => Ok(()),
+            Ty::Param(_) => Ok(()),
             Ty::Dec => fail(
                 span,
                 "boolean-conditions",
@@ -192,7 +194,9 @@ impl<'s> Check<'s> {
             Ty::Never if truthy => plain,
             Ty::Never => rest,
             ty if truthy => Fact::new(ty, known),
-            Ty::Bool | Ty::Str | Ty::Num(_) | Ty::Lits(_) => Fact::new(f.ty.clone(), known),
+            Ty::Bool | Ty::Str | Ty::Num(_) | Ty::Lits(_) | Ty::Param(_) => {
+                Fact::new(f.ty.clone(), known)
+            }
             _ => rest,
         }
     }
@@ -249,6 +253,10 @@ impl<'s> Check<'s> {
         while let Some(own) = rights.pop() {
             let r = &own.right;
             self.f().flow = go;
+            if self.never_runs() {
+                go = Flow::dead();
+                break;
+            }
             let hint = match (exp, &parts[0].ty) {
                 (Some(t), _) => Some(t.clone()),
                 (None, _) if and => None,

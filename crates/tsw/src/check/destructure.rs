@@ -260,7 +260,7 @@ impl<'s> Check<'s> {
             origin,
             frozen,
         } = from;
-        let held = self.held(x, out);
+        let held = self.held(self.apparent(x), out);
         let Kind::Local(id) = held.kind else {
             unreachable!("a held value is a local")
         };

@@ -221,11 +221,12 @@ impl<'s> Check<'s> {
             sure: k.sure && !check,
             ..k
         });
-        if f.ty == x.ty {
+        let ty = self.t.part_of(&x.ty, f.ty.clone());
+        if ty == x.ty {
             return x.with(known);
         }
         let (span, loose) = (x.span, x.loose);
-        let x = Expr::new(Kind::Narrow(Box::new(x), check), f.ty.clone(), span).with(known);
+        let x = Expr::new(Kind::Narrow(Box::new(x), check), ty, span).with(known);
         Expr { loose, ..x }
     }
 
@@ -290,7 +291,9 @@ impl<'s> Check<'s> {
                     return self.number(n, exp, true, u.span);
                 }
                 let x = self.expr(&u.argument, exp)?;
+                let x = self.apparent(x);
                 match &x.ty {
+                    Ty::Param(_) => return self.no_sum(&x.ty, u.span),
                     Ty::Num(_) => {}
                     Ty::Dec => {
                         let fix = format!("({}).neg()", self.text(u.argument.span()));
@@ -462,6 +465,9 @@ impl<'s> Check<'s> {
     }
 
     fn near(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
+        if self.never_runs() {
+            return Ok(Self::never_here(e.span()));
+        }
         if number_of(want).is_none() {
             return self.expr_as(e, want);
         }
@@ -481,14 +487,23 @@ impl<'s> Check<'s> {
             ((&c.consequent, yes), (&c.alternate, no))
         };
         self.f().flow = f1;
-        let x = self.arm(first, hint.unwrap_or(&Ty::NullLit))?;
+        let x = if self.never_runs() {
+            Self::never_here(first.span())
+        } else {
+            self.arm(first, hint.unwrap_or(&Ty::NullLit))?
+        };
         let after = std::mem::replace(&mut self.f().flow, f2);
         let near = match (hint, &x.ty) {
+            (hint, Ty::Never) => hint.cloned().unwrap_or(Ty::NullLit),
             (Some(t), Ty::NullLit) => t.clone(),
             _ if self.loose(first, &x) && hint.is_none() => Ty::NullLit,
             (_, t) => t.clone().value(),
         };
-        let y = self.arm_with(second, &near, &[Origin::of(first)])?;
+        let y = if self.never_runs() {
+            Self::never_here(second.span())
+        } else {
+            self.arm_with(second, &near, &[Origin::of(first)])?
+        };
         self.join_flow(after);
         let known = self.known_either(&x, &y);
         let loose = self.loose(first, &x) && self.loose(second, &y);
@@ -522,6 +537,7 @@ impl<'s> Check<'s> {
         }
         let hint = exp.map(|t| t.clone().or(Some(Nil::Either)));
         let left = self.expr(&l.left, hint.as_ref())?;
+        let left = self.holding(left);
         let null = left.ty == Ty::NullLit;
         let never = !null && !matches!(left.ty, Ty::Null(..));
         let first = self.own(&left).known.filter(|_| never);
@@ -571,6 +587,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn asserted(&self, x: Expr, span: Span) -> C<Expr> {
+        let x = self.holding(x);
         match x.ty.clone() {
             Ty::Null(t, _) => {
                 let (known, loose) = (x.known.clone(), x.loose);
@@ -819,8 +836,20 @@ impl<'s> Check<'s> {
 
     pub(crate) fn printed(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
+        let any = matches!(x.ty, Ty::Param(_));
+        let x = self.apparent(x);
         match &x.ty {
             t if self.t.written(t) => Ok(x),
+            Ty::Param(p) if self.t.is_keys(*p) => fail(
+                e.span(),
+                super::rigid::RULE,
+                format!(
+                    "{} may be a symbol in TypeScript: write `String(...)` around it",
+                    self.name(&x.ty)
+                ),
+            ),
+            Ty::Param(_) => Ok(x),
+            Ty::Mix(..) if any => Ok(x),
             Ty::Mix(..) => self.one_part_first(&x.ty, e.span()),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
             t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),

@@ -5,10 +5,7 @@ use harness::{
     tsc, with_world,
 };
 
-const REFUSED: &[(&str, &str)] = &[
-    ("rules.md fix checked-per-use", "TS2365"),
-    ("rules.md fix no-type-constraints", "TS2339"),
-];
+const REFUSED: &[(&str, &str)] = &[];
 
 const REFUSED_GENERATED: &[&str] = &[];
 

@@ -266,6 +266,14 @@ impl<'s> Check<'s> {
         Ty::Lits(self.t.lit_set(all))
     }
 
+    pub(crate) fn is_member(&self, (set, members): (usize, &[usize]), t: &Expression<'_>) -> bool {
+        let Expression::StringLiteral(s) = unparen(t) else {
+            return true;
+        };
+        let at = self.t.lit_index(set, s.value.as_str().unwrap_or(""));
+        at.is_some_and(|k| members.contains(&k))
+    }
+
     pub(crate) fn lit_case(
         &self,
         (set, members): (usize, &[usize]),

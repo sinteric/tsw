@@ -190,11 +190,14 @@ impl<'s> Check<'s> {
     pub(crate) fn object_of(&mut self, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
         let Expression::ThisExpression(t) = unparen(&m.object) else {
             let on = self.expr(&m.object, None)?;
-            return if m.optional {
-                self.cut(on, &m.object, ".")
+            let on = if m.optional {
+                self.cut(on, &m.object, ".")?
             } else {
-                Ok(on)
+                on
             };
+            let on = self.apparent(on);
+            self.has_name(&on.ty, m.property.name.as_str(), m.span)?;
+            return Ok(on);
         };
         if m.optional {
             return self.no_cut("`this`", t.span, ".");
@@ -230,6 +233,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn member(&mut self, on: Expr, name: &str, span: Span) -> C<Expr> {
+        let on = self.apparent(on);
+        self.has_name(&on.ty, name, span)?;
         if let Some(own) = self.record_here(&on.ty, span) {
             return self.record_member(&own, on, name, span);
         }
@@ -329,6 +334,9 @@ impl<'s> Check<'s> {
         if c.optional {
             on = self.cut(on, &c.object, "")?;
         }
+        if let Some(ty) = self.rigid_at(&on.ty, &c.expression, c.span)? {
+            return Ok(Expr::new(Kind::Null, ty, c.span));
+        }
         on = self.match_texts(on);
         if matches!(on.ty, Ty::Str | Ty::Lits(_)) {
             return self.character(on, c);
@@ -388,6 +396,7 @@ impl<'s> Check<'s> {
                 "index-arrays",
                 "a string does not change: make a new one, `s.slice(0, i) + c + s.slice(i + 1)`",
             ),
+            Ty::Param(_) => self.any_type(t, "has no elements", "unknown[]", span),
             _ => fail(
                 span,
                 "index-arrays",
