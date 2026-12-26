@@ -384,3 +384,21 @@ fn a_number_as_text_says_what_it_takes() {
         refused(rule, &text(code), says);
     }
 }
+
+#[test]
+fn every_part_of_the_library_has_a_name_of_its_own() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/lib");
+    let mut names = std::collections::HashSet::new();
+    for file in std::fs::read_dir(dir).expect("the library has a folder") {
+        let text = std::fs::read_to_string(file.expect("a file").path()).expect("reads");
+        for line in text.lines() {
+            let mut words = line.split(|c: char| !(c.is_alphanumeric() || "$_".contains(c)));
+            let kind = words.next().unwrap_or_default();
+            let name = words.next().unwrap_or_default();
+            if ["function", "type", "const", "class"].contains(&kind) && name.starts_with("tsw$") {
+                assert!(names.insert(name.to_owned()), "two parts are named {name}");
+            }
+        }
+    }
+    assert!(names.len() > 300);
+}

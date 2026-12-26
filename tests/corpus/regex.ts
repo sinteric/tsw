@@ -56,3 +56,16 @@ export function dflt(): string { const [w, a, b] = /(a)|(b)/.exec("b") ?? []; co
 export function narrow(): string { const m = /(a)|(b)/.exec("b"); if (m && m[2] !== null) return m[2]; if (m && m[1] !== null) return m[1]; return "x"; }
 export function narrow2(p: string): string { const m = first(/(a)|(b)/, p); if (m && m[2] !== null) return m[2] + m[0]; if (m !== null && m[1] !== null) return m[1]; return "x"; }
 export function narrow3(): string { return narrow2("a") + narrow2("b") + narrow2("c"); }
+function read(p: string, f: string = ""): RegExp { const r = parseRegExp(p, f); if (!r.ok) throw new Error(r.error); return r.pattern; }
+function good(p: string, f: string = ""): string { return parseRegExp(p, f).ok ? "y" : "n"; }
+export function parsed(): string { return ["a", "(a|b)+?", "[^]", "(", ")", "*", "a{2,1}", "[z-a]", "(?<a>)(?<a>)", "\\", "(?<n>x)\\k<n>", "(?<n>x)\\k<m>", "]", "a|"].map((p) => good(p) + good(p, "u")).join(" ") + good("a", "q") + good("a", "gg"); }
+export function parsedInfo(): string { return [read("a/b\n", "mig"), read(""), read("[/]\\/", "su")].map((p) => `${p} ${p.source} ${p.flags} ${p.global} ${p.ignoreCase} ${p.multiline} ${p.dotAll} ${p.unicode}`).join("|"); }
+export function parsedNest(): string { return ["^(?:a+)*ab", "(?:a+|b)*bc", "(?:[ab]+c?)*abc", "(a{0,3})*ab", "(?:a*?b)*ba"].map((p) => { const m = read(p).exec("aaababbcababcabba"); return m === null ? "-" : `${m.index}${m[0]}`; }).join(" "); }
+export function parsedCase(): string { return ["ſ", "k", "ß", "σ", "[^k]", "\\w", "ǆ", "İ"].map((p) => ["i", "iu"].map((f) => "kKKsſSßẞσςΣǅǄǆiİıé".replace(read(p, "g" + f), "")).join()).join("|"); }
+export function parsedUses(p: string): string {
+  const all = read("(?<word>[a-z\\p{L}]+)(\\d)?", "gu"), one = read("(?<word>[a-z\\p{L}]+)(\\d)?", "u");
+  const m = one.exec(p);
+  return `${one.test(p)} ${m?.index ?? -1} ${m?.[1] ?? "~"} ${m?.[2] ?? "~"} ${m?.groups?.word ?? "~"} ${p.search(one)} `
+    + p.replace(all, (x) => `<${x}>`) + p.replaceAll(all, "$") + p.split(read("[\\d ]", "")).join("+") + [...p.matchAll(all)].map((m) => `${m[0]}${m.index}`).join();
+}
+export function parsedAll(): string { return ["ab1 가나2 😀x", "", "12"].map((t) => parsedUses(t)).join("\n"); }

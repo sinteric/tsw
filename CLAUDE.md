@@ -216,6 +216,14 @@ call, so the budget covers the work between two awaits.
     always hold text; `check/recall.rs` finds a pattern with `g` that is
     passed to a function which tests with it; `lib/regex.ts` has the walks,
     `replace` and `split` over what a search found.
+    `parseRegExp` is `lib/patterns.ts`: it reads a pattern from text into a
+    tree, writes that as rows of five numbers and searches by them, so a
+    `RegExp` holds either the number of a written pattern or such rows
+    (`tsw$foundAny`). The letters' other cases and the sets of `\p{...}` that
+    it needs are the text `regex/characters.txt`; a unit test in
+    `regex/table.rs` says how that text is made from `regex-syntax` and
+    `regex/names.txt`, and `TSW_BLESS=1 cargo test -p tsw --lib` writes it
+    again.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -610,7 +618,7 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/records.rs`), and one in sixteen with dates of
   every kind in lists, objects and generic calls
   (`crates/harness/src/generator/dates.rs`), and one in sixteen with random
-  regular expressions over random texts
+  regular expressions, written or read with `parseRegExp`, over random texts
   (`crates/harness/src/generator/patterns.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
@@ -687,7 +695,10 @@ that `crates/harness/package-lock.json` pins.
   wasmtime, searches of long texts with no budget to spend, a back-reference
   that spends it, patterns and matches that a kept function holds and that go
   on after an `await` and a compaction, and a pattern from a list with the
-  wrong flags. `tests/corpus/regex.ts` runs them against Node.
+  wrong flags. `crates/tsw-host/tests/parsed_regex.rs`: the same for patterns
+  that `parseRegExp` reads, with the reasons it gives, patterns made to be
+  large, and every property against the written pattern.
+  `tests/corpus/regex.ts` runs them against Node.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records
@@ -1011,7 +1022,9 @@ that `crates/harness/package-lock.json` pins.
   `cargo +nightly fuzz run check` feeds arbitrary text to the compiler and
   fails on a panic; `cargo +nightly fuzz run files` does the same with text
   cut into files at each NUL byte; `cargo +nightly fuzz run differential` turns the input
-  bytes into a random program and fails on a difference from Node.
+  bytes into a random program and fails on a difference from Node. A random
+  regular expression that Node does not finish in five seconds is not compared
+  (`Checker::skipping_slow`).
 
 The Node side follows the language, not JavaScript: values of every integer
 type are BigInt, `+ - *`, unary `-`, `<<` and `idiv` trap outside the

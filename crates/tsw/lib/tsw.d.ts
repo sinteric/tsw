@@ -249,6 +249,11 @@ interface RegExp {
   toString(): string;
 }
 
+declare function parseRegExp(
+  text: string,
+  flags?: string,
+): { ok: true; pattern: RegExp } | { ok: false; error: string };
+
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };

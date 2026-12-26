@@ -1028,6 +1028,7 @@ impl Printer<'_> {
                 "String" if self.arg_is_f32(&c.arguments) => "__f32s",
                 "parseI64" => "__pint",
                 "parseF64" => "__pnum",
+                "parseRegExp" => "__pread",
                 n => n,
             }),
             Expression::Super(_) => self.w("super"),

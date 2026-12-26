@@ -101,7 +101,7 @@ impl Set {
         false
     }
 
-    fn holds(&self, c: u32) -> bool {
+    pub(crate) fn holds(&self, c: u32) -> bool {
         let at = self.ranges.partition_point(|r| r.1 < c);
         self.ranges.get(at).is_some_and(|r| r.0 <= c)
     }
@@ -173,7 +173,7 @@ fn upper(c: char) -> Option<u32> {
     (single && kept).then_some(u32::from(up))
 }
 
-fn cased() -> &'static [(u32, u32)] {
+pub(crate) fn cased() -> &'static [(u32, u32)] {
     static CASED: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
     CASED.get_or_init(|| {
         ('\0'..='\u{ffff}')

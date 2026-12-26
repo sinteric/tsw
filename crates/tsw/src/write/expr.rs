@@ -364,6 +364,7 @@ impl<'c> Out<'c> {
                 self.e(I::I64Load32U(ma(0, 2)));
             }
             Lib::At => self.element_at(&args[0], &args[1]),
+            Lib::Put => self.put(&args[0], &args[1], &args[2]),
             Lib::Resize => self.resize(&args[0], &args[1]),
             Lib::Copy => self.copy_elements(args),
             Lib::Hash => self.key_hash(&args[0]),
@@ -372,6 +373,7 @@ impl<'c> Out<'c> {
             Lib::Forget => self.forget(args),
             Lib::Rank => self.rank(&args[0]),
             Lib::Found => self.found(args),
+            Lib::Spend => self.spend(),
             Lib::ToBits => {
                 self.expr(&args[0]);
                 self.e(I::I64ReinterpretF64);

@@ -93,6 +93,11 @@ const USES: &[Case] = &[
         "const x = /a|b/.test(s);",
     ),
     (
+        "regex-in-program",
+        r#"const x = new RegExp(s + "$", "g");"#,
+        r#"const x = parseRegExp(s + "$", "g");"#,
+    ),
+    (
         "type-mismatch",
         r#"const x = s.search("a\\.b");"#,
         r"const x = s.search(/a\.b/);",
@@ -197,6 +202,25 @@ fn a_pattern_with_too_many_groups_is_refused_quickly() {
         assert!(e.msg.contains(says), "{e}");
         assert!(start.elapsed().as_secs() < 2, "{e}");
     }
+}
+
+#[test]
+fn a_pattern_from_text_is_looked_at_before_it_is_used() {
+    let of = |code: &str| compile(&body(code)).map_err(|e| e.rule).err();
+    let used = "const r = parseRegExp(s); const x = r.pattern.test(s);";
+    assert_eq!(of(used), Some(Some("check-kind-first")));
+    let checked = "const r = parseRegExp(s, \"i\"); if (r.ok) { const x = r.pattern.test(s); } else { const e: string = r.error; }";
+    assert_eq!(of(checked), None);
+}
+
+#[test]
+fn only_a_module_that_reads_patterns_holds_the_reader() {
+    let size = |code: &str| {
+        let out = compile(&body(code)).unwrap_or_else(|e| panic!("{code}: {e}"));
+        out.wasm.len()
+    };
+    assert!(size("const x = /a+/.test(s);") < 11_000);
+    assert!(size("const x = parseRegExp(s).ok;") < 77_000);
 }
 
 #[test]

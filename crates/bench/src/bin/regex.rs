@@ -4,7 +4,19 @@ use std::time::Instant;
 
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/regex.ts");
 const RUNS: usize = 9;
-const EXPORTS: [&str; 6] = ["check", "absent", "dates", "swap", "parts", "nested"];
+const COUNT: usize = 10;
+const EXPORTS: [&str; COUNT] = [
+    "check",
+    "absent",
+    "dates",
+    "swap",
+    "parts",
+    "nested",
+    "checkText",
+    "swapText",
+    "absentText",
+    "readText",
+];
 const ADDRESSES: [&str; 6] = [
     "ann@example.com",
     "bob.lee+news@mail.example.org",
@@ -81,6 +93,11 @@ fn nested(n: i64) -> i64 {
     i64::from(NESTED.is_match(&format!("{}!", "a".repeat(n as usize))))
 }
 
+fn read(n: i64) -> i64 {
+    let one = |_| Regex::new("^([0-9]{4})-([0-9]{2})|word|[a-z]+$").map_or(0, |_| 29);
+    (0..n).map(one).sum()
+}
+
 macro_rules! engine {
     ($name:ident, $crate_:ident, $instantiate:ident) => {
         mod $name {
@@ -89,7 +106,7 @@ macro_rules! engine {
             pub(crate) struct Patterns {
                 store: Store<()>,
                 reset: TypedFunc<(), ()>,
-                fns: [TypedFunc<i64, i64>; 6],
+                fns: [TypedFunc<i64, i64>; super::COUNT],
             }
 
             impl Patterns {
@@ -105,7 +122,7 @@ macro_rules! engine {
                     Patterns { store, reset, fns }
                 }
 
-                pub(crate) fn times(&mut self, n: i64) -> [(f64, i64); 6] {
+                pub(crate) fn times(&mut self, n: i64) -> [(f64, i64); super::COUNT] {
                     let Patterns { store, reset, fns } = self;
                     fns.clone().map(|f| {
                         super::time(&mut || {
@@ -130,10 +147,12 @@ fn main() {
     let mut jit = jit::Patterns::new(&wasm);
     println!("== regex {SAMPLE}: ns for each of n rounds, median of {RUNS} runs");
     println!(
-        "{:<10}{:<10}{:>10}{:>10}{:>12}",
+        "{:<12}{:<10}{:>10}{:>10}{:>12}",
         "", "n", "wasmi", "wasmtime", "native Rust"
     );
-    let native: [fn(i64) -> i64; 6] = [check, absent, dates, swap, parts, nested];
+    let native: [fn(i64) -> i64; COUNT] = [
+        check, absent, dates, swap, parts, nested, check, swap, absent, read,
+    ];
     for n in [100, 10_000] {
         let runs = [interp.times(n), jit.times(n)];
         for (i, f) in native.iter().enumerate() {
@@ -142,7 +161,7 @@ fn main() {
             let name = EXPORTS[i];
             assert_eq!((a.1, b.1), (want, want), "{name} differs from native");
             let [a, b, rust] = [a.0, b.0, rust].map(|ms| ms * 1e6 / n as f64);
-            println!("{name:<10}{n:<10}{a:>10.1}{b:>10.1}{rust:>12.1}");
+            println!("{name:<12}{n:<10}{a:>10.1}{b:>10.1}{rust:>12.1}");
         }
     }
 }

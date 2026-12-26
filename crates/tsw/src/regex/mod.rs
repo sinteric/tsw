@@ -5,10 +5,12 @@ mod emit;
 mod graph;
 pub(crate) mod help;
 mod set;
+mod table;
 mod tree;
 
 pub(crate) use emit::Room;
 use graph::Graph;
+pub(crate) use table::CHARACTER_TABLE;
 pub(crate) use tree::Refusal;
 
 pub(crate) struct Regex {

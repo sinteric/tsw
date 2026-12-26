@@ -10,13 +10,15 @@ use crate::regex::{Refusal, Regex};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Own, Seal, Spot, Ty};
 
-use super::calls::is_fn;
+use super::calls::{Counted, is_fn};
+use super::library::Called;
 use super::resolve::Alias;
 use super::rest::Args;
 use super::{C, Check, Fail, fail, fail_fix};
 
 pub(crate) const PATTERN: &str = "RegExp";
 pub(crate) const MATCH: &str = "Match";
+pub(crate) const PARSE: &str = "parseRegExp";
 const MATCH_NAMES: [&str; 2] = ["RegExpExecArray", "RegExpMatchArray"];
 const TAKERS: [&str; 6] = [
     "match",
@@ -123,6 +125,35 @@ impl<'s> Check<'s> {
             _ => None,
         };
         known.vals.iter().map(one).collect()
+    }
+
+    pub(crate) fn pattern_id(&self, pattern: Expr) -> Expr {
+        let Ty::Struct(st, _) = pattern.ty else {
+            unreachable!("a pattern is a struct")
+        };
+        let i = self.t.field_named(st, "id").expect("a pattern has an id");
+        let span = pattern.span;
+        Expr::new(Kind::Field(Box::new(pattern), i), Ty::I64, span)
+    }
+
+    pub(crate) fn parsed_pattern(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        args: Counted<'_, 's>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let name = format!("{PREFIX}{PARSE}");
+        let name = self.gfns.get_key_value(name.as_str());
+        let called = Called {
+            name: name
+                .expect("a program that parses a pattern holds the parser")
+                .0,
+            types: c.type_arguments.as_deref(),
+            args: &Args::given(args.to_vec()),
+            on: None,
+            span: c.span,
+        };
+        self.library_function(called, exp)
     }
 
     fn global(&self, x: &Expr) -> Option<bool> {
@@ -727,6 +758,7 @@ impl<'s> Check<'s> {
             Argument::StringLiteral(s) => s.value.as_str().map(str::to_owned),
             _ => None,
         };
+        let given_nothing = given.is_empty();
         let given: Option<Vec<String>> = given.iter().map(written).collect();
         let literal = given.and_then(|given| {
             let (source, flags) = match &given[..] {
@@ -736,11 +768,23 @@ impl<'s> Check<'s> {
             };
             (!source.is_empty()).then(|| format!("/{}/{flags}", between_slashes(source)))
         });
+        if let Some(literal) = literal {
+            return fail_fix(
+                span,
+                "regex-in-program",
+                "a pattern is written between slashes, `/abc/`, so that it is checked and turned into code when tsw compiles",
+                Some((span, literal)),
+            );
+        }
+        let text = self.text(span);
+        let given = text
+            .find('(')
+            .map(|at| (span, format!("{PARSE}{}", &text[at..])));
         fail_fix(
             span,
             "regex-in-program",
-            "a pattern is written in the program, `/abc/`, so that it is checked and turned into code when tsw compiles: to look for a text, use `includes`, `indexOf`, `split` or `replaceAll`",
-            literal.map(|l| (span, l)),
+            "a pattern that comes as text is read by `parseRegExp(text, flags)`, which gives `{ ok: true; pattern }` or `{ ok: false; error }` with the reason: to look for the text itself, use `includes`, `indexOf`, `split` or `replaceAll`",
+            given.filter(|_| !given_nothing),
         )
     }
 

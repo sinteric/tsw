@@ -10,7 +10,7 @@ use crate::types::{FnSig, Num, Ty};
 use super::cond::Test;
 use super::generic::GenKind;
 use super::members::not_null;
-use super::regex::PATTERN;
+use super::regex::{PARSE, PATTERN};
 use super::rest::Args;
 use super::targs::Around;
 use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
@@ -239,6 +239,7 @@ impl<'s> Check<'s> {
             "isNaN" | "isFinite" => return self.number_test(c, name, args.len()),
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
+            PARSE => self.parsed_pattern(c, args, exp)?,
             _ => return Ok(None),
         }))
     }

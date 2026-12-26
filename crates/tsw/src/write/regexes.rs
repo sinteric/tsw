@@ -27,6 +27,7 @@ impl<'c> Out<'c> {
             Fixed::Bits(slot),
             Fixed::Bits(regex.names.len() as u64),
             Fixed::List(names.collect()),
+            Fixed::Bits(0),
         ];
         let whole = Fixed::Object(st, parts.into());
         let at = self.word_of(&whole, &Ty::Struct(st, Ro::Deep)) as i32;

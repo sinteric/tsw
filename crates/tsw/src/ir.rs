@@ -396,6 +396,7 @@ pub(crate) enum Lib {
     Assert,
     Drop,
     At,
+    Put,
     Resize,
     Copy,
     Hash,
@@ -404,6 +405,7 @@ pub(crate) enum Lib {
     Forget,
     Rank,
     Found,
+    Spend,
     ToBits,
     FromBits,
     Bytes(ByteOp),
@@ -441,6 +443,7 @@ pub(crate) enum ByteOp {
     Units,
     Cut,
     Code,
+    Byte,
     Char,
     Written,
 }

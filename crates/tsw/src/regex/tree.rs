@@ -671,7 +671,7 @@ fn chars(set: &Set) -> ClassUnicode {
     )
 }
 
-fn of_chars(class: &ClassUnicode) -> Set {
+pub(super) fn of_chars(class: &ClassUnicode) -> Set {
     let ranges = class.ranges().iter();
     Set::of(
         ranges
@@ -686,27 +686,29 @@ fn folded(set: &Set) -> Set {
     of_chars(&class)
 }
 
+pub(super) fn property_set(name: &str) -> Option<Set> {
+    let read = regex_syntax::parse(&format!(r"\p{{{name}}}")).ok()?;
+    match read.kind() {
+        HirKind::Class(Class::Unicode(c)) => Some(of_chars(c)),
+        HirKind::Literal(one) => {
+            let text = std::str::from_utf8(&one.0).ok()?;
+            let codes = text.chars().map(|c| (u32::from(c), u32::from(c)));
+            Some(Set::of(codes.collect()))
+        }
+        _ => None,
+    }
+}
+
 fn property(p: &UnicodePropertyEscape<'_>) -> Read<Set> {
     let name = match &p.value {
         Some(v) => format!("{}={v}", p.name),
         None => p.name.to_string(),
     };
-    let read = regex_syntax::parse(&format!(r"\p{{{name}}}"));
-    let set = match read.as_ref().map(regex_syntax::hir::Hir::kind) {
-        Ok(HirKind::Class(Class::Unicode(c))) => of_chars(c),
-        Ok(HirKind::Literal(one)) => Set::of(
-            std::str::from_utf8(&one.0)
-                .iter()
-                .flat_map(|s| s.chars())
-                .map(|c| (u32::from(c), u32::from(c)))
-                .collect(),
-        ),
-        _ => {
-            return left_out(
-                p.span,
-                format!("`{name}` is not one of the character properties the language knows"),
-            );
-        }
+    let Some(set) = property_set(&name) else {
+        return left_out(
+            p.span,
+            format!("`{name}` is not one of the character properties the language knows"),
+        );
     };
     Ok(if p.negative { set.not() } else { set })
 }

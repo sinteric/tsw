@@ -11,6 +11,7 @@ struct Pattern {
     whole: bool,
     named: bool,
     refers: bool,
+    narrow: bool,
     repeats: usize,
 }
 
@@ -29,6 +30,8 @@ const ATOMS: [&str; 32] = [
     ".", "\\d", "\\D", "\\w", "\\W", "\\s", "\\S", "\\n", "\\x61", "\\u0062", "\\.", "[^]", "Σ",
     "ς",
 ];
+
+const NARROW_ATOMS: [&str; 5] = ["a", "b", "ab", "[ab]", "."];
 
 const WHOLE_ATOMS: [&str; 6] = [
     "😀",
@@ -61,6 +64,12 @@ function first(p: RegExp, t: string): string {
 
 function every(p: RegExp, t: string): string {
   return [...t.matchAll(p)].map((m) => one(m)).join("/");
+}
+
+function read(text: string, flags: string): RegExp {
+  const r = parseRegExp(text, flags);
+  if (!r.ok) throw new Error(r.error);
+  return r.pattern;
 }
 
 "#;
@@ -111,6 +120,7 @@ impl Gen<'_> {
             whole,
             named: self.pick(4) == 0,
             refers: !any_case && self.pick(2) == 0,
+            narrow: self.pick(3) == 0,
             repeats: 0,
         };
         self.either(&mut p, 0);
@@ -123,22 +133,33 @@ impl Gen<'_> {
         flags.extend((self.pick(4) == 0).then_some('s'));
         flags.extend(whole.then_some('u'));
         let texts = if whole { "TEXTS" } else { "PLAIN" };
-        let (one, all) = (
-            format!("/{}/{flags}", p.text),
-            format!("/{}/g{flags}", p.text),
-        );
         let _ = writeln!(out, "export function patterns{i}(): string {{");
         let _ = writeln!(out, "  const out: string[] = [];");
+        let from_text = self.pick(3) == 0;
+        let (one, all) = if from_text {
+            let text = p.text.replace('\\', "\\\\");
+            let _ = writeln!(out, "  const once = read(\"{text}\", \"{flags}\");");
+            let _ = writeln!(out, "  const each = read(\"{text}\", \"g{flags}\");");
+            ("once".to_owned(), "each".to_owned())
+        } else {
+            (
+                format!("/{}/{flags}", p.text),
+                format!("/{}/g{flags}", p.text),
+            )
+        };
         let _ = writeln!(out, "  for (const t of {texts}) {{");
         let mut line = |code: &str| {
             let _ = writeln!(out, "    out.push({code});");
         };
         line(&format!("`${{{one}.test(t)}} ${{t.search({one})}}`"));
-        line(&format!("one({one}.exec(t)), one(t.match({one}))"));
+        line(&format!("one({one}.exec(t))"));
+        if !from_text {
+            line(&format!("one(t.match({one}))"));
+            line(&format!("(t.match({all}) ?? []).join(\"+\")"));
+        }
         line(&format!(
             "[...t.matchAll({all})].map((m) => one(m)).join(\"/\")"
         ));
-        line(&format!("(t.match({all}) ?? []).join(\"+\")"));
         line(&format!(
             "t.replace({all}, \"[$]\"), t.replace({one}, \"\")"
         ));
@@ -220,6 +241,7 @@ impl Gen<'_> {
                 self.either(p, depth + 1);
                 p.text.push(')');
             }
+            _ if p.narrow => p.text.push_str(self.one(&NARROW_ATOMS)),
             4 | 5 => {
                 p.text.push_str(self.one(&["[", "[", "[^"]));
                 for _ in 0..=self.pick(3) {

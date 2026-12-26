@@ -60,6 +60,18 @@ impl<'c> Out<'c> {
         i
     }
 
+    pub(crate) fn put(&mut self, on: &'c Expr, at: &'c Expr, value: &'c Expr) {
+        let el = element(&on.ty);
+        let arr = self.held_list(on);
+        let i = self.held_index(at);
+        let held = self.tmp(ValType::I64);
+        self.expr(value);
+        self.e(I::LocalSet(held));
+        self.slot_addr(arr, i, el);
+        self.e(I::LocalGet(held));
+        self.e(I::I64Store(ma(0, 3)));
+    }
+
     pub(crate) fn resize(&mut self, on: &'c Expr, len: &'c Expr) {
         let el = element(&on.ty);
         let arr = self.held_list(on);

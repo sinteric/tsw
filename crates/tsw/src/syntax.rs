@@ -93,6 +93,7 @@ pub(crate) fn builtin(n: &str) -> bool {
             | "places"
             | "parseI64"
             | "parseF64"
+            | "parseRegExp"
             | "isNaN"
             | "isFinite"
             | "parseInt"
