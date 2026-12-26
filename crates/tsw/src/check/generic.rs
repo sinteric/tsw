@@ -6,6 +6,7 @@ use oxc_span::Span;
 use std::rc::Rc;
 
 use crate::CompileError;
+use crate::files::unsealed;
 use crate::ir::Target;
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
@@ -238,8 +239,8 @@ impl<'s> Check<'s> {
 
     pub(crate) fn new_resource(&mut self, name: &str, host_name: String) -> usize {
         self.t.resources.push(ResDef {
-            name: name.to_owned(),
-            host_name,
+            name: unsealed(name),
+            host_name: unsealed(&host_name),
             methods: vec![],
             drop: 0,
         });

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+pub(crate) use modules::to_modules;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
@@ -8,7 +9,7 @@ use oxc_ast::ast::{
     ChainElement, ChainExpression, Class, ClassElement, ComputedMemberExpression, Declaration,
     Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
     LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
-    ObjectMethodKind, ObjectMethodProperty, ObjectPropertyKind, PrivateFieldExpression,
+    ObjectMethodKind, ObjectMethodProperty, ObjectPropertyKind, PrivateFieldExpression, Program,
     PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
     TSNamespaceDeclarationBody, TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator,
     UpdateOperator, VariableDeclaration, VariableDeclarationKind,
@@ -18,6 +19,7 @@ use oxc_span::{GetSpan, SourceType, Span};
 use tsw::{Interface, NumberAt, WidenAt, Wit};
 
 mod json;
+mod modules;
 mod pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,15 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
     if let Some(d) = ret.diagnostics.first() {
         return Err(format!("syntax: {}", d.message));
     }
+    print(&ret.program, src, numbers, widened)
+}
+
+fn print(
+    program: &Program,
+    src: &str,
+    numbers: &[NumberAt],
+    widened: &[WidenAt],
+) -> Result<String, String> {
     let mut p = Printer {
         src,
         numbers: numbers
@@ -71,7 +82,7 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
         awaits: 0,
         shapes: HashMap::new(),
     };
-    for s in &ret.program.body {
+    for s in &program.body {
         match s {
             Statement::ExportDeclaration(x) => {
                 if let Declaration::VariableDeclaration(_) = &x.declaration {
@@ -80,7 +91,9 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
                 p.decl(&x.declaration)?;
                 p.global = false;
             }
-            Statement::ImportDeclaration(_) => {}
+            Statement::ImportDeclaration(_)
+            | Statement::ExportFromDeclaration(_)
+            | Statement::ExportAllDeclaration(_) => {}
             other => p.stmt(other)?,
         }
     }

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    generate, generate_dates, generate_json, generate_kinds, generate_maps, generate_members,
-    generate_objects, generate_patterns, generate_records, generate_texts, split,
+    Source, generate, generate_dates, generate_json, generate_kinds, generate_maps,
+    generate_members, generate_objects, generate_patterns, generate_records, generate_texts, split,
 };
 
 #[derive(Debug)]
@@ -43,6 +43,42 @@ pub fn sources() -> Vec<(String, String)> {
         }
     }
     out
+}
+
+fn under(dir: &Path, at: &str, out: &mut Vec<(String, String)>) {
+    let mut paths: Vec<_> = std::fs::read_dir(dir.join(at))
+        .expect("the program's folder exists")
+        .map(|e| e.expect("readable entry").path())
+        .collect();
+    paths.sort_by_key(|p| (p.file_name() != Some("main.ts".as_ref()), p.clone()));
+    for p in paths {
+        let name = p.strip_prefix(dir).unwrap_or(&p).display().to_string();
+        if p.is_dir() {
+            under(dir, &name, out);
+        } else {
+            out.push((name, std::fs::read_to_string(&p).expect("readable source")));
+        }
+    }
+}
+
+pub fn folders() -> Vec<Source> {
+    let dir = root().join("tests/programs");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the programs exist")
+        .map(|e| e.expect("readable entry").path())
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|p| {
+            let mut files = vec![];
+            under(p, "", &mut files);
+            Source {
+                name: p.strip_prefix(root()).unwrap_or(p).display().to_string(),
+                files,
+            }
+        })
+        .collect()
 }
 
 fn bytes(seed: u64, n: usize) -> Vec<u8> {

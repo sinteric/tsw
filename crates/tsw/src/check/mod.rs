@@ -327,6 +327,7 @@ pub(crate) struct Check<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
+    pub(crate) also: &'s HashSet<String>,
     pub(crate) library_from: u32,
     pub(crate) world: Option<&'s World>,
     pub(crate) t: Types,
@@ -413,6 +414,7 @@ pub(crate) struct Input<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
+    pub(crate) also: &'s HashSet<String>,
     pub(crate) library_from: u32,
     pub(crate) world: Option<&'s World>,
 }
@@ -442,6 +444,7 @@ impl<'s> Check<'s> {
             scoping: input.scoping,
             sharing: input.sharing,
             entry_from: input.entry_from,
+            also: input.also,
             library_from: input.library_from,
             world: input.world,
             t: Types::start(),

@@ -3837,18 +3837,23 @@ export function clamp(n: i64, hi: i64): i64 {
 }
 ```
 
-- `import { a, b } from "./file.ts"` at the top of a file is the one form of
-  import. The path starts with `./` or `../`, ends with `.ts` and stays inside
-  the program's folder. `import { type Row }` and `import type { Row }` are
-  the same import.
+- Imports stand at the top of a file and take two forms: `import { a, b } from
+  "./file.ts"` for some names, and `import * as m from "./file.ts"` for all of
+  them, used as `m.a`. The path starts with `./` or `../`, ends with `.ts` and
+  stays inside the program's folder. `import { type Row }` and `import type
+  { Row }` are the same import, for a type only.
 - `export` goes on a function, class, type, interface or constant. A file
   sees only its own names and the names it imports.
+- A file can export again what another one exports: `export { a, type Row }
+  from "./file.ts"` for some names, `export * from "./file.ts"` for all. The
+  file itself does not see those names unless it imports them too.
 - Only the main file's exported functions are called by the host, a constant
-  that holds a function included. The host does not see its exported classes
-  and other constants. An exported function of another file is for the files
-  that import it, so it may be generic.
+  that holds a function and a function exported again included. The host does
+  not see its exported classes and other constants. An exported function of
+  another file is for the files that import it, so it may be generic.
 - Every top-level name in a program is different, in every file, and an
-  imported name keeps its name. So a name means one thing everywhere.
+  imported name keeps its name. So a name means one thing everywhere. The `m`
+  of `import * as m` belongs to its file alone.
 - Files have no variables outside functions either, see
   [`no-module-variables`](#no-module-variables), and nothing runs when a file
   is imported: its constants are values and its functions wait to be called.
@@ -3884,8 +3889,42 @@ export function double(n: i64): i64 {
 }
 ```
 
-Default imports, `import * as m`, `import "./file.ts"` and `import()` are
-rejected the same way.
+Default imports, `import "./file.ts"` and `import()` are rejected the same
+way.
+
+### `file-is-no-value`
+
+The `m` of `import * as m` stands for a file. A program names what it uses
+from it, `m.f`, and does not pass `m` along or look a name up in it by text,
+so it is always clear which function runs.
+
+```ts reject file-is-no-value
+// file: main.ts
+import * as math from "./math.ts";
+
+export function f(n: i64): i64 {
+  const { double } = math;
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix file-is-no-value
+// file: main.ts
+import * as math from "./math.ts";
+
+export function f(n: i64): i64 {
+  const double = math.double;
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
 
 ### `import-from-files`
 
@@ -3920,7 +3959,8 @@ export function double(n: i64): i64 {
 ### `export-on-declarations`
 
 `export` is written on the declaration. Export lists, `export default` and
-re-exports (`export { a } from "./a.ts"`) are rejected.
+`export * as m from "./a.ts"` are rejected, and so is `export type` for a name
+from another file that is a value as well.
 
 ```ts reject export-on-declarations
 // file: main.ts

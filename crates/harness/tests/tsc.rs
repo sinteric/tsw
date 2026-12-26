@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use harness::{
-    BlockKind, Source, TscError, block_files, generated, root, rule_blocks, rules_doc, sources,
-    tsc, with_world,
+    BlockKind, Source, TscError, block_files, folders, generated, root, rule_blocks, rules_doc,
+    sources, tsc, with_world,
 };
 
 const REFUSED: &[(&str, &str)] = &[];
@@ -19,6 +19,7 @@ fn written() -> Vec<Source> {
         let text = std::fs::read_to_string(&p).expect("readable source");
         out.push(Source::single(p.display().to_string(), text));
     }
+    out.extend(folders());
     for b in rule_blocks(&rules_doc()) {
         let name = match b.kind {
             BlockKind::Reject => continue,

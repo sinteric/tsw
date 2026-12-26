@@ -58,7 +58,12 @@ fn reference(r: &TSTypeReference) -> Shape {
     let name = match &r.type_name {
         TSTypeName::IdentifierReference(id) => id.name.as_str(),
         TSTypeName::QualifiedName(q) => {
-            return Ok(format!("[\"date\", Temporal.{}]", q.right.name));
+            let file = q.left.to_string();
+            if file == "Temporal" {
+                return Ok(format!("[\"date\", Temporal.{}]", q.right.name));
+            }
+            let args = listed(args.iter().copied())?;
+            return Ok(format!("() => {file}.__j_{}({args})", q.right.name));
         }
         TSTypeName::ThisExpression(_) => return Err("`this` as a type is not described".into()),
     };

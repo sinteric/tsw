@@ -612,6 +612,7 @@ mod tests {
             scoping: sem.semantic.scoping(),
             sharing: &sharing,
             entry_from: 0,
+            also: &std::collections::HashSet::new(),
             library_from: 0,
             world: None,
         };

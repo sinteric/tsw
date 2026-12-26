@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::js::{Export, Scalar, exports, to_js};
+use crate::js::{Export, Scalar, exports, to_js, to_modules};
 use crate::node::{Answer, Node, Reply};
 use crate::wasm::{CallError, Mode, Program, Runner};
 use crate::{Outcome, Value};
@@ -182,13 +182,8 @@ impl Checker {
         let entry = files.first().map_or("main.ts", |(n, _)| n);
         let out = tsw::compile_files_with(entry, &read, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
-        let mut code = String::new();
-        for m in &out.modules {
-            let src = read(&m.path).unwrap_or_default();
-            let js = to_js(&src, &m.numbers, &m.widened)
-                .map_err(|e| fail(format!("printer: {}: {e}", m.path), ""))?;
-            code.push_str(&js);
-        }
+        let code =
+            to_modules(&out.modules, &read).map_err(|e| fail(format!("printer: {e}"), ""))?;
         self.compare(out, code, &arg_sets, &fail)
     }
 

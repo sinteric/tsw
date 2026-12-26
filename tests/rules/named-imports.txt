@@ -1,1 +1,1 @@
-main.ts:1:10: `double` keeps its name in every file: import it as `double` [named-imports]
+main.ts:1:10: `double` keeps its name in every file: write it as `double` [named-imports]

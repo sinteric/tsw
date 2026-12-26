@@ -248,6 +248,48 @@ fn only_the_entry_file_is_checked() {
     assert!(e.msg.starts_with("the host does not call `fetch`"));
 }
 
+#[test]
+fn what_the_entry_file_exports_again_is_checked() {
+    let fetch =
+        "export async function fetch(k: i64): Promise<i64> {\n  return await loadNum(k);\n}\n";
+    let compiled = |total: &str, main: &str| {
+        let lib = format!("{total}\n{fetch}");
+        let read = |p: &str| match p {
+            "main.ts" => Some(main.to_owned()),
+            "lib.ts" => Some(lib.clone()),
+            _ => None,
+        };
+        tsw::compile_files_for("main.ts", &read, &World::parse(SMALL).expect("parses"))
+    };
+    let total = "export function total(n: i64): i64 {\n  return n;\n}\n";
+    let out = compiled(total, "export * from \"./lib.ts\";\n").expect("compiles");
+    let mut names: Vec<&str> = out
+        .interface
+        .exports
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["fetch", "total"]);
+    let hides = "import * as lib from \"./lib.ts\";\n\nexport { total } from \"./lib.ts\";\n\nexport async function fetch2(total: i64): Promise<i64> {\n  return lib.total(total) + await lib.fetch(total);\n}\n";
+    let refused = |total: &str, main: &str| match compiled(total, main) {
+        Ok(_) => panic!("compiled"),
+        Err(e) => e,
+    };
+    let e = refused(total, hides);
+    assert!(e.msg.starts_with("the host does not call `fetch2`"), "{e}");
+    let e = refused(
+        &total.replace("i64", "f64"),
+        "export * from \"./lib.ts\";\n",
+    );
+    assert_eq!(e.file.as_deref(), Some("lib.ts"));
+    assert_eq!(e.rule, Some("export-matches-world"));
+    let more = format!("{total}export function more(): i64 {{\n  return 1;\n}}\n");
+    let e = refused(&more, "export * from \"./lib.ts\";\n");
+    assert!(e.fix.is_none(), "{e}");
+    assert!(e.msg.starts_with("the host does not call `more`"), "{e}");
+}
+
 const HOST: &str = "
 world app {
   resource Cell<T> { get: func() -> T; set: func(v: T); }

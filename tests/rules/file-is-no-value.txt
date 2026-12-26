@@ -1,0 +1,1 @@
+main.ts:4:22: `math` stands for a file, not for a value: name what you use from it, as in `math.f` [file-is-no-value]

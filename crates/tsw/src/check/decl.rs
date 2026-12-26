@@ -2,13 +2,13 @@ use std::rc::Rc;
 
 use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, Class, Declaration, Expression, Function, Program,
-    Statement, TSInterfaceDeclaration, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
-    TSNamespaceDeclarationKind, TSType, VariableDeclaration, VariableDeclarationKind,
-    VariableDeclarator,
+    Statement, StringLiteral, TSInterfaceDeclaration, TSNamespaceDeclaration,
+    TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, VariableDeclaration,
+    VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::files::EXPORT_FORM;
+use crate::files::{EXPORT_FORM, unsealed};
 use crate::ir::{Export, Expr, Func, FuncId, Host, HostId, Kind, LocalId, Shape, Stmt};
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ro, Ty};
@@ -109,26 +109,26 @@ fn no_body(f: &Function, exported: bool) -> C<()> {
     )
 }
 
+fn no_file<T>(source: &StringLiteral<'_>) -> C<T> {
+    let spec = source.value.as_str().unwrap_or("");
+    fail(
+        source.span,
+        "import-from-files",
+        format!("`{spec}` is not a file of this program: compile the program with its files"),
+    )
+}
+
 fn not_a_declaration<T>(st: &Statement<'_>) -> C<T> {
     match st {
         Statement::ExportNamedDeclaration(_)
         | Statement::ExportDefaultDeclaration(_)
-        | Statement::ExportAllDeclaration(_)
-        | Statement::ExportFromDeclaration(_)
         | Statement::TSExportAssignment(_)
         | Statement::TSNamespaceExportDeclaration(_) => {
             fail(st.span(), "export-on-declarations", EXPORT_FORM)
         }
-        Statement::ImportDeclaration(x) => {
-            let spec = x.source.value.as_str().unwrap_or("");
-            fail(
-                x.source.span,
-                "import-from-files",
-                format!(
-                    "`{spec}` is not a file of this program: compile the program with its files"
-                ),
-            )
-        }
+        Statement::ImportDeclaration(x) => no_file(&x.source),
+        Statement::ExportFromDeclaration(x) => no_file(&x.source),
+        Statement::ExportAllDeclaration(x) => no_file(&x.source),
         _ => fail(st.span(), "top-level-declarations", TOP_LEVEL),
     }
 }
@@ -206,17 +206,19 @@ impl<'s> Check<'s> {
 
     fn collect(&mut self, st: &'s Statement<'s>, d: &mut Decls<'s>) -> C<()> {
         if let Statement::VariableDeclaration(v) = st {
-            collect_consts(v, false, d);
+            collect_consts(v, &|_| false, d);
             return Ok(());
         }
-        let main = st.span().start >= self.entry_from;
         let (decl, exported) = match st {
-            Statement::ExportDeclaration(x) => (&x.declaration, main),
+            Statement::ExportDeclaration(x) => (&x.declaration, true),
             _ => match st.as_declaration() {
                 Some(d) => (d, false),
                 None => return not_a_declaration(st),
             },
         };
+        let main = st.span().start >= self.entry_from;
+        let also = self.also;
+        let given = |name: &str| exported && (main || also.contains(name));
         match decl {
             Declaration::FunctionDeclaration(f) if f.declare => d.host_decls.push((f, None)),
             Declaration::FunctionDeclaration(f) if f.body.is_none() => {
@@ -231,7 +233,7 @@ impl<'s> Check<'s> {
                     name: id.name.as_str(),
                     span: id.span,
                     code: Code::Fn(f),
-                    exported,
+                    exported: given(id.name.as_str()),
                 });
             }
             Declaration::ClassDeclaration(c) => self.collect_class(c, d)?,
@@ -256,7 +258,7 @@ impl<'s> Check<'s> {
                     d.ifaces.push(i);
                 }
             }
-            Declaration::VariableDeclaration(v) => collect_consts(v, exported, d),
+            Declaration::VariableDeclaration(v) => collect_consts(v, &given, d),
             Declaration::TSEnumDeclaration(e) => return no_enum(e),
             other => return fail(other.span(), "top-level-declarations", TOP_LEVEL),
         }
@@ -511,6 +513,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn new_host(&mut self, host: Host) -> HostId {
+        let host = Host {
+            name: unsealed(&host.name),
+            ..host
+        };
         let own = (&host.name, &host.params, &host.ret);
         match self
             .hosts
@@ -597,7 +603,7 @@ impl<'s> Check<'s> {
         self.fns.insert(name, func);
         if exported {
             exports.push(Export {
-                name: name.to_owned(),
+                name: unsealed(name),
                 names: param_names(code.params()),
                 func,
             });
@@ -735,7 +741,11 @@ impl<'s> Check<'s> {
     }
 }
 
-fn collect_consts<'s>(v: &'s VariableDeclaration<'s>, exported: bool, d: &mut Decls<'s>) {
+fn collect_consts<'s>(
+    v: &'s VariableDeclaration<'s>,
+    given: &dyn Fn(&str) -> bool,
+    d: &mut Decls<'s>,
+) {
     d.consts.push(v);
     d.funcs.extend(v.declarations.iter().filter_map(|x| {
         let (b, code) = const_fn(v, x)?;
@@ -743,7 +753,7 @@ fn collect_consts<'s>(v: &'s VariableDeclaration<'s>, exported: bool, d: &mut De
             name: b.name.as_str(),
             span: b.span,
             code,
-            exported,
+            exported: given(b.name.as_str()),
         })
     }));
 }
