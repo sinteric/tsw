@@ -9,7 +9,7 @@ use oxc_span::{GetSpan, Span};
 use crate::fits::part;
 use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::{Fields, Nil, Ro, Ty};
+use crate::types::{Fields, Nil, Ro, Shape, Ty};
 
 use super::assign::Rhs;
 use super::expr::peel;
@@ -280,7 +280,7 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let src = self.source(from, out);
-        self.is_list(&src.ty, ap.span)?;
+        self.is_list(&src.ty, ap.rest.as_ref().map(|r| r.span), ap.span)?;
         for (i, el) in ap.elements.iter().enumerate() {
             let (p, or) = match el {
                 ArrayPatternElement::Elision(_) => continue,
@@ -297,8 +297,19 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn is_list(&self, t: &Ty, span: Span) -> C<()> {
+    fn is_list(&self, t: &Ty, rest: Option<Span>, span: Span) -> C<()> {
         match t {
+            t if self.t.tuple(t).is_some() => match rest {
+                Some(at) => fail(
+                    at,
+                    RULE,
+                    format!(
+                        "`...` takes the rest of a list, and {} is a tuple: name each value",
+                        self.name(t)
+                    ),
+                ),
+                None => Ok(()),
+            },
             Ty::Array(..) => Ok(()),
             Ty::Null(..) => self.maybe_null(t, span),
             t => fail(
@@ -339,6 +350,9 @@ impl<'s> Check<'s> {
         or: Option<&'s Expression<'s>>,
         span: Span,
     ) -> C<From<'s>> {
+        if self.t.tuple(&src.ty).is_some() {
+            return self.value_of_tuple(src, i, or, span);
+        }
         let origin = src.origin.as_ref().map(Origin::element);
         if let Some(spots) = src.ty.spots() {
             let x = self.spot_at(src.whole(span), spots, i as f64, span)?;
@@ -385,6 +399,32 @@ impl<'s> Check<'s> {
         })
     }
 
+    fn value_of_tuple(
+        &mut self,
+        src: &Source<'s>,
+        i: usize,
+        or: Option<&'s Expression<'s>>,
+        span: Span,
+    ) -> C<From<'s>> {
+        let x = self.tuple_at(src.whole(span), i as f64, span)?;
+        let name: &str = self.alloc.alloc_str(&i.to_string());
+        let path = src.part(name);
+        let x = match &path {
+            Some(p) => self.narrowed(p, x, true),
+            None => x,
+        };
+        let from = From {
+            x,
+            path,
+            origin: src.origin.as_ref().map(|o| o.field(name)),
+            frozen: src.frozen,
+        };
+        match or {
+            Some(or) => self.or_default(from, or),
+            None => Ok(from),
+        }
+    }
+
     fn rest_of(&self, src: &Source<'s>, from: usize, span: Span) -> From<'s> {
         let at = Expr::new(Kind::Int(from as i128), Ty::I64, span);
         let kind = Kind::Lib(Lib::Slice, vec![src.whole(span), at]);
@@ -409,6 +449,16 @@ impl<'s> Check<'s> {
         let Ty::Struct(st, ro) = src.ty else {
             return self.not_in_all(&src.ty, "...", span);
         };
+        if self.t.structs[st].shape != Shape::Object {
+            return fail(
+                span,
+                RULE,
+                format!(
+                    "`...` takes the other fields of an object, not of {}",
+                    self.name(&src.ty)
+                ),
+            );
+        }
         let mut out = Fields::default();
         let mut pairs = vec![];
         for (i, (n, t)) in self.t.fields(st).iter().enumerate() {
@@ -483,7 +533,7 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let src = self.source(from, out);
-        self.is_list(&src.ty, t.span)?;
+        self.is_list(&src.ty, t.rest.as_ref().map(|r| r.span), t.span)?;
         for (i, el) in t.elements.iter().enumerate() {
             if let Some((to, or)) = target_of(el) {
                 let part = self.element_of(&src, i, or, el.span())?;

@@ -231,7 +231,7 @@ impl<'s> Check<'s> {
         here
     }
 
-    fn drop_values(&mut self, from: usize) {
+    pub(crate) fn drop_values(&mut self, from: usize) {
         for f in &mut self.done[from..] {
             if f.as_ref()
                 .is_some_and(|f| matches!(f.shape, Shape::Value { .. }))
@@ -319,8 +319,8 @@ impl<'s> Check<'s> {
             return only_null(span);
         }
         let (ty, gives) = match want {
-            Some(t) => (t.clone(), Fact::bare(t.clone())),
-            None => {
+            Some(t) if !self.t.open(t) => (t.clone(), Fact::bare(t.clone())),
+            _ => {
                 let ty = x.ty.clone().value();
                 let gives = self.exact(&ty, &x).given();
                 (ty, gives)
@@ -456,7 +456,10 @@ impl<'s> Check<'s> {
                 let before = self.returning().from.clone();
                 self.arm_with(a, t, &before)?
             }
-            _ => self.initial(a, None, out)?,
+            _ => {
+                let hint = self.returning().hint.clone();
+                self.initial(a, hint.as_ref(), out)?
+            }
         };
         self.returning().from.push(Origin::of(a));
         if x.ty == Ty::Void {

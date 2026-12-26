@@ -15,6 +15,9 @@ use super::{C, Check, fail, fail_fix};
 impl<'s> Check<'s> {
     pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
         let got = self.expr(e, Some(want))?;
+        if self.t.open(want) {
+            return self.own_type(got);
+        }
         let ty = got.ty.clone();
         let done = self.fit_at(got, want, e.span(), true);
         if done.is_ok() {

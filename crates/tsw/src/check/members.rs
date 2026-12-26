@@ -197,6 +197,14 @@ impl<'s> Check<'s> {
             let kind = Kind::Lib(Lib::Length, vec![on]);
             return Ok(Expr::new(kind, Ty::I64, span).with(known));
         }
+        if name == "length"
+            && let Some((st, _)) = self.t.tuple(&on.ty)
+        {
+            let n = self.t.fields(st).len();
+            let known = Known::of(vec![Value::num(n as f64)], false);
+            let kind = Kind::Int(n as i128);
+            return Ok(Expr::new(kind, Ty::I64, span).with(Some(known)));
+        }
         let (i, ty) = self.readable(&on.ty, name, span)?;
         let known = self.known_field(&on.ty, name);
         let x = Expr::new(Kind::Field(Box::new(on), i), ty, span).with(known);
@@ -264,6 +272,11 @@ impl<'s> Check<'s> {
         }
         if matches!(on.ty, Ty::Str | Ty::Lits(_)) {
             return self.character(on, c);
+        }
+        if self.t.tuple(&on.ty).is_some() {
+            let i = self.tuple_index(&on.ty, &c.expression)?;
+            let x = self.tuple_at(on, i, c.span)?;
+            return self.maybe_known(c, x);
         }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;

@@ -29,7 +29,7 @@ struct Lift<'s> {
     code: Code<'s>,
     me: Option<SymbolId>,
     sig: FnSig,
-    open: bool,
+    ret: Option<Ty>,
     way: Way,
     named: Option<Span>,
     at: Span,
@@ -234,7 +234,7 @@ impl<'s> Check<'s> {
             code,
             me: None,
             sig: (*self.t.fns[k]).clone(),
-            open: false,
+            ret: Some(self.t.fns[k].ret.clone()),
             way,
             named,
             at,
@@ -317,8 +317,8 @@ impl<'s> Check<'s> {
         self.lift(Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
+            ret: (!open).then(|| sig.ret.clone()),
             sig,
-            open,
             way: self.arrow_way(code),
             named: me.filter(|_| again).map(|b| b.span),
             at: code.span(),
@@ -339,13 +339,18 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn inferred_value(&mut self, code: Code<'s>, params: Vec<Ty>) -> C<Expr> {
+    pub(crate) fn inferred_value(
+        &mut self,
+        code: Code<'s>,
+        params: Vec<Ty>,
+        hint: Option<Ty>,
+    ) -> C<Expr> {
         self.arrow_form(code)?;
-        let ret = self.written_result(code)?;
-        let open = ret.is_none();
+        let written = self.written_result(code)?;
+        let ret = written.clone().or(hint);
         let want = FnSig {
             params,
-            ret: ret.unwrap_or(Ty::Void),
+            ret: written.unwrap_or(Ty::Void),
             asy: code.asy(),
         };
         let sig = self.arrow_fits(code, &want, Types::read_as)?;
@@ -353,7 +358,7 @@ impl<'s> Check<'s> {
             code,
             me: None,
             sig,
-            open,
+            ret,
             way: self.arrow_way(code),
             named: None,
             at: code.span(),
@@ -498,8 +503,8 @@ impl<'s> Check<'s> {
         self.lift(Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
+            ret: Some(sig.ret.clone()),
             sig,
-            open: false,
             way: self.arrow_way(code),
             named: None,
             at: code.span(),
@@ -606,7 +611,7 @@ impl<'s> Check<'s> {
             code,
             me,
             sig,
-            open,
+            ret,
             way,
             named,
             at,
@@ -635,7 +640,7 @@ impl<'s> Check<'s> {
             let id = self.captured(self.frames.len() - 1, ty, Src::Me);
             self.f().names.insert(sym, Name::Var(Var::constant(id)));
         }
-        let body = self.code_body(code, (!open).then_some(&sig.ret), goal);
+        let body = self.code_body(code, ret.as_ref(), goal);
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);
         let (body, ret, _) = body?;

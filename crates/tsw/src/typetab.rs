@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::known::Value;
-use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Spot, StructDef, Ty, UnionDef};
+use crate::types::{ClassDef, FnSig, LitSet, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef};
 use crate::wit::text_ts;
 
 pub(crate) const ERROR_MESSAGE: usize = 0;
@@ -34,6 +34,8 @@ enum Reader {
 
 fn ro_name(name: &str, r: Ro) -> String {
     match r {
+        Ro::Deep if name.starts_with("readonly [") => name.to_owned(),
+        Ro::Deep if name.starts_with('[') => format!("readonly {name}"),
         Ro::Mut => name.to_owned(),
         Ro::Parts => format!("{name} (a copy whose parts are readonly)"),
         Ro::Deep => format!("Readonly<{name}>"),
@@ -82,6 +84,7 @@ impl Types {
             Ty::NullLit => "null".into(),
             Ty::Never => "never".into(),
             Ty::Unknown => "unknown".into(),
+            Ty::Open => "...".into(),
             Ty::Struct(i, r) => ro_name(&self.structs[*i].name, *r),
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
             Ty::Cases(u, vs, r) => {
@@ -237,6 +240,30 @@ impl Types {
     pub(crate) fn both_errors(&self, a: &Ty, b: &Ty) -> Option<usize> {
         let (a, b) = (self.error_class(a)?, self.error_class(b)?);
         self.bases(a).find(|c| self.derives(b, *c))
+    }
+
+    pub(crate) fn tuple(&self, t: &Ty) -> Option<(usize, Ro)> {
+        match t {
+            Ty::Struct(i, r) if self.structs[*i].shape == Shape::Tuple => Some((*i, *r)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn plain_struct(&self, st: usize) -> bool {
+        let def = &self.structs[st];
+        def.cls.is_none() && def.shape == Shape::Object
+    }
+
+    pub(crate) fn open(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Open => true,
+            Ty::Array(t, ..) | Ty::Null(t, _) => self.open(t),
+            Ty::Struct(..) if self.tuple(t).is_some() => self
+                .members(t)
+                .iter()
+                .any(|i| self.fields(*i).iter().any(|(_, t)| self.open(t))),
+            _ => false,
+        }
     }
 
     pub(crate) fn flat(&self, fields: &[(String, Ty)]) -> bool {

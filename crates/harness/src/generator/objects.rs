@@ -17,9 +17,12 @@ enum Ty {
     OptText,
     OptInt,
     OptPair,
+    Duo,
+    ReadDuo,
+    OptDuo,
 }
 
-const NAMES: [&str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "k"];
+const NAMES: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "k", "m"];
 
 #[derive(Clone, PartialEq)]
 struct Field {
@@ -106,6 +109,8 @@ impl Ty {
             Ty::ReadInts => "readonly i64[]",
             Ty::Pair | Ty::OptPair => "{ b: string; a: i64 }",
             Ty::One => "{ a: i64 }",
+            Ty::Duo | Ty::OptDuo => "[string, i64]",
+            Ty::ReadDuo => "readonly [string, i64]",
         }
     }
 
@@ -119,6 +124,7 @@ impl Ty {
             "f" => &[Ty::Three, Ty::Two, Ty::Text],
             "g" => &[Ty::Ints, Ty::ReadInts],
             "h" => &[Ty::Pair, Ty::One, Ty::OptPair],
+            "m" => &[Ty::Duo, Ty::ReadDuo, Ty::OptDuo],
             _ => &[Ty::OptInt, Ty::MaybeInt],
         }
     }
@@ -131,6 +137,7 @@ impl Ty {
                     | (Ty::Two, Ty::Three)
                     | (Ty::Ints, Ty::ReadInts)
                     | (Ty::Pair, Ty::One | Ty::OptPair)
+                    | (Ty::Duo, Ty::ReadDuo | Ty::OptDuo)
             )
     }
 
@@ -139,6 +146,7 @@ impl Ty {
             Ty::OptText => Some(Ty::Text),
             Ty::OptInt => Some(Ty::Int),
             Ty::OptPair => Some(Ty::Pair),
+            Ty::OptDuo => Some(Ty::Duo),
             _ => None,
         }
     }
@@ -193,6 +201,8 @@ fn read(x: &str, f: &Field) -> String {
         Ty::Ints | Ty::ReadInts => format!("${{{at}.length}}:${{{at}[0] ?? 0}}"),
         Ty::Pair => format!("${{{at}.a}}${{{at}.b}}"),
         Ty::One => format!("${{{at}.a}}"),
+        Ty::Duo | Ty::ReadDuo => format!("${{{at}[0]}}${{{at}[1]}}"),
+        Ty::OptDuo => format!("${{{at}?.[0] ?? \"~\"}}${{{at}?.[1] ?? -4}}"),
         _ => format!("${{{at}}}"),
     }
 }
@@ -209,6 +219,8 @@ fn read_maybe(x: &str, f: &Field) -> String {
         Ty::Pair => format!("${{{at}.a ?? -2}}${{{at}.b.length ?? -3}}"),
         Ty::One => format!("${{{at}.a ?? -2}}"),
         Ty::OptPair => format!("${{{at}?.a ?? -2}}${{{at}?.b.length ?? -3}}"),
+        Ty::Duo | Ty::ReadDuo => format!("${{{at}[0] ?? \"~\"}}${{{at}[1] ?? -4}}"),
+        Ty::OptDuo => format!("${{{at}?.[0].length ?? -5}}${{{at}?.[1] ?? -4}}"),
     }
 }
 
@@ -218,6 +230,8 @@ fn change(x: &str, f: &Field) -> Option<String> {
         Ty::Ints => return Some(format!("{at}.push(7);")),
         Ty::Pair | Ty::One => return Some(format!("{at}.a += 1;")),
         Ty::OptPair => return Some(format!("if ({at}) {{ {at}.a += 1; }}")),
+        Ty::Duo => return Some(format!("{at}[0] += \"p\"; {at}[1]++;")),
+        Ty::OptDuo => return Some(format!("if ({at}) {{ {at}[1] = {at}[0].length; }}")),
         _ if f.kept => return None,
         _ => {}
     }
@@ -232,6 +246,7 @@ fn change(x: &str, f: &Field) -> Option<String> {
         Ty::OptInt => format!("if ({at} != null) {{ {at} -= 4; }} {at} ??= 6; {at} ||= 7;"),
         Ty::Three => format!("{at} = \"z\";"),
         Ty::Two => format!("{at} = {at} === \"y\" ? \"x\" : \"y\";"),
+        Ty::ReadDuo => format!("{at} = [{at}[0], 8];"),
         _ => format!("{at} = [4, 5];"),
     })
 }
@@ -279,6 +294,9 @@ impl Gen<'_> {
             self.union(i);
         }
         self.class();
+        self.line(
+            "function turned<K, V>(all: readonly (readonly [K, V])[]): [V, K][] { return all.map(([k, v]) => [v, k]); }",
+        );
         self.line("export function run(n: i64): string {");
         self.line("const out: string[] = [];");
         for _ in 0..6 + self.pick(14) {
@@ -472,6 +490,7 @@ impl Gen<'_> {
             Ty::Ints | Ty::ReadInts => format!("[{n}, {k}]"),
             Ty::Pair | Ty::OptPair => format!("{{ a: {n}, b: \"h{k}\" }}"),
             Ty::One => format!("{{ a: {n} }}"),
+            Ty::Duo | Ty::ReadDuo | Ty::OptDuo => format!("[\"m{k}\", {n}]"),
         }
     }
 
@@ -599,6 +618,11 @@ impl Gen<'_> {
             .filter(fits)
             .map(|(k, _)| k)
             .collect();
+        if self.chance(30) {
+            self.line(&format!(
+                "for (const [x, k] of turned({xs}.map((x, k) => [k, x]))) {{ poke{i}(x); out.push(`${{k}}`); }}"
+            ));
+        }
         for k in shows {
             self.line(&format!("out.push({xs}.map((x) => show{k}(x)).join());"));
         }

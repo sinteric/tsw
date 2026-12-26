@@ -101,6 +101,7 @@ impl<'s> Check<'s> {
     }
 
     fn frozen_list(&mut self, a: &'s ArrayExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        let named = exp.and_then(|t| self.t.tuple(t.there()));
         let hint = match exp {
             Some(Ty::Array(el, ..)) => Some(&**el),
             _ => None,
@@ -127,8 +128,11 @@ impl<'s> Check<'s> {
                 }
                 ArrayExpressionElement::Elision(x) => return super::expr::hole(x.span),
                 el => {
-                    let before = spots.last().map(|s| s.ty.clone());
-                    self.literal_part(el.to_expression(), hint.or(before.as_ref()))?
+                    let near = match named {
+                        Some((st, _)) => self.t.fields(st).get(spots.len()).map(|f| f.1.clone()),
+                        None => spots.last().map(|s| s.ty.clone()),
+                    };
+                    self.literal_part(el.to_expression(), hint.or(near.as_ref()))?
                 }
             };
             let x = if x.ty == Ty::NullLit {
@@ -142,7 +146,14 @@ impl<'s> Check<'s> {
             });
             pieces.push(Piece::One(x));
         }
-        let all = self.one_type(a, &spots)?;
+        let spread = a.elements.iter().any(ArrayExpressionElement::is_spread);
+        let all = match named {
+            Some(_) if !spread => None,
+            _ => self.one_type(a, &spots)?,
+        };
+        let Some(all) = all else {
+            return self.frozen_tuple(a, spots, pieces);
+        };
         let mut out = vec![];
         for p in pieces {
             out.push(match p {
@@ -164,7 +175,25 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Array(out), ty, a.span))
     }
 
-    fn one_type(&mut self, a: &'s ArrayExpression<'s>, spots: &[Spot]) -> C<Spot> {
+    fn frozen_tuple(
+        &mut self,
+        a: &'s ArrayExpression<'s>,
+        spots: Vec<Spot>,
+        pieces: Vec<Piece>,
+    ) -> C<Expr> {
+        let mut values = vec![];
+        for p in pieces {
+            let Piece::One(x) = p else {
+                return self.other_types(a, &spots);
+            };
+            values.push(self.own_type(x)?);
+        }
+        let mut x = self.made_tuple(values, a.span);
+        x.ty = x.ty.deep();
+        Ok(x)
+    }
+
+    fn one_type(&mut self, a: &'s ArrayExpression<'s>, spots: &[Spot]) -> C<Option<Spot>> {
         if spots.is_empty() {
             return fail(
                 a.span,
@@ -173,7 +202,7 @@ impl<'s> Check<'s> {
             );
         }
         let Some(all) = self.shared_type(spots) else {
-            return self.other_types(a, spots);
+            return Ok(None);
         };
         if all.ty == Ty::NullLit {
             return fail(
@@ -194,10 +223,7 @@ impl<'s> Check<'s> {
             let from = a.elements.get(i).filter(|_| !spread).and_then(one);
             widened |= from.is_some_and(|from| self.widen(&from, &s.ty, &all.ty));
         }
-        if !fits && !widened {
-            return self.other_types(a, spots);
-        }
-        Ok(all)
+        Ok((fits || widened).then_some(all))
     }
 
     fn other_types<T>(&self, a: &'s ArrayExpression<'s>, spots: &[Spot]) -> C<T> {
@@ -305,7 +331,14 @@ impl<'s> Check<'s> {
         if ids.iter().any(|st| self.t.fields(*st).len() != names.len()) {
             return None;
         }
-        let mut out = Fields::default();
+        let shape = self.t.structs[ids[0]].shape;
+        if ids.iter().any(|st| self.t.structs[*st].shape != shape) {
+            return None;
+        }
+        let mut out = Fields {
+            shape,
+            ..Fields::default()
+        };
         for n in names {
             let mut column = vec![];
             let mut opt = false;

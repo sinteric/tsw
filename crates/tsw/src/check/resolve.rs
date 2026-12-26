@@ -243,6 +243,7 @@ impl<'s> Check<'s> {
             TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
                 match self.resolve(&o.type_annotation)? {
                     Ty::Array(el, _, k) => Ty::Array(el, Seal::Read, k),
+                    t if self.t.tuple(&t).is_some() => self.kept_tuple(&t),
                     _ => {
                         return fail(
                             o.span,
@@ -252,6 +253,7 @@ impl<'s> Check<'s> {
                     }
                 }
             }
+            TSType::TSTupleType(l) => self.tuple_type(l)?,
             TSType::TSUnionType(u) => self.resolve_union(u, t)?,
             TSType::TSTypeLiteral(l) => self.literal_type(&l.members)?,
             TSType::TSLiteralType(l) => self.single_lit(l)?,

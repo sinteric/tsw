@@ -1,6 +1,6 @@
 use oxc_span::Span;
 
-use crate::types::{Ro, Ty};
+use crate::types::{Ro, Shape, Ty};
 
 use super::{C, Check, fail};
 
@@ -40,6 +40,7 @@ impl Check<'_> {
                 "no-unknown-across",
                 "`unknown` cannot cross to the host, which needs to know what comes: give the type that it is",
             ),
+            Ty::Open => unreachable!("a value has a whole type"),
             Ty::Never => fail(
                 span,
                 "never-in-functions",
@@ -84,6 +85,16 @@ impl Check<'_> {
                 "no-classes-across",
                 format!(
                     "class {} cannot cross to the host: the host gets a copy, and a copy has no methods; pass a plain object type",
+                    st.name
+                ),
+            );
+        }
+        if st.shape == Shape::Tuple {
+            return fail(
+                span,
+                "no-tuples-across",
+                format!(
+                    "{} cannot cross to the host, which knows a value by its name: use an object type with a name for each value",
                     st.name
                 ),
             );

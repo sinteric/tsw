@@ -157,6 +157,11 @@ call, so the budget covers the work between two awaits.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`.
+    A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
+    `check/tuples.rs` checks its literals and indexes. `Ty::Open` stands only
+    in an expected type, for the part that a generic call has yet to find
+    (`[K, V][]` for the list given to `find`), so that a list is read as
+    tuples there.
     A part of the language's library is written in tsw, in `crates/tsw/lib/*.ts`:
     `library.rs` adds the parts a program's words may use after its text,
     under names that start with `tsw$` (`tsw$Array$pop<T>(xs: T[])` is the
@@ -588,6 +593,10 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
+  finds from them, a list checked twice leaving no function behind, `as
+  const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against
+  Node, and generated object types have tuple fields.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.
