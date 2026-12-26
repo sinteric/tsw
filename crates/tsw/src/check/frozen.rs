@@ -57,7 +57,7 @@ impl<'s> Check<'s> {
             return self.untyped_parse(c, Some((a.type_annotation.span(), a.span)));
         }
         let Some(e) = const_inner(a) else {
-            return fail(a.span, "no-type-assertions", "`as` is not allowed");
+            return self.cast(a);
         };
         if !is_literal(e) {
             return fail(
@@ -71,7 +71,7 @@ impl<'s> Check<'s> {
         Ok(x)
     }
 
-    fn frozen(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
+    pub(crate) fn frozen(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         match unparen(e) {
             Expression::ArrayExpression(a) => self.frozen_list(a, exp),
             Expression::ObjectExpression(o) => self.frozen_object(o, exp),

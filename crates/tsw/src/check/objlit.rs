@@ -26,9 +26,10 @@ pub(crate) struct Prop<'s> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Way {
+enum Way<'t> {
     Plain,
     Frozen(Option<usize>),
+    Asked(&'t Ty),
 }
 
 pub(crate) enum Item<'s> {
@@ -395,6 +396,33 @@ impl<'s> Check<'s> {
         self.assembled(st, items, values, span)
     }
 
+    pub(crate) fn shown_object(&mut self, o: &'s ObjectExpression<'s>, want: &Ty) -> C<Expr> {
+        let items = self.items(o)?;
+        let picked;
+        let want = match want.there() {
+            Ty::Union(u, ro) | Ty::Cases(u, _, ro) => {
+                let (st, _) = self.picked(*u, &items, o.span)?;
+                picked = Ty::Struct(st, *ro);
+                &picked
+            }
+            t => t,
+        };
+        self.untyped_object(items, Way::Asked(want), o.span)
+    }
+
+    fn asked_field(&self, want: &Ty, f: &Prop<'s>) -> C<Ty> {
+        if let Some(own) = self.record_here(want, f.span) {
+            return self.entry_asked(&own, f.name, f.span);
+        }
+        let Ty::Struct(st, _) = want else {
+            unreachable!("an object is asked for")
+        };
+        match self.t.type_of_field(*st, f.name) {
+            Some(t) => Ok(t.clone()),
+            None => self.no_such_field(*st, f),
+        }
+    }
+
     fn all_read(&self, c: &Copied, st: usize, span: Span) -> C<()> {
         match self.t.unread(c.st, st) {
             Some(name) => fail(
@@ -561,7 +589,7 @@ impl<'s> Check<'s> {
         part(ty, c.ro)
     }
 
-    fn untyped_object(&mut self, items: Vec<Item<'s>>, way: Way, span: Span) -> C<Expr> {
+    fn untyped_object(&mut self, items: Vec<Item<'s>>, way: Way<'_>, span: Span) -> C<Expr> {
         let names = self.names_of(&items);
         let base = items.iter().find_map(|i| match i {
             Item::Spread(c) if way == Way::Plain && self.t.structs[c.st].cls.is_none() => {
@@ -573,14 +601,14 @@ impl<'s> Check<'s> {
         for item in &items {
             values.push(match item {
                 Item::Field(f) => {
-                    let st = match way {
-                        Way::Plain => base,
-                        Way::Frozen(st) => st,
-                    };
-                    let like = st.and_then(|st| self.t.type_of_field(st, f.name)).cloned();
+                    let of = |st: usize| self.t.type_of_field(st, f.name).cloned();
                     Some(match way {
-                        Way::Plain => self.field_value(f, like.as_ref())?,
-                        Way::Frozen(_) => self.frozen_part(f.value, like.as_ref())?,
+                        Way::Plain => self.field_value(f, base.and_then(of).as_ref())?,
+                        Way::Frozen(st) => self.frozen_part(f.value, st.and_then(of).as_ref())?,
+                        Way::Asked(want) => {
+                            let want = self.asked_field(want, f)?;
+                            self.shown_part(f.value, &want)?
+                        }
                     })
                 }
                 Item::Spread(_) => None,

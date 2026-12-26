@@ -15,6 +15,7 @@ struct Obj {
 struct Trust {
     given: Vec<(Obj, Obj, bool)>,
     back: bool,
+    any_form: bool,
 }
 
 impl Trust {
@@ -76,6 +77,14 @@ impl Types {
         self.fits(from, to, false, &mut Trust::default())
     }
 
+    pub(crate) fn satisfied(&self, from: &Ty, to: &Ty) -> bool {
+        let mut by = Trust {
+            any_form: true,
+            ..Trust::default()
+        };
+        self.fits(from, to, true, &mut by)
+    }
+
     pub(crate) fn only_written(&self, from: &Ty, to: &Ty) -> bool {
         Trust::default().back(|by| self.fits(from, to, true, by))
     }
@@ -96,6 +105,7 @@ impl Types {
         if from == to || *from == Ty::Never {
             return true;
         }
+        let value = value || by.any_form;
         match (from, to) {
             (from, to) if is_object(from) && is_object(to) => self.objects_fit(from, to, by),
             (Ty::Array(a, f, k), Ty::Array(b, t, w)) => {

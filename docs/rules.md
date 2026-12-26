@@ -1445,25 +1445,6 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `no-type-assertions`
-
-`as` tells the compiler a type it cannot check. A test tells it one that
-holds, and `x!`, which says that `x` is not `null`, is checked when it runs.
-
-```ts reject no-type-assertions
-export function first(n: i64): i64 {
-  const xs: i64[] = [n];
-  return xs[0] as i64;
-}
-```
-
-```ts fix no-type-assertions
-export function first(n: i64): i64 {
-  const xs: i64[] = [n];
-  return xs[0]!;
-}
-```
-
 ### `as-const-literals`
 
 `as const` goes on a literal: a string, a number, a boolean, or a list or an
@@ -3355,6 +3336,86 @@ function count(rows: readonly (string | i64)[]): i64 {
 
 export function run(): i64 {
   return count(["a"]);
+}
+```
+
+## `as` and `satisfies`
+
+- `x as T` gives `x` the type `T`. A type that takes every `x` is only another
+  name for it, `[] as string[]` or `n as number`. A narrower one is checked
+  when the program runs, and a value that is not a `T` stops the program there,
+  as `x!` does for `null`: `cell as string` for a `string | i64`, `text as
+  Size` for a union of strings, `n as 1 | 2 | 3`, `shape as Dot` for one
+  member of a union, `named as Box` for a class and `e as NotFound` for an
+  error.
+- What is checked is the value itself, by its kind, its tag or its class, and
+  not what is inside it, see [`as-checks-one-value`](#as-checks-one-value). `as`
+  does not convert either: a text does not become a number, and a `number`
+  becomes an `i64` with `toI64`. Nor does it make a readonly value one that can
+  change.
+- A program that may meet another value tests first, since a stop cannot be
+  caught: `typeof`, `===`, `switch` and `instanceof` tell what it is.
+- `value satisfies T` checks that `value` fits `T` and keeps the type of the
+  value: `{ red: "#f00" } satisfies Record<string, string>` has the field
+  `red`, and no other. It stands around `as const` too, `[1, 2] as const
+  satisfies readonly number[]`, and in a module constant.
+
+```ts example
+type Size = "small" | "large";
+type Cell = string | i64 | null;
+
+const PIXELS = { small: 8, large: 24 } satisfies Record<Size, i64>;
+
+export function run(n: i64): i64 {
+  const row: Cell[] = ["large", n];
+  const size = row[0] as Size;
+  const count = row[1] as i64;
+  return (size === "large" ? PIXELS.large : PIXELS.small) * count;
+}
+```
+
+### `as-checks-one-value`
+
+`as` looks at one value when the program runs. What a list or an object holds,
+and what a function takes, it would have to take on trust, so a list of strings
+is not said to be a list of sizes: each of them is.
+
+```ts reject as-checks-one-value
+type Size = "small" | "large";
+
+export function run(n: i64): i64 {
+  const read = ["small", "large"].slice(0, 1).map((x) => x.trim());
+  const sizes = read as Size[];
+  return sizes.length + n;
+}
+```
+
+```ts fix as-checks-one-value
+type Size = "small" | "large";
+
+export function run(n: i64): i64 {
+  const read = ["small", "large"].slice(0, 1).map((x) => x.trim());
+  const sizes = read.map((x) => x as Size);
+  return sizes.length + n;
+}
+```
+
+### `no-type-assertions`
+
+`<T>x`, the older way to write `x as T`, is left out: it is easily read as the
+type arguments of a call.
+
+```ts reject no-type-assertions
+export function run(n: i64): i64 {
+  const xs: (string | i64)[] = [n];
+  return <i64>xs[0]!;
+}
+```
+
+```ts fix no-type-assertions
+export function run(n: i64): i64 {
+  const xs: (string | i64)[] = [n];
+  return (xs[0]! as i64);
 }
 ```
 

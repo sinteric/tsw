@@ -1,0 +1,54 @@
+use crate::types::{Ro, Ty};
+use crate::typetab::Types;
+
+impl Types {
+    pub(crate) fn castable(&self, from: &Ty, to: &Ty) -> bool {
+        if self.assignable(from, to) {
+            return true;
+        }
+        match (from, to) {
+            (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.castable(a, b),
+            (Ty::Null(a, _), b) => self.castable(a, b),
+            (a, Ty::Null(b, _)) => self.castable(a, b),
+            (Ty::Mix(all), b) => all.iter().any(|a| self.castable(a, b)),
+            (a, Ty::Mix(all)) => all.iter().any(|b| self.castable(a, b)),
+            (Ty::Str, Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => true,
+            (Ty::Lits(a), Ty::Lits(b)) => {
+                let kept = &self.lits[*b].members;
+                self.lits[*a].members.iter().any(|m| kept.contains(m))
+            }
+            (Ty::Num(n), Ty::Nums(m, _)) => n == m,
+            (Ty::Nums(n, a), Ty::Nums(m, b)) => n == m && a.iter().any(|v| b.contains(v)),
+            (from, to) => self.cast_members(from, to).is_some() || self.cast_class(from, to),
+        }
+    }
+
+    pub(crate) fn cast_members(&self, from: &Ty, to: &Ty) -> Option<Ty> {
+        let (Ty::Union(u, ro) | Ty::Cases(u, _, ro)) = from else {
+            return None;
+        };
+        let own = self.members(from);
+        let all = self.unions[*u].variants.iter().enumerate();
+        let fits = |st: usize| own.contains(&st) && self.assignable(&Ty::Struct(st, *ro), to);
+        let kept: Vec<usize> = all.filter(|(_, st)| fits(**st)).map(|(v, _)| v).collect();
+        (!kept.is_empty()).then(|| self.of_cases(*u, &kept, *ro))
+    }
+
+    fn cast_class(&self, from: &Ty, to: &Ty) -> bool {
+        let Ty::Struct(st, ro) = to else { return false };
+        let Some(class) = self.structs[*st].cls else {
+            return false;
+        };
+        match from {
+            Ty::Unknown => self.error_class(&Ty::Struct(*st, Ro::Mut)).is_some(),
+            Ty::Struct(own, was) => {
+                let may_be = match self.structs[*own].cls {
+                    Some(own) => self.derives(class, own),
+                    None => self.plain_struct(*own) && self.assignable(to, from),
+                };
+                may_be && (*ro != Ro::Mut || *was == Ro::Mut)
+            }
+            _ => false,
+        }
+    }
+}

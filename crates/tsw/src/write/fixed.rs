@@ -39,7 +39,7 @@ pub(crate) fn inside(v: Fixed) -> Option<Fixed> {
     }
 }
 
-fn present(v: Fixed, t: &Ty) -> Fixed {
+pub(crate) fn present(v: Fixed, t: &Ty) -> Fixed {
     if t.is_ptr() {
         v
     } else {
@@ -148,6 +148,7 @@ impl<'c> Out<'c> {
                 Fixed::Bits(self.lit_id(&set.members[*k]) as u64)
             }
             (Kind::Fit(from), to) => self.fixed_as(self.fixed_value(from)?, &from.ty, to)?,
+            (Kind::Cast(from, to), _) => self.fixed_cast(self.fixed_value(from)?, &from.ty, to)?,
             (Kind::ToNum(a), Ty::Num(to)) => {
                 Fixed::Bits(folds::converted(a.num()?, *to, self.fixed_bits(a)?)?)
             }
@@ -292,7 +293,7 @@ impl<'c> Out<'c> {
         self.part_of(&v, &on.ty, i)
     }
 
-    fn part_of(&self, v: &Fixed, on: &Ty, i: usize) -> Option<Fixed> {
+    pub(crate) fn part_of(&self, v: &Fixed, on: &Ty, i: usize) -> Option<Fixed> {
         let Fixed::Object(st, parts) = self.whole(v) else {
             return None;
         };
@@ -359,7 +360,7 @@ impl<'c> Out<'c> {
         Some(Fixed::List(out.into()))
     }
 
-    fn fixed_as(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
+    pub(crate) fn fixed_as(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
         Some(match (from, to) {
             (Ty::Lits(_), Ty::Lits(b)) => {
                 let Fixed::Bits(id) = v else { return None };
@@ -401,7 +402,7 @@ impl<'c> Out<'c> {
         })
     }
 
-    fn fixed_box(&self, v: Fixed, part: &Ty) -> Option<Fixed> {
+    pub(crate) fn fixed_box(&self, v: Fixed, part: &Ty) -> Option<Fixed> {
         let sort = self.t.sort(part)?;
         Some(Fixed::Box(sort.boxed(), Box::new(v), part.clone()))
     }
@@ -410,16 +411,20 @@ impl<'c> Out<'c> {
         let Fixed::Box(at, inner, part) = &v else {
             return None;
         };
-        let part = self.t.parts(from).into_iter().find(|t| {
-            let sort = self.t.sort(t);
-            sort.is_some_and(|s| s.boxed() == *at) && self.t.sort(part) == sort
-        })?;
+        let part = self.boxed_part(from, *at, part)?;
         if self.t.part_with(to, &part).is_some() {
             return Some(v);
         }
         let want = self.t.part_for(to, &part)?;
         let inner = self.fixed_as((**inner).clone(), &part, &want)?;
         self.fixed_box(inner, &want)
+    }
+
+    pub(crate) fn boxed_part(&self, mix: &Ty, at: usize, part: &Ty) -> Option<Ty> {
+        self.t.parts(mix).into_iter().find(|t| {
+            let sort = self.t.sort(t);
+            sort.is_some_and(|s| s.boxed() == at) && self.t.sort(part) == sort
+        })
     }
 
     pub(crate) fn fixed_at(&mut self, f: FuncId) -> Option<i32> {

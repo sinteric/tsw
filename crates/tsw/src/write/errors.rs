@@ -328,7 +328,7 @@ impl<'c> Out<'c> {
             return;
         };
         let at = self.tmp(ValType::I32);
-        self.e(I::LocalTee(at));
+        self.e(I::LocalSet(at));
         self.made_as(at, class);
         self.stop_if_zero();
         self.e(I::LocalGet(at));

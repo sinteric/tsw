@@ -1,9 +1,10 @@
 use std::fmt::Write as _;
 
 use oxc_ast::ast::{
-    Argument, BindingPattern, CallExpression, Expression, PropertyKey, TSInterfaceDeclaration,
-    TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeAliasDeclaration, TSTypeAnnotation,
-    TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration, TSTypeReference,
+    Argument, BindingPattern, CallExpression, Expression, PropertyKey, TSAsExpression,
+    TSInterfaceDeclaration, TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeAliasDeclaration,
+    TSTypeAnnotation, TSTypeName, TSTypeOperatorOperator, TSTypeParameterDeclaration,
+    TSTypeReference,
 };
 use oxc_span::GetSpan;
 
@@ -70,6 +71,9 @@ fn reference(r: &TSTypeReference) -> Shape {
             let of = shape(of)?;
             Ok(format!("[\"record\", {}, false, () => {of}]", shape(keys)?))
         }
+        ("Map" | "ReadonlyMap", _) => Ok("[\"class\", Map]".into()),
+        ("Set" | "ReadonlySet", _) => Ok("[\"class\", Set]".into()),
+        ("Error", []) => Ok("[\"class\", __Error]".into()),
         ("Partial", [of]) => Ok(format!("__part({})", shape(of)?)),
         (name, args) => Ok(format!(
             "() => __j_{name}({})",
@@ -137,6 +141,7 @@ fn shape(ty: &TSType) -> Shape {
             }
         }
         TSType::TSLiteralType(_) if number(ty).is_some() => among(&[ty]).expect("it is a number"),
+        TSType::TSFunctionType(_) => "[\"fn\"]".into(),
         TSType::TSTypeLiteral(t) => fields(&t.members)?,
         TSType::TSLiteralType(t) => match &t.literal {
             TSLiteral::StringLiteral(s) => {
@@ -203,6 +208,18 @@ impl Printer<'_> {
             self.arg(a)?;
         }
         let _ = write!(self.out, ", {shape})");
+        Ok(())
+    }
+
+    pub(super) fn cast(&mut self, a: &TSAsExpression) -> R {
+        let made = shape(&a.type_annotation);
+        if matches!(&a.type_annotation, TSType::TSTypeReference(r) if r.type_name.to_string() == "const")
+        {
+            return self.paren(&a.expression);
+        }
+        self.w("__as(");
+        self.expr(&a.expression)?;
+        self.w(&format!(", {})", made?));
         Ok(())
     }
 

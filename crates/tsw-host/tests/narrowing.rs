@@ -107,3 +107,43 @@ fn a_value_known_to_be_some_literals_refuses_another() {
         assert_eq!(e.rule, Some(rule), "{body}: {e}");
     }
 }
+
+#[test]
+fn a_field_that_a_call_put_another_object_in_stops_at_its_use() {
+    let src = "interface Named {
+  readonly name: string;
+}
+class Tag implements Named {
+  readonly name: string = \"tag\";
+  size: i64 = 3;
+}
+class Spot {
+  held: Named = new Tag();
+}
+function change(s: Spot, n: i64): i64 {
+  if (n > 2) s.held = { name: \"other\" };
+  return n;
+}
+export function run(n: i64): string {
+  const s = new Spot();
+  if (s.held instanceof Tag) {
+    const by = change(s, n);
+    return `by ${by} ` + `size ${s.held.size}`;
+  }
+  return \"none\";
+}
+";
+    let out = tsw::compile(src).unwrap_or_else(|e| panic!("{e}"));
+    for e in Engine::ALL {
+        let mut p = Host::<()>::new(*e)
+            .instantiate(&out, ())
+            .expect("instantiates");
+        let got: String = p.call("run", (2_i64,)).expect("runs");
+        assert_eq!(got, "by 2 size 3", "{e:?}");
+        let Err(Error::Trap(trap)) = p.call::<_, String>("run", (3_i64,)) else {
+            panic!("{e:?} does not stop");
+        };
+        assert_eq!(trap.stop, Stop::Guest(TrapKind::Assert), "{e:?}");
+        assert_eq!(trap.site.expect("a site").line, 19, "{e:?}");
+    }
+}

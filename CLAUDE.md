@@ -280,6 +280,11 @@ call, so the budget covers the work between two awaits.
     dates and the host's classes, and `write/mixes.rs` writes the boxes and the
     tests. `kinds_met` makes one where a conditional, `??`, a list or two ways
     through the code give different kinds.
+    `x as T` is a plain conversion when `T` takes every `x`, and otherwise
+    `Kind::Cast`, which stops the program for a value that is no `T`:
+    `casts.rs` says which types may meet, `check/casts.rs` checks `as` and
+    `satisfies`, and `write/casts.rs` writes the test and works it out for a
+    module constant.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
     `crossed.rs` walks every type that crosses. For a map, a set, a record and a
@@ -779,6 +784,12 @@ that `crates/harness/package-lock.json` pins.
   that go on after an `await` and a compaction, constant ones, the memory of one
   that changes its kind and JSON. `tests/corpus/plain_unions*.ts` run them
   against Node.
+- `crates/tsw/tests/casts.rs`: what `as` and `satisfies` take and refuse, and
+  the fix of `<T>x`. `crates/tsw-host/tests/casts.rs`: on wasmi and on wasmtime,
+  a value of another type than `as` says stops the program, and a constant
+  made with `as` is made once. `tests/corpus/casts.ts`,
+  `tests/corpus/constant_casts.ts` and `tests/corpus/satisfies.ts` run them
+  against Node, and generated programs use `as` on their unions.
 - `crates/tsw/tests/class_members.rs`: the errors of `#name`s, getters and
   setters, static members and a private constructor, and the fix of a static
   field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and

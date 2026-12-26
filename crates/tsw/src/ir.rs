@@ -258,6 +258,7 @@ pub(crate) enum Kind {
     Local(LocalId),
     Fit(Box<Expr>),
     Narrow(Box<Expr>, bool),
+    Cast(Box<Expr>, Ty),
     Field(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     Not(Box<Expr>),

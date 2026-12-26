@@ -269,6 +269,25 @@ impl<'s> Check<'s> {
         }
     }
 
+    pub(crate) fn entry_asked(&self, own: &Own, name: &str, span: Span) -> C<Ty> {
+        match &own.args[0] {
+            Ty::Lits(set) if self.t.lit_index(*set, name).is_none() => fail(
+                span,
+                "known-field",
+                format!("{} has no `{name}`", self.record_shown(own)),
+            ),
+            _ => Ok(own.args[1].clone()),
+        }
+    }
+
+    pub(crate) fn keys_missing(&self, own: &Own, given: &dyn Fn(&str) -> bool) -> Option<String> {
+        let Ty::Lits(set) = own.args[0] else {
+            return None;
+        };
+        let mut all = self.t.lits[set].members.iter();
+        all.find(|n| own.kind == KEYED && !given(n)).cloned()
+    }
+
     pub(crate) fn record_member(&mut self, own: &Own, on: Expr, name: &str, span: Span) -> C<Expr> {
         let key = self.record_name(&on.ty, own, name, span)?;
         self.record_at(own, on, key, span)

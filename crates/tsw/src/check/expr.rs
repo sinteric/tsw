@@ -123,6 +123,8 @@ impl<'s> Check<'s> {
             Expression::ChainExpression(ch) => self.optional_chain(ch, exp),
             Expression::TSNonNullExpression(x) => self.not_null(x, exp),
             Expression::TSAsExpression(a) => self.assertion(a, exp),
+            Expression::TSSatisfiesExpression(s) => self.satisfies(s),
+            Expression::TSTypeAssertion(a) => self.old_assertion(a),
             other => refused(other),
         }
     }
@@ -884,11 +886,6 @@ pub(crate) fn hole<T>(span: Span) -> C<T> {
 fn refused<T>(e: &Expression<'_>) -> C<T> {
     let span = e.span();
     match e {
-        Expression::TSTypeAssertion(_) => fail(
-            span,
-            "no-type-assertions",
-            "type assertions are not allowed",
-        ),
         Expression::FunctionExpression(_) => fail(
             span,
             "arrow-functions",
