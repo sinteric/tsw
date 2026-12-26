@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+mod dates;
 mod errors;
 mod forms;
 mod lists;
@@ -9,6 +10,7 @@ mod objects;
 mod records;
 mod texts;
 
+pub use dates::generate_dates;
 pub use maps::generate_maps;
 pub use objects::generate_objects;
 pub use records::generate_records;

@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use harness::{Checker, generate, generate_maps, generate_objects, generate_records, generate_texts, split};
+use harness::{Checker, generate, generate_dates, generate_maps, generate_objects, generate_records, generate_texts, split};
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {
@@ -15,6 +15,8 @@ fuzz_target!(|data: &[u8]| {
         (generate_maps(data), 0)
     } else if first >= 224 {
         (generate_records(data), 0)
+    } else if first >= 212 {
+        (generate_dates(data), 0)
     } else if first >= 200 {
         (generate_texts(data), 0)
     } else if first >= 152 {

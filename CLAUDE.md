@@ -593,7 +593,9 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
   reads and walks `Map`s and `Set`s of every kind of key
   (`crates/harness/src/generator/maps.rs`) or `Record`s of each form
-  (`crates/harness/src/generator/records.rs`);
+  (`crates/harness/src/generator/records.rs`), and one in sixteen with dates of
+  every kind in lists, objects and generic calls
+  (`crates/harness/src/generator/dates.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
