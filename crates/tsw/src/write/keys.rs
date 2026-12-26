@@ -1,7 +1,7 @@
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::hash::{MARKS, NOTHING, SPREAD};
-use crate::ir::Expr;
+use crate::ir::{Expr, Kind};
 use crate::layout::F_SHASH;
 use crate::types::{Num, Ty};
 
@@ -127,6 +127,20 @@ impl<'c> Out<'c> {
         self.e(I::Else);
         self.same(inner, x, y, true);
         self.e(I::End);
+    }
+
+    pub(crate) fn rank(&mut self, key: &'c Expr) {
+        if let Kind::Lit(k) = key.kind {
+            self.e(I::I64Const(k as i64));
+            return;
+        }
+        let Ty::Lits(set) = key.ty else {
+            unreachable!("only a string union has places")
+        };
+        self.expr(key);
+        let ids = self.set_ids(set);
+        self.id_to_index(&ids);
+        self.e(I::I64ExtendI32U);
     }
 
     pub(crate) fn forget(&mut self, args: &'c [Expr]) {

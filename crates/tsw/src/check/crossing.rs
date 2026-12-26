@@ -99,6 +99,8 @@ impl Check<'_> {
                     match own.family() {
                         "Map" => "a list of records with the key in a field",
                         "Set" => "a list, `[...s]`",
+                        "Record" | "Partial" => "a list of records with the key in a field",
+                        "Keyed" => "an object type with a field for each key",
                         _ => "a list of what it gives, `[...x]`",
                     }
                 ),

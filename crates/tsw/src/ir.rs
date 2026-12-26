@@ -401,6 +401,7 @@ pub(crate) enum Lib {
     Same,
     Key,
     Forget,
+    Rank,
     Bytes(ByteOp),
     ParseInt,
     ParseNum,

@@ -32,6 +32,10 @@ impl Printer<'_> {
     }
 
     fn key(&mut self, k: &PropertyKey) -> R {
+        if let PropertyKey::StaticStringLiteral(k) = k {
+            self.w(&super::json_string(k.value.as_str().unwrap_or("")));
+            return Ok(());
+        }
         let PropertyKey::StaticIdentifier(k) = k else {
             return Err("a key in a pattern is not a plain name".into());
         };

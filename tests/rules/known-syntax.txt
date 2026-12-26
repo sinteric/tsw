@@ -1,1 +1,1 @@
-4:20: only `name: value` properties [known-syntax]
+4:20: a key worked out while the program runs is for a `Record`: give this object the type `Record<string, V>` [known-syntax]

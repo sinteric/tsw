@@ -13,7 +13,7 @@ use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
 use super::tries::leaves_finally;
 use super::widen::Origin;
-use super::{C, Check, LoopFlow, fail};
+use super::{C, Check, LoopFlow, fail, fail_fix};
 
 impl<'s> Check<'s> {
     pub(crate) fn run_loop<T>(
@@ -192,6 +192,16 @@ impl<'s> Check<'s> {
             Ty::Array(..) => {
                 let el = Fact::element(&list.ty);
                 Ok((list, el))
+            }
+            t if self.t.record(t).is_some() => {
+                let text = self.text(e.span());
+                let entries = format!("Object.entries({text})");
+                fail_fix(
+                    e.span(),
+                    "for-of-arrays",
+                    format!("go through the keys and values: `for (const [k, v] of {entries})`"),
+                    Some((e.span(), entries)),
+                )
             }
             t => fail(
                 e.span(),

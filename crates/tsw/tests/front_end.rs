@@ -114,3 +114,37 @@ fn a_name_declared_twice_is_reported_where_it_is() {
     assert_eq!((one.line, one.col), (many.line, many.col));
     assert_eq!(one.line, 2);
 }
+
+#[test]
+fn a_value_named_like_the_library_hides_it() {
+    let run = |body: &str| format!("export function run(n: i64): i64 {{\n  {body}\n}}\n");
+    let refused = |src: &str| error_of(src).msg;
+    for name in ["Math", "Infinity", "NaN", "Map"] {
+        let value = match name {
+            "Math" => "Math.PI * 2",
+            "Map" => "new Map<string, i64>()",
+            n => n,
+        };
+        let src = format!("const {name} = {value};\n{}", run("return n;"));
+        assert_eq!(refused(&src), format!("`{name}` cannot use itself"));
+    }
+    let below = format!("const A = Math.PI;\nconst Math = 3;\n{}", run("return n;"));
+    assert!(refused(&below).starts_with("`Math` is declared further down"));
+    for body in [
+        "const Map = 3; return new Map<string, i64>().size + Map;",
+        "const Error = 3; throw new Error(\"a\");",
+        "const Array = 3; return new Array(3).fill(0).length;",
+        "const P = 3; return new P().x;",
+    ] {
+        let src = format!("class P {{ x: i64 = 1; }}\n{}", run(body));
+        assert!(
+            refused(&src).contains("is a value here, not a class"),
+            "{body}"
+        );
+    }
+    let kept = format!(
+        "const Math = 3;\n{}",
+        run("return Number.isInteger(1.5) ? n : Math;")
+    );
+    assert!(tsw::compile(&kept).is_ok());
+}

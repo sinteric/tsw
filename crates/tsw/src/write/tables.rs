@@ -3,8 +3,8 @@ use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use crate::hash;
-use crate::ir::Expr;
-use crate::types::{Num, Ty};
+use crate::ir::{Expr, FuncId, Kind};
+use crate::types::{Num, Own, Ro, Ty};
 
 use super::Out;
 use super::fixed::{Fixed, inside};
@@ -70,8 +70,21 @@ fn ints(all: &[i32]) -> Fixed {
     Fixed::List(all.iter().map(|v| Fixed::Bits(*v as u32 as u64)).collect())
 }
 
+fn whole_name(name: &str) -> Option<u32> {
+    let n = name.parse::<u32>().ok().filter(|n| *n < u32::MAX)?;
+    (n.to_string() == name).then_some(n)
+}
+
 impl<'c> Out<'c> {
-    pub(crate) fn fixed_collection(&self, args: &'c [Expr], ty: &Ty) -> Option<Fixed> {
+    pub(crate) fn fixed_collection(&self, f: FuncId, args: &'c [Expr], ty: &Ty) -> Option<Fixed> {
+        if let Some(own) = self.t.record(ty) {
+            let pairs = self.fixed_pairs(f, args)?;
+            return if own.kind == "Keyed" {
+                self.fixed_keyed(pairs, ty, &own)
+            } else {
+                self.fixed_table(pairs, ty, &own)
+            };
+        }
         let own = self.t.own(ty)?;
         let map = own.family() == "Map";
         let given = match args {
@@ -82,15 +95,21 @@ impl<'c> Out<'c> {
         let Fixed::List(all) = self.whole(&given) else {
             return args.first().and_then(|x| self.t.own(&x.ty)).map(|_| given);
         };
-        self.takes(all.len())?;
-        let mut places: HashMap<Key, usize> = HashMap::new();
-        let (mut keys, mut held, mut marks) = (vec![], vec![], vec![]);
-        for one in all.iter() {
-            let (key, value) = if map {
+        let pairs = all.iter().map(|one| {
+            Some(if map {
                 (self.whole_part(one, 0)?, self.whole_part(one, 1)?)
             } else {
                 (one.clone(), Fixed::Nothing)
-            };
+            })
+        });
+        self.fixed_table(pairs.collect::<Option<_>>()?, ty, &own)
+    }
+
+    fn fixed_table(&self, pairs: Vec<(Fixed, Fixed)>, ty: &Ty, own: &Own) -> Option<Fixed> {
+        self.takes(pairs.len())?;
+        let mut places: HashMap<Key, usize> = HashMap::new();
+        let (mut keys, mut held, mut marks) = (vec![], vec![], vec![]);
+        for (key, value) in pairs {
             let found = Key::of(key.clone(), &own.args[0])?;
             let mark = found.mark();
             match places.entry(found) {
@@ -119,10 +138,108 @@ impl<'c> Out<'c> {
         };
         let table = self.fixed_struct(*inner, table)?;
         let mut parts = vec![("table", table)];
-        if map {
+        if own.family() != "Set" {
             parts.push(("held", Fixed::List(held.into())));
         }
         self.fixed_struct(st, parts)
+    }
+
+    fn fixed_keyed(&self, pairs: Vec<(Fixed, Fixed)>, ty: &Ty, own: &Own) -> Option<Fixed> {
+        self.takes(pairs.len())?;
+        let ids = self.set_ids(own.args[0].plain_lits()?);
+        let mut order: Vec<usize> = vec![];
+        let mut held = vec![Fixed::Nothing; ids.len()];
+        for (key, value) in pairs {
+            let rank = Self::rank_of(&key, &ids)?;
+            if !order.contains(&rank) {
+                order.push(rank);
+            }
+            held[rank] = value;
+        }
+        let names = &self.t.lits[own.args[0].plain_lits()?].members;
+        order.sort_by_key(|rank| whole_name(&names[*rank]).unwrap_or(u32::MAX));
+        let order = order.iter().map(|k| Fixed::Bits(ids[*k] as u64));
+        let Ty::Struct(st, _) = ty.plain() else {
+            return None;
+        };
+        let order = Fixed::List(order.collect());
+        self.fixed_struct(st, [("order", order), ("held", Fixed::List(held.into()))])
+    }
+
+    pub(crate) fn fixed_rank(&self, key: &'c Expr) -> Option<usize> {
+        let ids = self.set_ids(key.ty.plain_lits()?);
+        Self::rank_of(&self.fixed_value(key)?, &ids)
+    }
+
+    fn rank_of(key: &Fixed, ids: &[i32]) -> Option<usize> {
+        match key {
+            Fixed::Bits(id) => ids.iter().position(|k| *k as u64 == *id),
+            _ => None,
+        }
+    }
+
+    fn fixed_pairs(&self, f: FuncId, args: &'c [Expr]) -> Option<Vec<(Fixed, Fixed)>> {
+        let name = self.func(f).name.as_str();
+        let name = name.split_once('<').map_or(name, |(name, _)| name);
+        let (on, more) = match (name.rsplit('$').next()?, args) {
+            (_, []) => return Some(vec![]),
+            ("_copy", [x]) => return self.pairs_at(x),
+            ("_from", [all]) => {
+                let all = self.fixed_items(all)?;
+                let pair = |one| Some((self.whole_part(one, 0)?, self.whole_part(one, 1)?));
+                return all.iter().map(pair).collect();
+            }
+            ("_from", [keys, values]) => return self.zipped(keys, values),
+            ("_with", [on, keys, values]) => (on, self.zipped(keys, values)?),
+            ("set" | "_set", [on, key, value]) => {
+                (on, vec![(self.fixed_value(key)?, self.fixed_value(value)?)])
+            }
+            ("_over" | "_some" | "_all", [on, x]) => (on, self.pairs_at(x)?),
+            _ => return None,
+        };
+        let mut out = self.pairs_at(on)?;
+        out.extend(more);
+        Some(out)
+    }
+
+    fn pairs_at(&self, x: &'c Expr) -> Option<Vec<(Fixed, Fixed)>> {
+        if let Kind::Call(f, args) = &x.kind
+            && !self.fixed.contains_key(f)
+        {
+            return self.fixed_pairs(*f, args);
+        }
+        let v = self.fixed_value(x)?;
+        let Fixed::Object(st, parts) = self.whole(&v) else {
+            return None;
+        };
+        let part = |name| parts.get(self.t.field_named(*st, name)?);
+        let held = self.listed(part("held")?)?;
+        if let Some(table) = part("table") {
+            let Fixed::Object(inner, table) = self.whole(table) else {
+                return None;
+            };
+            let keys = self.listed(table.get(self.t.field_named(*inner, "keys")?)?)?;
+            return Some(keys.iter().cloned().zip(held.iter().cloned()).collect());
+        }
+        let ids = self.set_ids(self.t.own_at(*st, Ro::Mut)?.args[0].plain_lits()?);
+        let pair = |key: &Fixed| Some((key.clone(), held[Self::rank_of(key, &ids)?].clone()));
+        self.listed(part("order")?)?.iter().map(pair).collect()
+    }
+
+    fn zipped(&self, keys: &'c Expr, values: &'c Expr) -> Option<Vec<(Fixed, Fixed)>> {
+        let (keys, values) = (self.fixed_items(keys)?, self.fixed_items(values)?);
+        Some(keys.iter().cloned().zip(values.iter().cloned()).collect())
+    }
+
+    pub(crate) fn fixed_items(&self, x: &'c Expr) -> Option<Rc<[Fixed]>> {
+        self.listed(&self.fixed_value(x)?)
+    }
+
+    fn listed(&self, v: &Fixed) -> Option<Rc<[Fixed]>> {
+        match self.whole(v) {
+            Fixed::List(all) => Some(Rc::clone(all)),
+            _ => None,
+        }
     }
 
     fn fixed_struct(

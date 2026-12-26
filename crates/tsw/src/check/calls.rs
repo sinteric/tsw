@@ -268,7 +268,7 @@ impl<'s> Check<'s> {
         }
         if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
-            if !matches!(space, "Array" | "Map") {
+            if !matches!(space, "Array" | "Map" | "Object") {
                 plain_call(c, method)?;
             }
             return self.static_call((space, m), c, args, exp);
@@ -295,7 +295,9 @@ impl<'s> Check<'s> {
         }
         match on.ty.clone() {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
-                if self.field(&on.ty, method, m.span).is_err() {
+                if self.record_here(&on.ty, m.span).is_none()
+                    && self.field(&on.ty, method, m.span).is_err()
+                {
                     return self.no_method(&on.ty, method, m.span);
                 }
                 let f = self.member_of(on, m)?;

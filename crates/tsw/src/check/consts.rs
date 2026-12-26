@@ -271,23 +271,22 @@ impl<'s> Check<'s> {
                 None => not_constant(a.span),
             },
             Expression::CallExpression(c) if decimal_text(c) => Ok(()),
-            Expression::NewExpression(n) if self.collection_made(n) => n
-                .arguments
-                .iter()
-                .try_for_each(|a| match a.as_expression() {
-                    Some(e) => self.const_shape(e, me),
-                    None => not_constant(a.span()),
-                }),
-            Expression::CallExpression(c) if converts(c) => {
-                c.arguments
-                    .iter()
-                    .try_for_each(|a| match a.as_expression() {
-                        Some(e) => self.const_shape(e, me),
-                        None => not_constant(a.span()),
-                    })
+            Expression::NewExpression(n) if ident_of(&n.callee) == Some(me) => {
+                self.const_shape(&n.callee, me)
             }
+            Expression::NewExpression(n) if self.collection_made(n) => {
+                self.const_args(&n.arguments, me)
+            }
+            Expression::CallExpression(c) if converts(c) => self.const_args(&c.arguments, me),
             other => not_constant(other.span()),
         }
+    }
+
+    fn const_args(&self, args: &'s [Argument<'s>], me: &str) -> C<()> {
+        args.iter().try_for_each(|a| match a.as_expression() {
+            Some(e) => self.const_shape(e, me),
+            None => not_constant(a.span()),
+        })
     }
 
     fn collection_made(&self, n: &NewExpression<'_>) -> bool {

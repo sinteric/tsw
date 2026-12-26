@@ -1,7 +1,7 @@
 use oxc_ast::ast::{AssignmentExpression, AssignmentOperator, Expression, SimpleAssignmentTarget};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Place, Stmt, StmtKind};
+use crate::ir::{Expr, Kind, Lib, Place, Stmt, StmtKind};
 use crate::types::Ty;
 
 use super::assign::{Rhs, Spot, into_locals};
@@ -55,11 +55,11 @@ impl<'s> Check<'s> {
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
                 let spot = self.field_spot(m, true)?;
-                self.spot_target(spot, at, out)
+                self.spot_target(spot, at, out)?
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
                 let spot = self.index_spot(c)?;
-                self.spot_target(spot, at, out)
+                self.spot_target(spot, at, out)?
             }
             other => return fail(other.span(), "known-syntax", "cannot assign to this"),
         };
@@ -129,10 +129,10 @@ impl<'s> Check<'s> {
         spot: Spot<'s>,
         at: Span,
         out: &mut Vec<Stmt>,
-    ) -> (Target<'s>, Expr, Option<Path<'s>>) {
+    ) -> C<(Target<'s>, Expr, Option<Path<'s>>)> {
         let path = spot.path.clone();
-        let (spot, now) = self.kept_spot(spot, at, out);
-        (Target::Spot(Box::new(spot)), now, path)
+        let (spot, now) = self.kept_spot(spot, at, out)?;
+        Ok((Target::Spot(Box::new(spot)), now, path))
     }
 
     pub(crate) fn kept_spot(
@@ -140,8 +140,18 @@ impl<'s> Check<'s> {
         spot: Spot<'s>,
         at: Span,
         out: &mut Vec<Stmt>,
-    ) -> (Spot<'s>, Expr) {
+    ) -> C<(Spot<'s>, Expr)> {
         let (place, now) = match spot.place {
+            Place::Index(on, key) if self.t.record(&on.ty).is_some() => {
+                let ([on, again], [key, k]) = (self.kept(on, out), self.kept(key, out));
+                let own = self.t.record(&on.ty).expect("matched above");
+                (Place::Index(on, key), self.record_at(&own, again, k, at)?)
+            }
+            Place::Index(on, i) if matches!(i.kind, Kind::Lib(Lib::Rank, _)) => {
+                let ([on, list], [i, again]) = (self.kept(on, out), self.kept(i, out));
+                let now = Kind::Lib(Lib::At, vec![list, again]);
+                (Place::Index(on, i), Expr::new(now, spot.to.ty.clone(), at))
+            }
             Place::Field(on, i) => {
                 let [on, again] = self.kept(on, out);
                 let kind = Kind::Field(Box::new(again), i);
@@ -163,7 +173,7 @@ impl<'s> Check<'s> {
             Some(p) => self.narrowed(p, now, true),
             None => now,
         };
-        (Spot { place, ..spot }, now)
+        Ok((Spot { place, ..spot }, now))
     }
 
     fn kept(&mut self, x: Expr, out: &mut Vec<Stmt>) -> [Expr; 2] {

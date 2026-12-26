@@ -7,6 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
 use super::objects::{bare, parts_of};
+use super::records::sole_index;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) const LONE: &str = "this string has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character";
@@ -176,6 +177,11 @@ impl<'s> Check<'s> {
         {
             return self.readonly_ref(n, &ta.params, span);
         }
+        if let Some(ta) = args
+            && let Some(t) = self.record_ref(n, &ta.params, span)?
+        {
+            return Ok(t);
+        }
         let n = self.library_type(n).unwrap_or(n);
         if let Some(t) = self.generic_ref(n, args, span)? {
             return Ok(t);
@@ -256,7 +262,10 @@ impl<'s> Check<'s> {
             }
             TSType::TSTupleType(l) => self.tuple_type(l)?,
             TSType::TSUnionType(u) => self.resolve_union(u, t)?,
-            TSType::TSTypeLiteral(l) => self.literal_type(&l.members)?,
+            TSType::TSTypeLiteral(l) => match sole_index(&l.members) {
+                Some(ix) => self.index_type(ix)?,
+                None => self.literal_type(&l.members)?,
+            },
             TSType::TSLiteralType(l) => self.single_lit(l)?,
             TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
@@ -385,6 +394,16 @@ impl<'s> Check<'s> {
     pub(crate) fn fields(&mut self, members: &'s [TSSignature<'s>]) -> C<Fields> {
         let mut out = Fields::default();
         for m in members {
+            if let TSSignature::TSIndexSignature(p) = m {
+                let value = self.text(p.type_annotation.type_annotation.span());
+                return fail(
+                    p.span,
+                    "plain-fields",
+                    format!(
+                        "keys that come while the program runs make a type of their own: `type T = Record<string, {value}>`, and other fields stand beside it, not in it"
+                    ),
+                );
+            }
             let TSSignature::TSPropertySignature(p) = m else {
                 return fail(
                     m.span(),

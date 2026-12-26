@@ -1,0 +1,720 @@
+use oxc_ast::ast::{
+    CallExpression, Expression, ObjectExpression, ObjectProperty, ObjectPropertyKind,
+    StaticMemberExpression, TSIndexSignature, TSSignature, TSType, UnaryExpression,
+};
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
+use crate::syntax::unparen;
+use crate::types::{Nil, Own, Ro, Ty};
+
+use super::assign::Spot;
+use super::calls::plain_call;
+use super::consts::not_constant;
+use super::flow::{Fact, Path};
+use super::library::Called;
+use super::objlit::key_name;
+use super::rest::Args;
+use super::widen::Origin;
+use super::{C, Check, fail, fail_fix};
+
+const KEYS_RULE: &str = "record-keys";
+const FORM_RULE: &str = "known-type-form";
+const RECORD: &str = "Record";
+const PARTIAL: &str = "Partial";
+const KEYED: &str = "Keyed";
+pub(crate) const RECORDS: [&str; 3] = [RECORD, PARTIAL, KEYED];
+
+pub(crate) fn sole_index<'s>(members: &'s [TSSignature<'s>]) -> Option<&'s TSIndexSignature<'s>> {
+    match members {
+        [TSSignature::TSIndexSignature(one)] => Some(one),
+        _ => None,
+    }
+}
+
+fn list_of(t: &Ty, all: Vec<Expr>, span: Span) -> Expr {
+    let kind = Kind::Array(all.into_iter().map(Piece::One).collect());
+    Expr::new(kind, Ty::arr(t.clone()), span)
+}
+
+#[derive(Default)]
+struct Run {
+    keys: Vec<Expr>,
+    values: Vec<Expr>,
+}
+
+struct Making<'s> {
+    own: Own,
+    made: Option<Expr>,
+    run: Run,
+    names: Vec<&'s str>,
+    whole: bool,
+    span: Span,
+}
+
+fn making(own: &Own, part: &'static str) -> (&'static str, &'static str) {
+    match (own.kind == KEYED, part) {
+        (true, "set") => (KEYED, "_set"),
+        (true, "with") => (KEYED, "_with"),
+        (true, "over") => (KEYED, "_over"),
+        (true, "some") => (KEYED, "_some"),
+        (true, _) => (KEYED, "_copy"),
+        (_, "set") => ("Map", "set"),
+        (_, "with") => (RECORD, "_with"),
+        (_, "all") => (RECORD, "_all"),
+        (_, "over") => (RECORD, "_over"),
+        (_, "new") => ("Map", "_new"),
+        _ => ("Map", "_copy"),
+    }
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn record_ref(
+        &mut self,
+        n: &str,
+        args: &'s [TSType<'s>],
+        span: Span,
+    ) -> C<Option<Ty>> {
+        if !self.free_name(n) {
+            return Ok(None);
+        }
+        match (n, args) {
+            (RECORD, [k, v]) => {
+                let (key, value) = (self.resolve(k)?, self.resolve(v)?);
+                self.record_type(key, value, k.span()).map(Some)
+            }
+            (PARTIAL, [t]) => {
+                let inner = self.resolve(t)?;
+                let ro = inner.readonly();
+                let Some(own) = self.t.record(&inner) else {
+                    return fail(
+                        span,
+                        FORM_RULE,
+                        format!(
+                            "`Partial` is for a `Record`, `Partial<Record<K, V>>`, and {} is not one: write a type whose fields may be left out, `{{ name?: string }}`",
+                            self.name(&inner)
+                        ),
+                    );
+                };
+                if own.args[1].nil().is_some() {
+                    return fail(
+                        span,
+                        "one-missing-value",
+                        format!(
+                            "a key may be left out of {}, and its value may be `null` too: keep one of them, `Record<K, V | null>` or `Partial<Record<K, V>>`",
+                            Self::note_record(
+                                PARTIAL,
+                                [&own.args[0], &own.args[1]].map(|t| self.name(t))
+                            )
+                            .expect("a record")
+                        ),
+                    );
+                }
+                let made = self.record_kind(PARTIAL, own.args, span)?;
+                Ok(Some(if ro { made.deep() } else { made }))
+            }
+            (RECORD | PARTIAL, _) => fail(
+                span,
+                "type-argument-count",
+                format!(
+                    "write `Record<string, i64>` or `Partial<Record<K, i64>>`, not `{n}` alone"
+                ),
+            ),
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn index_type(&mut self, ix: &'s TSIndexSignature<'s>) -> C<Ty> {
+        let (key, value) = (&ix.parameter, &ix.type_annotation);
+        let key = self.resolve(&key.type_annotation.type_annotation)?;
+        let value = self.resolve(&value.type_annotation)?;
+        if !self.gtypes.contains_key("tsw$Record") {
+            let (key, value) = (self.name(&key), self.name(&value));
+            return fail(
+                ix.span,
+                FORM_RULE,
+                format!("write it as `Record<{key}, {value}>`"),
+            );
+        }
+        let made = self.record_type(key, value, ix.parameter.span)?;
+        Ok(if ix.readonly { made.deep() } else { made })
+    }
+
+    fn record_type(&mut self, key: Ty, value: Ty, span: Span) -> C<Ty> {
+        super::resolve::array_of(value.clone(), span)?;
+        let kind = match &key {
+            Ty::Str => RECORD,
+            Ty::Lits(_) => KEYED,
+            t => {
+                let shown = self.name(t);
+                let instead = match t {
+                    Ty::Num(_) => format!(": use `Map<{shown}, {}>`", self.name(&value)),
+                    _ => String::new(),
+                };
+                return fail(
+                    span,
+                    KEYS_RULE,
+                    format!(
+                        "the keys of a `Record` are strings or a string union, not {shown}{instead}"
+                    ),
+                );
+            }
+        };
+        self.record_kind(kind, vec![key, value], span)
+    }
+
+    fn record_kind(&mut self, kind: &str, args: Vec<Ty>, span: Span) -> C<Ty> {
+        let name = self.own_name(kind);
+        self.inst_type(name, args, span)
+    }
+
+    fn own_name(&self, kind: &str) -> &'s str {
+        let name = format!("{}{kind}", crate::library::PREFIX);
+        let found = self.gtypes.get_key_value(name.as_str());
+        found.map(|(n, _)| *n).expect("a use of `Record` brings it")
+    }
+
+    pub(crate) fn note_record(kind: &str, args: [String; 2]) -> Option<String> {
+        let [k, v] = args;
+        let whole = format!("Record<{k}, {v}>");
+        match kind {
+            RECORD | KEYED => Some(whole),
+            PARTIAL => Some(format!("Partial<{whole}>")),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record_here(&self, t: &Ty, span: Span) -> Option<Own> {
+        self.t.record(t).filter(|_| !self.in_library(span))
+    }
+
+    fn record_call(
+        &mut self,
+        name: (&str, &str),
+        own: &Own,
+        args: Vec<Expr>,
+        span: Span,
+    ) -> C<Expr> {
+        let making = name.1.starts_with('_') || name.1 == "set";
+        let found = self.library_fn(name.0, name.1);
+        let Some(found) = found.filter(|_| making || !self.in_const) else {
+            return not_constant(span);
+        };
+        let target = self.inst_fn(found, own.args.clone(), span)?;
+        let sig = self.target_sig(target);
+        let gives = self.result_of(target)?;
+        let Target::Func(func) = target else {
+            unreachable!("the library is part of the program")
+        };
+        let args = args.into_iter().zip(&sig.params);
+        let args = args.map(|(x, p)| match self.t.record(&x.ty) {
+            Some(_) => Expr { ty: p.clone(), ..x },
+            None => self.convert(x, p),
+        });
+        let args = args.collect();
+        Ok(Expr::new(Kind::Call(func, args), gives.ty, span))
+    }
+
+    fn held_list(&self, on: Expr, span: Span) -> Expr {
+        let Ty::Struct(st, ro) = on.ty else {
+            unreachable!("a record is a struct")
+        };
+        let at = self
+            .t
+            .field_named(st, "held")
+            .expect("a record holds values");
+        let ty = self.t.fields(st)[at].1.clone();
+        let ty = if ro == Ro::Mut { ty } else { ty.deep() };
+        Expr::new(Kind::Field(Box::new(on), at), ty, span)
+    }
+
+    fn rank(key: Expr) -> Expr {
+        let span = key.span;
+        Expr::new(Kind::Lib(Lib::Rank, vec![key]), Ty::I64, span)
+    }
+
+    pub(crate) fn record_at(&mut self, own: &Own, on: Expr, key: Expr, span: Span) -> C<Expr> {
+        let value = own.args[1].clone();
+        if own.kind == KEYED {
+            let args = vec![self.held_list(on, span), Self::rank(key)];
+            return Ok(Expr::new(Kind::Lib(Lib::At, args), value, span));
+        }
+        let nil = if own.kind == PARTIAL {
+            Nil::Missing
+        } else {
+            Nil::Null
+        };
+        let x = self.record_call(("Map", "get"), own, vec![on, key], span)?;
+        Ok(Expr {
+            ty: value.or(Some(nil)),
+            ..x
+        })
+    }
+
+    pub(crate) fn record_key(&mut self, own: &Own, e: &'s Expression<'s>) -> C<Expr> {
+        let key = &own.args[0];
+        let x = self.expr(e, Some(key))?;
+        if let (Ty::Str, Ty::Num(_)) = (key, &x.ty) {
+            let text = format!("`${{{}}}`", self.text(e.span()));
+            return fail_fix(
+                e.span(),
+                KEYS_RULE,
+                format!(
+                    "the keys of this record are strings: write {text}, or use a `Map` with keys of {}",
+                    self.name(&x.ty)
+                ),
+                Some((e.span(), text)),
+            );
+        }
+        self.fit(x, key, e.span())
+    }
+
+    pub(crate) fn record_name(&self, on: &Ty, own: &Own, name: &str, span: Span) -> C<Expr> {
+        match &own.args[0] {
+            Ty::Lits(set) if self.t.lit_index(*set, name).is_none() => fail(
+                span,
+                "known-field",
+                format!("{} has no `{name}`", self.name(on)),
+            ),
+            Ty::Lits(set) => self.lit_const(*set, name, span),
+            _ => Ok(Expr::new(Kind::Str(name.to_owned()), Ty::Str, span)),
+        }
+    }
+
+    pub(crate) fn record_member(&mut self, own: &Own, on: Expr, name: &str, span: Span) -> C<Expr> {
+        let key = self.record_name(&on.ty, own, name, span)?;
+        self.record_at(own, on, key, span)
+    }
+
+    pub(crate) fn record_spot(
+        &self,
+        own: &Own,
+        (on, key): (Expr, Expr),
+        from: Origin<'s>,
+        path: Option<Path<'s>>,
+    ) -> Spot<'s> {
+        let span = on.span;
+        let place = if own.kind == KEYED {
+            Place::Index(self.held_list(on, span), Self::rank(key))
+        } else {
+            Place::Index(on, key)
+        };
+        Spot {
+            place,
+            to: Fact::bare(own.args[1].clone()),
+            from: Some(from),
+            path,
+            of_this: None,
+            element: true,
+        }
+    }
+
+    pub(crate) fn record_set(&mut self, (on, key): (Expr, Expr), x: Expr) -> C<StmtKind> {
+        let own = self.t.record(&on.ty).expect("a record");
+        let span = on.span;
+        let set = self.record_call(("Map", "set"), &own, vec![on, key, x], span)?;
+        Ok(StmtKind::Expr(set))
+    }
+
+    pub(crate) fn no_bump<T>(&self, spot: &Spot<'s>, (op, by): (&str, &str), span: Span) -> C<T> {
+        let Place::Index(on, key) = &spot.place else {
+            unreachable!("a record is changed by its key")
+        };
+        let place = if key.span.start == on.span.start {
+            self.text(key.span).to_owned()
+        } else {
+            format!("{}]", self.text(Span::new(on.span.start, key.span.end)))
+        };
+        let start = match spot.to.ty.there() {
+            Ty::Str => "\"\"",
+            _ => "0",
+        };
+        let whole = format!("{place} = ({place} ?? {start}) {op} {by}");
+        fail_fix(
+            span,
+            "index-is-nullable",
+            format!("`{place}` may not be there yet: say what it starts from, `{whole}`"),
+            Some((span, whole)),
+        )
+    }
+
+    pub(crate) fn record_delete(
+        &mut self,
+        u: &'s UnaryExpression<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<bool> {
+        let object = match unparen(&u.argument) {
+            Expression::StaticMemberExpression(m) => &m.object,
+            Expression::ComputedMemberExpression(c) => &c.object,
+            _ => return Ok(false),
+        };
+        let on = self.expr(object, None)?;
+        let Some(own) = self.t.record(&on.ty) else {
+            return Ok(false);
+        };
+        self.change_ok(object)?;
+        self.writable(object, &on.ty)?;
+        if own.kind == KEYED {
+            return fail(
+                u.span,
+                "known-operator",
+                format!(
+                    "{0} has a value for every key, so none is taken out: `Partial<{0}>` may leave keys out",
+                    self.name(&on.ty)
+                ),
+            );
+        }
+        let (key, path) = match unparen(&u.argument) {
+            Expression::StaticMemberExpression(m) => (
+                self.record_name(&on.ty, &own, &m.property.name, m.span)?,
+                self.path_of_member(m)?,
+            ),
+            Expression::ComputedMemberExpression(c) => (
+                self.record_key(&own, &c.expression)?,
+                self.path_of_index(c)?,
+            ),
+            _ => unreachable!("matched above"),
+        };
+        let gone = self.record_call(("Map", "delete"), &own, vec![on, key], u.span)?;
+        out.push(Stmt {
+            kind: StmtKind::Expr(gone),
+            span: u.span,
+        });
+        if let Some(p) = path {
+            self.f().flow.forget(&p);
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn spread_record(&mut self, o: &'s ObjectExpression<'s>) -> C<Option<Ty>> {
+        let own = o.properties.iter().find_map(|p| {
+            let ObjectPropertyKind::SpreadProperty(s) = p else {
+                return None;
+            };
+            let ty = self.tried(|c| c.expr(&s.argument, None).map(|x| x.ty))?;
+            self.record_here(&ty, o.span)
+        });
+        own.map(|own| self.record_kind(own.kind, own.args, o.span))
+            .transpose()
+    }
+
+    pub(crate) fn record_literal(&mut self, o: &'s ObjectExpression<'s>, want: &Ty) -> C<Expr> {
+        let mut m = Making {
+            own: self.t.record(want).expect("a record"),
+            made: None,
+            run: Run::default(),
+            names: vec![],
+            whole: false,
+            span: o.span,
+        };
+        for p in &o.properties {
+            match p {
+                ObjectPropertyKind::MethodProperty(p) => {
+                    return fail(p.span, "known-syntax", "only `name: value` properties");
+                }
+                ObjectPropertyKind::SpreadProperty(s) => self.record_spread(&mut m, &s.argument)?,
+                ObjectPropertyKind::ObjectProperty(p) => self.record_entry(&mut m, p, want)?,
+            }
+        }
+        if m.own.kind == KEYED && !m.whole {
+            return self.record_whole(m, want);
+        }
+        self.record_run(&mut m)?;
+        let made = self.record_so_far(&mut m)?;
+        Ok(Expr {
+            ty: want.clone(),
+            ..made
+        })
+    }
+
+    fn record_entry(&mut self, m: &mut Making<'s>, p: &'s ObjectProperty<'s>, want: &Ty) -> C<()> {
+        let el = Fact::bare(m.own.args[1].clone());
+        if let Some(name) = key_name(&p.key) {
+            if m.names.contains(&name) {
+                return fail(p.span, "one-definition", format!("`{name}` given twice"));
+            }
+            m.names.push(name);
+            let key = self.record_name(want, &m.own, name, p.key.span())?;
+            let x = self.elem_as(&p.value, &el)?;
+            m.run.keys.push(key);
+            m.run.values.push(x);
+            return Ok(());
+        }
+        let Some(key) = p.key.as_expression() else {
+            let text = format!("\"{}\"", self.text(p.key.span()));
+            return fail_fix(
+                p.key.span(),
+                KEYS_RULE,
+                format!("the keys of a `Record` are strings: `{text}`"),
+                Some((p.key.span(), text)),
+            );
+        };
+        if m.own.kind == KEYED && !m.whole {
+            return fail(
+                p.span,
+                "every-field",
+                format!(
+                    "{} has a value for every key, and which one this gives is known only when the program runs: start from one that has them all, `{{ ...all, [key]: value }}`",
+                    self.name(want)
+                ),
+            );
+        }
+        self.record_run(m)?;
+        let key = self.record_key(&m.own, key)?;
+        let x = self.elem_as(&p.value, &el)?;
+        let on = self.record_so_far(m)?;
+        let kind = making(&m.own, "set");
+        m.made = Some(self.record_call(kind, &m.own, vec![on, key, x], m.span)?);
+        Ok(())
+    }
+
+    fn record_so_far(&mut self, m: &mut Making<'s>) -> C<Expr> {
+        match m.made.take() {
+            Some(x) => Ok(x),
+            None => {
+                let kind = making(&m.own, "new");
+                self.record_call(kind, &m.own, vec![], m.span)
+            }
+        }
+    }
+
+    fn record_run(&mut self, m: &mut Making<'s>) -> C<()> {
+        let Run { keys, values } = std::mem::take(&mut m.run);
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let on = self.record_so_far(m)?;
+        let kind = making(&m.own, "with");
+        let args = vec![
+            on,
+            list_of(&m.own.args[0], keys, m.span),
+            list_of(&m.own.args[1], values, m.span),
+        ];
+        m.made = Some(self.record_call(kind, &m.own, args, m.span)?);
+        Ok(())
+    }
+
+    fn record_spread(&mut self, m: &mut Making<'s>, e: &'s Expression<'s>) -> C<()> {
+        let x = self.expr(e, None)?;
+        let from = self.t.record(&x.ty);
+        let keyed = m.own.kind == KEYED;
+        let fits = from.as_ref().is_some_and(|from| {
+            from.args[0] == m.own.args[0]
+                && self.t.assignable(&from.args[1], &m.own.args[1])
+                && self.t.stored_alike(&from.args[1], &m.own.args[1])
+        });
+        let Some(from) = from.filter(|_| fits) else {
+            return fail(
+                e.span(),
+                "object-spread",
+                format!(
+                    "a spread here copies another {}, not {}",
+                    self.record_shown(&m.own),
+                    self.name(&x.ty)
+                ),
+            );
+        };
+        let all = from.kind == KEYED;
+        if keyed && !m.whole && !all {
+            return fail(
+                e.span(),
+                "every-field",
+                format!(
+                    "{} has a value for every key: begin with a spread of one that has them all",
+                    self.record_shown(&m.own)
+                ),
+            );
+        }
+        if all && let Some(name) = m.names.first() {
+            return fail(
+                e.span(),
+                "object-spread",
+                format!(
+                    "{} has a value for every key, so it puts one over `{name}`: write `{name}` after the spread, or leave it out",
+                    self.name(&x.ty)
+                ),
+            );
+        }
+        self.record_run(m)?;
+        let first = m.made.is_none();
+        let part = match (keyed, all) {
+            (false, true) => "all",
+            _ if first => "copy",
+            (true, false) => "some",
+            _ => "over",
+        };
+        let kind = making(&m.own, part);
+        let args = match part {
+            "copy" => vec![x],
+            _ => vec![self.record_so_far(m)?, x],
+        };
+        m.made = Some(self.record_call(kind, &m.own, args, e.span())?);
+        m.whole = true;
+        Ok(())
+    }
+
+    fn record_shown(&self, own: &Own) -> String {
+        let [k, v] = [&own.args[0], &own.args[1]].map(|t| self.name(t));
+        Self::note_record(own.kind, [k, v]).expect("a record")
+    }
+
+    fn record_whole(&mut self, m: Making<'s>, want: &Ty) -> C<Expr> {
+        let Ty::Lits(set) = m.own.args[0] else {
+            unreachable!("its keys are a string union")
+        };
+        let all = &self.t.lits[set].members;
+        if let Some(n) = all.iter().find(|n| !m.names.contains(&n.as_str())) {
+            return fail(m.span, "every-field", format!("missing field `{n}`"));
+        }
+        let args = vec![
+            list_of(&m.own.args[0], m.run.keys, m.span),
+            list_of(&m.own.args[1], m.run.values, m.span),
+        ];
+        let made = self.record_call((KEYED, "_from"), &m.own, args, m.span)?;
+        Ok(Expr {
+            ty: want.clone(),
+            ..made
+        })
+    }
+
+    pub(crate) fn object_static(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        m: &'s StaticMemberExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let name = m.property.name.as_str();
+        let given = match args.counted() {
+            Ok(given) => given,
+            Err(_) => &[],
+        };
+        match (name, given) {
+            ("keys" | "values" | "entries", [on]) => {
+                plain_call(c, name)?;
+                let x = self.expr(on, None)?;
+                let Some(own) = self.t.record(&x.ty) else {
+                    return self.not_a_record(&x.ty, name, on, c.span);
+                };
+                let family = if own.kind == KEYED { KEYED } else { RECORD };
+                self.record_call((family, name), &own, vec![x], c.span)
+            }
+            ("hasOwn", [on, key]) => {
+                plain_call(c, name)?;
+                let x = self.expr(on, None)?;
+                let Some(own) = self.t.record(&x.ty) else {
+                    return self.not_a_record(&x.ty, name, on, c.span);
+                };
+                if own.kind == KEYED {
+                    return fail(
+                        c.span,
+                        "never-null",
+                        format!(
+                            "{} has a value for every key: test the text against each one, `k === \"a\"`",
+                            self.name(&x.ty)
+                        ),
+                    );
+                }
+                let key = self.record_key(&own, key)?;
+                self.record_call(("Map", "has"), &own, vec![x, key], c.span)
+            }
+            ("fromEntries", [_]) => self.record_from("_from", PARTIAL, (c, args), exp),
+            ("groupBy", _) => self.record_from("groupBy", PARTIAL, (c, args), exp),
+            ("keys" | "values" | "entries" | "hasOwn" | "fromEntries", _) => {
+                let n = if name == "hasOwn" { 2 } else { 1 };
+                super::calls::takes(c.span, &format!("`Object.{name}`"), n)
+            }
+            ("assign", _) => fail(
+                c.span,
+                "known-name",
+                "`Object.assign` is a spread: `{ ...a, ...b }` makes a new one, and `a.name = value` changes one",
+            ),
+            ("freeze", _) => fail(
+                c.span,
+                "known-name",
+                "`Object.freeze` is a type: `Readonly<T>`, or `as const` for a constant, and nothing can change it then",
+            ),
+            ("is", _) => fail(
+                c.span,
+                "known-name",
+                "compare with `===`, and test for `NaN` with `Number.isNaN(x)`",
+            ),
+            _ => self.no_static("Object", name, m.span),
+        }
+    }
+
+    fn not_a_record<T>(&self, t: &Ty, name: &str, on: &'s Expression<'s>, span: Span) -> C<T> {
+        let text = self.text(on.span());
+        let table = self
+            .t
+            .own(t)
+            .filter(|own| own.family() == "Map" || own.family() == "Set");
+        if table.is_some() {
+            let new = match name {
+                "hasOwn" => format!("{text}.has(key)"),
+                _ => format!("[...{text}.{name}()]"),
+            };
+            let fix = (name != "hasOwn").then(|| (span, new.clone()));
+            return fail_fix(
+                span,
+                KEYS_RULE,
+                format!("{} has methods of its own: `{new}`", self.name(t)),
+                fix,
+            );
+        }
+        fail(
+            span,
+            KEYS_RULE,
+            format!(
+                "`Object.{name}` takes a `Record`, whose keys come while the program runs, and {} is not one: the fields of an object type are known when it is written, so name them",
+                self.name(t)
+            ),
+        )
+    }
+
+    fn record_from(
+        &mut self,
+        part: &str,
+        some: &str,
+        (c, args): (&'s CallExpression<'s>, &Args<'s>),
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let Some(name) = self.library_fn("Map", part) else {
+            return not_constant(c.span);
+        };
+        let exp = exp.and_then(|t| self.t.record(t));
+        let exp = match exp {
+            Some(own) => Some(self.inst_type(self.own_name("Map"), own.args, c.span)?),
+            None => None,
+        };
+        let called = Called {
+            name,
+            types: None,
+            args,
+            on: None,
+            span: c.span,
+        };
+        let made = self.library_function(called, exp.as_ref())?;
+        let own = self.t.own(&made.ty).expect("a `Map`");
+        let kind = match &own.args[0] {
+            Ty::Str if part == "_from" => RECORD,
+            Ty::Str | Ty::Lits(_) => some,
+            t => {
+                return fail(
+                    c.span,
+                    KEYS_RULE,
+                    format!(
+                        "the keys of a `Record` are strings or a string union, not {}: make a `Map` of it",
+                        self.name(t)
+                    ),
+                );
+            }
+        };
+        let ty = self.record_kind(kind, own.args, c.span)?;
+        Ok(Expr { ty, ..made })
+    }
+
+    pub(crate) fn is_entry(&self, place: &Place) -> bool {
+        matches!(place, Place::Index(on, _) if self.t.record(&on.ty).is_some())
+    }
+}

@@ -461,6 +461,9 @@ impl<'s> Check<'s> {
                 self.expr(x, None)?
             }
             Expression::UnaryExpression(u) if u.operator == UnaryOperator::Delete => {
+                if self.record_delete(u, out)? {
+                    return Ok(());
+                }
                 return fail(
                     u.span,
                     "known-operator",

@@ -203,7 +203,7 @@ impl<'s> Check<'s> {
                     Some(xs) => xs,
                     None => self.expr(e, Some(&whole))?,
                 };
-                let xs = self.listed(xs)?;
+                let xs = self.spread_list(xs)?;
                 let xs = self.spread_as(e, xs, &whole)?;
                 Piece::Spread(self.elements_as(xs, &el))
             } else {

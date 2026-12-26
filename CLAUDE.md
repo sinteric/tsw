@@ -183,6 +183,12 @@ call, so the budget covers the work between two awaits.
     be and a walk of one, `write/keys.rs` writes the hash of a key and the
     test of two (`Lib::Hash`, `Lib::Same`), and `hash.rs` has the hash in
     Rust too, for `write/tables.rs`, which lays out a constant one as data.
+    `Record`, `Partial` of one and the functions of `Object` are
+    `lib/records.ts`: one with string keys is a `Map` inside, with string keys,
+    and one whose keys are a string union is a list with a value for each
+    member, found by the member's place (`Lib::Rank`), beside the order its
+    literal named them in. `check/records.rs` checks their types, literals,
+    reads, changes and `delete`, and `write/tables.rs` lays out constant ones.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -506,7 +512,8 @@ call, so the budget covers the work between two awaits.
     and of calls that may throw, `try`, `finally` and a throw that is caught
     next to calls that cannot, from `crates/bench/apps/errors.ts`
     (`cargo run --release -p bench --bin errors`), and of `Map` and `Set`
-    with number, text and constant keys against Rust's `HashMap`, from
+    with number, text and constant keys and of `Record`s against Rust's
+    `HashMap`, from
     `crates/bench/apps/maps.ts` (`cargo run --release -p bench --bin maps`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
@@ -564,7 +571,8 @@ that `crates/harness/package-lock.json` pins.
   `finally` with classes made from `Error`, jumps out of each part included
   (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
   reads and walks `Map`s and `Set`s of every kind of key
-  (`crates/harness/src/generator/maps.rs`);
+  (`crates/harness/src/generator/maps.rs`) or `Record`s of each form
+  (`crates/harness/src/generator/records.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -618,6 +626,12 @@ that `crates/harness/package-lock.json` pins.
   the budget of a walk, the memory of one that keys come to and leave, and a
   constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
   `tests/corpus/constant_maps.ts` run them against Node.
+- `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
+  one and the functions of `Object`, and the size of a module with constant
+  ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records
+  that a kept function holds and that go on after an `await` and a compaction,
+  keys that JavaScript finds in every object, and the memory of one that keys
+  come to and leave. `tests/corpus/records.ts` runs them against Node.
 - `crates/harness/tests/rules.rs`: the examples in `docs/rules.md`; each
   rejected example's error must carry its rule's code, and every code the
   compiler gives must have a `###` heading there.

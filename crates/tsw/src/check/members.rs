@@ -34,6 +34,9 @@ impl<'s> Check<'s> {
         if self.t.own(ot).is_some() && !self.in_library(span) {
             return self.hidden_field(ot, name, span);
         }
+        if self.record_here(ot, span).is_some() {
+            return self.not_in_record(ot, name, span);
+        }
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             Ty::Null(..) => return self.maybe_null(ot, span),
@@ -96,6 +99,17 @@ impl<'s> Check<'s> {
             span,
             "check-kind-first",
             format!("{why}: test `.{tag}` first"),
+        )
+    }
+
+    fn not_in_record<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
+        fail(
+            span,
+            "known-field",
+            format!(
+                "{} is read by its keys, one at a time: `const x = r.{name}`",
+                self.name(ot)
+            ),
         )
     }
 
@@ -191,6 +205,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn member(&mut self, on: Expr, name: &str, span: Span) -> C<Expr> {
+        if let Some(own) = self.record_here(&on.ty, span) {
+            return self.record_member(&own, on, name, span);
+        }
         if name == "length" && matches!(on.ty, Ty::Str | Ty::Lits(_) | Ty::Array(..)) {
             let on = match on.ty {
                 Ty::Lits(_) => self.convert(on, &Ty::Str),
@@ -285,6 +302,11 @@ impl<'s> Check<'s> {
             let x = self.tuple_at(on, i, c.span)?;
             return self.maybe_known(c, x);
         }
+        if let Some(own) = self.record_here(&on.ty, c.span) {
+            let key = self.record_key(&own, &c.expression)?;
+            let x = self.record_at(&own, on, key, c.span)?;
+            return self.maybe_known(c, x);
+        }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         if let Some(spots) = on.ty.spots().cloned()
@@ -335,6 +357,13 @@ impl<'s> Check<'s> {
             return fail(x.span, "no-new-resource", "`new` needs a class name");
         };
         let name = id.name.as_str();
+        if self.hidden(id)? {
+            return fail(
+                x.span,
+                "no-new-resource",
+                format!("`{name}` is a value here, not a class: give one of the two another name"),
+            );
+        }
         let args = Args::of(&x.arguments);
         if let Some(own) = self.library_type(name) {
             return self.new_collection(shown(own), x, exp);

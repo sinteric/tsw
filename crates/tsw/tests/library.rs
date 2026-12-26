@@ -292,3 +292,27 @@ fn a_constant_holds_the_characters_of_a_literal() {
     assert!(compile(&held("[Infinity, -Math.PI, Number.MAX_SAFE_INTEGER]")).is_ok());
     refused("constants-from-literals", &held("[...`${A}b`]"), "literals");
 }
+
+#[test]
+fn a_spread_takes_a_list() {
+    for (text, want) in [
+        ("Math.min(...n, 2)", "object-spread"),
+        ("Math.max(0, ...{ a: 1 })", "object-spread"),
+        ("[1].concat([...n]).length", "object-spread"),
+        ("Math.max(0, ...xs)", "index-is-nullable"),
+        ("((a: i64[]) => a.push(...n))([1])", "object-spread"),
+    ] {
+        let src =
+            format!("export function run(n: i64, xs: i64[] | null): i64 {{ return {text}; }}");
+        let e = tsw::compile(&src).err().expect("refused");
+        assert_eq!(e.rule, Some(want), "{text}: {}", e.msg);
+    }
+    let src = "export function run(n: i64): i64 {
+  const xs = [1];
+  xs.push(...n);
+  return xs.length;
+}
+";
+    let e = tsw::compile(src).err().expect("refused");
+    assert_eq!((e.line, e.col, e.rule), (3, 14, Some("object-spread")));
+}

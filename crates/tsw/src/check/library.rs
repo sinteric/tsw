@@ -12,6 +12,7 @@ use crate::types::{Nil, Num, Ty};
 use super::calls::Counted;
 use super::collections::walks;
 use super::consts::not_constant;
+use super::expr::spreads_arrays;
 use super::flow::Fact;
 use super::infer::Code;
 use super::rest::Args;
@@ -140,11 +141,11 @@ impl<'s> Check<'s> {
         if let Some(first) = early.first_mut()
             && let Some(x) = first.take()
         {
-            let el = Fact::element(&x.ty).ty;
-            *first = Some(match self.t.assignable(&el, &want) {
-                true => self.elements_as(x, &want),
-                false => x,
-            });
+            let fits = match &x.ty {
+                Ty::Array(el, ..) => self.t.assignable(el, &want),
+                _ => false,
+            };
+            *first = Some(if fits { self.elements_as(x, &want) } else { x });
         }
     }
 
@@ -238,7 +239,30 @@ impl<'s> Check<'s> {
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
             _ if self.t.own(&x.ty).is_some() => self.walked_list(x),
+            _ if self.t.record(&x.ty).is_some() => self.no_list(&x, "entries"),
             _ => Ok(x),
+        }
+    }
+
+    fn no_list<T>(&self, x: &Expr, part: &str) -> C<T> {
+        let list = format!("Object.{part}({})", self.text(x.span));
+        fail_fix(
+            x.span,
+            "object-spread",
+            format!("{} is not a list, and `{list}` is one", self.name(&x.ty)),
+            Some((x.span, list)),
+        )
+    }
+
+    pub(crate) fn spread_list(&mut self, x: Expr) -> C<Expr> {
+        if self.t.record(&x.ty).is_some() {
+            return self.no_list(&x, "values");
+        }
+        let x = self.listed(x)?;
+        match &x.ty {
+            Ty::Array(..) => Ok(x),
+            Ty::Null(..) => self.maybe_null(&x.ty, x.span),
+            t => fail(x.span, "object-spread", spreads_arrays(&self.name(t))),
         }
     }
 
@@ -324,7 +348,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn is_array(&mut self, id: &'s IdentifierReference<'s>) -> C<bool> {
-        Ok(id.name == "Array" && self.class_named("Array").is_none() && self.lookup(id)?.is_none())
+        Ok(id.name == "Array" && self.class_named("Array").is_none() && !self.hidden(id)?)
     }
 
     pub(crate) fn filled_list(
@@ -365,8 +389,14 @@ impl<'s> Check<'s> {
         }
         let from = Origin::of(list).element();
         args.after(0).any(|(a, spread)| {
-            let own = self.tried(|s| s.expr(a, None).map(|x| x.ty));
-            let own = own.map(|t| if spread { Fact::element(&t).ty } else { t });
+            let own = self.tried(|s| {
+                let x = s.expr(a, None)?;
+                Ok(if spread {
+                    Fact::element(&s.spread_list(x)?.ty).ty
+                } else {
+                    x.ty
+                })
+            });
             own.is_some_and(|own| self.widen(&from, el, &own))
         })
     }
@@ -456,6 +486,7 @@ impl<'s> Check<'s> {
             "tsw$char" => (Lib::Bytes(ByteOp::Char), Some(Ty::Str)),
             "tsw$hash" => (Lib::Hash, Some(Ty::Num(Num::I32))),
             "tsw$same" => (Lib::Same, Some(Ty::Bool)),
+            "tsw$rank" => (Lib::Rank, Some(Ty::I64)),
             "tsw$forget" => (Lib::Forget, Some(Ty::Void)),
             "tsw$key" => return self.key_call(args).map(Some),
             _ => return Ok(None),
@@ -470,7 +501,8 @@ impl<'s> Check<'s> {
                 x
             });
         }
-        let ty = gives.unwrap_or_else(|| Fact::element(&out[0].ty).ty);
-        Ok(Some(Expr::new(Kind::Lib(lib, out), ty, c.span)))
+        let gives = gives.map_or_else(|| Fact::element(&out[0].ty), Fact::bare);
+        let made = Expr::new(Kind::Lib(lib, out), gives.ty, c.span);
+        Ok(Some(made.with(gives.known)))
     }
 }

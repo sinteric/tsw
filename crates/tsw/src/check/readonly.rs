@@ -147,7 +147,9 @@ impl<'s> Check<'s> {
             Ty::Struct(..) if let Some(own) = self.t.own(t) => {
                 Some(format!("new {}({x})", own.family()))
             }
-            Ty::Struct(i, _) if self.t.plain_struct(*i) => Some(format!("{{ ...{x} }}")),
+            Ty::Struct(i, _) if self.t.plain_struct(*i) || self.t.record(t).is_some() => {
+                Some(format!("{{ ...{x} }}"))
+            }
             Ty::Struct(i, _) if self.t.tuple(t).is_some() && is_path(x) => {
                 Some(self.tuple_copy(x, *i))
             }

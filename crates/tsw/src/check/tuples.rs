@@ -254,7 +254,7 @@ impl<'s> Check<'s> {
                 ArrayExpressionElement::Elision(x) => return hole(x.span),
                 ArrayExpressionElement::SpreadElement(s) => {
                     let x = self.expr(&s.argument, Some(want))?;
-                    let x = self.listed(x)?;
+                    let x = self.spread_list(x)?;
                     let own = Fact::element(&x.ty).ty;
                     (Piece::Spread(x), own)
                 }
