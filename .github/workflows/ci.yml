@@ -89,6 +89,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
+      - run: npm ci --prefix crates/harness
       - working-directory: fuzz
         run: |
           cargo +nightly fuzz run -s none check -- -max_total_time=60
