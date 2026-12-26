@@ -178,6 +178,7 @@ pub(crate) struct Switch {
 }
 
 pub(crate) struct Arm {
+    pub(crate) before: Vec<Stmt>,
     pub(crate) test: ArmTest,
     pub(crate) body: Vec<Stmt>,
 }
@@ -301,6 +302,7 @@ pub(crate) enum Kind {
     Is(Box<Expr>, Ty),
     TypeOf(Box<Expr>),
     ErrorText(Box<Expr>),
+    Await(Box<Wait>),
 }
 
 pub(crate) enum Bit {
@@ -353,6 +355,15 @@ pub(crate) enum MathOp {
     Trunc,
     Min,
     Max,
+}
+
+impl Back {
+    pub(crate) fn value(&mut self) -> Option<&mut Expr> {
+        match self {
+            Back::Value(x) => Some(x),
+            Back::Inline(_) | Back::Named(_) => None,
+        }
+    }
 }
 
 impl MathOp {

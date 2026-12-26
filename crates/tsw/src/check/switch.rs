@@ -229,6 +229,7 @@ impl<'s> Check<'s> {
             self.arm_flow(start, on, (&group, false));
             let body = self.arm_body(c, last);
             arms.push(Arm {
+                before: vec![],
                 test: ArmTest::Cases(std::mem::take(&mut group)),
                 body,
             });
@@ -281,7 +282,11 @@ impl<'s> Check<'s> {
             self.f().flow = std::mem::replace(&mut hit, Flow::dead());
             let test = ArmTest::When(any(std::mem::take(&mut tests), t.span()));
             let body = self.arm_body(c, last);
-            arms.push(Arm { test, body });
+            arms.push(Arm {
+                before: vec![],
+                test,
+                body,
+            });
         }
         if !tests.is_empty() {
             return no_body(sw.span);

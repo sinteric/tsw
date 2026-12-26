@@ -133,33 +133,37 @@ fn an_await_in_parentheses_waits_once() {
 }
 
 #[test]
-fn an_await_declares_one_variable() {
-    let two = format!(
-        "{ASYNC_DECLS}export async function run(): Promise<i64> {{\n  const a = await f(), b = await g();\n  return a + b;\n}}\n"
-    );
-    assert!(refused(&two).contains("[await-alone]"));
-    let mixed = format!(
-        "{ASYNC_DECLS}export async function run(): Promise<i64> {{\n  const k = 1, a = await f();\n  return a + k;\n}}\n"
-    );
-    assert!(refused(&mixed).contains("[await-alone]"));
-    let split = build(&format!(
-        "{ASYNC_DECLS}export async function run(): Promise<i64> {{\n  const a = await f();\n  const b = await g();\n  return a + b;\n}}\n"
-    ));
-    for e in Engine::ALL {
-        assert_eq!(drive(*e, &split), (Ok(110), 1, 1), "{e:?}");
-    }
-}
-
-#[test]
-fn an_await_is_not_part_of_a_longer_expression_statement() {
-    for body in [
-        "  let a = 0;\n  a = 1, await f();\n  return a;\n",
-        "  let a = 0;\n  await f(), await g();\n  return a;\n",
-        "  let a = 0;\n  for (a = await f(); a < 20; a = a + 1) {\n  }\n  return a;\n",
-        "  let a = 0;\n  for (let i = 0; i < 2; await f()) {\n    a = a + 1;\n  }\n  return a;\n",
+fn an_await_stands_in_any_expression() {
+    for (body, want) in [
+        (
+            "  const a = await f(), b = await g();\n  return a + b;\n",
+            (110, 1, 1),
+        ),
+        (
+            "  const k = 1, a = await f();\n  return a + k;\n",
+            (11, 1, 0),
+        ),
+        (
+            "  let a = 0;\n  a = 1, await f();\n  return a;\n",
+            (1, 1, 0),
+        ),
+        ("  return (await f()) * 2 + (await g());\n", (120, 1, 1)),
+        (
+            "  let a = 0;\n  for (a = await f(); a < 20; a = a + 1) {\n  }\n  return a;\n",
+            (20, 1, 0),
+        ),
+        (
+            "  let a = 0;\n  for (let i = 0; i < 2; i += (await f()) - 9) {\n    a = a + 1;\n  }\n  return a;\n",
+            (2, 2, 0),
+        ),
     ] {
-        let src = format!("{ASYNC_DECLS}export async function run(): Promise<i64> {{\n{body}}}\n");
-        assert!(refused(&src).contains("[await-alone]"), "{src}");
+        let out = build(&format!(
+            "{ASYNC_DECLS}export async function run(): Promise<i64> {{\n{body}}}\n"
+        ));
+        let (value, fs, gs) = want;
+        for e in Engine::ALL {
+            assert_eq!(drive(*e, &out), (Ok(value), fs, gs), "{e:?} {body}");
+        }
     }
 }
 

@@ -68,6 +68,7 @@ pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<Str
         out: String::new(),
         fresh: 0,
         global: false,
+        awaits: 0,
         shapes: HashMap::new(),
     };
     for s in &ret.program.body {
@@ -128,6 +129,7 @@ struct Printer<'s> {
     out: String,
     fresh: u32,
     global: bool,
+    awaits: u32,
     shapes: HashMap<String, Result<String, String>>,
 }
 
@@ -227,6 +229,7 @@ impl Printer<'_> {
     }
 
     fn function(&mut self, f: &Function, top: bool) -> R {
+        let awaits = self.awaits;
         if f.r#async {
             self.w("async ");
         }
@@ -245,6 +248,7 @@ impl Printer<'_> {
             self.stmt(s)?;
         }
         self.w("}\n");
+        self.awaits = awaits;
         Ok(())
     }
 
@@ -335,6 +339,7 @@ impl Printer<'_> {
     }
 
     fn method_body(&mut self, f: &Function) -> R {
+        let awaits = self.awaits;
         self.params(&f.params)?;
         let Some(body) = &f.body else {
             return Err("method without a body".into());
@@ -344,6 +349,7 @@ impl Printer<'_> {
             self.stmt(s)?;
         }
         self.w("}\n");
+        self.awaits = awaits;
         Ok(())
     }
 
@@ -672,14 +678,15 @@ impl Printer<'_> {
             let _ = write!(self.out, " {} ", op.as_str());
             return self.expr(right);
         };
-        self.w("__set_when(");
-        self.expr(&c.object)?;
-        self.w(", ");
-        self.expr(&c.expression)?;
-        let _ = write!(self.out, ", \"{}\", () => ", op.as_str());
-        self.paren(right)?;
-        self.w(")");
-        Ok(())
+        self.run_later("__set_when", |s| {
+            s.paren(right)?;
+            s.w(", ");
+            s.expr(&c.object)?;
+            s.w(", ");
+            s.expr(&c.expression)?;
+            let _ = write!(s.out, ", \"{}\"", op.as_str());
+            Ok(())
+        })
     }
 
     fn update_target(
@@ -878,6 +885,7 @@ impl Printer<'_> {
                 self.w(")");
             }
             Expression::AwaitExpression(a) => {
+                self.awaits += 1;
                 self.w("(await ");
                 self.expr(&a.argument)?;
                 self.w(")");
@@ -994,20 +1002,22 @@ impl Printer<'_> {
     }
 
     fn chain(&mut self, c: &ChainExpression) -> R {
-        self.w("__chain(() => (");
-        match &c.expression {
-            ChainElement::CallExpression(c) => self.call(c)?,
-            ChainElement::StaticMemberExpression(m) => self.member(m)?,
-            ChainElement::PrivateFieldExpression(p) => self.private_member(p)?,
-            ChainElement::ComputedMemberExpression(c) => self.index(c)?,
-            ChainElement::TSNonNullExpression(x) => {
-                self.expr(&x.expression)?;
-                self.w("), true)");
-                return Ok(());
+        self.run_later("__chain", |s| {
+            s.w("(");
+            match &c.expression {
+                ChainElement::CallExpression(c) => s.call(c)?,
+                ChainElement::StaticMemberExpression(m) => s.member(m)?,
+                ChainElement::PrivateFieldExpression(p) => s.private_member(p)?,
+                ChainElement::ComputedMemberExpression(c) => s.index(c)?,
+                ChainElement::TSNonNullExpression(x) => {
+                    s.expr(&x.expression)?;
+                    s.w("), true");
+                    return Ok(());
+                }
             }
-        }
-        self.w("))");
-        Ok(())
+            s.w(")");
+            Ok(())
+        })
     }
 
     fn on(&mut self, e: &Expression, optional: bool) -> R {
@@ -1197,6 +1207,7 @@ impl Printer<'_> {
     }
 
     fn arrow(&mut self, f: &ArrowFunctionExpression) -> R {
+        let awaits = self.awaits;
         self.w(if f.r#async { "(async " } else { "(" });
         self.params(&f.params)?;
         self.w(" => ");
@@ -1216,6 +1227,19 @@ impl Printer<'_> {
             }
         }
         self.w(")");
+        self.awaits = awaits;
+        Ok(())
+    }
+
+    fn run_later(&mut self, call: &str, run: impl FnOnce(&mut Self) -> R) -> R {
+        let (at, awaits) = (self.out.len(), self.awaits);
+        run(self)?;
+        let (before, name, thunk) = match self.awaits > awaits {
+            true => ("(await ", format!("{call}_later("), "async () => "),
+            false => ("(", format!("{call}("), "() => "),
+        };
+        let made = self.out.split_off(at);
+        let _ = write!(self.out, "{before}{name}{thunk}{made}))");
         Ok(())
     }
 

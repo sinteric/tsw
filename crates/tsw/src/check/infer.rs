@@ -315,7 +315,7 @@ impl<'s> Check<'s> {
             let out = self.expr_stmt(e)?;
             return Ok((out, Ty::Void, Fact::bare(Ty::Void)));
         }
-        let x = self.initial(e, want, &mut out)?;
+        let x = self.initial(e, want)?;
         let span = e.span();
         if x.ty == Ty::Void {
             out.push(Stmt {
@@ -436,7 +436,6 @@ impl<'s> Check<'s> {
         &mut self,
         r: &'s ReturnStatement<'s>,
         found: Option<Ty>,
-        out: &mut Vec<Stmt>,
     ) -> C<Option<Expr>> {
         let Some(a) = &r.argument else {
             return match found {
@@ -460,14 +459,14 @@ impl<'s> Check<'s> {
                 let ty = Fact::bare(Ty::Never).list();
                 Expr::new(Kind::Array(vec![]), ty, a.span())
             }
-            (Some(t), e) if !matches!(e, Expression::AwaitExpression(_)) => {
+            (Some(t), _) => {
                 self.note_slot(a, false);
                 let before = self.returning().from.clone();
                 self.arm_with(a, t, &before)?
             }
             _ => {
                 let hint = self.returning().hint.clone();
-                self.initial(a, hint.as_ref(), out)?
+                self.initial(a, hint.as_ref())?
             }
         };
         self.returning().from.push(Origin::of(a));

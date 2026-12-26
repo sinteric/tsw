@@ -221,9 +221,9 @@ fn an_assignment_with_a_test_can_do_something() {
             "leave it out",
         ),
         refused(
-            "async function f(p: P): Promise<void> { p.max ??= await loadNum(1); }",
-            "await-into-locals",
-            "a plain variable",
+            "async function f(q: Q): Promise<void> { q.n += await loadNum(1); }",
+            "wait-before-change",
+            "a change made to it while this waits is lost",
         ),
         refused(
             "function f(xs: Q[]): Q[] { return xs.filter((x) => x); }",

@@ -202,6 +202,11 @@ function __chain(f, there) {
   try { x = f(); } catch (e) { if (e !== __gone) throw e; }
   return there ? __there(x) : x;
 }
+async function __chain_later(f, there) {
+  let x;
+  try { x = await f(); } catch (e) { if (e !== __gone) throw e; }
+  return there ? __there(x) : x;
+}
 function __there(x) { if (x === null || x === undefined) __trap("a value marked ! is null"); return x; }
 function __neg(a, t) {
   if (typeof a === "bigint") return __chk(-a, t);
@@ -455,9 +460,15 @@ function __set(a, i, v) {
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;
 }
-function __set_when(a, i, op, f) {
+function __asks(a, i, op) {
   const now = __get(a, i);
-  if (op === "??=" ? now == null : op === "||=" ? !now : now) __set(a, i, f());
+  return op === "??=" ? now == null : op === "||=" ? !now : now;
+}
+function __set_when(f, a, i, op) {
+  if (__asks(a, i, op)) __set(a, i, f());
+}
+async function __set_when_later(f, a, i, op) {
+  if (__asks(a, i, op)) __set(a, i, await f());
 }
 function __at(a, i) {
   return {

@@ -7276,12 +7276,15 @@ export function f(): i64 {
   until it is dropped (see
   [Functions and the host](#functions-and-the-host)).
 - Your own functions and methods can be `async` and return `Promise<T>`.
-- `await` is the whole value of a statement, on a direct call:
-  `const a = await loadItem(id);`, `x = await f();`, `await f();`,
-  `return await f();`. A declaration with an `await` declares that one
-  variable, and an `await` is not one part of a comma expression or of a
-  `for` header. A Promise is never stored, passed or `.then`-ed.
-- Awaits can be inside `if`, `for`, `while`, `do` and `switch`.
+- `await` waits for a call of an async function, wherever an expression can
+  stand: `const a = await loadItem(id);`, `sum += await price(id);`,
+  `return (await load(id)).name;`, `if (await allowed()) { ... }`,
+  `while (await more()) { ... }`. As in JavaScript, what stands before the
+  `await` is worked out before the wait and what stands after it afterwards,
+  so in `total + (await price(id))` the `total` is the one from before. A
+  compound change of a field or an element does not wait in the middle, see
+  [`wait-before-change`](#wait-before-change). A Promise is never stored,
+  passed or `.then`-ed.
 - A resource and a host function can take type parameters,
   `declare class Cell<T> { get(): T; set(v: T): void; }` and
   `declare function cell<T>(v: T): Cell<T>;`. The host has no generics,
@@ -7533,29 +7536,6 @@ export function f(n: i64): i64 {
 }
 ```
 
-### `await-alone`
-
-`await` is the whole value of a statement, and a declaration with an `await`
-declares one variable.
-
-```ts reject await-alone
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function f(k: i64): Promise<i64> {
-  const x = 1 + (await loadNum(k));
-  return x;
-}
-```
-
-```ts fix await-alone
-declare function loadNum(k: i64): Promise<i64>;
-
-export async function f(k: i64): Promise<i64> {
-  const a = await loadNum(k);
-  return 1 + a;
-}
-```
-
 ### `await-in-async`
 
 Only an async function waits. A function that is not async does not call an
@@ -7724,36 +7704,48 @@ export function f(): i64 {
 }
 ```
 
-### `await-into-locals`
+### `wait-before-change`
 
-An awaited value goes into a local, then into a field.
+`this.total += await price(id)` reads `this.total`, waits, and then sets it.
+Another call that changes `this.total` in the meantime loses its change. So the
+wait comes first and the change after it. A variable of the function itself can
+change this way, `sum += await price(id)`, and so can a field that is set
+whole, `this.total = await price(id)`.
 
-```ts reject await-into-locals
+```ts reject wait-before-change
 declare function loadNum(k: i64): Promise<i64>;
 
-class Box {
-  n: i64 = 0;
+class Basket {
+  total: i64 = 0;
+
+  async add(k: i64): Promise<void> {
+    this.total += await loadNum(k);
+  }
 }
 
 export async function f(k: i64): Promise<i64> {
-  const b = new Box();
-  b.n = await loadNum(k);
-  return b.n;
+  const b = new Basket();
+  await b.add(k);
+  return b.total;
 }
 ```
 
-```ts fix await-into-locals
+```ts fix wait-before-change
 declare function loadNum(k: i64): Promise<i64>;
 
-class Box {
-  n: i64 = 0;
+class Basket {
+  total: i64 = 0;
+
+  async add(k: i64): Promise<void> {
+    const price = await loadNum(k);
+    this.total += price;
+  }
 }
 
 export async function f(k: i64): Promise<i64> {
-  const b = new Box();
-  const v = await loadNum(k);
-  b.n = v;
-  return b.n;
+  const b = new Basket();
+  await b.add(k);
+  return b.total;
 }
 ```
 

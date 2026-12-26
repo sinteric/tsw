@@ -120,7 +120,7 @@ impl<'s> Check<'s> {
             Expression::ArrowFunctionExpression(x) => {
                 self.untyped_value(Code::Arrow(x, None), None)
             }
-            Expression::AwaitExpression(a) => self.await_inside(a),
+            Expression::AwaitExpression(a) => self.awaited(a),
             Expression::ChainExpression(ch) => self.optional_chain(ch, exp),
             Expression::TSNonNullExpression(x) => self.not_null(x, exp),
             Expression::TSAsExpression(a) => self.assertion(a, exp),

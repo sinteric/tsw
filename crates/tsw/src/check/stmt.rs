@@ -170,14 +170,14 @@ impl<'s> Check<'s> {
     fn return_stmt(&mut self, r: &'s ReturnStatement<'s>, out: &mut Vec<Stmt>) -> C<()> {
         let done = self
             .stays_in_finally(r.span)
-            .and_then(|()| self.returned(r, out));
+            .and_then(|()| self.returned(r));
         self.stop_here();
         let kind = StmtKind::Return(done?);
         out.push(Stmt { kind, span: r.span });
         Ok(())
     }
 
-    fn returned(&mut self, r: &'s ReturnStatement<'s>, out: &mut Vec<Stmt>) -> C<Option<Expr>> {
+    fn returned(&mut self, r: &'s ReturnStatement<'s>) -> C<Option<Expr>> {
         let entry = self.fr().returns.last();
         let entry = entry.expect("a body is being checked");
         let (want, found) = (entry.want.clone(), entry.found.clone());
@@ -190,7 +190,7 @@ impl<'s> Check<'s> {
             );
         }
         let Some(want) = want else {
-            return self.found_return(r, found, out);
+            return self.found_return(r, found);
         };
         let Some(a) = &r.argument else {
             return match want {
@@ -208,10 +208,10 @@ impl<'s> Check<'s> {
             };
             return fail(a.span(), "void-is-not-a-value", msg);
         }
-        if goal == Goal::Test && !matches!(a, Expression::AwaitExpression(_)) {
+        if goal == Goal::Test {
             return self.tested(a).map(Some);
         }
-        self.initial(a, Some(&want), out).map(Some)
+        self.initial(a, Some(&want)).map(Some)
     }
 
     pub(crate) fn declare(&mut self, b: &'s BindingIdentifier<'s>, id: LocalId, new: &NewVar) {
@@ -259,18 +259,6 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let mutable = Self::declared_kind(v);
-        let awaited = v.declarations.iter().find_map(|d| match &d.init {
-            Some(Expression::AwaitExpression(a)) if v.declarations.len() > 1 => Some(a.span),
-            _ => None,
-        });
-        let mutable = match (mutable, awaited) {
-            (Ok(_), Some(span)) => fail(
-                span,
-                "await-alone",
-                "an `await` declares one variable: `const a = await f(...);` on its own line, then the others",
-            ),
-            (m, _) => m,
-        };
         for d in &v.declarations {
             if let Ok(mutable) = mutable {
                 let r = match &d.id {
@@ -328,7 +316,7 @@ impl<'s> Check<'s> {
             }
             return self.define_local(b, Code::Arrow(f, None), typed, out);
         }
-        let x = self.initial(init, written.as_ref(), out)?;
+        let x = self.initial(init, written.as_ref())?;
         let ty = match written.clone().unwrap_or_else(|| x.ty.clone()) {
             Ty::NullLit => {
                 return fail(
@@ -380,19 +368,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    pub(crate) fn initial(
-        &mut self,
-        init: &'s Expression<'s>,
-        written: Option<&Ty>,
-        out: &mut Vec<Stmt>,
-    ) -> C<Expr> {
-        if let Expression::AwaitExpression(a) = init {
-            let got = self.await_into(a, out)?;
-            return match written {
-                Some(t) => self.fit(got, t, init.span()),
-                None => Ok(got),
-            };
-        }
+    pub(crate) fn initial(&mut self, init: &'s Expression<'s>, written: Option<&Ty>) -> C<Expr> {
         self.note_slot(init, false);
         match written {
             Some(t) if !self.t.open(t) => self.expr_as(init, t),
@@ -409,20 +385,6 @@ impl<'s> Check<'s> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LocalId {
-        let waited = match (&x.kind, out.last()) {
-            (
-                Kind::Local(id),
-                Some(Stmt {
-                    kind: StmtKind::Wait(Some(at), _),
-                    ..
-                }),
-            ) if id == at && x.ty == *ty => Some(*id),
-            _ => None,
-        };
-        if let Some(id) = waited.filter(|_| !self.sharing.cells.contains(&b.span.start)) {
-            self.declare(b, id, new);
-            return id;
-        }
         let id = self.new_local(ty.clone());
         self.declare(b, id, new);
         let kind = StmtKind::Let(id, self.convert(x, ty));
@@ -442,15 +404,11 @@ impl<'s> Check<'s> {
             Expression::UpdateExpression(u) => return self.update(u, out),
             Expression::SequenceExpression(s) => {
                 for x in &s.expressions {
-                    self.no_await_here(x)?;
                     self.expr_stmt_into(x, out)?;
                 }
                 return Ok(());
             }
-            Expression::AwaitExpression(a) => {
-                let x = self.await_into(a, out)?;
-                return self.not_ignored(&x.ty, e.span());
-            }
+            x @ Expression::AwaitExpression(_) => self.expr(x, None)?,
             Expression::CallExpression(c) if matches!(c.callee, Expression::Super(_)) => {
                 return self.super_call(c, out);
             }

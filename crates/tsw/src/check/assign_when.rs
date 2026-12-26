@@ -1,10 +1,10 @@
-use oxc_ast::ast::{AssignmentExpression, AssignmentOperator, Expression, SimpleAssignmentTarget};
+use oxc_ast::ast::{AssignmentExpression, AssignmentOperator, SimpleAssignmentTarget};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Place, Stmt, StmtKind};
 use crate::types::Ty;
 
-use super::assign::{Rhs, Spot, To, into_locals};
+use super::assign::{Rhs, Spot, To};
 use super::cond::Test;
 use super::flow::{Fact, Path, Root};
 use super::{C, Check, Var, fail};
@@ -71,9 +71,6 @@ impl<'s> Check<'s> {
         let mut then = vec![];
         match target {
             Target::Local(v) => self.set_when(a, &v, &mut then)?,
-            Target::Spot(_) if matches!(a.right, Expression::AwaitExpression(_)) => {
-                return into_locals(a.right.span());
-            }
             Target::Spot(spot) => {
                 self.change_spot(*spot, (None, Rhs::Code(&a.right)), a.span, &mut then)?;
             }
@@ -114,13 +111,7 @@ impl<'s> Check<'s> {
             }
             _ => None,
         };
-        let x = match &a.right {
-            Expression::AwaitExpression(w) => {
-                let got = self.await_into(w, out)?;
-                self.put(from, got, &declared, w.span)?
-            }
-            right => self.put_code(from, right, &Fact::bare(declared))?,
-        };
+        let x = self.put_code(from, &a.right, &Fact::bare(declared))?;
         self.set_local(v, x, a.span, out)
     }
 
@@ -195,7 +186,7 @@ impl<'s> Check<'s> {
         let (ty, span) = (x.ty.clone(), x.span);
         let at = self.new_local(ty.clone());
         out.push(Stmt {
-            kind: StmtKind::Set(Place::Local(at), x),
+            kind: StmtKind::Let(at, x),
             span,
         });
         [(); 2].map(|()| Expr::new(Kind::Local(at), ty.clone(), span))

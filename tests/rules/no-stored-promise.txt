@@ -1,2 +1,2 @@
-4:13: `loadNum` is async: wait for it with `await loadNum(...)` [no-stored-promise]
+4:13: `loadNum` is async, and a promise is not stored or passed: wait for it with `await loadNum(...)` [no-stored-promise]
 fix 4:13: `` -> `await `

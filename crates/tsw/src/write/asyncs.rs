@@ -36,10 +36,11 @@ pub(crate) fn waits(s: &Stmt) -> i64 {
     match &s.kind {
         StmtKind::Wait(..) => 1,
         StmtKind::If(_, a, b) => count(a) + count(b),
-        StmtKind::Loop(l) => count(&l.body),
+        StmtKind::Loop(l) => count(&l.body) + count(&l.step),
         StmtKind::Each(f) => count(&f.body),
         StmtKind::Switch(sw) => {
-            let arms: i64 = sw.arms.iter().map(|a| count(&a.body)).sum();
+            let arms = sw.arms.iter().map(|a| count(&a.before) + count(&a.body));
+            let arms: i64 = arms.sum();
             arms + sw.rest.as_ref().map_or(0, |b| count(b))
         }
         StmtKind::Block(ss) => count(ss),
