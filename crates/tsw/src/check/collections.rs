@@ -185,7 +185,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn walked(&mut self, x: Expr) -> C<Option<Expr>> {
-        let Some(own) = self.t.own(&x.ty) else {
+        let own = self.t.own(&x.ty);
+        let Some(own) = own.filter(|_| self.dated(&x.ty).is_none()) else {
             return Ok(None);
         };
         let span = x.span;
@@ -217,6 +218,13 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn hidden_field<T>(&self, t: &Ty, name: &str, span: Span) -> C<T> {
+        if self.dated(t).is_some() {
+            return fail(
+                span,
+                "destructure-names",
+                format!("`{name}` of {} is worked out when it is read: write `x.{name}`", self.name(t)),
+            );
+        }
         let own = self.t.own(t).expect("a collection hides its fields");
         if self.library_fn(own.family(), name).is_some() {
             return fail(
@@ -237,6 +245,15 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_own_literal<T>(&self, t: &Ty, span: Span) -> C<T> {
+        if self.dated(t).is_some() {
+            let (name, text) = (self.name(t), self.text(span));
+            return fail_fix(
+                span,
+                "new-for-classes",
+                format!("{name} is made from an object with `{name}.from({text})`"),
+                Some((span, format!("{name}.from({text})"))),
+            );
+        }
         fail(
             span,
             "new-for-classes",

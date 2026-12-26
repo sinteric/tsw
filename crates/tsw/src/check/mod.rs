@@ -64,6 +64,7 @@ mod stmt;
 mod strings;
 mod switch;
 mod targs;
+mod temporal;
 mod tries;
 mod tuples;
 mod unclear;

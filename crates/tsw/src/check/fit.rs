@@ -14,6 +14,9 @@ use super::{C, Check, fail, fail_fix};
 
 impl<'s> Check<'s> {
     pub(crate) fn expr_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
+        if let Some(kind) = self.like(want).filter(|_| !self.in_library(e.span())) {
+            return self.as_like(e, kind, want);
+        }
         let got = self.expr(e, Some(want))?;
         if self.t.open(want) {
             return self.own_type(got);

@@ -372,6 +372,7 @@ impl<'s> Check<'s> {
                 self.made_type(name, ty);
             }
         }
+        self.note_dates();
     }
 
     fn class_at(&self, c: &Class<'s>) -> Option<usize> {

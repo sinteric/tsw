@@ -9,10 +9,11 @@ use crate::world::WorldFunc;
 use crate::worldcheck::HOST_RULE;
 
 use super::calls::Counted;
+use super::temporal::TEMPORAL;
 use super::{C, Check, fail};
 
 pub(crate) const CONSOLE: &str = "console";
-pub(crate) const GIVEN: [&str; 1] = [CONSOLE];
+pub(crate) const GIVEN: [&str; 2] = [CONSOLE, TEMPORAL];
 pub(crate) const LEVELS: [&str; 5] = ["log", "info", "warn", "error", "debug"];
 
 fn fits(f: &WorldFunc, host: &Host, wit: impl Fn(&Ty) -> Option<Wit>) -> bool {
@@ -29,6 +30,7 @@ impl<'s> Check<'s> {
         ret: Ty,
         span: Span,
     ) -> C<HostId> {
+        let span = self.gcx.at.unwrap_or(span);
         let host = Host {
             name: name.to_owned(),
             names: params.iter().map(|(n, _)| ParamName::plain(*n)).collect(),

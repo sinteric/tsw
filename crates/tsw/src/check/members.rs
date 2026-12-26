@@ -31,7 +31,7 @@ pub(crate) fn nothing(t: &Ty) -> &'static str {
 
 impl<'s> Check<'s> {
     pub(crate) fn field(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
-        if self.t.own(ot).is_some() && !self.in_library(span) {
+        if self.t.own(ot).is_some() && !self.in_library(span) && !self.date_field(ot, name) {
             return self.hidden_field(ot, name, span);
         }
         if self.record_here(ot, span).is_some() {
@@ -200,6 +200,7 @@ impl<'s> Check<'s> {
         if let Some(x) = self.constant_of(m, exp)? {
             return Ok(x);
         }
+        self.date_value(m)?;
         let on = self.object_of(m)?;
         self.member_of(on, m)
     }
@@ -225,6 +226,9 @@ impl<'s> Check<'s> {
             let known = Known::of(vec![Value::num(n as f64)], false);
             let kind = Kind::Int(n as i128);
             return Ok(Expr::new(kind, Ty::I64, span).with(Some(known)));
+        }
+        if let Some(kind) = self.dated(&on.ty).filter(|_| !self.in_library(span)) {
+            return self.date_member(kind, on, name, span);
         }
         if name == "size" && self.has_size(&on.ty) {
             return self.own_size(on, span);
@@ -353,6 +357,12 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn new_expr(&mut self, x: &'s NewExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        if let Some(kind) = self.date_class(&x.callee)? {
+            return self.new_date(kind, x);
+        }
+        if self.is_old_date(&x.callee)? {
+            return self.old_date(self.text(x.span), x.span);
+        }
         let Expression::Identifier(id) = &x.callee else {
             return fail(x.span, "no-new-resource", "`new` needs a class name");
         };

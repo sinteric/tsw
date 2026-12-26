@@ -1,14 +1,17 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 7] = [
+const FILES: [&str; 10] = [
     include_str!("../lib/array.ts"),
+    include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
     include_str!("../lib/console.ts"),
     include_str!("../lib/math.ts"),
+    include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
     include_str!("../lib/records.ts"),
     include_str!("../lib/string.ts"),
+    include_str!("../lib/temporal.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
@@ -21,6 +24,14 @@ const TYPES: [(&str, &[&str]); 4] = [
     ("ReadonlyMap", &["tsw$Map"]),
     ("Set", &["tsw$Set$values", CHARACTERS]),
     ("ReadonlySet", &["tsw$Set"]),
+];
+pub(crate) const DATES: [&str; 6] = [
+    "PlainDate",
+    "PlainTime",
+    "PlainDateTime",
+    "Instant",
+    "ZonedDateTime",
+    "Duration",
 ];
 const RECORD: &str = "tsw$Record";
 const RECORDS: [&str; 7] = [
@@ -150,6 +161,11 @@ impl Library {
             let uses: Vec<Use> = uses.iter().map(|n| whole(out.by_name[n])).collect();
             out.parts[of].uses.extend(uses);
         }
+        for kind in DATES {
+            let text = whole(out.by_name[format!("{PREFIX}{kind}$toString").as_str()]);
+            let of = out.by_name[format!("{PREFIX}{kind}").as_str()];
+            out.parts[of].uses.push(text);
+        }
         let record = out.by_name[RECORD];
         let uses: Vec<Use> = RECORDS.iter().map(|n| whole(out.by_name[n])).collect();
         out.parts[record].uses.extend(uses);
@@ -179,6 +195,9 @@ impl Library {
             let known = TYPES.iter().any(|(name, _)| *name == w.text);
             let part = known.then(|| self.by_name[format!("{PREFIX}{}", w.text).as_str()]);
             return part.map(whole).into_iter().collect();
+        }
+        if DATES.contains(&w.text) {
+            return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         let parts = self.by_word.get(w.text).into_iter().flatten();
         let one = |part: &usize| Use {

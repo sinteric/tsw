@@ -266,6 +266,14 @@ impl<'s> Check<'s> {
         if matches!(method, "then" | "catch" | "finally") {
             self.promise_method(m)?;
         }
+        if let Some(kind) = self.date_class(&m.object)? {
+            self.surely_called(c)?;
+            plain_call(c, method)?;
+            return self.date_static((kind, m), c, args);
+        }
+        if self.is_old_date(&m.object)? {
+            return self.old_date(self.text(c.span), c.span);
+        }
         if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
             if !matches!(space, "Array" | "Map" | "Object") {
@@ -284,7 +292,10 @@ impl<'s> Check<'s> {
         if let Some(own) = self.t.own(&on.ty) {
             self.surely_called(c)?;
             plain_call(c, method)?;
-            return self.own_method(&own, (on, m), c, args, exp);
+            return match self.dated(&on.ty) {
+                Some(kind) => self.date_method(kind, (on, m), c, args),
+                None => self.own_method(&own, (on, m), c, args, exp),
+            };
         }
         let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
         if !object || self.has_method(&on.ty, method) {
