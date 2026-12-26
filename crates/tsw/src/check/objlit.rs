@@ -9,6 +9,7 @@ use crate::types::{Fields, Ro, Shape, Ty};
 
 use super::flow::Fact;
 use super::objects::TAG_RULE;
+use super::why::unread;
 use super::{C, Check, fail};
 
 const SPREAD_RULE: &str = "object-spread";
@@ -334,10 +335,24 @@ impl<'s> Check<'s> {
                         }
                     })
                 }
-                Item::Spread(_) => None,
+                Item::Spread(c) => {
+                    self.all_read(c, st, span)?;
+                    None
+                }
             });
         }
         self.assembled(st, items, values, span)
+    }
+
+    fn all_read(&self, c: &Copied, st: usize, span: Span) -> C<()> {
+        match self.t.unread(c.st, st) {
+            Some(name) => fail(
+                span,
+                SPREAD_RULE,
+                format!("the spread has a field too many: {}", unread(name)),
+            ),
+            None => Ok(()),
+        }
     }
 
     fn no_such_field<T>(&self, st: usize, f: &Prop<'s>) -> C<T> {

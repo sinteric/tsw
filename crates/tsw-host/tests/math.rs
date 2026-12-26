@@ -12,8 +12,8 @@ const ONES: [One; 19] = [
     ("atanh", libm::atanh, 0),
     ("cbrt", libm::cbrt, 1),
     ("cos", libm::cos, 1),
-    ("cosh", libm::cosh, 0),
-    ("exp", libm::exp, 0),
+    ("cosh", cosh, 0),
+    ("exp", exp, 0),
     ("expm1", libm::expm1, 0),
     ("log", libm::log, 0),
     ("log10", libm::log10, 0),
@@ -71,6 +71,22 @@ const EDGES: [f64; 37] = [
 
 fn acosh(x: f64) -> f64 {
     if x < 1.0 { f64::NAN } else { libm::acosh(x) }
+}
+
+fn exp(x: f64) -> f64 {
+    if x == 1.0 {
+        std::f64::consts::E
+    } else {
+        libm::exp(x)
+    }
+}
+
+fn cosh(x: f64) -> f64 {
+    if x.abs() == 1.0 {
+        0.5 * (exp(1.0) + 1.0 / exp(1.0))
+    } else {
+        libm::cosh(x)
+    }
 }
 
 struct Rng(u64);

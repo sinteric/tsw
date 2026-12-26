@@ -159,6 +159,21 @@ fn a_mistake_and_what_to_write() {
         ),
         ("known-field", "const x = d.add({ day: 1 });", "`day`"),
         (
+            "type-mismatch",
+            "const at = { year: n, month: n, day: n, calendar: s }; const x = Temporal.PlainDate.from(at);",
+            "every date here is in the ISO calendar",
+        ),
+        (
+            "type-mismatch",
+            "const at = { year: n, month: n, day: n, timeZone: s }; const x = Temporal.Duration.from(s).total({ unit: \"day\", relativeTo: at });",
+            "a date with a time zone is a `Temporal.ZonedDateTime`",
+        ),
+        (
+            "object-spread",
+            "const at = { month: n, monthCode: s }; const x = d.with({ ...at });",
+            "a month is its number",
+        ),
+        (
             "every-field",
             "const x = Temporal.PlainDate.from({ year: n, month: 1 });",
             "`day`",
@@ -180,6 +195,14 @@ fn a_mistake_and_what_to_write() {
         assert!(e.msg.contains(says), "{}: {code}", e.msg);
         assert!(e.line > 0 && e.file.is_none(), "{code}: {e:?}");
     }
+}
+
+#[test]
+fn fields_that_a_date_does_not_need_are_left_alone() {
+    let src = body(
+        "const at = { year: n, month: n, day: n, timeZone: s, title: s }; const x = Temporal.PlainDate.from(at); const y = Temporal.ZonedDateTime.from({ ...at });",
+    );
+    assert!(compile(&src).is_ok());
 }
 
 #[test]

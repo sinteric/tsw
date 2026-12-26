@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "TypeScript with its parser as a library, to read the tests of test262",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

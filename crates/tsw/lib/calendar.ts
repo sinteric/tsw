@@ -46,6 +46,8 @@ type tsw$RelativeLike = { readonly date: tsw$PlainDate; readonly zoned: tsw$Zone
 
 type tsw$DateFields = { readonly year: i64; readonly month: i64; readonly day: i64 };
 
+type tsw$RelativeFields = { readonly year: i64; readonly month: i64; readonly day: i64 };
+
 type tsw$DateParts = { readonly year?: i64; readonly month?: i64; readonly day?: i64 };
 
 type tsw$TimeParts = {
@@ -217,6 +219,16 @@ function tsw$wrong(message: string): never {
   throw new tsw$RangeError(message);
 }
 
+class tsw$TypeError extends Error {
+  name = "TypeError";
+}
+
+function tsw$given(some: boolean, one: string): void {
+  if (!some) {
+    throw new tsw$TypeError("no field is given: write at least one, such as " + one);
+  }
+}
+
 function tsw$floor(a: i64, b: i64): i64 {
   return a % b < 0 ? idiv(a, b) - 1 : idiv(a, b);
 }
@@ -327,6 +339,17 @@ function tsw$clock(
 
 function tsw$clockPart(ns: i64, unit: i64): i64 {
   return idiv(ns, tsw$unitSize(unit)) % (unit === 4 ? 24 : unit < 7 ? 60 : 1000);
+}
+
+function tsw$clockGiven(t: tsw$TimeParts): boolean {
+  return (
+    t.hour != null ||
+    t.minute != null ||
+    t.second != null ||
+    t.millisecond != null ||
+    t.microsecond != null ||
+    t.nanosecond != null
+  );
 }
 
 function tsw$clockWith(ns: i64, t: tsw$TimeParts, keep: boolean): i64 {
@@ -508,7 +531,7 @@ function tsw$nearest(days: i64, ns: i64, size: i64, mode: i64): i64 {
   if (rest === 0) {
     return ns;
   }
-  const odd = (days * idiv(tsw$DAY, size) + idiv(ns, size)) % 2 !== 0;
+  const odd = ((days % 2) * idiv(tsw$DAY, size) + idiv(ns, size)) % 2 !== 0;
   return ns - rest + (tsw$up(mode, tsw$order(rest, size - rest), odd) ? size : 0);
 }
 
@@ -654,8 +677,10 @@ function tsw$timesGap(a: tsw$PlainDateTime, b: tsw$PlainDateTime, largest: i64):
 type tsw$Place = { readonly start: tsw$PlainDateTime; readonly zone: string | null };
 
 function tsw$placed(date: tsw$PlainDate, from: tsw$Place): tsw$Instant {
-  const at = tsw$datedTime(date, from.start.ns);
-  return from.zone == null ? tsw$epoch(at) : tsw$placeOf(from.zone, at, "compatible");
+  const ns = from.start.ns;
+  return from.zone == null
+    ? tsw$epoch({ date, ns })
+    : tsw$placeOf(from.zone, tsw$datedTime(date, ns), "compatible");
 }
 
 type tsw$Nudge = {
@@ -953,11 +978,16 @@ function tsw$lengthOk(d: tsw$Duration): tsw$Duration {
   tsw$most(d.seconds, 9007199254740991, 6);
   tsw$most(d.milliseconds, 9007199254740991999, 7);
   const time = tsw$timeIn(d);
-  const all = tsw$length(tsw$span(time.days + d.days, time.ns));
+  tsw$spanOk(tsw$span(time.days + d.days, time.ns));
+  return d;
+}
+
+function tsw$spanOk(a: tsw$Instant): tsw$Instant {
+  const all = tsw$length(a);
   if (all.days > 104249991374 || (all.days === 104249991374 && all.ns >= 27392000000000)) {
     tsw$wrong("the duration is out of range");
   }
-  return d;
+  return a;
 }
 
 function tsw$gapOf(d: tsw$Duration): tsw$Gap {

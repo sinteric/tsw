@@ -21,6 +21,9 @@ function tsw$scaled(x: number, n: i64): number {
 }
 
 function tsw$Math$exp(x: number): number {
+  if (x === 1) {
+    return Math.E;
+  }
   const top = tsw$top(x);
   if (top >= 1082532651) {
     if (x !== x) {

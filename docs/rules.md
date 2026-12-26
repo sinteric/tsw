@@ -5239,12 +5239,16 @@ export function late(due: string, today: string): i64 {
 - A field such as `year` or `dayOfWeek` is an `i64`, and so are
   `epochMilliseconds` and `epochNanoseconds`, which JavaScript gives as a
   `BigInt`. `total` gives a `number`.
+- The counts of a duration are exact. JavaScript keeps them as `number`s, so
+  past 2^53 it rounds them.
 - Dates go as far as JavaScript's, from the year -271821 to 275760, but
   `epochNanoseconds` holds only the years 1678 to 2262: past them it throws,
   and `epochMilliseconds` works.
 - The calendar is ISO 8601. `PlainYearMonth`, `PlainMonthDay`, other calendars
   and `toLocaleString` are not in the language: the host writes a date for a
   person's language. `relativeTo` as an object with fields has no time zone.
+  An object that holds a field which JavaScript would read there and tsw would
+  not, such as `calendar`, is refused.
 - A date does not cross to the host; its text does, see
   [`no-maps-across`](#no-maps-across).
 
