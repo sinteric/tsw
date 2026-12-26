@@ -76,7 +76,13 @@ impl<'s> Check<'s> {
                     continue;
                 }
                 ObjectPropertyKind::ObjectProperty(p) => p,
-                p => return fail(p.span(), "known-syntax", "only `name: value` properties"),
+                p => {
+                    return fail(
+                        p.span(),
+                        "known-syntax",
+                        "an object literal holds values, `name: value`: a getter or a setter goes in a class",
+                    );
+                }
             };
             let name = key_name(&p.key).filter(|_| !p.key.is_computed());
             let Some(name) = name else {

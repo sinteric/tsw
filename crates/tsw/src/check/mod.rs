@@ -16,6 +16,7 @@ use crate::typetab::Types;
 use crate::widenings::Widenings;
 use crate::world::{World, WorldType};
 
+mod accessors;
 mod adapt;
 mod arrays;
 mod arrows;
@@ -320,6 +321,7 @@ pub(crate) struct Check<'s> {
     pub(crate) const_names: HashMap<&'s str, usize>,
     pub(crate) later_consts: Vec<&'s str>,
     pub(crate) in_const: bool,
+    pub(crate) getters: HashSet<Span>,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
     pub(crate) origins: Vec<Option<Origin<'s>>>,
     pub(crate) wide: HashSet<Span>,
@@ -419,6 +421,7 @@ impl<'s> Check<'s> {
             named: HashMap::new(),
             consts: vec![],
             const_names: HashMap::new(),
+            getters: HashSet::new(),
             later_consts: vec![],
             in_const: false,
             numbers: vec![],

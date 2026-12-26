@@ -242,7 +242,7 @@ impl<'s> Check<'s> {
         let on = self.object_of(m)?;
         if matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
             && !self.has_method(&on.ty, method)
-            && self.field(&on.ty, method, m.span).is_ok()
+            && (self.has_accessor(&on.ty, method) || self.field(&on.ty, method, m.span).is_ok())
         {
             let x = self.member_of(on, m)?;
             if is_fn(&x.ty) {

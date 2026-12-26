@@ -41,7 +41,10 @@ mod library;
 #[cfg(feature = "compile")]
 mod limits;
 #[cfg(feature = "compile")]
+mod lower;
+#[cfg(feature = "compile")]
 mod numparse;
+#[cfg(feature = "compile")]
 #[cfg(feature = "compile")]
 mod regex;
 #[cfg(feature = "compile")]

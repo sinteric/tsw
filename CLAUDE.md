@@ -157,6 +157,12 @@ call, so the budget covers the work between two awaits.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`.
+    `lower/` changes the parsed text of a class before the names in it are
+    looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
+    makes `#name` a private member named `#name`, and `lower/statics.rs` moves
+    each static member after its class as a function or a constant named
+    `Box.make`. A getter or a setter is a method named `get area` or
+    `set area`, which `check/accessors.rs` calls where the name is read or set.
     A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
     `check/tuples.rs` checks its literals and indexes. `Ty::Open` stands only
     in an expected type, for the part that a generic call has yet to find
@@ -663,7 +669,9 @@ that `crates/harness/package-lock.json` pins.
   regular expressions, written or read with `parseRegExp`, over random texts
   (`crates/harness/src/generator/patterns.rs`), and one in sixteen that reads
   JSON texts, whole, cut short and changed, into random types and writes them
-  again (`crates/harness/src/generator/json.rs`);
+  again (`crates/harness/src/generator/json.rs`), and one in sixteen with classes of
+  random fields, getters, setters and static members, private ones too
+  (`crates/harness/src/generator/members.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -719,6 +727,10 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/class_members.rs`: the errors of `#name`s, getters and
+  setters, static members and a private constructor, and the fix of a static
+  field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and
+  `tests/corpus/static_members.ts` run them against Node.
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as
   const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against

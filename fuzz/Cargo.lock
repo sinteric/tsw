@@ -1660,11 +1660,13 @@ version = "0.0.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_diagnostics",
  "oxc_parser",
  "oxc_regular_expression",
  "oxc_semantic",
  "oxc_span",
+ "oxc_str",
  "regex-syntax",
  "wasm-encoder 0.264.0",
  "wasmparser 0.264.0",

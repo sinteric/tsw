@@ -10,7 +10,7 @@ use crate::known::Value;
 use crate::syntax::unparen;
 use crate::types::{Fields, Ro, Shape, Ty};
 
-use super::assign::Spot;
+use super::assign::{Spot, To};
 use super::expr::hole;
 use super::flow::Fact;
 use super::objlit::{Item, Prop, lasting};
@@ -428,7 +428,7 @@ impl<'s> Check<'s> {
         }
         let name = i.to_string();
         Ok(Spot {
-            place: Place::Field(on, i),
+            place: To::Place(Place::Field(on, i)),
             to,
             from: Some(Origin::of(&c.object).field(&name)),
             path: self.path_of_index(c)?,

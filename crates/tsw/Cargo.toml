@@ -6,15 +6,17 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["compile"]
-compile = ["dep:oxc_allocator", "dep:oxc_parser", "dep:oxc_ast", "dep:oxc_diagnostics", "dep:oxc_span", "dep:oxc_semantic", "dep:oxc_regular_expression", "dep:regex-syntax"]
+compile = ["dep:oxc_allocator", "dep:oxc_parser", "dep:oxc_ast", "dep:oxc_ast_visit", "dep:oxc_diagnostics", "dep:oxc_span", "dep:oxc_semantic", "dep:oxc_str", "dep:oxc_regular_expression", "dep:regex-syntax"]
 
 [dependencies]
 oxc_allocator = { workspace = true, optional = true }
 oxc_parser = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
+oxc_ast_visit = { workspace = true, optional = true }
 oxc_diagnostics = { workspace = true, optional = true }
 oxc_span = { workspace = true, optional = true }
 oxc_semantic = { workspace = true, optional = true }
+oxc_str = { workspace = true, optional = true }
 oxc_regular_expression = { workspace = true, optional = true }
 regex-syntax = { workspace = true, optional = true }
 wasm-encoder.workspace = true

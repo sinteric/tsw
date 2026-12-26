@@ -350,7 +350,7 @@ impl<'s> Check<'s> {
             return fail(key.span(), RULE, "name the field: `const { a } = p`");
         };
         let x = self.member(src.whole(span), name, span)?;
-        let path = src.part(name);
+        let path = src.part(name).filter(|_| !self.getters.contains(&span));
         let origin = src.origin.as_ref().map(|o| o.field(name));
         let x = match &path {
             Some(p) => self.narrowed(p, x, true),

@@ -2,6 +2,8 @@ use std::rc::Rc;
 
 use wasm_encoder::{Instruction, ValType};
 
+use oxc_span::Span;
+
 use crate::known::Known;
 use crate::layout::ma;
 
@@ -397,6 +399,8 @@ pub(crate) struct ClassDef {
     pub(crate) base: Option<usize>,
     pub(crate) init: Option<usize>,
     pub(crate) st: usize,
+    pub(crate) at: Span,
+    pub(crate) closed: bool,
     pub(crate) methods: Vec<Method>,
     pub(crate) ctor: usize,
     pub(crate) ctor_params: Vec<Ty>,

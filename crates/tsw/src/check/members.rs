@@ -7,6 +7,7 @@ use crate::library::shown;
 use crate::syntax::unparen;
 use crate::types::{Nil, Ro, Ty};
 
+use super::accessors::plain;
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::regex::PATTERN;
@@ -118,8 +119,21 @@ impl<'s> Check<'s> {
         fail(
             span,
             "known-field",
-            format!("{} has no field `{name}`", self.name(ot)),
+            format!(
+                "{} has no field `{name}`{}",
+                self.name(ot),
+                self.on_class(ot, name)
+            ),
         )
+    }
+
+    pub(crate) fn on_class(&self, ot: &Ty, name: &str) -> String {
+        let whole = self.name(ot);
+        let own = format!("{}.{name}", whole.split('<').next().unwrap_or(&whole));
+        if self.t.class_of(ot).is_some() && self.taken(&own) {
+            return format!(": it is static, so it is read from the class, `{own}`");
+        }
+        String::new()
     }
 
     pub(crate) fn maybe_null<T>(&self, t: &Ty, span: Span) -> C<T> {
@@ -127,10 +141,10 @@ impl<'s> Check<'s> {
             span,
             "index-is-nullable",
             format!(
-                "{} may be {}: check `{}` first",
+                "{} may be {}: {}",
                 self.name(t),
                 nothing(t),
-                not_null(t)
+                self.how_to_check(t, span)
             ),
         )
     }
@@ -154,14 +168,22 @@ impl<'s> Check<'s> {
                 .filter(|(_, m)| m.private)
                 .map(|(c, _)| c),
         };
-        if let Some(own) = owner.filter(|_| self.fr().class != owner) {
+        if let Some(own) = owner.filter(|c| !self.inside(*c, span)) {
             return fail(
                 span,
                 "private-stays-inside",
-                format!("`{name}` is private to {}", self.name(&self.class_ty(own))),
+                format!(
+                    "`{}` is private to {}",
+                    plain(name),
+                    self.name(&self.class_ty(own))
+                ),
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn inside(&self, class: usize, span: Span) -> bool {
+        self.t.classes[class].at.contains_inclusive(span)
     }
 
     pub(crate) fn object_of(&mut self, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
@@ -178,7 +200,7 @@ impl<'s> Check<'s> {
         }
         let name = m.property.name.as_str();
         let me = self.this_value(t.span)?;
-        if self.has_method(&me.ty, name) {
+        if self.has_method(&me.ty, name) || self.has_accessor(&me.ty, name) {
             self.this_ready(t.span)?;
         }
         if self.fr().flow.is_unset(name) {
@@ -237,6 +259,9 @@ impl<'s> Check<'s> {
         if name == "size" && self.has_size(&on.ty) {
             return self.own_size(on, span);
         }
+        if self.has_accessor(&on.ty, name) {
+            return self.got(on, name, span);
+        }
         let (i, ty) = self.readable(&on.ty, name, span)?;
         let known = self.known_field(&on.ty, name);
         let x = Expr::new(Kind::Field(Box::new(on), i), ty, span).with(known);
@@ -277,6 +302,9 @@ impl<'s> Check<'s> {
         &mut self,
         m: &'s StaticMemberExpression<'s>,
     ) -> C<Option<super::flow::Path<'s>>> {
+        if self.getters.contains(&m.span) {
+            return Ok(None);
+        }
         Ok(self.path_of(&m.object)?.map(|mut p| {
             p.names.push(m.property.name.as_str());
             p
@@ -422,6 +450,15 @@ impl<'s> Check<'s> {
             );
         }
         let class = std::rc::Rc::clone(&self.t.classes[ci]);
+        if class.closed && !self.inside(ci, x.span) {
+            return fail(
+                x.span,
+                "private-stays-inside",
+                format!(
+                    "the constructor of `{name}` is private: call the static method that makes one"
+                ),
+            );
+        }
         let (called, fills) = (
             format!("`new {name}`"),
             self.fills_of(Target::Func(class.ctor)),

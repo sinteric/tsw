@@ -11,6 +11,7 @@ use crate::syntax::unparen;
 use crate::types::{Fields, FnSig, Method, Nil, Ro, Ty};
 use crate::typetab::{ERROR_MESSAGE, ERROR_NAME, ERROR_SITE};
 
+use super::accessors::{getter, setter};
 use super::arrows::Given;
 use super::class::{CtorParams, Members, constructor};
 use super::decl::{Job, Work};
@@ -55,7 +56,7 @@ fn set_field(this: Expr, i: usize, value: Expr) -> Stmt {
 
 impl<'s> Check<'s> {
     pub(crate) fn add_error_class(&mut self) {
-        let st = self.new_class(ERROR);
+        let st = self.new_class(ERROR, Span::default());
         let class = self.t.structs[st].cls.expect("a class was made above");
         let mut f = Fields::default();
         f.push("message".to_owned(), Ty::Str, false, false);
@@ -193,6 +194,14 @@ impl<'s> Check<'s> {
             );
         }
         match base.filter(|b| self.t.derives(*b, self.t.error)) {
+            Some(b) if self.t.classes[b].closed => fail(
+                at,
+                EXTENDS,
+                format!(
+                    "the constructor of {} is private, so no other class extends it",
+                    self.name(&self.class_ty(b))
+                ),
+            ),
             Some(b) if h.type_arguments.is_none() => Ok(b),
             _ => fail(
                 at,
@@ -287,6 +296,13 @@ impl<'s> Check<'s> {
             let ms = &self.t.classes[c].methods;
             ms.iter().find(|m| m.name == name).map(|m| (c, m))
         })
+    }
+
+    fn member_of_base(&self, base: usize, name: &str) -> Option<usize> {
+        [name.to_owned(), getter(name), setter(name)]
+            .iter()
+            .find_map(|n| self.method_of(base, n))
+            .map(|(c, _)| c)
     }
 
     pub(crate) fn base_fills(&self, class: usize) -> (Vec<Ty>, Option<Defaults<'s>>) {
@@ -429,7 +445,7 @@ impl<'s> Check<'s> {
             return Ok(());
         };
         let st = self.t.classes[base].st;
-        if self.method_of(base, name).is_none() && self.t.field_named(st, name).is_none() {
+        if self.member_of_base(base, name).is_none() && self.t.field_named(st, name).is_none() {
             return Ok(());
         }
         fail(
@@ -449,7 +465,7 @@ impl<'s> Check<'s> {
         for el in &c.body.body {
             if let ClassElement::PropertyDefinition(p) = el
                 && let PropertyKey::StaticIdentifier(k) = &p.key
-                && let Some((from, _)) = self.method_of(base, k.name.as_str())
+                && let Some(from) = self.member_of_base(base, k.name.as_str())
             {
                 return fail(
                     p.span,

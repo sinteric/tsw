@@ -5,10 +5,11 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Place, Step, Stmt, StmtKind};
+use crate::ir::{Expr, FuncId, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Num, Ro, Ty};
 
+use super::accessors::set_call;
 use super::assign_when::When;
 use super::flow::{Fact, Path};
 use super::widen::Origin;
@@ -22,8 +23,17 @@ pub(crate) enum Rhs<'s> {
 
 type Change<'s> = (Option<B>, Rhs<'s>);
 
+pub(crate) enum To<'s> {
+    Place(Place),
+    Setter {
+        on: Expr,
+        func: FuncId,
+        name: &'s str,
+    },
+}
+
 pub(crate) struct Spot<'s> {
-    pub(crate) place: Place,
+    pub(crate) place: To<'s>,
     pub(crate) to: Fact,
     pub(crate) from: Option<Origin<'s>>,
     pub(crate) path: Option<Path<'s>>,
@@ -357,7 +367,7 @@ impl<'s> Check<'s> {
 
     fn change_place(
         &mut self,
-        (place, from): (Place, Option<Origin<'s>>),
+        (place, from): (To<'s>, Option<Origin<'s>>),
         to: &Fact,
         (op, rhs): Change<'s>,
         span: Span,
@@ -377,10 +387,11 @@ impl<'s> Check<'s> {
                 };
                 let own = self.assigned(t, &x);
                 let set = match place {
-                    Place::Index(on, key) if self.t.record(&on.ty).is_some() => {
+                    To::Place(Place::Index(on, key)) if self.t.record(&on.ty).is_some() => {
                         self.record_set((on, key), x)?
                     }
-                    place => StmtKind::Set(place, x),
+                    To::Place(place) => StmtKind::Set(place, x),
+                    To::Setter { on, func, .. } => set_call(on, func, x, span),
                 };
                 (set, own)
             }
@@ -391,6 +402,9 @@ impl<'s> Check<'s> {
                 let loose = from.as_ref().is_some_and(|from| self.loose_origin(from));
                 let Some(x) = self.operand((op, t), rhs, from, loose, span)? else {
                     return Ok(None);
+                };
+                let To::Place(place) = place else {
+                    unreachable!("a setter is given a whole value")
                 };
                 (StmtKind::Bump(place, op, x), None)
             }
@@ -431,6 +445,7 @@ impl<'s> Check<'s> {
         let there = spot.path.as_ref().and_then(|p| self.fr().flow.get(p));
         let there = there.is_some_and(|f| f.ty.nil().is_none());
         let entry = self.is_entry(&spot.place);
+        let set = matches!(spot.place, To::Setter { .. });
         if let (Some(op), rhs) = &by
             && entry
             && !there
@@ -443,7 +458,9 @@ impl<'s> Check<'s> {
         }
         let (spot, by) = match by {
             (Some(op), rhs)
-                if op == B::Exponential || there && (entry || spot.to.ty.nil().is_some()) =>
+                if op == B::Exponential
+                    || set
+                    || there && (entry || spot.to.ty.nil().is_some()) =>
             {
                 let (spot, now) = self.kept_spot(spot, span, out)?;
                 let now = match &now.ty {
@@ -518,6 +535,12 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        if self.has_accessor(&on.ty, name) {
+            if let Some(at) = on_this {
+                self.this_ready(at)?;
+            }
+            return self.setter_spot(on, name, m.span);
+        }
         self.field_writable(m.object.span(), &on.ty, name, m.span)?;
         self.class_field_writable(&on.ty, name, m, on_this.is_some())?;
         let (i, ft) = self.field(&on.ty, name, m.span)?;
@@ -527,7 +550,7 @@ impl<'s> Check<'s> {
             known: self.known_field(&on.ty, name),
         };
         Ok(Spot {
-            place: Place::Field(on, i),
+            place: To::Place(Place::Field(on, i)),
             to,
             from: Some(Origin::of(&m.object).field(name)),
             path: self.path_of_member(m)?,
@@ -553,7 +576,7 @@ impl<'s> Check<'s> {
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         Ok(Spot {
-            place: Place::Index(on, at),
+            place: To::Place(Place::Index(on, at)),
             to,
             from: Some(Origin::of(&c.object).element()),
             path: self.path_of_index(c)?,

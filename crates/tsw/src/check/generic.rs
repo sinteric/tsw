@@ -267,13 +267,15 @@ impl<'s> Check<'s> {
         self.t.resources.len() - 1
     }
 
-    pub(crate) fn new_class(&mut self, name: &str) -> usize {
+    pub(crate) fn new_class(&mut self, name: &str, at: Span) -> usize {
         let ci = self.t.classes.len();
         let st = self.new_struct(name, Some(ci));
         self.t.classes.push(Rc::new(ClassDef {
             base: None,
             init: None,
             st,
+            at,
+            closed: false,
             methods: vec![],
             ctor: 0,
             ctor_params: vec![],
@@ -301,7 +303,7 @@ impl<'s> Check<'s> {
         gcx: GenCx<'s>,
     ) -> C<Ty> {
         let class = self.t.classes.len();
-        let made = Ty::Struct(self.new_class(iname), Ro::Mut);
+        let made = Ty::Struct(self.new_class(iname, c.span), Ro::Mut);
         self.note_type(key, &made);
         self.in_gen(gcx.clone(), |s| s.class_fields(class, c))?;
         if self.ready {

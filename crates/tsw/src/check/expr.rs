@@ -15,7 +15,7 @@ use super::cond::Test;
 use super::flow::{Fact, Path};
 use super::held::Held;
 use super::infer::Code;
-use super::members::{not_null, nothing};
+use super::members::nothing;
 use super::regex::PATTERN;
 use super::resolve::too_deep_msg;
 use super::widen::{Origin, number_of};
@@ -782,10 +782,10 @@ impl<'s> Check<'s> {
                 e.span(),
                 "template-not-null",
                 format!(
-                    "{} may be {}, and only what is there can be written as text: check `{}` or use `??` first",
+                    "{} may be {}, and only what is there can be written as text: {}, or use `??`",
                     self.name(&x.ty),
                     nothing(&x.ty),
-                    not_null(&x.ty)
+                    self.how_to_check(&x.ty, x.span)
                 ),
             ),
             t => fail(

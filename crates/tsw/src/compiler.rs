@@ -5,11 +5,14 @@ use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{SourceType, Span};
 
+use crate::lower::Statics;
 use crate::sites::TrapSite;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
 use crate::write::{self, Written};
-use crate::{check, files, iface, layout, leaves, library, limits, sitetable, version, worldcheck};
+use crate::{
+    check, files, iface, layout, leaves, library, limits, lower, sitetable, version, worldcheck,
+};
 
 const MAX_ERRORS: usize = 100;
 
@@ -393,9 +396,13 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
     let src = text.whole.as_str();
     let at = |e| text.at(e);
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+    let mut ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
     if let Some(d) = ret.diagnostics.first() {
         return Err(text.syntax_error(d));
+    }
+    if lower::needed(&src[..text.own]) {
+        let statics = as_written(src)?;
+        lower::lower(&mut ret.program, &statics, &alloc).map_err(at)?;
     }
     if let Some(w) = opts.world {
         worldcheck::hosts_fit(&ret.program, text.prelude as u32, w).map_err(at)?;
@@ -404,13 +411,7 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         .with_check_syntax_error(true)
         .with_build_nodes(true)
         .build(&ret.program);
-    if !sem.diagnostics.is_empty() {
-        let all = sem.diagnostics.iter().map(|d| {
-            let (msg, rule) = semantic_message(&d.message);
-            error_at(src, first_label(d), msg, rule)
-        });
-        return Err(CompileError::first_of(all.collect()));
-    }
+    semantics_fit(src, &sem.diagnostics)?;
     own_names(&sem.semantic, text.own as u32).map_err(at)?;
     let sharing = leaves::share(&sem.semantic);
     let input = check::Input {
@@ -471,6 +472,28 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         widened,
         wasm,
     })
+}
+
+fn semantics_fit(src: &str, found: &[OxcDiagnostic]) -> Result<(), CompileError> {
+    if found.is_empty() {
+        return Ok(());
+    }
+    let all = found.iter().map(|d| {
+        let (msg, rule) = semantic_message(&d.message);
+        error_at(src, first_label(d), msg, rule)
+    });
+    Err(CompileError::first_of(all.collect()))
+}
+
+fn as_written(src: &str) -> Result<Statics, CompileError> {
+    let alloc = Allocator::default();
+    let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+    let sem = SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .with_build_nodes(true)
+        .build(&ret.program);
+    semantics_fit(src, &sem.diagnostics)?;
+    Ok(Statics::of(&ret.program, &sem.semantic))
 }
 
 fn own_names(sem: &Semantic<'_>, library: u32) -> R<()> {

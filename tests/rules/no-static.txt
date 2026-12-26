@@ -1,1 +1,0 @@
-2:3: static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls [no-static]

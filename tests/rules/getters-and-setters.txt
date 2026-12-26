@@ -1,0 +1,1 @@
+11:3: `area` has only a getter, so it cannot be set: add `set area(...)` [getters-and-setters]

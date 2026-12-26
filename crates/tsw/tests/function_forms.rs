@@ -253,3 +253,35 @@ fn a_rest_parameter_is_written_as_a_list() {
     let export = "export function f(...xs: i64[]): i64 {\n  return 1;\n}\n";
     assert_eq!(errors(export), ["1:19 plain-parameters"]);
 }
+
+#[test]
+fn a_function_below_may_be_called_twice_before_its_result_is_known() {
+    let src = "export function f(i: i64): i64 {
+  let n = 0;
+  n = Math.max(3, g()) % 100;
+  n += g();
+  return i + n + g();
+}
+function g() {
+  return 4;
+}
+";
+    assert!(tsw::compile(src).is_ok());
+}
+
+#[test]
+fn functions_below_may_wait_for_each_other_in_any_order() {
+    let src = "export function f(i: i64): i64 {
+  const a = i + g();
+  const b = i + h();
+  return a + b;
+}
+function g() {
+  return 4;
+}
+function h() {
+  return g() + 1;
+}
+";
+    assert!(tsw::compile(src).is_ok());
+}

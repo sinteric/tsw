@@ -364,7 +364,7 @@ impl<'s> Check<'s> {
             let n = id.name.as_str();
             let r = self.fresh(n, id.span);
             if self.told(r).is_some() {
-                let st = self.new_class(n);
+                let st = self.new_class(n, c.span);
                 self.made_type(n, Ty::Struct(st, Ro::Mut));
             }
         }
@@ -438,7 +438,7 @@ impl<'s> Check<'s> {
         self.filled = true;
     }
 
-    fn taken(&self, name: &str) -> bool {
+    pub(crate) fn taken(&self, name: &str) -> bool {
         self.fns.contains_key(name)
             || self.spaces.contains(name)
             || self.host_fns.contains_key(name)
