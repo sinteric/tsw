@@ -95,6 +95,8 @@ pub(crate) fn size_fn() -> WFunction {
         I::I64Const(1 << 32),
         I::I64GeU,
         I::If(BlockType::Empty),
+        I::I32Const(crate::sites::site_value(0, TrapKind::Memory)),
+        I::GlobalSet(G_SITE),
         I::Unreachable,
         I::End,
         I::LocalGet(0),
@@ -311,29 +313,39 @@ fn alloc_fn() -> WFunction {
 }
 
 fn reserve_fn(fb: u32) -> WFunction {
+    let past = 1i64 << 32;
     let mut b = vec![
-        I::LocalGet(0),
-        I::I32Load(ma(0, 2)),
-        I::LocalGet(0),
-        I::I32Load(ma(4, 2)),
-        I::I32GeU,
-        I::If(BlockType::Empty),
-    ];
-    b.extend([
-        I::LocalGet(0),
-        I::I32Load(ma(4, 2)),
-        I::I32Const(1),
-        I::I32Shl,
-        I::LocalSet(2),
         I::LocalGet(2),
-        I::I32Const(4),
+        I::I64Const(past),
         I::LocalGet(2),
-        I::I32Const(4),
-        I::I32GtU,
+        I::I64Const(past),
+        I::I64LtU,
         I::Select,
         I::LocalSet(2),
         I::LocalGet(2),
-        I::I64ExtendI32U,
+        I::LocalGet(0),
+        I::I64Load32U(ma(4, 2)),
+        I::I64GtU,
+        I::If(BlockType::Empty),
+        I::LocalGet(0),
+        I::I64Load32U(ma(4, 2)),
+        I::I64Const(1),
+        I::I64Shl,
+        I::LocalSet(4),
+    ];
+    for least in [I::LocalGet(2), I::I64Const(4)] {
+        b.extend([
+            I::LocalGet(4),
+            least.clone(),
+            I::LocalGet(4),
+            least,
+            I::I64GtU,
+            I::Select,
+            I::LocalSet(4),
+        ]);
+    }
+    b.extend([
+        I::LocalGet(4),
         I::LocalGet(1),
         I::I64ExtendI32U,
         I::I64Mul,
@@ -356,12 +368,16 @@ fn reserve_fn(fb: u32) -> WFunction {
         I::LocalGet(3),
         I::I32Store(ma(8, 2)),
         I::LocalGet(0),
-        I::LocalGet(2),
-        I::I32Store(ma(4, 2)),
+        I::LocalGet(4),
+        I::I64Store32(ma(4, 2)),
         I::End,
         I::End,
     ]);
-    build(2, b)
+    let mut f = WFunction::new([(1, ValType::I32), (1, ValType::I64)]);
+    for i in &b {
+        f.instruction(i);
+    }
+    f
 }
 
 fn fwd_fn() -> WFunction {

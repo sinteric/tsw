@@ -65,14 +65,41 @@ pub(crate) fn mixed(a: Num, b: Num) -> Option<Num> {
 fn keeps_elements(method: &str) -> bool {
     matches!(
         method,
-        "slice" | "filter" | "sort" | "toSorted" | "reverse" | "toReversed"
+        "slice"
+            | "filter"
+            | "sort"
+            | "toSorted"
+            | "reverse"
+            | "toReversed"
+            | "splice"
+            | "toSpliced"
+            | "with"
+            | "concat"
+            | "fill"
     )
+}
+
+fn gives_element(method: &str) -> bool {
+    matches!(method, "find" | "findLast" | "at" | "pop" | "shift")
 }
 
 fn with<'a>(first: Step, rest: &[Step], buf: &'a mut Vec<Step>) -> &'a [Step] {
     buf.push(first);
     buf.extend_from_slice(rest);
     buf
+}
+
+fn made_in<'s>(make: &'s Expression<'s>, path: &[Step]) -> Option<(&'s Expression<'s>, Vec<Step>)> {
+    let (Step::Element, rest) = path.split_first()? else {
+        return None;
+    };
+    let Expression::ArrowFunctionExpression(f) = unparen(make) else {
+        return None;
+    };
+    match Code::Arrow(f, None).body() {
+        Body::Value(e) => Some((e, rest.to_vec())),
+        Body::Block(_) => None,
+    }
 }
 
 impl<'s> Check<'s> {
@@ -160,22 +187,28 @@ impl<'s> Check<'s> {
             return None;
         };
         let mut buf = vec![];
+        let from_new = matches!(unparen(&m.object), Expression::NewExpression(_));
+        let arg = |i: usize| c.arguments.get(i).and_then(|a| a.as_expression());
         match m.property.name.as_str() {
-            name if keeps_elements(name) => Some((&m.object, path.to_vec())),
-            "find" => Some((&m.object, with(Step::Element, path, &mut buf).to_vec())),
-            "map" => {
+            "fill" if from_new => {
                 let (Step::Element, rest) = path.split_first()? else {
                     return None;
                 };
-                let f = c.arguments.first()?.as_expression()?;
-                let Expression::ArrowFunctionExpression(f) = unparen(f) else {
-                    return None;
-                };
-                match Code::Arrow(f, None).body() {
-                    Body::Value(e) => Some((e, rest.to_vec())),
-                    Body::Block(_) => None,
-                }
+                Some((arg(0)?, rest.to_vec()))
             }
+            "from" => match arg(1) {
+                Some(make) => made_in(make, path),
+                None => Some((arg(0)?, path.to_vec())),
+            },
+            "flatMap" => {
+                let (e, rest) = made_in(arg(0)?, path)?;
+                Some((e, with(Step::Element, &rest, &mut buf).to_vec()))
+            }
+            name if keeps_elements(name) => Some((&m.object, path.to_vec())),
+            name if gives_element(name) => {
+                Some((&m.object, with(Step::Element, path, &mut buf).to_vec()))
+            }
+            "map" => made_in(arg(0)?, path),
             _ => None,
         }
     }

@@ -1,13 +1,15 @@
 use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
+use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{SourceType, Span};
 
 use crate::sites::TrapSite;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
 use crate::write::{self, Written};
-use crate::{check, files, iface, layout, leaves, limits, sitetable, version, worldcheck};
+use crate::{check, files, iface, layout, leaves, library, limits, sitetable, version, worldcheck};
 
 const MAX_ERRORS: usize = 100;
 
@@ -289,7 +291,48 @@ fn compile_text(
 ) -> Result<Output, CompileError> {
     let peak = limits::check(src).map_err(|e| locate(src, e))?;
     let small = peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES;
-    deep_stack(small, &|| compile_here(src, prelude, from, opts))
+    let text = Text {
+        whole: format!("{src}{}", library::used_by(src)),
+        own: src.len(),
+        prelude,
+        from,
+    };
+    deep_stack(small, &|| compile_here(&text, opts))
+}
+
+struct Text {
+    whole: String,
+    own: usize,
+    prelude: usize,
+    from: usize,
+}
+
+impl Text {
+    fn at(&self, e: CompileError) -> CompileError {
+        let placed = e.line == 0 && e.col > 0;
+        if placed && e.col > self.own {
+            return CompileError {
+                msg: format!("internal: in the library: {}", e.msg),
+                rule: e.rule,
+                ..CompileError::default()
+            };
+        }
+        locate(&self.whole, e)
+    }
+
+    fn syntax_error(&self, d: &OxcDiagnostic) -> CompileError {
+        let alloc = Allocator::default();
+        let src = &self.whole[..self.own];
+        let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+        let d = ret.diagnostics.first().unwrap_or(d);
+        let (msg, rule) = syntax_message(&d.message);
+        error_at(src, first_label(d), msg, rule)
+    }
+}
+
+fn first_label(d: &OxcDiagnostic) -> Option<Span> {
+    let l = d.labels.first()?;
+    Some(Span::new(l.offset(), l.offset() + l.len()))
 }
 
 pub(crate) fn deep_stack<T: Send>(small: bool, work: &(dyn Fn() -> T + Sync)) -> T {
@@ -332,6 +375,8 @@ pub(crate) fn locate(src: &str, mut e: CompileError) -> CompileError {
 }
 
 fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>) -> CompileError {
+    let end = src.len() as u32;
+    let at = at.map(|s| Span::new(s.start.min(end), s.end.min(end)));
     let (line, col) = at.map_or((0, 0), |s| line_col(src, s));
     CompileError {
         msg,
@@ -342,25 +387,16 @@ fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>
     }
 }
 
-fn compile_here(
-    src: &str,
-    prelude: usize,
-    from: usize,
-    opts: &Options<'_>,
-) -> Result<Output, CompileError> {
-    let at = |e| locate(src, e);
+fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError> {
+    let src = text.whole.as_str();
+    let at = |e| text.at(e);
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
     if let Some(d) = ret.diagnostics.first() {
-        let span = d
-            .labels
-            .first()
-            .map(|l| Span::new(l.offset(), l.offset() + l.len()));
-        let (msg, rule) = syntax_message(&d.message);
-        return Err(error_at(src, span, msg, rule));
+        return Err(text.syntax_error(d));
     }
     if let Some(w) = opts.world {
-        worldcheck::hosts_fit(&ret.program, prelude as u32, w).map_err(at)?;
+        worldcheck::hosts_fit(&ret.program, text.prelude as u32, w).map_err(at)?;
     }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
@@ -368,28 +404,27 @@ fn compile_here(
         .build(&ret.program);
     if !sem.diagnostics.is_empty() {
         let all = sem.diagnostics.iter().map(|d| {
-            let span = d
-                .labels
-                .first()
-                .map(|l| Span::new(l.offset(), l.offset() + l.len()));
             let (msg, rule) = semantic_message(&d.message);
-            error_at(src, span, msg, rule)
+            error_at(src, first_label(d), msg, rule)
         });
         return Err(CompileError::first_of(all.collect()));
     }
+    own_names(&sem.semantic, text.own as u32).map_err(at)?;
     let sharing = leaves::share(&sem.semantic);
     let input = check::Input {
         src,
         alloc: &alloc,
         scoping: sem.semantic.scoping(),
         sharing: &sharing,
-        entry_from: from as u32,
+        entry_from: text.from as u32,
+        library_from: text.own as u32,
     };
     let checked =
         check::check(&ret.program, &input).map_err(|all| CompileError::first_of(all).each(at))?;
     let numbers: Vec<NumberAt> = checked
         .numbers
         .iter()
+        .filter(|((_, end), _)| *end as usize <= text.own)
         .map(|((start, end), n)| NumberAt {
             start: *start,
             end: *end,
@@ -401,9 +436,10 @@ fn compile_here(
         interface,
         sites,
         widenings,
-    } = write::write(&checked, src, opts.call_stack).map_err(at)?;
+    } = write::write(&checked, src, text.own as u32, opts.call_stack).map_err(at)?;
     let widened: Vec<WidenAt> = widenings
         .into_iter()
+        .filter(|w| w.end as usize <= text.own)
         .map(|w| WidenAt {
             start: w.start,
             end: w.end,
@@ -417,7 +453,7 @@ fn compile_here(
             ..CompileError::default()
         })?;
     if let Some(w) = opts.world {
-        worldcheck::check(&ret.program, from as u32, &interface, w).map_err(at)?;
+        worldcheck::check(&ret.program, text.from as u32, &interface, w).map_err(at)?;
     }
     let modules = vec![Module {
         path: String::new(),
@@ -432,6 +468,30 @@ fn compile_here(
         widened,
         wasm,
     })
+}
+
+fn own_names(sem: &Semantic<'_>, library: u32) -> R<()> {
+    if !sem.source_text()[..library as usize].contains(library::PREFIX) {
+        return Ok(());
+    }
+    for n in sem.nodes().iter() {
+        let (name, span) = match n.kind() {
+            AstKind::BindingIdentifier(b) => (b.name.as_str(), b.span),
+            AstKind::IdentifierReference(r) => (r.name.as_str(), r.span),
+            _ => continue,
+        };
+        if span.start < library && name.starts_with(library::PREFIX) {
+            return err_rule(
+                span,
+                "library-names",
+                format!(
+                    "names that start with `{}` are the library's own: give this another name",
+                    library::PREFIX
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn syntax_message(text: &str) -> (String, Option<&'static str>) {

@@ -110,28 +110,53 @@ interface ReadonlyArray<T> {
   readonly length: i64;
   readonly [index: number]: T;
   [Symbol.iterator](): IterableIterator<T>;
-  includes(value: T): boolean;
-  indexOf(value: T): i64;
+  at(index: i64): T | null;
+  includes(value: T, from?: i64): boolean;
+  indexOf(value: T, from?: i64): i64;
+  lastIndexOf(value: T, from?: i64): i64;
   slice(start?: i64, end?: i64): T[];
-  join(this: readonly string[], separator?: string): string;
+  concat(...lists: (readonly T[])[]): T[];
+  join(this: readonly (string | number | boolean | decimal)[], separator?: string): string;
+  flat<U>(this: readonly (readonly U[])[]): U[];
+  with(index: i64, value: T): T[];
+  toSpliced(start: i64, count?: i64, ...items: T[]): T[];
   toReversed(): T[];
   toSorted(compare: (a: T, b: T) => i64): T[];
   forEach(visit: (value: T, index: i64) => void): void;
   map<U>(change: (value: T, index: i64) => U): U[];
+  flatMap<U>(change: (value: T, index: i64) => readonly U[]): U[];
   filter(keep: (value: T, index: i64) => unknown): T[];
   some(test: (value: T, index: i64) => unknown): boolean;
   every(test: (value: T, index: i64) => unknown): boolean;
   find(test: (value: T, index: i64) => unknown): T | null;
   findIndex(test: (value: T, index: i64) => unknown): i64;
+  findLast(test: (value: T, index: i64) => unknown): T | null;
+  findLastIndex(test: (value: T, index: i64) => unknown): i64;
   reduce<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
+  reduceRight<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
 }
 
 interface Array<T> extends ReadonlyArray<T> {
   [index: number]: T;
-  push(value: T): void;
+  push(...values: T[]): i64;
+  pop(): T | null;
+  shift(): T | null;
+  unshift(...values: T[]): i64;
+  splice(start: i64, count?: i64, ...items: T[]): T[];
+  fill(value: T, start?: i64, end?: i64): T[];
   reverse(): T[];
   sort(compare: (a: T, b: T) => i64): T[];
 }
+
+interface ArrayConstructor {
+  new (length: i64): { fill<T>(value: T): T[] };
+  new <T>(length: i64): { fill(value: T): T[] };
+  from<T>(list: readonly T[]): T[];
+  from<T, U>(list: readonly T[], change: (value: T, index: i64) => U): U[];
+  from<U>(places: { length: i64 }, make: (nothing: unknown, index: i64) => U): U[];
+}
+
+declare const Array: ArrayConstructor;
 
 type Readonly<T> = { readonly [K in keyof T]: T[K] };
 

@@ -187,3 +187,19 @@ fn every_site_reads_back_from_the_module() {
     assert!(!out.sites.is_empty(), "the program has sites");
     assert_eq!(tsw::trap_sites(&out.wasm), out.sites, "section round trip");
 }
+
+#[test]
+fn a_stop_in_the_library_points_at_the_call_of_it() {
+    check(
+        "export function run(a: i64): i64 {\n  const xs = [a, 2];\n  return xs.with(a, 1).length;\n}\n",
+        2,
+        TrapKind::Stop,
+        "xs.with(a, 1)",
+    );
+    check(
+        "export function run(a: i64): i64 {\n  const xs = [1, a];\n  return xs.findLastIndex((x) => x * x > 5);\n}\n",
+        1 << 40,
+        TrapKind::Overflow,
+        "x * x",
+    );
+}

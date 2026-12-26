@@ -184,8 +184,8 @@ impl<'c> Out<'c> {
 
     pub(crate) fn throw(&mut self, x: &'c Expr) {
         self.expr(x);
-        let site = self.sites.id(self.cur_span, TrapKind::Thrown);
-        self.code.push(I::I32Const(site));
+        let (site, _) = self.site(self.cur_span, TrapKind::Thrown);
+        self.code.extend(site);
         self.code.push(I::Call(self.fb + F_THROW));
         self.jump(Label::Throw);
     }

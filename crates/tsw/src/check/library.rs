@@ -1,0 +1,357 @@
+use oxc_ast::ast::{
+    BindingPattern, CallExpression, Expression, IdentifierReference, NewExpression,
+    StaticMemberExpression, TSTypeParameterInstantiation,
+};
+use oxc_span::{GetSpan, Span};
+
+use crate::ir::{Expr, Kind, Lib, Target};
+use crate::library::{PREFIX, shown};
+use crate::syntax::unparen;
+use crate::types::{Nil, Ty};
+
+use super::calls::Counted;
+use super::flow::Fact;
+use super::infer::Code;
+use super::rest::Args;
+use super::targs::Around;
+use super::widen::Origin;
+use super::{C, Check, fail, fail_fix};
+
+pub(crate) struct Called<'a, 's> {
+    name: &'s str,
+    types: Option<&'s TSTypeParameterInstantiation<'s>>,
+    args: &'a Args<'s>,
+    on: Option<(Expr, &'s Expression<'s>)>,
+    span: Span,
+}
+
+impl<'s> Check<'s> {
+    pub(crate) fn in_library(&self, span: Span) -> bool {
+        span.start >= self.library_from
+    }
+
+    pub(crate) fn library_fn(&self, kind: &str, method: &str) -> Option<&'s str> {
+        let name = format!("{PREFIX}{kind}${method}");
+        self.gfns.get_key_value(name.as_str()).map(|(n, _)| *n)
+    }
+
+    pub(crate) fn library_method(
+        &mut self,
+        kind: &str,
+        (on, m): (Expr, &'s StaticMemberExpression<'s>),
+        c: &'s CallExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let method = m.property.name.as_str();
+        let Some(name) = self.library_fn(kind, method) else {
+            return self.no_method(&on.ty, method, m.span);
+        };
+        let called = Called {
+            name,
+            types: c.type_arguments.as_deref(),
+            args,
+            on: Some((on, &m.object)),
+            span: c.span,
+        };
+        self.library_function(called, exp)
+    }
+
+    pub(crate) fn library_function(&mut self, called: Called<'_, 's>, exp: Option<&Ty>) -> C<Expr> {
+        let Called {
+            name,
+            types,
+            args,
+            on,
+            span,
+        } = called;
+        let around = Around {
+            on: on.as_ref().map(|(on, _)| on),
+            exp,
+        };
+        let (target, mut early) = self.generic_call(name, types, args, around, span)?;
+        let Target::Func(func) = target else {
+            unreachable!("the library is part of the program")
+        };
+        let sig = self.target_sig(target);
+        let gives = self.result_of(target)?;
+        let own = usize::from(on.is_some());
+        let whole = &sig.params[own..];
+        let given: Vec<Ty> = whole
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p {
+                Ty::Null(t, Nil::Missing) if i < args.plain.len() => (**t).clone(),
+                p => p.clone(),
+            })
+            .collect();
+        for ((a, p), x) in args.plain.iter().zip(&given).zip(&mut early) {
+            if let Some(code) = self.tests(a, p)
+                && let Ty::Fn(k) = p
+            {
+                *x = Some(self.test_value(code, *k)?);
+            }
+        }
+        if let (Some((on, object)), Ty::Array(..)) = (&on, &sig.params[0])
+            && !sig.params[0].readonly()
+        {
+            self.change_ok(object)?;
+            self.writable(object, &on.ty)?;
+        }
+        let fills = self.fills_of(target).map(|f| f[own..].into());
+        let shown = format!("`{}`", shown(name));
+        let rest = match self.arguments(&shown, fills.as_ref(), &given, args, early, span) {
+            Ok(rest) => rest,
+            Err(f) => match &on {
+                Some((on, object)) if self.wider_elements(object, &on.ty, args) => {
+                    return Ok(self.assumed(&gives.ty, span));
+                }
+                _ => return Err(f),
+            },
+        };
+        let on = on.map(|(on, _)| self.convert(on, &sig.params[0]));
+        let rest = rest.into_iter().zip(whole);
+        let rest = rest.map(|(x, p)| self.convert(x, p));
+        let out = on.into_iter().chain(rest).collect();
+        Ok(Expr::new(Kind::Call(func, out), gives.ty, span).with(gives.known))
+    }
+
+    fn tests(&self, a: &'s Expression<'s>, p: &Ty) -> Option<Code<'s>> {
+        let (Expression::ArrowFunctionExpression(f), Ty::Fn(k)) = (unparen(a), p) else {
+            return None;
+        };
+        let code = Code::Arrow(f, None);
+        let tests = self.t.fns[*k].ret == Ty::Bool && code.ret().is_none() && !code.asy();
+        tests.then_some(code)
+    }
+
+    pub(crate) fn array_static(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        m: &'s StaticMemberExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let made = match args.plain.first().map(|a| unparen(a)) {
+            Some(Expression::ObjectExpression(_)) => "from",
+            _ if args.plain.len() == 1 => "copy",
+            _ => "map",
+        };
+        let name = match m.property.name.as_str() {
+            "from" => self.library_fn("Array$from", made),
+            _ => None,
+        };
+        if made == "from" && name.is_some() {
+            self.makes_each(c, args)?;
+        }
+        let Some(name) = name else {
+            return fail(
+                m.span,
+                "known-name",
+                format!(
+                    "`Array` has no `{}` here: it has `Array.from`",
+                    m.property.name
+                ),
+            );
+        };
+        let called = Called {
+            name,
+            types: c.type_arguments.as_deref(),
+            args,
+            on: None,
+            span: c.span,
+        };
+        self.library_function(called, exp)
+    }
+
+    fn makes_each(&self, c: &'s CallExpression<'s>, args: &Args<'s>) -> C<()> {
+        let (first, make) = (args.plain[0], args.plain.get(1).map(|a| unparen(a)));
+        let Some(Expression::ArrowFunctionExpression(f)) = make else {
+            return fail(
+                c.span,
+                "new-array",
+                format!(
+                    "`Array.from` makes a new list from a length and an arrow function that gives each value: `Array.from({}, (_, i) => ...)`",
+                    self.text(first.span()),
+                ),
+            );
+        };
+        let nothing = f.params.items.first().map(|p| &p.pattern);
+        if let Some(BindingPattern::BindingIdentifier(b)) = nothing
+            && let Some(sym) = b.symbol_id.get()
+            && !self.scoping.get_resolved_reference_ids(sym).is_empty()
+        {
+            return fail(
+                b.span,
+                "new-array",
+                format!(
+                    "`{}` is what the place held before, and a new place holds nothing: use the index, `(_, i) => ...`",
+                    b.name
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn new_list(&mut self, e: &'s Expression<'s>) -> C<Option<&'s NewExpression<'s>>> {
+        let Expression::NewExpression(x) = unparen(e) else {
+            return Ok(None);
+        };
+        let Expression::Identifier(id) = &x.callee else {
+            return Ok(None);
+        };
+        Ok(self.is_array(id)?.then_some(&**x))
+    }
+
+    pub(crate) fn unfilled<T>(&self, x: &'s NewExpression<'s>) -> C<T> {
+        let Some(n) = x.arguments.first() else {
+            return fail_fix(
+                x.span,
+                "new-array",
+                "a new empty list is `[]`",
+                Some((x.span, "[]".to_owned())),
+            );
+        };
+        fail(
+            x.span,
+            "new-array",
+            format!(
+                "`new Array` leaves its places empty, and a place always holds a value here: fill them at once, `{}.fill(0)`, make each one, `Array.from({{ length: {} }}, (_, i) => ...)`, or start from `[]` and `push`",
+                self.text(x.span),
+                self.text(n.span()),
+            ),
+        )
+    }
+
+    pub(crate) fn is_array(&mut self, id: &'s IdentifierReference<'s>) -> C<bool> {
+        Ok(id.name == "Array" && self.class_named("Array").is_none() && self.lookup(id)?.is_none())
+    }
+
+    pub(crate) fn filled_list(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        x: &'s NewExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let (len, value) = (Args::of(&x.arguments), args.counted()?);
+        let ([len], [value]) = (len.counted()?, value) else {
+            return fail(
+                c.span,
+                "new-array",
+                "a list made with `new Array` takes its length, and `fill` the one value that goes in every place: `new Array(n).fill(0)`",
+            );
+        };
+        let name = self
+            .library_fn("Array$fill", "new")
+            .expect("the library fills a new list");
+        let called = Called {
+            name,
+            types: x.type_arguments.as_deref(),
+            args: &Args::given(vec![len, value]),
+            on: None,
+            span: c.span,
+        };
+        let made = self.library_function(called, exp)?;
+        let el = Fact::element(&made.ty).ty;
+        self.fills_apart(&el, value, Some((x, c.span)))?;
+        Ok(made)
+    }
+
+    fn wider_elements(&mut self, list: &'s Expression<'s>, ty: &Ty, args: &Args<'s>) -> bool {
+        let el = &Fact::element(ty).ty;
+        if el.there().int().is_none() {
+            return false;
+        }
+        let from = Origin::of(list).element();
+        args.after(0).any(|(a, spread)| {
+            let own = self.tried(|s| s.expr(a, None).map(|x| x.ty));
+            let own = own.map(|t| if spread { Fact::element(&t).ty } else { t });
+            own.is_some_and(|own| self.widen(&from, el, &own))
+        })
+    }
+
+    pub(crate) fn compared_elements(
+        &self,
+        el: &Ty,
+        (method, some): (&str, &str),
+        m: &'s StaticMemberExpression<'s>,
+        span: Span,
+    ) -> C<()> {
+        if matches!(el, Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_)) {
+            return Ok(());
+        }
+        fail(
+            span,
+            "search-compares-values",
+            format!(
+                "{method} compares numbers, strings, booleans and string unions, not {}: say what matches, `{}.{some}(x => ...)`",
+                self.name(el),
+                self.text(m.object.span()),
+            ),
+        )
+    }
+
+    pub(crate) fn fills_apart(
+        &self,
+        el: &Ty,
+        value: &'s Expression<'s>,
+        list: Option<(&NewExpression<'s>, Span)>,
+    ) -> C<()> {
+        let el = el.there();
+        let shared = matches!(
+            el,
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Array(..)
+        );
+        if !shared || el.readonly() || matches!(unparen(value), Expression::NullLiteral(_)) {
+            return Ok(());
+        }
+        let text = self.text(value.span());
+        let body = if text.starts_with('{') {
+            format!("({text})")
+        } else {
+            text.to_owned()
+        };
+        let types = list.and_then(|(x, _)| x.type_arguments.as_ref());
+        let types = types.map_or("", |t| self.text(t.span));
+        let n = list.and_then(|(x, _)| x.arguments.first());
+        let n = n.map_or("n", |n| self.text(n.span()));
+        let each = format!("Array.from{types}({{ length: {n} }}, () => {body})");
+        let msg = format!(
+            "`fill` would put the same {} in every place, so a change to one would show in all: make one for each, `{each}`",
+            self.name(el),
+        );
+        let fix = list.map(|(_, whole)| (whole, each));
+        fail_fix(value.span(), "fill-shares-nothing", msg, fix)
+    }
+
+    pub(crate) fn library_call(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        name: &str,
+        args: Counted<'_, 's>,
+    ) -> C<Option<Expr>> {
+        let (lib, element) = match name {
+            "tsw$nothing" => return Ok(Some(Expr::new(Kind::Null, Ty::Unknown, c.span))),
+            "tsw$at" => (Lib::At, true),
+            "tsw$resize" => (Lib::Resize, false),
+            "tsw$copy" => (Lib::Copy, false),
+            _ => return Ok(None),
+        };
+        let mut out = vec![];
+        for a in args {
+            let x = self.expr(a, None)?;
+            out.push(if x.ty.int().is_some() {
+                self.fit(x, &Ty::I64, a.span())?
+            } else {
+                x
+            });
+        }
+        let ty = if element {
+            Fact::element(&out[0].ty).ty
+        } else {
+            Ty::Void
+        };
+        Ok(Some(Expr::new(Kind::Lib(lib, out), ty, c.span)))
+    }
+}

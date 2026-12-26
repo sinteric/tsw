@@ -12,7 +12,7 @@ use crate::types::{FnSig, Ty};
 
 use super::flow::Fact;
 use super::widen::Origin;
-use super::{C, Check, Fail, Returns, fail};
+use super::{C, Check, Fail, Goal, Returns, fail};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Code<'s> {
@@ -284,11 +284,17 @@ impl<'s> Check<'s> {
         &mut self,
         code: Code<'s>,
         want: Option<&Ty>,
+        goal: Goal,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
         match code.body() {
             Body::Block(ss) => {
                 let returns = self.returns(want, matches!(code, Code::Arrow(..)));
-                self.body_of(ss, returns, code.span())
+                self.body_of(ss, Returns { goal, ..returns }, code.span())
+            }
+            Body::Value(e) if goal == Goal::Test => {
+                let kind = StmtKind::Return(Some(self.tested(e)?));
+                let span = e.span();
+                Ok((vec![Stmt { kind, span }], Ty::Bool, Fact::bare(Ty::Bool)))
             }
             Body::Value(e) => self.expr_body(e, want),
         }

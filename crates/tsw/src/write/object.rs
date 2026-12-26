@@ -250,7 +250,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(h));
     }
 
-    pub(crate) fn push(&mut self, on: &'c Expr, x: &'c Expr) {
+    pub(crate) fn push(&mut self, on: &'c Expr, x: &'c Expr) -> u32 {
         let el = super::stmt::element(&on.ty);
         self.expr(on);
         let arr = self.tmp(ValType::I32);
@@ -261,6 +261,10 @@ impl<'c> Out<'c> {
         for i in [
             I::LocalGet(arr),
             I::I32Const(1 << el.elem_shift()),
+            I::LocalGet(arr),
+            I::I64Load32U(ma(0, 2)),
+            I::I64Const(1),
+            I::I64Add,
             I::Call(self.fb + F_RESERVE),
             I::LocalGet(arr),
             I::I32Load(ma(8, 2)),
@@ -275,6 +279,7 @@ impl<'c> Out<'c> {
         self.get_vals(val, el);
         self.store(el, 0);
         self.add_len(arr);
+        arr
     }
 
     pub(crate) fn add_len(&mut self, arr: u32) {

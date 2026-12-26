@@ -10,6 +10,7 @@ use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
+use crate::library::PREFIX;
 use crate::syntax::unparen;
 
 #[derive(Clone, Default)]
@@ -419,6 +420,16 @@ impl<'s> Walk<'_, 's> {
                     Use::Leave(from)
                 }
             }
+            Expression::StaticMemberExpression(m) if is_named(&m.object, "Array") => {
+                let of = match c.arguments.first().and_then(Argument::as_expression) {
+                    Some(e) if matches!(unparen(e), Expression::ObjectExpression(_)) => "from",
+                    _ => "map",
+                };
+                self.param_use(&format!("{PREFIX}Array${}${of}", m.property.name), i, call)
+            }
+            Expression::StaticMemberExpression(m) if self.unknown_class(at, &m.object) => {
+                self.library_use(m.property.name.as_str(), i, call)
+            }
             Expression::StaticMemberExpression(m) => {
                 let class = match unparen(&m.object) {
                     Expression::ThisExpression(_) => self.class_name(at),
@@ -444,6 +455,27 @@ impl<'s> Walk<'_, 's> {
                     None => Use::Leave(call),
                 }
             }
+            _ => Use::Leave(call),
+        }
+    }
+
+    fn unknown_class(&self, at: NodeId, on: &Expression<'_>) -> bool {
+        let class = match unparen(on) {
+            Expression::ThisExpression(_) => self.class_name(at),
+            Expression::Identifier(id) => self.class_of(id),
+            _ => None,
+        };
+        class.is_none()
+    }
+
+    fn library_use(&self, method: &str, i: usize, call: Span) -> Use {
+        let named = |k: &str| k.rsplit(['.', ':', '$']).next() == Some(method);
+        let mut found = self.fns.values().filter(|(k, _)| named(k));
+        match (found.next(), found.next()) {
+            (Some((k, ps)), None) if k.starts_with(PREFIX) => match ps.get(i + 1) {
+                Some(Some(p)) => Use::Into(*p, call),
+                _ => Use::Leave(call),
+            },
             _ => Use::Leave(call),
         }
     }
@@ -494,6 +526,10 @@ impl<'s> Walk<'_, 's> {
             None => Use::Leave(call),
         }
     }
+}
+
+fn is_named(e: &Expression<'_>, name: &str) -> bool {
+    matches!(unparen(e), Expression::Identifier(id) if id.name == name)
 }
 
 fn arg_at(args: &[Argument<'_>], from: Span) -> Option<usize> {

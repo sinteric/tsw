@@ -1,7 +1,8 @@
+use oxc_span::Span;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::layout::{G_DEPTH, G_SITE, STACK_AT, TID_RAW, ma};
-use crate::sites::{STACK_SLOTS, TrapKind};
+use crate::sites::{KIND_BITS, STACK_SLOTS, TrapKind};
 use crate::types::Ty;
 
 use super::Out;
@@ -67,7 +68,7 @@ impl Out<'_> {
             I::Call(_) | I::CallIndirect { .. } => {
                 self.calls_values |= matches!(i, I::CallIndirect { .. });
                 let id = self.mark(TrapKind::Call);
-                if self.call_stack {
+                if self.call_stack && !self.in_library {
                     self.code.extend([
                         I::GlobalGet(G_DEPTH),
                         I::I32Const(STACK_SLOTS as i32 - 1),
@@ -103,14 +104,47 @@ impl Out<'_> {
     }
 
     pub(crate) fn mark(&mut self, kind: TrapKind) -> i32 {
-        let id = if self.cur_span.is_empty() {
-            crate::sites::site_value(0, kind)
-        } else {
-            self.sites.id(self.cur_span, kind)
-        };
-        self.code.push(I::I32Const(id));
+        let (site, id) = self.site(self.cur_span, kind);
+        self.code.extend(site);
         self.code.push(I::GlobalSet(G_SITE));
         id
+    }
+
+    pub(crate) fn site(&mut self, span: Span, kind: TrapKind) -> (Vec<I<'static>>, i32) {
+        let own = crate::sites::site_value(0, kind);
+        if self.in_library {
+            let caller = self.caller();
+            let site = vec![I::LocalGet(caller), I::I32Const(own), I::I32Or];
+            return (site, own);
+        }
+        let id = if span.is_empty() {
+            own
+        } else {
+            self.sites.id(span, kind)
+        };
+        (vec![I::I32Const(id)], id)
+    }
+
+    fn caller(&mut self) -> u32 {
+        if let Some(at) = self.caller {
+            return at;
+        }
+        let at = self.tmp(ValType::I32);
+        self.caller = Some(at);
+        at
+    }
+
+    pub(crate) fn note_caller(&mut self) {
+        if let Some(at) = self.caller.take() {
+            let kinds = (1 << KIND_BITS) - 1;
+            let first = [
+                I::GlobalGet(G_SITE),
+                I::I32Const(!kinds),
+                I::I32And,
+                I::LocalSet(at),
+            ];
+            self.code.splice(0..0, first);
+        }
     }
 
     pub(crate) fn trap(&mut self, kind: TrapKind) {

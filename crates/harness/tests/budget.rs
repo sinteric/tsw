@@ -189,3 +189,17 @@ fn array_methods_spend_one_unit_a_callback() {
         )
     );
 }
+
+#[test]
+fn the_library_spends_one_unit_for_each_call_of_a_function() {
+    let src = "export function run(n: i64): i64 {\n  const xs = Array.from({ length: n }, (_, i) => i);\n  xs.push(...xs);\n  xs.splice(1, 2, 7);\n  return xs.findLastIndex((x) => x === 0) + xs.lastIndexOf(7);\n}\n";
+    assert_eq!(both(src, Some(100), 10), Ran::Returned(25, 80));
+    let copied = "export function run(n: i64): i64 {\n  const xs = new Array<i64>(n).fill(1);\n  return Array.from(xs, (x) => x * 2).length;\n}\n";
+    assert_eq!(both(copied, Some(100), 10), Ran::Returned(10, 90));
+    let Ran::Stopped(kind, text, left) = both(src, Some(15), 10) else {
+        panic!("runs past its budget");
+    };
+    assert_eq!(kind, Some(TrapKind::Budget));
+    assert_eq!(text, "xs.findLastIndex((x) => x === 0)");
+    assert_eq!(left, 0);
+}

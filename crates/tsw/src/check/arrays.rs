@@ -1,15 +1,16 @@
 use std::rc::Rc;
 
-use oxc_ast::ast::{Expression, StaticMemberExpression};
+use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Back, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
+use crate::ir::{Back, Bit, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
 use super::arrows::Given;
-use super::calls::Counted;
+use super::calls::{Counted, plain_call};
 use super::flow::Fact;
+use super::rest::Args;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, fail};
 
@@ -33,20 +34,58 @@ pub(crate) fn is_array_method(name: &str) -> bool {
     each_op(name).is_some()
 }
 
+fn by_library(method: &str, args: &Args<'_>) -> bool {
+    match method {
+        "push" => args.counted().map_or(true, |a| a.len() != 1),
+        "includes" | "indexOf" => args.plain.len() == 2,
+        "join" | "slice" | "reverse" | "toReversed" => false,
+        _ => each_op(method).is_none(),
+    }
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn array_method(
         &mut self,
         on: Expr,
         m: &'s StaticMemberExpression<'s>,
-        args: Counted<'_, 's>,
+        c: &'s CallExpression<'s>,
+        all: &Args<'s>,
         exp: Option<&Ty>,
-        span: Span,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
+        let el = Fact::element(&on.ty).ty;
+        if matches!(method, "includes" | "indexOf" | "lastIndexOf") {
+            let some = match method {
+                "includes" => "some",
+                "indexOf" => "findIndex",
+                _ => "findLastIndex",
+            };
+            self.compared_elements(&el, (method, some), m, c.span)?;
+        }
+        if method == "fill"
+            && let Some(value) = all.plain.first()
+        {
+            self.fills_apart(&el, value, None)?;
+        }
+        if by_library(method, all) {
+            return self.library_method("Array", (on, m), c, all, exp);
+        }
+        let typed = match (method, &c.type_arguments) {
+            ("map" | "reduce", Some(ta)) if ta.params.len() == 1 => {
+                let t = self.resolve(&ta.params[0])?;
+                Some(if method == "map" { Ty::arr(t) } else { t })
+            }
+            _ => {
+                plain_call(c, method)?;
+                None
+            }
+        };
+        let exp = typed.as_ref().or(exp);
+        let (args, span) = (all.counted()?, c.span);
         match method {
             "push" => self.push(on, &m.object, args, span),
             "join" => self.join_array(on, args, span),
-            "includes" | "indexOf" => self.array_search(on, m, args, span),
+            "includes" | "indexOf" => self.array_search(on, method, args, span),
             "slice" => self.array_slice(on, args, span),
             "reverse" | "toReversed" => self.array_reverse(on, m, args, span),
             _ => match each_op(method) {
@@ -68,11 +107,11 @@ impl<'s> Check<'s> {
         self.change_ok(obj)?;
         self.writable(obj, &on.ty)?;
         let [a] = args else {
-            return fail(span, "argument-count", "push takes one value");
+            unreachable!("the library pushes any other count")
         };
         let from = Origin::of(obj).element();
         let x = self.put_code(Some(from), a, &Fact::element(&on.ty))?;
-        Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::Void, span))
+        Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::I64, span))
     }
 
     fn join_array(&mut self, on: Expr, args: Counted<'_, 's>, span: Span) -> C<Expr> {
@@ -83,7 +122,7 @@ impl<'s> Check<'s> {
                 span,
                 "join-strings",
                 format!(
-                    "join puts strings together, and these elements are {}: make them text first with `map`, turning each into a template string, then join",
+                    "join puts text together, and these elements are {}: say with `map` what each one is as text, then join",
                     self.name(&el)
                 ),
             );
@@ -96,6 +135,10 @@ impl<'s> Check<'s> {
     fn as_texts(&mut self, list: Expr) -> Expr {
         match Fact::element(&list.ty).ty {
             Ty::Lits(_) => self.elements_as(list, &Ty::Str),
+            Ty::Num(_) | Ty::Bool | Ty::Dec => self.each_element(list, &Ty::Str, |_, one| {
+                let span = one.span;
+                Expr::new(Kind::Template(vec![Bit::Value(one)]), Ty::Str, span)
+            }),
             _ => list,
         }
     }
@@ -105,13 +148,23 @@ impl<'s> Check<'s> {
         if self.t.stored_alike(&el, want) {
             return list;
         }
+        self.each_element(list, want, |s, one| s.convert(one, want))
+    }
+
+    fn each_element(
+        &mut self,
+        list: Expr,
+        want: &Ty,
+        change: impl FnOnce(&Self, Expr) -> Expr,
+    ) -> Expr {
+        let el = Fact::element(&list.ty).ty;
         let span = list.span;
         let params = vec![self.new_local(el.clone()), self.new_local(Ty::I64)];
         let one = Expr::new(Kind::Local(params[0]), el, span);
         let back = Back::Inline(Rc::new(Lam {
             params,
             ret: want.clone(),
-            body: LamBody::Value(self.convert(one, want)),
+            body: LamBody::Value(change(self, one)),
         }));
         let each = Each {
             op: EachOp::Map,
@@ -125,37 +178,19 @@ impl<'s> Check<'s> {
     fn array_search(
         &mut self,
         on: Expr,
-        m: &'s StaticMemberExpression<'s>,
+        method: &str,
         args: Counted<'_, 's>,
         span: Span,
     ) -> C<Expr> {
-        let method = m.property.name.as_str();
         let [a] = args else {
             return fail(
                 span,
                 "argument-count",
-                format!(
-                    "{method} takes one value: `xs.{method}(x)`; to start further on, use `xs.slice(i).{method}(x)`"
-                ),
+                format!("{method} takes a value and, if you like, where to start"),
             );
         };
-        let whole = Fact::element(&on.ty);
-        let el = whole.ty.clone();
-        let includes = method == "includes";
-        if !matches!(el, Ty::Num(_) | Ty::Bool | Ty::Str | Ty::Lits(_)) {
-            return fail(
-                span,
-                "search-compares-values",
-                format!(
-                    "{method} compares numbers, strings, booleans and string unions, not {}: say what matches, `{}.{}(x => ...)`",
-                    self.name(&el),
-                    self.text(m.object.span()),
-                    if includes { "some" } else { "findIndex" }
-                ),
-            );
-        }
-        let x = self.elem_as(a, &whole)?;
-        let (lib, ty) = if includes {
+        let x = self.elem_as(a, &Fact::element(&on.ty))?;
+        let (lib, ty) = if method == "includes" {
             (Lib::Includes, Ty::Bool)
         } else {
             (Lib::IndexOf, Ty::I64)
@@ -411,7 +446,7 @@ impl<'s> Check<'s> {
         span: Span,
     ) -> Option<(Back, Expr)> {
         self.tried(|s| {
-            let x = s.expr(start, Some(&Ty::F64))?;
+            let x = s.expr(start, None)?;
             if x.ty.int().is_none() {
                 return Err(Fail::Told);
             }

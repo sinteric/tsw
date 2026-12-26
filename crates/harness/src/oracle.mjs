@@ -161,17 +161,48 @@ function __arr(o, m, args) {
     case "reduce": return o.reduce((a, x, i) => f(a, x, BigInt(i)), args[1]);
     case "sort": return o.sort((a, b) => __order(f(a, b)));
     case "toSorted": return o.toSorted((a, b) => __order(f(a, b)));
+    case "at": return __none(o.at(Number(f)));
+    case "push": return BigInt(o.push(...args));
+    case "pop": return __none(o.pop());
+    case "shift": return __none(o.shift());
+    case "unshift": return BigInt(o.unshift(...args));
+    case "splice": case "toSpliced": {
+      const [start, count, ...more] = args;
+      return args.length === 1 ? o[m](Number(start)) : o[m](Number(start), Number(count), ...more);
+    }
+    case "with": {
+      const at = Number(f);
+      if (at >= o.length || at < -o.length) __trap("index out of range");
+      return o.with(at, args[1]);
+    }
+    case "concat": return o.concat(...args);
+    case "flat": return o.flat();
+    case "flatMap": return o.flatMap(g);
+    case "findLast": return __none(o.findLast(g));
+    case "findLastIndex": return BigInt(o.findLastIndex(g));
+    case "reduceRight": return o.reduceRight((a, x, i) => f(a, x, BigInt(i)), args[1]);
   }
   throw new Error("no array method " + m);
 }
+function __from(of, make) {
+  const xs = Array.isArray(of) ? of : Array.from({ length: Number(of.length) });
+  return make === undefined ? [...xs] : xs.map((x, i) => make(x, BigInt(i)));
+}
+function __places(n) {
+  if (n < 0n || n >= 1n << 32n) __trap("memory used up");
+  return new Array(Number(n));
+}
+function __none(x) { return x === undefined ? null : x; }
 function __half(s) {
   return typeof s === "string" && /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 }
 function __str(o, m, args) {
   if (Array.isArray(o)) {
     switch (m) {
-      case "includes": return o.includes(args[0]);
-      case "indexOf": return BigInt(o.indexOf(args[0]));
+      case "includes": case "indexOf": case "lastIndexOf": case "fill": {
+        const r = o[m](args[0], ...args.slice(1).map((a) => Number(a)));
+        return typeof r === "number" ? BigInt(r) : r;
+      }
       case "slice": return o.slice(...args.map((a) => Number(a)));
     }
   }

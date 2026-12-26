@@ -15,6 +15,7 @@ use crate::typetab::Types;
 use crate::widenings::Widenings;
 use crate::world::WorldType;
 
+mod adapt;
 mod arrays;
 mod arrows;
 mod assign;
@@ -39,6 +40,7 @@ mod generic;
 mod held;
 mod infer;
 mod inherit;
+mod library;
 mod literal;
 mod loops;
 mod members;
@@ -55,6 +57,7 @@ mod sigs;
 mod stmt;
 mod strings;
 mod switch;
+mod targs;
 mod tries;
 mod unclear;
 mod undo;
@@ -258,6 +261,7 @@ pub(crate) struct Check<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
+    pub(crate) library_from: u32,
     pub(crate) t: Types,
     pub(crate) diags: Vec<CompileError>,
     pub(crate) spaces: HashSet<&'s str>,
@@ -326,6 +330,7 @@ pub(crate) struct Input<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
+    pub(crate) library_from: u32,
 }
 
 pub(crate) fn check<'s>(
@@ -351,6 +356,7 @@ impl<'s> Check<'s> {
             scoping: input.scoping,
             sharing: input.sharing,
             entry_from: input.entry_from,
+            library_from: input.library_from,
             t: Types::default(),
             diags: vec![],
             spaces: HashSet::new(),

@@ -59,7 +59,7 @@ impl TrapKind {
     }
 }
 
-const KIND_BITS: u32 = 4;
+pub(crate) const KIND_BITS: u32 = 4;
 
 pub(crate) fn site_value(index: usize, kind: TrapKind) -> i32 {
     ((index as i32) << KIND_BITS) | (i32::from(kind.code()) + 1)
@@ -76,7 +76,11 @@ pub fn site_number(index: usize, kind: TrapKind) -> u32 {
 
 pub fn lookup_site(table: &[TrapSite], site: u32) -> Option<TrapSite> {
     let i = ((site >> KIND_BITS) as usize).checked_sub(1)?;
-    table.get(i).cloned()
+    let own = table.get(i)?.clone();
+    Some(TrapSite {
+        kind: site_kind(site).unwrap_or(own.kind),
+        ..own
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

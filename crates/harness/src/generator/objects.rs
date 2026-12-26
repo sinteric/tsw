@@ -633,6 +633,10 @@ impl Gen<'_> {
                 parts.push(format!("{}: {value}", f.name));
             }
         }
+        let nothing = |v: &Var| r.fields.iter().all(|f| v.gives(f) == Gives::Never);
+        if parts.iter().all(|p| p.starts_with("...")) && nothing(&from) {
+            return;
+        }
         self.declare(&format!("{{ {} }}", parts.join(", ")), r, true, false);
     }
 

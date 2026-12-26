@@ -7,9 +7,10 @@ use crate::ir::{Expr, Kind, Piece};
 use crate::types::{Seal, Ty};
 
 use super::flow::Fact;
-use super::generic::Early;
+
 use super::infer::Code;
 use super::sigs::enough;
+use super::targs::Early;
 use super::{C, Check, Defaults, Fill, fail};
 
 const RULE: &str = "rest-parameters";
@@ -24,6 +25,10 @@ impl<'s> Args<'s> {
         let plain: Vec<_> = list.iter().map_while(Argument::as_expression).collect();
         let more = &list[plain.len()..];
         Args { plain, more }
+    }
+
+    pub(crate) fn given(plain: Vec<&'s Expression<'s>>) -> Args<'s> {
+        Args { plain, more: &[] }
     }
 
     pub(crate) fn counted(&self) -> C<&[&'s Expression<'s>]> {

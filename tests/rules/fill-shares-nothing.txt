@@ -1,0 +1,2 @@
+2:41: `fill` would put the same i64[] in every place, so a change to one would show in all: make one for each, `Array.from<i64[]>({ length: n }, () => [])` [fill-shares-nothing]
+fix 2:16: `new Array<i64[]>(n).fill([])` -> `Array.from<i64[]>({ length: n }, () => [])`
