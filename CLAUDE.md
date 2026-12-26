@@ -115,8 +115,7 @@ is the same text.
 The host can stop a call that runs too long, the same way on every engine. The
 module exports a mutable i64 global `__budget` (`tsw::BUDGET_GLOBAL`). Each
 time round a `while`, `for` or `for ... of` loop, each time an array method
-(`forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `reduce`,
-`sort`, `toSorted`) calls its function, and on entry to a function that can
+or `Array.from` calls the function it was given, and on entry to a function that can
 be called again before it returns, directly, through other functions or
 through a host function that calls back into the program, the code checks it:
 at 0 the call stops with a trap of kind `TrapKind::Budget` at that loop,
@@ -157,7 +156,20 @@ call, so the budget covers the work between two awaits.
     call's arguments and gathers those of a `...rest` parameter into a list.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
-    `check/inherit.rs` checks classes that extend `Error`. `write/throws.rs`
+    `check/inherit.rs` checks classes that extend `Error`.
+    A part of the language's library is written in tsw, in `crates/tsw/lib/*.ts`:
+    `library.rs` adds the parts a program's words may use after its text,
+    under names that start with `tsw$` (`tsw$Array$pop<T>(xs: T[])` is the
+    method `pop` of a list, `tsw$Array$from$map` one form of `Array.from`), so
+    a program's lines and sites do not move, and a function that nothing calls
+    is not written. `check/library.rs` checks a call of one and the calls that
+    only the library makes (`tsw$at`, `tsw$resize`, `tsw$copy`, which read and
+    move elements without a check). In the wasm a library function has no
+    sites of its own: a stop in it is at the call of it, and it spends budget
+    only when it calls a function of the program. `check/targs.rs` works out
+    type arguments: from the receiver, then the plain arguments, then the
+    place the result goes to, then what an arrow returns. `check/adapt.rs`
+    passes a function where more arguments are given than it takes. `write/throws.rs`
     finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
     after each call of one, and the jumps through `finally`.
@@ -554,6 +566,12 @@ that `crates/harness/package-lock.json` pins.
   `tests/ordinary/runs/<name>.ts` calls them; the test prints the first error
   of each of the others. `UNUSED_GENERIC_CLASS` names those that compile only
   because nothing uses their generic class, whose body is checked per use.
+- `crates/tsw/tests/library.rs`: the library's text cannot close what a
+  program left open, every method of it is in `tsw.d.ts`, a module holds only
+  the parts it uses, and the errors of its methods, of `new Array` and of
+  `fill`. `tests/corpus/list_methods.ts` and `tests/corpus/list_changes.ts` run
+  them against Node, and generated programs use them too
+  (`crates/harness/src/generator/lists.rs`).
 - `crates/tsw/tests/function_forms.rs`: the errors of functions without a
   written result, nested functions, patterns, rest parameters and a `switch`
   on values. `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,

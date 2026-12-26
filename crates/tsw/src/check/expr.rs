@@ -88,7 +88,7 @@ impl<'s> Check<'s> {
             Expression::CallExpression(c) => self.call(c, exp),
             Expression::ObjectExpression(o) => self.object(o, exp),
             Expression::ArrayExpression(a) => self.array(a, exp),
-            Expression::NewExpression(x) => self.new_expr(x),
+            Expression::NewExpression(x) => self.new_expr(x, exp),
             Expression::ThisExpression(x) => {
                 self.this_ready(x.span)?;
                 self.this_value(x.span)
@@ -243,7 +243,7 @@ impl<'s> Check<'s> {
         if let Some(k) = self.const_names.get(n).copied() {
             return self.const_use(k, exp, id.span);
         }
-        fail(id.span, "known-name", format!("unknown `{n}`"))
+        self.own_value(n, id.span)
     }
 
     fn unary(&mut self, u: &'s UnaryExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
@@ -589,7 +589,13 @@ impl<'s> Check<'s> {
                     let x = self.expr(e, None)?;
                     self.fit(x, &el.ty, e.span())?
                 }
-                _ if !named => self.element_or_wider(a, e, &el)?,
+                _ if !named => match self.element_or_wider(a, e, &el) {
+                    Ok(x) => x,
+                    Err(f) => match self.element_joined(e, &el.ty) {
+                        Some(t) => return self.array(a, Some(&Ty::arr(t))),
+                        None => return Err(f),
+                    },
+                },
                 _ => self.elem_as(e, &el)?,
             };
             held.add(self, self.exact(&el.ty, &x));
@@ -614,6 +620,11 @@ impl<'s> Check<'s> {
             return Ok(self.assumed(&el.ty, e.span()));
         }
         done
+    }
+
+    fn element_joined(&mut self, e: &'s Expression<'s>, el: &Ty) -> Option<Ty> {
+        let own = self.tried(|s| s.expr(e, None).map(|x| x.ty.value()))?;
+        self.both_types(el, &own).filter(|t| t != el)
     }
 
     fn widen_before(

@@ -15,7 +15,7 @@ use super::flow::Path;
 use super::infer::Code;
 use super::rest::takes_rest;
 use super::undo::Made;
-use super::{C, Check, Closure, Frame, Name, Var, fail, fail_fix};
+use super::{C, Check, Closure, Frame, Goal, Name, Var, fail, fail_fix};
 
 pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
@@ -33,6 +33,7 @@ struct Lift<'s> {
     way: Way,
     named: Option<Span>,
     at: Span,
+    goal: Goal,
 }
 
 impl<'s> Check<'s> {
@@ -237,6 +238,7 @@ impl<'s> Check<'s> {
             way,
             named,
             at,
+            goal: Goal::Value,
         });
         self.f().flow = now;
         made
@@ -297,14 +299,7 @@ impl<'s> Check<'s> {
         if let Some(r) = &code.params().rest {
             params.push(self.rest_type(r)?);
         }
-        let ret = match code.ret() {
-            Some(rt) if code.asy() => match self.promise_of(&rt.type_annotation)? {
-                Some(t) => t,
-                None => return self.needs_promise(rt.type_annotation.span()),
-            },
-            Some(rt) => self.resolve(&rt.type_annotation)?,
-            None => Ty::Void,
-        };
+        let ret = self.written_result(code)?.unwrap_or(Ty::Void);
         if let Some(s) = me.and_then(|b| b.symbol_id.get()) {
             let defaults = self.fn_defaults(code, &params)?;
             self.local_defaults.insert(s, defaults);
@@ -327,7 +322,59 @@ impl<'s> Check<'s> {
             way: self.arrow_way(code),
             named: me.filter(|_| again).map(|b| b.span),
             at: code.span(),
+            goal: Goal::Value,
         })
+    }
+
+    fn written_result(&mut self, code: Code<'s>) -> C<Option<Ty>> {
+        let Some(rt) = code.ret() else {
+            return Ok(None);
+        };
+        if !code.asy() {
+            return self.resolve(&rt.type_annotation).map(Some);
+        }
+        match self.promise_of(&rt.type_annotation)? {
+            Some(t) => Ok(Some(t)),
+            None => self.needs_promise(rt.type_annotation.span()),
+        }
+    }
+
+    pub(crate) fn inferred_value(&mut self, code: Code<'s>, params: Vec<Ty>) -> C<Expr> {
+        self.arrow_form(code)?;
+        let ret = self.written_result(code)?;
+        let open = ret.is_none();
+        let want = FnSig {
+            params,
+            ret: ret.unwrap_or(Ty::Void),
+            asy: code.asy(),
+        };
+        let sig = self.arrow_fits(code, &want, Types::read_as)?;
+        self.lift(Lift {
+            code,
+            me: None,
+            sig,
+            open,
+            way: self.arrow_way(code),
+            named: None,
+            at: code.span(),
+            goal: Goal::Value,
+        })
+    }
+
+    pub(crate) fn own_value(&mut self, n: &'s str, at: Span) -> C<Expr> {
+        let k = match self.named_target(n) {
+            Some(target) => {
+                self.settled(target)?;
+                let sig = self.target_sig(target);
+                self.t.fn_index((*sig).clone())
+            }
+            None => self.t.fn_index(FnSig {
+                params: vec![],
+                ret: Ty::Void,
+                asy: false,
+            }),
+        };
+        self.named_value(n, at, k)
     }
 
     fn named_value(&mut self, n: &'s str, at: Span, k: usize) -> C<Expr> {
@@ -356,7 +403,8 @@ impl<'s> Check<'s> {
             asy: ft.asy,
             ..(*sig).clone()
         });
-        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
+        let fewer = self.takes_fewer(&sig, &ft);
+        if !fewer && !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
             return fail(at, "type-mismatch", format!("`{n}` is not {want}"));
         }
         if asy != ft.asy {
@@ -393,7 +441,8 @@ impl<'s> Check<'s> {
             );
         }
         let func = self.named_func(n, target, own, at);
-        Ok(Expr::new(Kind::Closure(func), Ty::Fn(own), at))
+        let x = Expr::new(Kind::Closure(func), Ty::Fn(own), at);
+        Ok(if fewer { self.passing_fewer(x, k) } else { x })
     }
 
     fn named_func(&mut self, n: &str, target: Target, k: usize, span: Span) -> FuncId {
@@ -428,6 +477,20 @@ impl<'s> Check<'s> {
         k: usize,
         me: Option<&'s BindingIdentifier<'s>>,
     ) -> C<Expr> {
+        self.value_for(code, k, me, Goal::Value)
+    }
+
+    pub(crate) fn test_value(&mut self, code: Code<'s>, k: usize) -> C<Expr> {
+        self.value_for(code, k, None, Goal::Test)
+    }
+
+    fn value_for(
+        &mut self,
+        code: Code<'s>,
+        k: usize,
+        me: Option<&'s BindingIdentifier<'s>>,
+        goal: Goal,
+    ) -> C<Expr> {
         let ft = Rc::clone(&self.t.fns[k]);
         self.async_fits(code, k)?;
         self.arrow_form(code)?;
@@ -440,6 +503,7 @@ impl<'s> Check<'s> {
             way: self.arrow_way(code),
             named: None,
             at: code.span(),
+            goal,
         })
     }
 
@@ -546,6 +610,7 @@ impl<'s> Check<'s> {
             way,
             named,
             at,
+            goal,
         } = l;
         let func = self.reserve(Rc::new(sig.clone()));
         let mut fr = Frame::new();
@@ -570,7 +635,7 @@ impl<'s> Check<'s> {
             let id = self.captured(self.frames.len() - 1, ty, Src::Me);
             self.f().names.insert(sym, Name::Var(Var::constant(id)));
         }
-        let body = self.code_body(code, (!open).then_some(&sig.ret));
+        let body = self.code_body(code, (!open).then_some(&sig.ret), goal);
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);
         let (body, ret, _) = body?;

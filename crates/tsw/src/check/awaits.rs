@@ -8,6 +8,7 @@ use crate::types::Ty;
 use super::calls::{is_fn, no_type_args};
 use super::flow::Fact;
 use super::rest::Args;
+use super::targs::Around;
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
 const AWAIT_IN_ASYNC: &str = "await-in-async";
@@ -197,7 +198,13 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
     ) -> C<Waited> {
         let (target, early) = if self.gfns.contains_key(n) {
-            self.generic_call(n, c.type_arguments.as_deref(), args, c.span)?
+            self.generic_call(
+                n,
+                c.type_arguments.as_deref(),
+                args,
+                Around::default(),
+                c.span,
+            )?
         } else {
             if c.type_arguments.is_some() {
                 return no_type_args(c.span, &format!("`{n}`"));

@@ -95,12 +95,32 @@ below the code's `###` heading, and their errors carry the code above.
   so a `u8[]` holds one byte per element. An index and `a.length` are `i64`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
 - `xs.includes(x)` tells whether an array holds `x`, and `xs.indexOf(x)`
-  gives its first position as `i64`, or `-1`. They compare numbers, strings,
+  gives its first position as `i64`, or `-1`; `xs.lastIndexOf(x)` gives the
+  last. They compare numbers, strings,
   booleans and string union members by value, and `includes` finds `NaN` as
   JavaScript does. `xs.slice(start, end)` gives a copy of part of the array,
   with JavaScript's rules: a negative bound counts from the end, and a bound
-  past either end stops there. `xs.reverse()` turns the array around in place
+  past either end stops there. `includes`, `indexOf` and `lastIndexOf` take
+  the position to start from as JavaScript does. `xs.reverse()` turns the array around in place
   and gives it back; `xs.toReversed()` gives a reversed copy.
+- `push(a, b)` and `unshift(a, b)` add at the end and at the start, and give
+  the new length. `pop()`, `shift()`, `at(i)`, `find` and `findLast` give
+  `T | null`, as `a[i]` does. `splice(start, count, a, b)` takes `count`
+  elements out, puts others in and gives what it took; without `count` it
+  takes all from `start`. `toSpliced`, `with(i, x)`, `concat(ys, zs)`, `flat()`
+  and `flatMap` give new lists. `concat` takes lists, so one value is
+  `concat([x])`, and `flat()` opens one level.
+- `new Array(n).fill(x)` is a list of `n` places that each hold `x`, and
+  `Array.from({ length: n }, (_, i) => ...)` calls the function for each place,
+  see [`new-array`](#new-array) and
+  [`fill-shares-nothing`](#fill-shares-nothing). `Array.from(xs)` copies a
+  list, and `Array.from(xs, f)` is `xs.map(f)`.
+- `xs.join(", ")` writes a list of strings, numbers, decimals or booleans as
+  one text, each element as a template writes it. Without a separator it
+  puts `,` between them.
+- A method that calls a function for each element looks at the list again
+  before each call. An element that the function took out is not visited,
+  where JavaScript would pass `undefined` for some of them.
 - `for (const x of xs)` visits the elements of an array in order, as
   JavaScript does: it reads the length before each step, so an element pushed
   inside the loop is visited too. `let x` gives a copy the body may change.
@@ -121,8 +141,8 @@ below the code's `###` heading, and their errors carry the code above.
 - A condition is a boolean, a number, a string or a value that may be `null`,
   with JavaScript's meaning: `0`, `""`, `false`, `NaN` and `null` are false.
   `a || b` and `a && b` give one of their sides, `!a` a boolean. What the
-  function of `filter`, `some`, `every`, `find` or `findIndex` returns is a
-  condition too: `rows.filter((r) => r.name && r.size)`. A number or a string
+  function of `filter`, `some`, `every`, `find`, `findIndex`, `findLast` or
+  `findLastIndex` returns is a condition too: `rows.filter((r) => r.name && r.size)`. A number or a string
   that may be `null` is not a condition, since a `0` or `""` that is there
   would count as missing, see [`zero-is-not-missing`](#zero-is-not-missing).
 - `x ??= 1` sets `x` when it holds nothing, `x ||= 1` when it is false as a
@@ -425,6 +445,23 @@ A program has a limit where compiling would take too long or run out of stack:
 10,000 operators, brackets and nested statements open at once, and 16 `<(`
 open at once where a value starts. Its text and tables fit in the 4 GiB that a
 wasm memory holds. Split a longer value into parts with `const` or a function.
+
+### `library-names`
+
+A part of tsw's library is written in tsw, and its own functions have names
+that start with `tsw$`. A program does not use or declare such a name.
+
+```ts reject library-names
+export function tsw$twice(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix library-names
+export function twice(n: i64): i64 {
+  return n * 2;
+}
+```
 
 ### `one-definition`
 
@@ -1894,20 +1931,23 @@ export function shout(n: i64): string {
 
 ### `join-strings`
 
-`join` puts strings together. JavaScript turns other elements into text by
-itself; here, make them text first.
+`join` puts strings, numbers, decimals and booleans together as text.
+JavaScript writes an object as `[object Object]` and a `null` as nothing;
+here, say what each one is as text first.
 
 ```ts reject join-strings
-export function list(n: i64): string {
-  const xs: i64[] = [n, n + 1];
-  return xs.join(", ");
+type Row = { id: i64; name: string };
+
+export function list(rows: Row[]): string {
+  return rows.join(", ");
 }
 ```
 
 ```ts fix join-strings
-export function list(n: i64): string {
-  const xs: i64[] = [n, n + 1];
-  return xs.map((x) => `${x}`).join(", ");
+type Row = { id: i64; name: string };
+
+export function list(rows: Row[]): string {
+  return rows.map((r) => r.name).join(", ");
 }
 ```
 
@@ -2012,6 +2052,54 @@ export function second(n: i64): i64 {
 export function second(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
   return (xs[1] ?? 0) + 1;
+}
+```
+
+### `new-array`
+
+In JavaScript `new Array(n)` has `n` places that hold nothing, and reading one
+gives `undefined`. Here every place holds a value: fill the new list at once,
+make each value from its place, or start empty and `push`.
+
+```ts reject new-array
+export function squares(n: i64): i64[] {
+  const out = new Array<i64>(n);
+  for (let i = 0; i < n; i++) {
+    out[i] = i * i;
+  }
+  return out;
+}
+```
+
+```ts fix new-array
+export function squares(n: i64): i64[] {
+  return Array.from({ length: n }, (_, i) => i * i);
+}
+
+export function zeros(n: i64): i64[] {
+  return new Array(n).fill(0);
+}
+```
+
+### `fill-shares-nothing`
+
+`fill` puts one value in every place. When that value is a list or an object
+that can change, every place would hold the same one, and a change to one row
+would show in all of them. Make a value for each place.
+
+```ts reject fill-shares-nothing
+export function grid(n: i64): i64[][] {
+  const rows = new Array<i64[]>(n).fill([]);
+  rows[0]?.push(1);
+  return rows;
+}
+```
+
+```ts fix fill-shares-nothing
+export function grid(n: i64): i64[][] {
+  const rows = Array.from<i64[]>({ length: n }, () => []);
+  rows[0]?.push(1);
+  return rows;
 }
 ```
 

@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 mod errors;
 mod forms;
+mod lists;
 mod mixed;
 mod objects;
 
@@ -501,6 +502,7 @@ impl Gen<'_> {
                 self.vars.pop();
                 self.w("\n");
             }
+            7 if self.chance(30) => self.list_made(),
             7 => self.array_decl(),
             8 if !self.arrays.is_empty() => self.array_stmt(),
             10 if nested && self.chance(30) => self.early_return(ret),
@@ -621,6 +623,9 @@ impl Gen<'_> {
     }
 
     fn array_op(&mut self) {
+        if self.chance(40) {
+            return self.list_change();
+        }
         let k = self.pick(self.arrays.len());
         let a = self.arrays[k].clone();
         if self.chance(60) {
@@ -1145,6 +1150,9 @@ impl Gen<'_> {
     }
 
     fn array_method(&mut self, d: u32) {
+        if self.chance(35) {
+            return self.list_read(d);
+        }
         let a = self.some_array();
         match self.pick(5) {
             0 => {

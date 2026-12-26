@@ -1,0 +1,1 @@
+2:15: `new Array` leaves its places empty, and a place always holds a value here: fill them at once, `new Array<i64>(n).fill(0)`, make each one, `Array.from({ length: n }, (_, i) => ...)`, or start from `[]` and `push` [new-array]

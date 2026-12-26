@@ -1,27 +1,25 @@
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, FormalParameter, FormalParameters, MethodDefinitionKind,
-    PropertyKey, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
-    TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
+    Class, ClassElement, MethodDefinitionKind, TSInterfaceDeclaration, TSType,
+    TSTypeParameterDeclaration, TSTypeParameterInstantiation,
 };
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use std::rc::Rc;
 
 use crate::CompileError;
-use crate::ir::{Expr, Target};
+use crate::ir::Target;
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
+use crate::library::shown;
+
 use super::equal::MISSING;
-use super::flow::Fact;
 use super::infer::Code;
-use super::objects::{Body, parts_of};
-use super::rest::{Args, element_type};
+use super::objects::Body;
+use super::rest::Args;
+use super::targs::{Around, Early, Gives, Pats, Takes};
 use super::undo::Made;
-use super::{C, Check, Fail, fail, fail_fix};
+use super::{C, Check, Fail, fail};
 
 pub(crate) const MAX_DEPTH: usize = 64;
-const MAX_TRIALS: usize = 4;
-
-pub(crate) type Early = Vec<Option<Expr>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct GenCx<'s> {
@@ -61,135 +59,6 @@ pub(crate) struct GenFn<'s> {
     pub(crate) code: Code<'s>,
     pub(crate) params: Vec<&'s str>,
     pub(crate) host: bool,
-}
-
-fn is_object(e: &Expression<'_>) -> bool {
-    match e {
-        Expression::ParenthesizedExpression(p) => is_object(&p.expression),
-        e => matches!(e, Expression::ObjectExpression(_)),
-    }
-}
-
-fn skip_arg(e: &Expression<'_>) -> bool {
-    match e {
-        Expression::ParenthesizedExpression(p) => skip_arg(&p.expression),
-        Expression::ArrowFunctionExpression(_)
-        | Expression::FunctionExpression(_)
-        | Expression::NullLiteral(_) => true,
-        Expression::ArrayExpression(a) => a.elements.is_empty(),
-        _ => false,
-    }
-}
-
-#[derive(Clone)]
-struct Bound {
-    ty: Ty,
-    near: Option<Fact>,
-}
-
-#[derive(Clone, Copy)]
-struct Pat<'s> {
-    ty: Option<&'s TSType<'s>>,
-    left_out: bool,
-}
-
-impl<'s> Pat<'s> {
-    fn of(p: &'s FormalParameter<'s>) -> Pat<'s> {
-        Pat {
-            ty: p.type_annotation.as_ref().map(|t| &t.type_annotation),
-            left_out: p.optional,
-        }
-    }
-
-    fn typed(ty: Option<&'s TSType<'s>>) -> Pat<'s> {
-        Pat {
-            ty,
-            left_out: false,
-        }
-    }
-}
-
-struct Pats<'s> {
-    each: Vec<Pat<'s>>,
-    rest: Option<&'s TSType<'s>>,
-}
-
-impl<'s> Pats<'s> {
-    fn none() -> Pats<'s> {
-        Pats {
-            each: vec![],
-            rest: None,
-        }
-    }
-
-    fn of(ps: &'s FormalParameters<'s>) -> Pats<'s> {
-        let rest = ps.rest.as_ref().and_then(|r| r.type_annotation.as_ref());
-        Pats {
-            each: ps.items.iter().map(Pat::of).collect(),
-            rest: rest.map(|t| &t.type_annotation),
-        }
-    }
-
-    fn at(&self, i: usize, spread: bool) -> Option<Pat<'s>> {
-        self.each.get(i).copied().or_else(|| {
-            let whole = self.rest?;
-            Some(Pat::typed(if spread {
-                Some(whole)
-            } else {
-                element_type(whole)
-            }))
-        })
-    }
-}
-
-pub(crate) struct Takes<'a, 's> {
-    name: &'a str,
-    params: &'a [&'s str],
-    pats: Pats<'s>,
-    gives: Option<&'s TSType<'s>>,
-}
-
-impl Takes<'_, '_> {
-    fn shows(&self, p: &str) -> bool {
-        let called = self.pats.each.iter().filter_map(|p| p.ty);
-        let called = called.filter(|t| matches!(t, TSType::TSFunctionType(_)));
-        self.gives.is_none_or(|t| mentions(t, &[p]))
-            || called.into_iter().any(|t| mentions(t, &[p]))
-    }
-}
-
-fn mentions(t: &TSType<'_>, params: &[&str]) -> bool {
-    match t {
-        TSType::TSParenthesizedType(p) => mentions(&p.type_annotation, params),
-        TSType::TSArrayType(a) => mentions(&a.element_type, params),
-        TSType::TSTypeOperatorType(o) => mentions(&o.type_annotation, params),
-        TSType::TSUnionType(u) => u.types.iter().any(|m| mentions(m, params)),
-        TSType::TSFunctionType(f) => {
-            f.params.items.iter().any(|p| {
-                p.type_annotation
-                    .as_ref()
-                    .is_some_and(|ta| mentions(&ta.type_annotation, params))
-            }) || mentions(&f.return_type.type_annotation, params)
-        }
-        TSType::TSTypeLiteral(l) => l.members.iter().any(|m| match m {
-            TSSignature::TSPropertySignature(p) => {
-                let ta = p.type_annotation.as_ref();
-                ta.is_some_and(|ta| mentions(&ta.type_annotation, params))
-            }
-            _ => false,
-        }),
-        TSType::TSTypeReference(r) => {
-            let named = match &r.type_name {
-                TSTypeName::IdentifierReference(id) => params.contains(&id.name.as_str()),
-                _ => false,
-            };
-            named
-                || r.type_arguments
-                    .as_ref()
-                    .is_some_and(|ta| ta.params.iter().any(|p| mentions(p, params)))
-        }
-        _ => false,
-    }
 }
 
 impl<'s> Check<'s> {
@@ -266,6 +135,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn inst_name(&self, n: &str, args: &[Ty]) -> String {
+        let n = shown(n);
+        if args.is_empty() {
+            return n.to_owned();
+        }
         let a: Vec<String> = args.iter().map(|t| self.name(t)).collect();
         format!("{n}<{}>", a.join(", "))
     }
@@ -292,7 +165,8 @@ impl<'s> Check<'s> {
                 span,
                 "generic-depth",
                 format!(
-                    "`{n}` uses itself with a type argument that grows each time, more than {MAX_DEPTH} levels deep: a generic can use itself only with type arguments that do not grow"
+                    "`{}` uses itself with a type argument that grows each time, more than {MAX_DEPTH} levels deep: a generic can use itself only with type arguments that do not grow",
+                    shown(n)
                 ),
             );
         }
@@ -318,7 +192,8 @@ impl<'s> Check<'s> {
                 span,
                 "type-argument-count",
                 format!(
-                    "`{n}` takes {} type argument(s), got {}",
+                    "`{}` takes {} type argument(s), got {}",
+                    shown(n),
                     params.len(),
                     args.len()
                 ),
@@ -452,316 +327,12 @@ impl<'s> Check<'s> {
         Ok(t)
     }
 
-    fn alone(&mut self, a: &'s Expression<'s>) -> C<Option<Expr>> {
-        if !is_object(a) {
-            return self.expr(a, None).map(Some);
-        }
-        if self.trials == MAX_TRIALS {
-            return Ok(None);
-        }
-        self.trials += 1;
-        let got = self.tried(|s| s.expr(a, None));
-        self.trials -= 1;
-        Ok(got)
-    }
-
-    pub(crate) fn type_args(
-        &mut self,
-        takes: &Takes<'_, 's>,
-        explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
-        args: &Args<'s>,
-        span: Span,
-    ) -> C<(Vec<Ty>, Early)> {
-        let Takes {
-            name: n, params, ..
-        } = *takes;
-        let mut early: Early = args.after(0).map(|_| None).collect();
-        if let Some(ta) = explicit {
-            if ta.params.len() != params.len() {
-                return fail(
-                    ta.span,
-                    "type-argument-count",
-                    format!(
-                        "`{n}` takes {} type argument(s), got {}",
-                        params.len(),
-                        ta.params.len()
-                    ),
-                );
-            }
-            let mut out = vec![];
-            for p in &ta.params {
-                out.push(self.resolve(p)?);
-            }
-            return Ok((out, early));
-        }
-        let mut binds: Vec<Option<Bound>> = vec![None; params.len()];
-        for (k, (a, spread)) in args.after(0).enumerate() {
-            let Some(pat) = takes.pats.at(k, spread) else {
-                break;
-            };
-            let left_out = pat.left_out;
-            let Some(pat) = pat.ty else {
-                continue;
-            };
-            if !mentions(pat, params) || skip_arg(a) {
-                continue;
-            }
-            let Some(got) = self.alone(a)? else {
-                continue;
-            };
-            let fact = self.exact(&got.ty.clone().value(), &got);
-            let fact = if left_out { fact.not_null() } else { fact };
-            self.unify(pat, &fact, params, &mut binds, a.span())?;
-            early[k] = Some(got);
-        }
-        let mut out = vec![];
-        for (p, b) in params.iter().zip(binds) {
-            match b {
-                Some(Bound { near: Some(f), .. }) if takes.shows(p) => {
-                    return self.too_near(takes, &out, &f, span);
-                }
-                Some(b) => out.push(b.ty),
-                None => {
-                    let ps: Vec<&str> = params.to_vec();
-                    return fail(
-                        span,
-                        "write-type-arguments",
-                        format!(
-                            "cannot tell `{p}` from the arguments of `{n}`: write the type arguments, `{n}<{}>(...)`",
-                            ps.join(", ")
-                        ),
-                    );
-                }
-            }
-        }
-        Ok((out, early))
-    }
-
-    fn too_near<T>(&self, takes: &Takes<'_, 's>, before: &[Ty], f: &Fact, span: Span) -> C<T> {
-        let at = span.start + takes.name.len() as u32;
-        let written = self.text(Span::new(span.start, at)) == takes.name;
-        let wide = f.ty.clone().value();
-        let fix = (written && before.is_empty() && takes.params.len() == 1)
-            .then(|| (Span::new(at, at), format!("<{}>", self.name(&wide))));
-        let holds = match &f.known {
-            Some(k) => k.shown(" or "),
-            None => self.name(&f.ty),
-        };
-        fail_fix(
-            span,
-            "write-type-arguments",
-            format!(
-                "the value here is known to be {holds}, and `{}` would be made for only that: write the type arguments, `{}<{}>(...)`",
-                takes.name,
-                takes.name,
-                self.name(&wide)
-            ),
-            fix,
-        )
-    }
-
-    fn unify(
-        &self,
-        pat: &'s TSType<'s>,
-        got: &Fact,
-        params: &[&'s str],
-        binds: &mut [Option<Bound>],
-        span: Span,
-    ) -> C<()> {
-        match pat {
-            TSType::TSParenthesizedType(p) => {
-                self.unify(&p.type_annotation, got, params, binds, span)
-            }
-            TSType::TSArrayType(a) => match &got.ty {
-                Ty::Array(..) => {
-                    let el = Fact::element(&got.ty);
-                    self.unify(&a.element_type, &el, params, binds, span)
-                }
-                _ => Ok(()),
-            },
-            TSType::TSTypeOperatorType(o) if o.operator == TSTypeOperatorOperator::Readonly => {
-                self.unify(&o.type_annotation, got, params, binds, span)
-            }
-            TSType::TSUnionType(u) => {
-                let rest: Vec<&'s TSType<'s>> = u
-                    .types
-                    .iter()
-                    .filter(|m| !matches!(m, TSType::TSNullKeyword(_)))
-                    .collect();
-                match (rest.as_slice(), &got.ty) {
-                    (_, Ty::NullLit) => Ok(()),
-                    ([one], _) => self.unify(one, &got.clone().not_null(), params, binds, span),
-                    _ => Ok(()),
-                }
-            }
-            TSType::TSTypeReference(r) => self.unify_ref(r, got, params, binds, span),
-            TSType::TSTypeLiteral(l) => self.unify_fields(&l.members, &got.ty, params, binds, span),
-            _ => Ok(()),
-        }
-    }
-
-    fn unify_ref(
-        &self,
-        r: &'s TSTypeReference<'s>,
-        got: &Fact,
-        params: &[&'s str],
-        binds: &mut [Option<Bound>],
-        span: Span,
-    ) -> C<()> {
-        let TSTypeName::IdentifierReference(id) = &r.type_name else {
-            return Ok(());
-        };
-        let n = id.name.as_str();
-        match &r.type_arguments {
-            Some(ta) if n == "Readonly" && ta.params.len() == 1 => {
-                self.unify(&ta.params[0], got, params, binds, span)
-            }
-            Some(ta) if n == "ReadonlyArray" && ta.params.len() == 1 => match &got.ty {
-                Ty::Array(..) => {
-                    let el = Fact::element(&got.ty);
-                    self.unify(&ta.params[0], &el, params, binds, span)
-                }
-                _ => Ok(()),
-            },
-            None => match params.iter().position(|p| *p == n) {
-                Some(k) => self.bind_type(params[k], &mut binds[k], got, span),
-                None => Ok(()),
-            },
-            Some(ta) if self.plain_alias(n).is_some() => {
-                let Some((body, aps)) = self.plain_alias(n) else {
-                    unreachable!()
-                };
-                let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
-                self.unify(body, got, &aps, &mut inner, span)?;
-                self.unify_args(&ta.params, inner, params, binds, span)
-            }
-            Some(ta) => {
-                let whole = got.ty.plain().value();
-                let made = |t: &Ty| self.inst_args.get(t).filter(|(g, _)| *g == n);
-                let within = |st: usize| {
-                    let mut unions = self.t.unions_with(st).into_iter();
-                    unions.find_map(|u| made(&Ty::Union(u, Ro::Mut)))
-                };
-                let found = made(&whole).or_else(|| match whole {
-                    Ty::Struct(st, _) => within(st),
-                    _ => None,
-                });
-                if let Some((_, gargs)) = found {
-                    for (p, a) in ta.params.iter().zip(gargs) {
-                        self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
-                    }
-                    return Ok(());
-                }
-                let Some(GenDecl { params: aps, kind }) = self.gtypes.get(n) else {
-                    return Ok(());
-                };
-                let members = match kind {
-                    GenKind::Iface(d) => &d.body.body,
-                    GenKind::Alias(TSType::TSTypeLiteral(l)) => &l.members,
-                    _ => return Ok(()),
-                };
-                let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
-                self.unify_fields(members, &got.ty, aps, &mut inner, span)?;
-                self.unify_args(&ta.params, inner, params, binds, span)
-            }
-        }
-    }
-
-    fn unify_args(
-        &self,
-        pats: &'s [TSType<'s>],
-        inner: Vec<Option<Bound>>,
-        params: &[&'s str],
-        binds: &mut [Option<Bound>],
-        span: Span,
-    ) -> C<()> {
-        for (p, a) in pats.iter().zip(inner) {
-            if let Some(a) = a {
-                let a = a.near.unwrap_or(Fact::bare(a.ty));
-                self.unify(p, &a, params, binds, span)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn unify_fields(
-        &self,
-        members: &'s [TSSignature<'s>],
-        got: &Ty,
-        params: &[&'s str],
-        binds: &mut [Option<Bound>],
-        span: Span,
-    ) -> C<()> {
-        let Ty::Struct(st, _) = got else {
-            return Ok(());
-        };
-        for m in members {
-            if let TSSignature::TSPropertySignature(p) = m
-                && let PropertyKey::StaticIdentifier(k) = &p.key
-                && let Some(ta) = &p.type_annotation
-                && let Some(i) = self.t.field_named(*st, k.name.as_str())
-            {
-                let field = Fact::bare(self.t.fields(*st)[i].1.clone());
-                self.unify(&ta.type_annotation, &field, params, binds, span)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn plain_alias(&self, n: &str) -> Option<(&'s TSType<'s>, Vec<&'s str>)> {
-        let GenDecl { params, kind } = self.gtypes.get(n)?;
-        match kind {
-            GenKind::Alias(t) if !self.all_objects(&parts_of(t).0) => Some((*t, params.clone())),
-            _ => None,
-        }
-    }
-
-    fn bind_type(&self, p: &str, slot: &mut Option<Bound>, got: &Fact, span: Span) -> C<()> {
-        let ty = match &got.ty {
-            Ty::NullLit => return Ok(()),
-            Ty::Void => {
-                return fail(
-                    span,
-                    "void-is-not-a-value",
-                    format!("the argument for `{p}` is void: pass a value"),
-                );
-            }
-            t => t.clone().value(),
-        };
-        let only = got.known.is_some() && !got.is_new();
-        let near = (only || got.ty != ty).then(|| got.clone());
-        let Some(b) = slot.take() else {
-            *slot = Some(Bound { ty, near });
-            return Ok(());
-        };
-        let near = b
-            .near
-            .and_then(|b| near.map(|n| self.both(b, &n)))
-            .filter(|f| f.known.is_some() || f.ty != b.ty);
-        let ty = if self.t.assignable(&ty, &b.ty) {
-            b.ty
-        } else if self.t.assignable(&b.ty, &ty) {
-            ty
-        } else {
-            return fail(
-                span,
-                "write-type-arguments",
-                format!(
-                    "`{p}` is {} from one argument and {} from another: write the type arguments",
-                    self.name(&b.ty),
-                    self.name(&ty)
-                ),
-            );
-        };
-        *slot = Some(Bound { ty, near });
-        Ok(())
-    }
-
     pub(crate) fn generic_call(
         &mut self,
         n: &'s str,
         explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
         args: &Args<'s>,
+        around: Around<'_>,
         span: Span,
     ) -> C<(Target, Early)> {
         let (code, params) = {
@@ -770,10 +341,13 @@ impl<'s> Check<'s> {
         };
         let pats = Pats::of(code.params());
         let takes = Takes {
-            name: n,
+            name: shown(n),
             params: &params,
             pats,
-            gives: code.ret().map(|t| &t.type_annotation),
+            gives: code
+                .ret()
+                .map_or(Gives::Nothing, |t| Gives::Type(&t.type_annotation)),
+            around,
         };
         let (targs, early) = self.type_args(&takes, explicit, args, span)?;
         Ok((self.inst_fn(n, targs, span)?, early))
@@ -784,6 +358,7 @@ impl<'s> Check<'s> {
         n: &'s str,
         explicit: Option<&'s TSTypeParameterInstantiation<'s>>,
         args: &Args<'s>,
+        exp: Option<&Ty>,
         span: Span,
     ) -> C<Option<(Ty, Early)>> {
         let (c, params) = match self.gtypes.get(n) {
@@ -800,12 +375,13 @@ impl<'s> Check<'s> {
             _ => None,
         });
         let pats = ctor.map_or_else(Pats::none, |m| Pats::of(&m.value.params));
-        let shown = format!("new {n}");
+        let shown = format!("new {}", shown(n));
         let takes = Takes {
             name: &shown,
             params: &params,
             pats,
-            gives: None,
+            gives: Gives::New(n),
+            around: Around { on: None, exp },
         };
         let (targs, early) = self.type_args(&takes, explicit, args, span)?;
         Ok(Some((self.inst_type(n, targs, span)?, early)))

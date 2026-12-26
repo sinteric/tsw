@@ -7,9 +7,9 @@ use crate::syntax::{ident_of, unparen};
 use crate::types::{Ro, Ty};
 
 use super::flow::Fact;
-use super::generic::Early;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::rest::Args;
+use super::targs::Early;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) fn not_null(t: &Ty) -> &'static str {
@@ -285,7 +285,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn new_expr(&mut self, x: &'s NewExpression<'s>) -> C<Expr> {
+    pub(crate) fn new_expr(&mut self, x: &'s NewExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let Expression::Identifier(id) = &x.callee else {
             return fail(x.span, "no-new-resource", "`new` needs a class name");
         };
@@ -293,7 +293,7 @@ impl<'s> Check<'s> {
         let args = Args::of(&x.arguments);
         let types = x.type_arguments.as_deref();
         let (st, early): (Option<usize>, Early) =
-            match self.generic_new(name, types, &args, x.span)? {
+            match self.generic_new(name, types, &args, exp, x.span)? {
                 Some((Ty::Struct(st, _), early)) => (Some(st), early),
                 _ => (self.class_named(name), vec![]),
             };
@@ -307,6 +307,9 @@ impl<'s> Check<'s> {
                     ),
                     Some((id.span, ERROR.to_owned())),
                 );
+            }
+            if self.is_array(id)? {
+                return self.unfilled(x);
             }
             return fail(
                 x.span,
@@ -332,7 +335,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Call(class.ctor, out), ty, x.span))
     }
 
-    fn class_named(&self, name: &str) -> Option<usize> {
+    pub(crate) fn class_named(&self, name: &str) -> Option<usize> {
         self.t
             .structs
             .iter()

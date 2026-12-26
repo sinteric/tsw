@@ -24,7 +24,7 @@ use super::objects::{Body, bare};
 use super::resolve::{Alias, is_lit_union};
 use super::sigs::host_rest;
 use super::stmt::NewVar;
-use super::{C, Check, Frame, fail, fail_fix};
+use super::{C, Check, Frame, Goal, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -127,6 +127,9 @@ impl<'s> Check<'s> {
     pub(crate) fn program(&mut self, p: &'s Program<'s>) -> Vec<Export> {
         let mut d = Decls::default();
         for st in &p.body {
+            if self.in_library(st.span()) && matches!(st, Statement::EmptyStatement(_)) {
+                continue;
+            }
             let r = self.collect(st, &mut d);
             self.told(r);
         }
@@ -509,6 +512,12 @@ impl<'s> Check<'s> {
         if self.taken(name) {
             return taken_name(span, name);
         }
+        if self.in_library(span) {
+            let params = self.type_params(code.generics())?;
+            let host = false;
+            self.gfns.insert(name, GenFn { code, params, host });
+            return Ok(());
+        }
         if let (Some(ps), Code::Fn(_) | Code::Arrow(_, None)) = (code.generics(), code) {
             if exported {
                 return fail(
@@ -648,7 +657,7 @@ impl<'s> Check<'s> {
         let (named, mut first) = self.bind_given(code.params(), &given);
         params.extend(named);
         self.f().asy = sig.asy;
-        let made = self.code_body(code, want);
+        let made = self.code_body(code, want, Goal::Value);
         let fr = self.frames.pop().expect("the frame pushed above");
         let (body, ret, gives) = made?;
         first.extend(body);

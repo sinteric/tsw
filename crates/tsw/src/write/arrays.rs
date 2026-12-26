@@ -1,7 +1,7 @@
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::ir::Expr;
-use crate::layout::{F_STREQ, ma};
+use crate::layout::{F_RESERVE, F_STREQ, ma};
 use crate::types::Ty;
 
 use super::Out;
@@ -42,6 +42,66 @@ impl<'c> Out<'c> {
         self.e(I::I32Load(ma(0, 2)));
         self.e(I::LocalSet(n));
         n
+    }
+
+    pub(crate) fn element_at(&mut self, on: &'c Expr, at: &'c Expr) {
+        let el = element(&on.ty);
+        let arr = self.held_list(on);
+        let i = self.held_index(at);
+        self.slot_addr(arr, i, el);
+        self.load(el, 0);
+    }
+
+    fn held_index(&mut self, at: &'c Expr) -> u32 {
+        self.expr(at);
+        let i = self.tmp(ValType::I32);
+        self.e(I::I32WrapI64);
+        self.e(I::LocalSet(i));
+        i
+    }
+
+    pub(crate) fn resize(&mut self, on: &'c Expr, len: &'c Expr) {
+        let el = element(&on.ty);
+        let arr = self.held_list(on);
+        self.expr(len);
+        let n = self.tmp(ValType::I64);
+        for op in [
+            I::LocalSet(n),
+            I::LocalGet(arr),
+            I::I32Const(1 << el.elem_shift()),
+            I::LocalGet(n),
+            I::Call(self.fb + F_RESERVE),
+            I::LocalGet(arr),
+            I::LocalGet(n),
+            I::I64Store32(ma(0, 2)),
+        ] {
+            self.e(op);
+        }
+    }
+
+    pub(crate) fn copy_elements(&mut self, args: &'c [Expr]) {
+        let [to, at, from, start, count] = args else {
+            unreachable!("the library copies with five arguments")
+        };
+        let el = element(&to.ty);
+        let to = self.held_list(to);
+        let at = self.held_index(at);
+        let from = self.held_list(from);
+        let start = self.held_index(start);
+        let count = self.held_index(count);
+        self.slot_addr(to, at, el);
+        self.slot_addr(from, start, el);
+        for op in [
+            I::LocalGet(count),
+            I::I32Const(el.elem_shift() as i32),
+            I::I32Shl,
+            I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            },
+        ] {
+            self.e(op);
+        }
     }
 
     pub(crate) fn whole_copy(&mut self, arr: u32, el: &Ty) -> u32 {

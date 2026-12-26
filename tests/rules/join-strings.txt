@@ -1,1 +1,1 @@
-3:10: join puts strings together, and these elements are i64: make them text first with `map`, turning each into a template string, then join [join-strings]
+4:10: join puts text together, and these elements are Row: say with `map` what each one is as text, then join [join-strings]

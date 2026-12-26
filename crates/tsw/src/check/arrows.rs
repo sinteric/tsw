@@ -13,6 +13,7 @@ use super::flow::{Fact, Flow};
 use super::infer::{Body, Code};
 use super::rest::{Args, takes_rest};
 use super::stmt::NewVar;
+use super::targs::always_throws;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, LocalFn, Name, Returns, Var, fail};
 
@@ -362,11 +363,7 @@ impl<'s> Check<'s> {
                 };
                 let (lam, ret) = self.inline(code, &ps, rt, goal)?;
                 if ret.ty == Ty::Never {
-                    return fail(
-                        f.span,
-                        "write-types",
-                        "this function always throws, so what it gives has no type: write it, `(x): T => ...`",
-                    );
+                    return always_throws(f.span);
                 }
                 return Ok((Back::Inline(lam), ret));
             }

@@ -461,7 +461,7 @@ const SCRATCH: u32 = 7;
 fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     vec![
         (vec![ValType::I32, ValType::I32], vec![ValType::I32]),
-        (vec![ValType::I32, ValType::I32], vec![]),
+        (vec![ValType::I32, ValType::I32, ValType::I64], vec![]),
         (vec![], vec![]),
         (vec![ValType::I32], vec![ValType::I32]),
         (vec![ValType::I32, ValType::I32], vec![]),

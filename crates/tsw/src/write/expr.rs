@@ -352,7 +352,14 @@ impl<'c> Out<'c> {
                     I::I64Load32U(ma(0, 2))
                 });
             }
-            Lib::Push => self.push(&args[0], &args[1]),
+            Lib::Push => {
+                let arr = self.push(&args[0], &args[1]);
+                self.e(I::LocalGet(arr));
+                self.e(I::I64Load32U(ma(0, 2)));
+            }
+            Lib::At => self.element_at(&args[0], &args[1]),
+            Lib::Resize => self.resize(&args[0], &args[1]),
+            Lib::Copy => self.copy_elements(args),
             Lib::Includes => self.array_search(&args[0], &args[1], true),
             Lib::IndexOf => self.array_search(&args[0], &args[1], false),
             Lib::Slice => self.array_slice(args),

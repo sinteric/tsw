@@ -1,7 +1,9 @@
 use oxc_ast::ast::BinaryOperator;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{ArmTest, Expr, ForOf, LocalId, Loop, On, Place, Stmt, StmtKind, Switch};
+use crate::ir::{
+    ArmTest, Expr, ForOf, Kind, Lib, LocalId, Loop, On, Place, Stmt, StmtKind, Switch,
+};
 use crate::layout::{F_ALLOC, F_CONCAT, ma};
 use crate::types::Ty;
 
@@ -50,6 +52,10 @@ impl<'c> Out<'c> {
             StmtKind::Set(place, x) => self.set(place, x),
             StmtKind::Bump(place, op, x) => self.bump(place, *op, x),
             StmtKind::Expr(x) => {
+                if let Kind::Lib(Lib::Push, args) = &x.kind {
+                    self.push(&args[0], &args[1]);
+                    return;
+                }
                 self.expr(x);
                 for _ in x.ty.vals() {
                     self.e(I::Drop);
@@ -249,7 +255,7 @@ impl<'c> Out<'c> {
             self.e(I::BrIf(0));
         }
         self.e(I::Loop(BlockType::Empty));
-        self.spend();
+        self.spend_round();
         self.e(I::Block(BlockType::Empty));
         self.label(Label::Continue);
         self.stmts(&l.body);
@@ -270,7 +276,7 @@ impl<'c> Out<'c> {
         self.e(I::Block(BlockType::Empty));
         self.label(Label::Break);
         self.e(I::Loop(BlockType::Empty));
-        self.spend();
+        self.spend_round();
         if !whole {
             self.label(Label::Continue);
         }
@@ -321,7 +327,7 @@ impl<'c> Out<'c> {
         self.e(I::Block(BlockType::Empty));
         self.label(Label::Break);
         self.e(I::Loop(BlockType::Empty));
-        self.spend();
+        self.spend_round();
         let more = |s: &mut Self| {
             s.e(I::LocalGet(i));
             s.e(I::LocalGet(arr));

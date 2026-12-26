@@ -66,6 +66,9 @@ pub(crate) struct Out<'c> {
     pub(crate) strings: HashMap<String, i32>,
     pub(crate) data: Vec<u8>,
     pub(crate) call_stack: bool,
+    pub(crate) library: u32,
+    pub(crate) in_library: bool,
+    pub(crate) caller: Option<u32>,
     pub(crate) uses_dec: bool,
     pub(crate) uses_numparse: bool,
     pub(crate) uses_ftos: bool,
@@ -137,7 +140,7 @@ impl Built {
     }
 }
 
-pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written> {
+pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool) -> R<Written> {
     let crossing = Crossing::of(checked);
     let (places, widenings) = Places::of(checked, &crossing);
     let mut out = Out {
@@ -149,6 +152,9 @@ pub(crate) fn write(checked: &Checked, src: &str, call_stack: bool) -> R<Written
         strings: HashMap::new(),
         data: vec![0; STACK_AT as usize],
         call_stack,
+        library,
+        caller: None,
+        in_library: false,
         uses_dec: false,
         uses_numparse: false,
         uses_ftos: false,
@@ -300,6 +306,8 @@ impl<'c> Out<'c> {
         self.asy = None;
         self.guarded = false;
         self.body_span = None;
+        self.caller = None;
+        self.in_library = false;
     }
 
     pub(crate) fn func(&self, f: FuncId) -> &'c Func {
@@ -312,7 +320,8 @@ impl<'c> Out<'c> {
         let func = self.func(f);
         self.begin_fn(&func.ret);
         self.func = Some(func);
-        self.body_span = Some(func.span);
+        self.in_library = func.span.start >= self.library;
+        self.body_span = (!self.in_library).then_some(func.span);
         self.vars = vec![u32::MAX; func.locals.len()];
         let mut at = first;
         if func.asy {
@@ -341,6 +350,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn end_fn(&mut self) -> WFunction {
         self.code.push(I::End);
+        self.note_caller();
         let mut func = WFunction::new(self.locals.iter().map(|v| (1u32, *v)));
         for i in &self.code {
             func.instruction(i);

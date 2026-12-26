@@ -778,6 +778,10 @@ impl Printer<'_> {
             Expression::StaticMemberExpression(m) => self.member(m)?,
             Expression::ComputedMemberExpression(c) => self.index(c)?,
             Expression::CallExpression(c) => self.call(c)?,
+            Expression::NewExpression(n) if is_array(&n.callee) => {
+                self.w("__places");
+                self.args(&n.arguments)?;
+            }
             Expression::NewExpression(n) => {
                 self.w("(new ");
                 self.expr(&n.callee)?;
@@ -921,6 +925,12 @@ impl Printer<'_> {
     }
 
     fn call(&mut self, c: &CallExpression) -> R {
+        if let Expression::StaticMemberExpression(m) = &c.callee
+            && is_array(&m.object)
+        {
+            self.w("__from");
+            return self.args(&c.arguments);
+        }
         if let Expression::StaticMemberExpression(m) = &c.callee
             && (ARRAY_METHODS.contains(&m.property.name.as_str())
                 || STRING_METHODS.contains(&m.property.name.as_str()))
@@ -1087,7 +1097,11 @@ impl Printer<'_> {
     }
 }
 
-const ARRAY_METHODS: [&str; 10] = [
+fn is_array(e: &Expression) -> bool {
+    matches!(e, Expression::Identifier(id) if id.name == "Array")
+}
+
+const ARRAY_METHODS: [&str; 24] = [
     "map",
     "filter",
     "forEach",
@@ -1098,9 +1112,23 @@ const ARRAY_METHODS: [&str; 10] = [
     "reduce",
     "sort",
     "toSorted",
+    "at",
+    "push",
+    "pop",
+    "shift",
+    "unshift",
+    "splice",
+    "toSpliced",
+    "with",
+    "concat",
+    "flat",
+    "flatMap",
+    "findLast",
+    "findLastIndex",
+    "reduceRight",
 ];
 
-const STRING_METHODS: [&str; 16] = [
+const STRING_METHODS: [&str; 18] = [
     "toFixed",
     "includes",
     "startsWith",
@@ -1117,6 +1145,8 @@ const STRING_METHODS: [&str; 16] = [
     "toLowerCase",
     "toUpperCase",
     "join",
+    "lastIndexOf",
+    "fill",
 ];
 
 fn binary_helper(op: BinaryOperator) -> Option<&'static str> {

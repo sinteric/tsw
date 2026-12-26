@@ -48,22 +48,22 @@ impl Out<'_> {
         self.spend_at(self.cur_span);
     }
 
+    pub(crate) fn spend_round(&mut self) {
+        if !self.in_library {
+            self.spend();
+        }
+    }
+
     pub(crate) fn spend_at(&mut self, span: Span) {
         let check = self.spend_code(span);
         self.code.extend(check);
     }
 
     fn spend_code(&mut self, span: Span) -> Vec<I<'static>> {
-        let site = if span.is_empty() {
-            crate::sites::site_value(0, TrapKind::Budget)
-        } else {
-            self.sites.id(span, TrapKind::Budget)
-        };
-        vec![
-            I::GlobalGet(G_BUDGET),
-            I::I64Eqz,
-            I::If(BlockType::Empty),
-            I::I32Const(site),
+        let (site, _) = self.site(span, TrapKind::Budget);
+        let mut out = vec![I::GlobalGet(G_BUDGET), I::I64Eqz, I::If(BlockType::Empty)];
+        out.extend(site);
+        out.extend([
             I::GlobalSet(G_SITE),
             I::Unreachable,
             I::End,
@@ -71,7 +71,8 @@ impl Out<'_> {
             I::I64Const(1),
             I::I64Sub,
             I::GlobalSet(G_BUDGET),
-        ]
+        ]);
+        out
     }
 
     pub(crate) fn spend_on_entry(

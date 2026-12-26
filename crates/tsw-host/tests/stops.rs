@@ -23,6 +23,9 @@ export function grow(n: i64): i64 {
   }
   return a.length;
 }
+export function filled(n: i64): i64 {
+  return new Array(n).fill(n).length;
+}
 function down(n: i64): i64 {
   return down(n + 1) + 1;
 }
@@ -127,6 +130,8 @@ fn stop_of(p: &mut Program<()>, f: &str, a: &[i64], budget: Option<u64>) -> (Sto
 const CASES: &[(&str, &[i64], Option<u64>, Stop)] = &[
     ("spin", &[1_000_000], Some(50), Stop::Budget),
     ("grow", &[10_000_000], None, Stop::Memory),
+    ("filled", &[1 << 61], None, Stop::Memory),
+    ("filled", &[-1], None, Stop::Memory),
     ("deep", &[0], None, Stop::Stack),
     ("reenter", &[], None, Stop::Nested),
     ("check", &[0], None, Stop::Guest(TrapKind::Assert)),
@@ -203,7 +208,7 @@ fn a_kept_site_names_the_place_of_the_stop() {
         p.set_budget(None);
         let err = p.call::<(i64,), i64>("check", (0,)).expect_err("assert");
         let t = err.trap().unwrap_or_else(|| panic!("{e:?}: {err}"));
-        assert_eq!(t.site.as_ref().map(|s| s.line), Some(33), "{e:?}");
+        assert_eq!(t.site.as_ref().map(|s| s.line), Some(36), "{e:?}");
     }
 }
 
@@ -222,11 +227,11 @@ fn a_failed_host_function_stays_a_host_error() {
             );
             assert_eq!(
                 inner.site.as_ref().map(|s| (s.line, s.col, s.kind)),
-                sites.then_some((45, 10, TrapKind::Call)),
+                sites.then_some((48, 10, TrapKind::Call)),
                 "{e:?}"
             );
             let text = if sites {
-                "the host function called at main.ts:45:10 failed: refused"
+                "the host function called at main.ts:48:10 failed: refused"
             } else {
                 "host function failed: refused"
             };

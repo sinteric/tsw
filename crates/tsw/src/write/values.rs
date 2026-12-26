@@ -196,6 +196,9 @@ impl<'c> Out<'c> {
         let env = self.tmp(ValType::I32);
         self.e(I::LocalTee(env));
         self.exprs(args);
+        if self.in_library {
+            self.spend();
+        }
         self.indirect(env, k);
         self.after_call(self.throws.value(k), &self.t.fns[k].ret.clone());
     }

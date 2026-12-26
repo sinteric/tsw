@@ -10,6 +10,7 @@ use crate::types::{FnSig, Num, Ty};
 use super::cond::Test;
 use super::members::not_null;
 use super::rest::Args;
+use super::targs::Around;
 use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
 
 pub(crate) type Counted<'a, 's> = &'a [&'s Expression<'s>];
@@ -57,7 +58,7 @@ impl<'s> Check<'s> {
         let callee = unparen(&c.callee);
         if let Some(name) = self.space_fn(callee)? {
             self.surely_called(c)?;
-            return self.top_call(c, name, &args, None);
+            return self.top_call(c, name, &args, exp);
         }
         match callee {
             Expression::StaticMemberExpression(m) => self.method_call(c, m, &args, exp),
@@ -151,8 +152,19 @@ impl<'s> Check<'s> {
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let (target, early) = if self.gfns.contains_key(name) {
-            self.generic_call(name, c.type_arguments.as_deref(), args, c.span)?
+            self.generic_call(
+                name,
+                c.type_arguments.as_deref(),
+                args,
+                Around { on: None, exp },
+                c.span,
+            )?
         } else {
+            if self.in_library(c.span)
+                && let Some(x) = self.library_call(c, name, args.counted()?)?
+            {
+                return Ok(x);
+            }
             if c.type_arguments.is_some() {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
@@ -248,20 +260,34 @@ impl<'s> Check<'s> {
         if matches!(method, "then" | "catch" | "finally") {
             self.promise_method(m)?;
         }
-        if c.type_arguments.is_some() {
-            return no_type_args(c.span, &format!("`{method}`"));
-        }
         if let Expression::Identifier(id) = unparen(&m.object)
             && id.name.as_str() == "Math"
             && self.lookup(id)?.is_none()
         {
             self.surely_called(c)?;
+            plain_call(c, method)?;
             return self.math_call(c, method, m.span, args.counted()?, exp);
+        }
+        if let Expression::Identifier(id) = unparen(&m.object)
+            && self.is_array(id)?
+        {
+            self.surely_called(c)?;
+            return self.array_static(c, m, args, exp);
+        }
+        if method == "fill"
+            && let Some(x) = self.new_list(&m.object)?
+        {
+            self.surely_called(c)?;
+            plain_call(c, method)?;
+            return self.filled_list(c, x, args, exp);
         }
         let on = self.object_of(m)?;
         let object = matches!(on.ty, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..));
         if !object || self.has_method(&on.ty, method) {
             self.surely_called(c)?;
+        }
+        if !matches!(on.ty, Ty::Array(..)) {
+            plain_call(c, method)?;
         }
         match on.ty.clone() {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
@@ -281,7 +307,7 @@ impl<'s> Check<'s> {
                 let on = self.convert(on, &Ty::Str);
                 self.string_method(on, method, args.counted()?, c.span)
             }
-            Ty::Array(..) => self.array_method(on, m, args.counted()?, exp, c.span),
+            Ty::Array(..) => self.array_method(on, m, c, args, exp),
             Ty::Res(_) => self.res_method(c, m, on, args),
             Ty::Null(..) => self.maybe_null(&on.ty, m.object.span()),
             Ty::Unknown => self.unknown_member(method, m.span),
@@ -397,6 +423,13 @@ pub(crate) fn takes<T>(span: Span, shown: &str, n: usize) -> C<T> {
         "argument-count",
         format!("{shown} takes {n} argument(s)"),
     )
+}
+
+pub(crate) fn plain_call(c: &CallExpression<'_>, method: &str) -> C<()> {
+    if c.type_arguments.is_some() {
+        return no_type_args(c.span, &format!("`{method}`"));
+    }
+    Ok(())
 }
 
 pub(crate) fn no_type_args<T>(span: Span, shown: &str) -> C<T> {

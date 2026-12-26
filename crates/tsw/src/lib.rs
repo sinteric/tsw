@@ -31,6 +31,8 @@ mod layout;
 #[cfg(feature = "compile")]
 mod leaves;
 #[cfg(feature = "compile")]
+mod library;
+#[cfg(feature = "compile")]
 mod limits;
 #[cfg(feature = "compile")]
 mod numparse;
