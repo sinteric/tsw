@@ -18,6 +18,7 @@ pub struct Node {
 pub enum Answer {
     Outcome(Outcome),
     Rejected(String),
+    Slow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +134,7 @@ fn answer(r: &Json) -> Result<Answer, String> {
         "v" => Answer::Outcome(Outcome::Value(Value::Void)),
         "trap" => Answer::Outcome(Outcome::Trap(text("m"))),
         "thrown" => Answer::Outcome(Outcome::Thrown(text("m"))),
+        "slow" => Answer::Slow,
         _ => Answer::Rejected(text("m")),
     })
 }

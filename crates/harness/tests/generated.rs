@@ -6,10 +6,13 @@ fn generated_programs_match_node() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(300);
-    let mut c = Checker::new().expect("node and wasmtime start");
+    let mut c = Checker::new()
+        .expect("node and wasmtime start")
+        .skipping_slow();
     let mut calls = 0;
     let mut traps = 0;
     let mut thrown = 0;
+    let mut slow = 0;
     for seed in 0..cases {
         let files = generated(seed);
         let got = match files.as_slice() {
@@ -27,11 +30,13 @@ fn generated_programs_match_node() {
                 calls += r.calls;
                 traps += r.traps;
                 thrown += r.thrown;
+                slow += r.slow;
             }
             Err(m) => panic!("seed {seed}: {m}"),
         }
     }
     eprintln!("{cases} programs, {calls} calls, {traps} traps, {thrown} thrown");
+    assert!(slow * 100 <= calls, "Node gave no answer to {slow} calls");
     assert!(
         calls > traps * 2,
         "most calls trap, so the generator tests little"

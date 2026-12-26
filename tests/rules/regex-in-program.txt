@@ -1,1 +1,2 @@
-2:23: a pattern is written in the program, `/abc/`, so that it is checked and turned into code when tsw compiles: to look for a text, use `includes`, `indexOf`, `split` or `replaceAll` [regex-in-program]
+2:23: a pattern is written between slashes, `/abc/`, so that it is checked and turned into code when tsw compiles [regex-in-program]
+fix 2:23: `new RegExp("\\d+", "g")` -> `/\d+/g`

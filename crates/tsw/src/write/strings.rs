@@ -294,6 +294,9 @@ impl<'c> Out<'c> {
                 self.e(I::I32WrapI64);
             }
         }
+        if op == ByteOp::Byte {
+            self.e(I::I32Add);
+        }
         self.e(match op {
             ByteOp::Length => I::I64Load32U(ma(0, 2)),
             ByteOp::Find => I::Call(self.fb + F_SFIND),
@@ -302,6 +305,7 @@ impl<'c> Out<'c> {
             ByteOp::Units => I::Call(self.fb + F_SUNITS),
             ByteOp::Cut => I::Call(self.fb + F_SSUB),
             ByteOp::Code => I::Call(self.fb + F_CPAT),
+            ByteOp::Byte => I::I64Load8U(ma(STR_HEAD as u32, 0)),
             ByteOp::Char => I::Call(self.fb + F_SCODE),
             ByteOp::Written => return self.written_bytes(),
         });

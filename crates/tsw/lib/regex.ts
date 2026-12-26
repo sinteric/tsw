@@ -4,6 +4,21 @@ type tsw$RegExp = {
   readonly id: i64;
   readonly groups: i64;
   readonly names: readonly string[];
+  readonly made: tsw$Made | null;
+};
+type tsw$Made = {
+  readonly code: readonly i64[];
+  readonly sets: readonly i64[];
+  readonly room: i64[];
+  readonly entry: i64;
+  readonly first: i64;
+  readonly anchored: boolean;
+  readonly refers: boolean;
+  readonly marks: i64;
+  readonly slots: i64;
+  readonly looks: i64;
+  slow: boolean;
+  steps: i64;
 };
 type tsw$Texts = readonly (string | null)[];
 type tsw$Match<T> = {
@@ -29,7 +44,7 @@ function tsw$after(s: string, spots: readonly i64[]): i64 {
 }
 
 function tsw$next(p: tsw$RegExp, s: string, from: i64, spots: i64[]): boolean {
-  return from <= tsw$bytes(s) && tsw$found(p.id, s, from, spots);
+  return from <= tsw$bytes(s) && tsw$found(p, s, from, spots);
 }
 
 function tsw$between(s: string, from: i64, to: i64): i64 {
@@ -70,7 +85,7 @@ function tsw$named(p: tsw$RegExp, m: tsw$Match<tsw$Texts>): tsw$Match<tsw$Texts>
 }
 
 function tsw$RegExp$test$plain(p: tsw$RegExp, s: string): boolean {
-  return tsw$found(p.id, s, 0, null);
+  return tsw$found(p, s, 0, null);
 }
 
 function tsw$noMemory(p: tsw$RegExp, name: string): void {
@@ -91,7 +106,7 @@ function tsw$RegExp$exec$given(p: tsw$RegExp, s: string): tsw$Match<tsw$Texts> |
 
 function tsw$RegExp$exec$plain(p: tsw$RegExp, s: string): tsw$Match<tsw$Texts> | null {
   const spots = tsw$spots(p);
-  if (!tsw$found(p.id, s, 0, spots)) {
+  if (!tsw$found(p, s, 0, spots)) {
     return null;
   }
   return tsw$match(s, spots, tsw$between(s, 0, tsw$at(spots, 0)));
@@ -174,7 +189,7 @@ function tsw$RegExp$matchAll$named(s: string, p: tsw$RegExp): tsw$Items<tsw$Matc
 
 function tsw$RegExp$search(s: string, p: tsw$RegExp): i64 {
   const spots = tsw$spots(p);
-  return tsw$found(p.id, s, 0, spots) ? tsw$between(s, 0, tsw$at(spots, 0)) : -1;
+  return tsw$found(p, s, 0, spots) ? tsw$between(s, 0, tsw$at(spots, 0)) : -1;
 }
 
 function tsw$RegExp$replace$text(s: string, p: tsw$RegExp, to: string): string {
@@ -283,12 +298,12 @@ function tsw$RegExp$split(s: string, p: tsw$RegExp, limit: i64 = -1): string[] {
   const out: string[] = [];
   const spots = tsw$spots(p);
   const size = tsw$bytes(s);
-  if (limit === 0 || (size === 0 && tsw$found(p.id, s, 0, null))) {
+  if (limit === 0 || (size === 0 && tsw$found(p, s, 0, null))) {
     return out;
   }
   let last = 0;
   let from = 0;
-  while (from < size && tsw$found(p.id, s, from, spots)) {
+  while (from < size && tsw$found(p, s, from, spots)) {
     const at = tsw$at(spots, 0);
     const end = tsw$at(spots, 1);
     if (at >= size) {

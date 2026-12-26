@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 11] = [
+const FILES: [&str; 12] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
@@ -9,6 +9,7 @@ const FILES: [&str; 11] = [
     include_str!("../lib/math.ts"),
     include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
+    include_str!("../lib/patterns.ts"),
     include_str!("../lib/records.ts"),
     include_str!("../lib/regex.ts"),
     include_str!("../lib/string.ts"),
@@ -46,6 +47,8 @@ const RECORDS: [&str; 7] = [
     "tsw$Map$delete",
 ];
 const PATTERN: &str = "tsw$RegExp";
+const PARSE: &str = "parseRegExp";
+const PARSE_PARTS: [&str; 3] = [PATTERN, "tsw$parseRegExp", "tsw$foundAny"];
 const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
 const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
 const RECORD_WORDS: [&str; 3] = ["Record", "Partial", "Object"];
@@ -200,6 +203,9 @@ impl Library {
                 .map(|i| whole(*i))
                 .into_iter()
                 .collect();
+        }
+        if !w.member && w.text == PARSE {
+            return PARSE_PARTS.map(|n| whole(self.by_name[n])).to_vec();
         }
         if !w.member && PATTERN_WORDS.contains(&w.text) {
             return vec![whole(self.by_name[PATTERN])];

@@ -2315,7 +2315,8 @@ export function has(n: i64): boolean {
 A pattern is written between slashes, as in JavaScript, and its type is
 `RegExp`. It is checked and turned into code when the program compiles, so a
 mistake in it is an error of the compiler, and a module holds code for its own
-patterns and no engine for others.
+patterns. A pattern that comes as text while the program runs is read by
+[`parseRegExp`](#patterns-that-come-as-text).
 
 ```ts example
 const DAY = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/;
@@ -2369,22 +2370,53 @@ export function links(text: string): string[] {
 - A pattern and a match do not cross to the host; their texts do, see
   [`no-maps-across`](#no-maps-across).
 
+### Patterns that come as text
+
+`parseRegExp(text, flags)` reads a pattern that a person typed or a file holds.
+It gives `{ ok: true; pattern }`, or `{ ok: false; error }` where `error` says
+what is wrong and at which character, so a program uses the pattern only after
+it has looked at `ok`.
+
+```ts example
+export function matches(lines: string[], typed: string): string {
+  const read = parseRegExp(typed, "i");
+  if (!read.ok) return read.error;
+  return lines.filter((line) => read.pattern.test(line)).join("\n");
+}
+```
+
+- `matches(lines, "(a|b")` gives `character 1: no ')' closes this '('`.
+- The flags may be left out. The pattern is an ordinary `RegExp`, takes the same
+  syntax as a written one and gives the same matches, and a search with it takes
+  time in step with the length of the text in the same way.
+- Its groups are not known when the program compiles, so `m[1]` is always
+  `string | null`, a function given to `replace` gets only the text found, and a
+  wrong flag, as for `test` with `g`, is an error that the
+  program can catch.
+- A pattern has at most 2,000 groups, 100 inside one another, and 4,000 parts
+  once its repeats are written out, and a larger one is refused, so reading one
+  that somebody made to be slow ends quickly.
+- A written pattern is several times faster to search with, and a module that
+  calls `parseRegExp` holds the reader and the tables of `\p{...}`, about 65 KB.
+
 ### `regex-in-program`
 
-`new RegExp(text)` makes a pattern while the program runs, so a mistake in it
-shows only then, and a text that a person typed can change what it means. Write
-the pattern in the program. To look for a text, `includes`, `indexOf`, `split`
-and `replaceAll` take it as it is, with nothing to escape.
+`new RegExp(text)` throws when the text is no pattern, which a program easily
+forgets, and `new RegExp("a+")` hides a mistake that the compiler could show.
+Write a known pattern between slashes, and read one that comes as text with
+[`parseRegExp`](#patterns-that-come-as-text), which gives the reason when it is
+wrong. To look for a text, `includes`, `indexOf`, `split` and `replaceAll` take
+it as it is, with nothing to escape.
 
 ```ts reject regex-in-program
-export function hidden(text: string, word: string): string {
-  return text.replace(new RegExp(word, "g"), "***");
+export function hidden(text: string): string {
+  return text.replace(new RegExp("\\d+", "g"), "***");
 }
 ```
 
 ```ts fix regex-in-program
-export function hidden(text: string, word: string): string {
-  return text.replaceAll(word, "***");
+export function hidden(text: string): string {
+  return text.replace(/\d+/g, "***");
 }
 ```
 

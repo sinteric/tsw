@@ -6,7 +6,7 @@ use harness::{Checker, generate, generate_dates, generate_maps, generate_objects
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {
-    static CHECKER: RefCell<Checker> = RefCell::new(Checker::new().expect("node and wasmtime start"));
+    static CHECKER: RefCell<Checker> = RefCell::new(Checker::new().expect("node and wasmtime start").skipping_slow());
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -37,8 +37,9 @@ fuzz_target!(|data: &[u8]| {
                 .collect();
             c.check_files(&refs)
         };
-        if let Err(m) = got {
-            panic!("{m}");
+        match got {
+            Ok(r) => assert!(r.slow == 0 || src.contains("function patterns0"), "Node gave no answer: {src}"),
+            Err(m) => panic!("{m}"),
         }
     });
 });

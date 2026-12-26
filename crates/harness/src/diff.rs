@@ -22,6 +22,7 @@ const SETS: usize = 4;
 pub struct Checker {
     runner: Runner,
     node: Node,
+    skips_slow: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct Report {
     pub traps: usize,
     pub thrown: usize,
     pub out_of_fuel: usize,
+    pub slow: usize,
 }
 
 #[derive(Debug)]
@@ -127,7 +129,16 @@ impl Checker {
         Ok(Checker {
             runner: Runner::new()?,
             node: Node::start()?,
+            skips_slow: false,
         })
+    }
+
+    #[must_use]
+    pub fn skipping_slow(self) -> Checker {
+        Checker {
+            skips_slow: true,
+            ..self
+        }
     }
 
     pub fn check(&mut self, src: &str) -> Result<Report, Box<Mismatch>> {
@@ -205,6 +216,10 @@ impl Checker {
             .run(&js, &req)
             .map_err(|e| fail(format!("node: {e}"), &js))?;
         for (c, r) in calls.iter().zip(&answers) {
+            if self.skips_slow && r.answer == Answer::Slow {
+                report.slow += 1;
+                continue;
+            }
             if let Some(what) = differ(c, r) {
                 return Err(fail(what, &js));
             }
@@ -235,6 +250,7 @@ fn shown(a: &Answer) -> String {
     match a {
         Answer::Outcome(o) => o.to_string(),
         Answer::Rejected(m) => format!("rejected by the oracle: {m}"),
+        Answer::Slow => "no answer in time".to_owned(),
     }
 }
 

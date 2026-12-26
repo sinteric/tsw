@@ -6,6 +6,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{ByteOp, Expr, Kind, Lib, Piece, Target};
 use crate::library::{CHARACTERS, PREFIX, call_name};
+use crate::regex::CHARACTER_TABLE;
 use crate::syntax::unparen;
 use crate::types::{Nil, Num, Ty};
 
@@ -27,6 +28,8 @@ pub(crate) struct Called<'a, 's> {
     pub(crate) on: Option<(Expr, &'s Expression<'s>)>,
     pub(crate) span: Span,
 }
+
+const ANY_FOUND: &str = "tsw$foundAny";
 
 impl<'s> Check<'s> {
     pub(crate) fn in_library(&self, span: Span) -> bool {
@@ -466,6 +469,27 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(Lib::Key, vec![x]), ty, span))
     }
 
+    fn found_in(&mut self, args: Counted<'_, 's>, span: Span) -> C<Expr> {
+        let mut out = vec![];
+        for a in args {
+            let x = self.expr(a, None)?;
+            out.push(if x.ty == Ty::NullLit {
+                self.convert(x, &Ty::arr(Ty::I64).or_null())
+            } else {
+                x
+            });
+        }
+        if self.gfns.contains_key(ANY_FOUND) {
+            let Target::Func(func) = self.inst_fn(ANY_FOUND, vec![], span)? else {
+                unreachable!("the library is part of the program")
+            };
+            return Ok(Expr::new(Kind::Call(func, out), Ty::Bool, span));
+        }
+        let pattern = out.remove(0);
+        out.insert(0, self.pattern_id(pattern));
+        Ok(Expr::new(Kind::Lib(Lib::Found, out), Ty::Bool, span))
+    }
+
     pub(crate) fn library_call(
         &mut self,
         c: &'s CallExpression<'s>,
@@ -482,6 +506,7 @@ impl<'s> Check<'s> {
         let (lib, gives) = match name {
             "tsw$nothing" => return Ok(Some(Expr::new(Kind::Null, Ty::Unknown, c.span))),
             "tsw$at" => (Lib::At, None),
+            "tsw$put" => (Lib::Put, Some(Ty::Void)),
             "tsw$resize" => (Lib::Resize, Some(Ty::Void)),
             "tsw$copy" => (Lib::Copy, Some(Ty::Void)),
             "tsw$bytes" => (Lib::Bytes(ByteOp::Length), Some(Ty::I64)),
@@ -491,6 +516,7 @@ impl<'s> Check<'s> {
             "tsw$units" => (Lib::Bytes(ByteOp::Units), Some(Ty::I64)),
             "tsw$cut" => (Lib::Bytes(ByteOp::Cut), Some(Ty::Str)),
             "tsw$code" => (Lib::Bytes(ByteOp::Code), Some(Ty::I64)),
+            "tsw$byte" => (Lib::Bytes(ByteOp::Byte), Some(Ty::I64)),
             "tsw$char" => (Lib::Bytes(ByteOp::Char), Some(Ty::Str)),
             "tsw$written" => (Lib::Bytes(ByteOp::Written), Some(Ty::Str)),
             "tsw$hash" => (Lib::Hash, Some(Ty::Num(Num::I32))),
@@ -498,7 +524,13 @@ impl<'s> Check<'s> {
             "tsw$bits" => (Lib::ToBits, Some(Ty::I64)),
             "tsw$real" => (Lib::FromBits, Some(Ty::F64)),
             "tsw$rank" => (Lib::Rank, Some(Ty::I64)),
-            "tsw$found" => (Lib::Found, Some(Ty::Bool)),
+            "tsw$found" => return self.found_in(args, c.span).map(Some),
+            "tsw$foundBy" => (Lib::Found, Some(Ty::Bool)),
+            "tsw$spend" => (Lib::Spend, Some(Ty::Void)),
+            "tsw$characters" => {
+                let text = Kind::Str(CHARACTER_TABLE.to_owned());
+                return Ok(Some(Expr::new(text, Ty::Str, c.span)));
+            }
             "tsw$forget" => (Lib::Forget, Some(Ty::Void)),
             "tsw$key" => return self.key_call(args).map(Some),
             _ => return Ok(None),

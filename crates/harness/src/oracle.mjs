@@ -360,6 +360,13 @@ function __pattern(p, s) {
     return p;
   }
 }
+function __pread(text, flags = "") {
+  try {
+    return { ok: true, pattern: new RegExp(text, flags) };
+  } catch {
+    return { ok: false, error: text + " is not a pattern" };
+  }
+}
 function __match(m) {
   if (m === null) return null;
   const out = Array.from(m, __none);
@@ -824,7 +831,8 @@ async function run(req) {
       r = await vm.runInContext("__invoke(__name, __args)", ctx, { timeout: 5000 });
       r.said = vm.runInContext("__said", ctx);
     } catch (e) {
-      r = { t: "error", m: String(e && e.message || e) };
+      const t = e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? "slow" : "error";
+      r = { t, m: String(e && e.message || e) };
     }
     results.push(r);
   }
