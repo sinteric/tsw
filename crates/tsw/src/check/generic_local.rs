@@ -68,7 +68,9 @@ impl<'s> Check<'s> {
         code.plain()?;
         let (name, start) = (b.name.as_str(), code.span().start);
         let params = self.type_params(code.generics())?.within(&self.gcx);
-        let form = if !self.sharing.reaches_out.contains(&start) {
+        let arrow = matches!(code, Code::Arrow(..));
+        let knows = arrow && !self.fr().flow.of_constants().knows_nothing();
+        let form = if !knows && !self.sharing.reaches_out.contains(&start) {
             Form::Lifted
         } else if code.asy() || self.sharing.recursive.contains(&start) {
             Form::Value
@@ -238,7 +240,7 @@ impl<'s> Check<'s> {
         let (flow, bare) = if here {
             (g.flow, g.bare)
         } else {
-            (Flow::start(), fr.bare)
+            (g.flow.of_constants(), fr.bare)
         };
         let flow = std::mem::replace(&mut fr.flow, flow);
         let bare = std::mem::replace(&mut fr.bare, bare);

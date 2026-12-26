@@ -75,6 +75,8 @@ mod typetab;
 #[cfg(feature = "compile")]
 mod visit;
 #[cfg(feature = "compile")]
+mod waits;
+#[cfg(feature = "compile")]
 mod widenings;
 #[cfg(feature = "compile")]
 mod worldcheck;

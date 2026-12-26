@@ -277,6 +277,7 @@ impl<'c> Out<'c> {
         self.label(Label::Continue);
         self.stmts(&l.body);
         self.e(I::End);
+        self.stmts(&l.step);
         if let Some(test) = &l.test {
             self.expr(test);
             self.e(I::BrIf(0));
@@ -399,8 +400,12 @@ impl<'c> Out<'c> {
         }
         self.e(I::Block(BlockType::Empty));
         self.label(Label::Break);
-        let arms = sw.arms.iter().map(|a| (Some(&a.test), &a.body));
-        for (test, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
+        let arms = sw.arms.iter().map(|a| (Some(a), &a.body));
+        for (arm, body) in arms.chain(sw.rest.iter().map(|body| (None, body))) {
+            if let Some(arm) = arm {
+                self.stmts(&arm.before);
+            }
+            let test = arm.map(|a| &a.test);
             let test = |s: &mut Self| match test {
                 Some(ArmTest::Cases(tests)) => {
                     let own: Vec<i32> = tests.iter().map(|k| ids[*k]).collect();

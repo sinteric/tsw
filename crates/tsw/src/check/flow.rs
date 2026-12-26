@@ -99,13 +99,25 @@ impl Fact {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Root {
+    Local(LocalId),
+    Const(usize),
+}
+
+impl Root {
+    fn is_in(self, locals: &[LocalId]) -> bool {
+        matches!(self, Root::Local(id) if locals.contains(&id))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Path<'s> {
-    pub(crate) root: LocalId,
+    pub(crate) root: Root,
     pub(crate) names: Vec<&'s str>,
 }
 
-type Facts = BTreeMap<LocalId, Vec<(Vec<String>, Fact)>>;
+type Facts = BTreeMap<Root, Vec<(Vec<String>, Fact)>>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Flow {
@@ -158,19 +170,14 @@ impl Flow {
     }
 
     pub(crate) fn forget_root(&mut self, root: LocalId) {
-        self.facts.remove(&root);
+        self.facts.remove(&Root::Local(root));
     }
 
     pub(crate) fn without(&self, changed: &[LocalId], fields: bool) -> Flow {
         let mut left = self.clone();
         left.facts.retain(|root, at| {
-            at.retain(|(names, _)| {
-                if names.is_empty() {
-                    !changed.contains(root)
-                } else {
-                    !fields && !changed.contains(root)
-                }
-            });
+            let kept = matches!(root, Root::Const(_));
+            at.retain(|(names, _)| kept || !root.is_in(changed) && (names.is_empty() || !fields));
             !at.is_empty()
         });
         left
@@ -179,7 +186,10 @@ impl Flow {
     pub(crate) fn closed(&self, lets: &[(LocalId, u32)], start: u32) -> Flow {
         let mut facts = Facts::new();
         for (root, at) in &self.facts {
-            if lets.iter().any(|(id, last)| id == root && *last > start) {
+            if lets
+                .iter()
+                .any(|(id, last)| Root::Local(*id) == *root && *last > start)
+            {
                 continue;
             }
             if let Some(whole) = at.iter().find(|(n, _)| n.is_empty()) {
@@ -193,10 +203,28 @@ impl Flow {
         }
     }
 
-    pub(crate) fn kept(mut self, after: &Flow, touched: &[LocalId]) -> Flow {
-        for root in touched {
-            self.facts.remove(root);
+    pub(crate) fn knows_nothing(&self) -> bool {
+        self.facts.is_empty()
+    }
+
+    pub(crate) fn of_constants(&self) -> Flow {
+        let all = self.facts.iter();
+        let mut facts: Facts = all
+            .filter(|(root, _)| matches!(root, Root::Const(_)))
+            .map(|(root, at)| (*root, at.clone()))
+            .collect();
+        for at in facts.values_mut() {
+            at.retain(|(names, _)| names.is_empty());
         }
+        facts.retain(|_, at| !at.is_empty());
+        Flow {
+            facts,
+            ..Flow::start()
+        }
+    }
+
+    pub(crate) fn kept(mut self, after: &Flow, touched: &[LocalId]) -> Flow {
+        self.facts.retain(|root, _| !root.is_in(touched));
         for (root, at) in &after.facts {
             let own = self.facts.entry(*root).or_default();
             for (n, f) in at {

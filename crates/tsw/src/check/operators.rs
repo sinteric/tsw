@@ -11,7 +11,7 @@ use crate::fits::part;
 use crate::known::{Known, Value};
 use crate::types::{MAX_TYPE_DEPTH, Rigid, Ro, Ty};
 
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::generic::GenCx;
 use super::objects::{Body, bare, parts_of};
 use super::{C, Check, Fail, Name, fail};
@@ -439,7 +439,7 @@ impl<'s> Check<'s> {
         Some(match name {
             Name::Var(v) => {
                 let root = Path {
-                    root: v.id,
+                    root: Root::Local(v.id),
                     names: vec![],
                 };
                 Ok(fr.flow.get(&root).cloned().unwrap_or_else(|| Fact {

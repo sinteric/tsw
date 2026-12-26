@@ -120,6 +120,7 @@ impl<'c> Out<'c> {
             }
             Kind::TypeOf(on) => self.typeof_word(on),
             Kind::ErrorText(on) => self.error_text(on),
+            Kind::Await(_) => unreachable!("an await is a statement when it is written"),
         }
     }
 

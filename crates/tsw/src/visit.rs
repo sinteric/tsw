@@ -79,13 +79,7 @@ pub(crate) fn walk_func<'a>(v: &mut impl Visit<'a>, f: &'a Func) {
 pub(crate) fn walk_stmt<'a>(v: &mut impl Visit<'a>, s: &'a Stmt) {
     match &s.kind {
         StmtKind::Let(_, x) | StmtKind::Expr(x) | StmtKind::Throw(x) => v.expr(x),
-        StmtKind::Wait(_, w) => match w {
-            Wait::Call(_, xs) | Wait::Host(_, xs) => v.exprs(xs),
-            Wait::Value(x, xs) => {
-                v.expr(x);
-                v.exprs(xs);
-            }
-        },
+        StmtKind::Wait(_, w) => walk_wait(v, w),
         StmtKind::Set(p, x) | StmtKind::Bump(p, _, x) => {
             walk_place(v, p);
             v.expr(x);
@@ -111,6 +105,7 @@ pub(crate) fn walk_stmt<'a>(v: &mut impl Visit<'a>, s: &'a Stmt) {
                 v.expr(x);
             }
             for a in &sw.arms {
+                v.stmts(&a.before);
                 if let ArmTest::When(x) = &a.test {
                     v.expr(x);
                 }
@@ -130,6 +125,16 @@ pub(crate) fn walk_stmt<'a>(v: &mut impl Visit<'a>, s: &'a Stmt) {
         StmtKind::Finally(f) => {
             v.stmts(&f.body);
             v.stmts(&f.last);
+        }
+    }
+}
+
+fn walk_wait<'a>(v: &mut impl Visit<'a>, w: &'a Wait) {
+    match w {
+        Wait::Call(_, xs) | Wait::Host(_, xs) => v.exprs(xs),
+        Wait::Value(x, xs) => {
+            v.expr(x);
+            v.exprs(xs);
         }
     }
 }
@@ -180,6 +185,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Is(a, _)
         | Kind::TypeOf(a)
         | Kind::ErrorText(a) => v.expr(a),
+        Kind::Await(w) => walk_wait(v, w),
         Kind::Index(a, b) | Kind::Compare(_, a, b) => {
             v.expr(a);
             v.expr(b);
@@ -248,9 +254,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         Kind::Walk(w) => {
             v.expr(&w.walk);
             v.expr(&w.step);
-            for x in &w.given {
-                v.expr(x);
-            }
+            v.exprs(&w.given);
             walk_back(v, &w.back);
         }
     }

@@ -1,2 +1,2 @@
-12:13: `b.load` is async: wait for it with `await b.load(...)` [await-async-methods]
+12:13: `b.load` is async, and a promise is not stored or passed: wait for it with `await b.load(...)` [await-async-methods]
 fix 12:13: `` -> `await `

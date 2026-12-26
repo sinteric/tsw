@@ -121,17 +121,12 @@ impl<'s> Check<'s> {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
             None => None,
         };
-        let from = self.source_code(init, written.as_ref(), out)?;
+        let from = self.source_code(init, written.as_ref())?;
         self.bind(&d.id, from, mutable, out)
     }
 
-    fn source_code(
-        &mut self,
-        init: &'s Expression<'s>,
-        written: Option<&Ty>,
-        out: &mut Vec<Stmt>,
-    ) -> C<From<'s>> {
-        let x = self.initial(init, written, out)?;
+    fn source_code(&mut self, init: &'s Expression<'s>, written: Option<&Ty>) -> C<From<'s>> {
+        let x = self.initial(init, written)?;
         let frozen = self.alias_frozen(init, &x.ty)?;
         let path = match written {
             None => self.path_of(init)?,
@@ -545,7 +540,7 @@ impl<'s> Check<'s> {
             }
             return Ok(());
         }
-        let from = self.source_code(&a.right, None, out)?;
+        let from = self.source_code(&a.right, None)?;
         self.assign_to(&a.left, from, a.span, out)
     }
 

@@ -618,6 +618,7 @@ impl<'s> Check<'s> {
             ty: ty.clone(),
             cell: false,
         };
+        let (f, waited) = self.waited_first(f);
         let locals = vec![plain(&want.params[0]), plain(&f.ty)];
         let found = || Expr::new(Kind::Local(0), made.clone(), span);
         let texts = self.match_texts(found());
@@ -660,7 +661,7 @@ impl<'s> Check<'s> {
                 span,
             }],
         });
-        Ok(Expr::new(Kind::Closure(func), Ty::Fn(k), span))
+        Ok(self.after(waited, Expr::new(Kind::Closure(func), Ty::Fn(k), span)))
     }
 
     fn new_text_ok(&mut self, to: &'s Expression<'s>, p: &Expr) -> C<()> {

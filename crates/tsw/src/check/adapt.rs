@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
-use crate::ir::{Capture, Expr, Func, Kind, Local, Shape, Src, Stmt, StmtKind, Wait};
+use crate::ir::{
+    Capture, Expr, Func, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt, StmtKind, Wait,
+};
 use crate::types::{FnSig, Ty};
+use crate::waits::waits;
 
 use super::Check;
 
@@ -34,27 +37,16 @@ impl Check<'_> {
         let args: Vec<Expr> = args.collect();
         let callee = value(me, &f.ty);
         let stmt = |kind| Stmt { kind, span };
-        let body = if own.asy {
-            let got = locals.len();
-            let gives = own.ret != Ty::Void;
-            if gives {
-                locals.push(plain(&own.ret));
-            }
-            let wait = StmtKind::Wait(gives.then_some(got), Wait::Value(callee, args));
-            let back = gives.then(|| {
-                let x = self.convert(value(got, &own.ret), &want.ret);
-                stmt(StmtKind::Return(Some(x)))
-            });
-            std::iter::once(stmt(wait)).chain(back).collect()
-        } else {
-            let kind = Kind::CallValue(Box::new(callee), args);
-            let x = Expr::new(kind, own.ret.clone(), span);
-            vec![stmt(if own.ret == Ty::Void {
-                StmtKind::Expr(x)
-            } else {
-                StmtKind::Return(Some(self.convert(x, &want.ret)))
-            })]
+        let kind = match own.asy {
+            true => Kind::Await(Box::new(Wait::Value(callee, args))),
+            false => Kind::CallValue(Box::new(callee), args),
         };
+        let x = Expr::new(kind, own.ret.clone(), span);
+        let body = vec![stmt(if own.ret == Ty::Void {
+            StmtKind::Expr(x)
+        } else {
+            StmtKind::Return(Some(self.convert(x, &want.ret)))
+        })];
         let caps = vec![Capture {
             src: Src::Value(f),
             inner: me,
@@ -71,5 +63,29 @@ impl Check<'_> {
             body,
         });
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
+    }
+
+    pub(crate) fn waited_first(&mut self, f: Expr) -> (Expr, Option<(LocalId, Expr)>) {
+        if !waits(&f) {
+            return (f, None);
+        }
+        let id = self.new_local(f.ty.clone());
+        let now = Expr::new(Kind::Local(id), f.ty.clone(), f.span);
+        (now, Some((id, f)))
+    }
+
+    pub(crate) fn after(&mut self, waited: Option<(LocalId, Expr)>, x: Expr) -> Expr {
+        let Some((id, f)) = waited else {
+            return x;
+        };
+        let (ty, span) = (x.ty.clone(), x.span);
+        let lams = &mut self.f().lams;
+        lams.push(Rc::new(Lam {
+            params: vec![id],
+            ret: ty.clone(),
+            body: LamBody::Value(x),
+        }));
+        let lam = lams.len() - 1;
+        Expr::new(Kind::Inline(lam, vec![f]), ty, span)
     }
 }

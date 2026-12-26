@@ -221,9 +221,9 @@ fn an_assignment_with_a_test_can_do_something() {
             "leave it out",
         ),
         refused(
-            "async function f(p: P): Promise<void> { p.max ??= await loadNum(1); }",
-            "await-into-locals",
-            "a plain variable",
+            "async function f(q: Q): Promise<void> { q.n += await loadNum(1); }",
+            "wait-before-change",
+            "a change made to it while this waits is lost",
         ),
         refused(
             "function f(xs: Q[]): Q[] { return xs.filter((x) => x); }",
@@ -305,5 +305,43 @@ fn a_condition_takes_what_is_never_empty_as_it_is() {
     ] {
         let r = tsw::compile(&format!("{TYPES}{code}\n"));
         assert!(r.is_ok(), "{code}: {:?}", r.err().map(|e| e.msg));
+    }
+}
+
+#[test]
+fn a_test_of_a_constant_holds_as_for_a_local_one() {
+    let head = "const TITLE: string | null = \"a\"; const LEVEL: 1 | 2 | 3 = 1;";
+    let rules = |body: &str| -> Vec<String> {
+        let src = format!("{head} export function run(): i64 {{ {body} }}");
+        let Err(e) = tsw::compile(&src) else {
+            return vec![];
+        };
+        e.all().map(|e| e.rule.unwrap_or("-").to_owned()).collect()
+    };
+    for (body, want) in [
+        ("return TITLE === null ? 0 : TITLE.length;", None),
+        (
+            "if (TITLE === null) { return 0; } const f = () => TITLE.length; return f();",
+            None,
+        ),
+        (
+            "if (TITLE === null) { return 0; } function f(): i64 { return TITLE.length; } return f();",
+            Some("index-is-nullable"),
+        ),
+        (
+            "if (TITLE !== null) { return 0; } return TITLE.length;",
+            Some("known-field"),
+        ),
+        (
+            "if (LEVEL === 1) { return 0; } return LEVEL === 1 ? 2 : 3;",
+            Some("known-literal"),
+        ),
+        (
+            "const TITLE: string | null = null; return TITLE === null ? 0 : 1;",
+            None,
+        ),
+    ] {
+        let want: Vec<&str> = want.into_iter().collect();
+        assert_eq!(rules(body), want, "{body}");
     }
 }

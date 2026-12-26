@@ -145,6 +145,7 @@ impl Gen<'_> {
         let outer = (self.vars.clone(), std::mem::take(&mut self.arrays));
         let was = (self.depth, self.loops, self.in_async, self.funcs.len());
         let flags = self.enter();
+        self.in_async = false;
         if arrow {
             let _ = write!(self.out, "const {name} = (");
         } else {
@@ -161,7 +162,6 @@ impl Gen<'_> {
             let _ = write!(self.out, ": {tn}");
         }
         self.w(if arrow { " => {\n" } else { " {\n" });
-        self.in_async = false;
         self.inside += 1;
         self.depth += 1;
         if rec {

@@ -11,7 +11,7 @@ use crate::typetab::Types;
 
 use super::arrows::Given;
 use super::expr::root_ident;
-use super::flow::Path;
+use super::flow::{Path, Root};
 use super::generic_local::generic_value;
 use super::infer::Code;
 use super::rest::takes_rest;
@@ -100,7 +100,7 @@ impl<'s> Check<'s> {
             return Ok(Var { id, ..v.clone() });
         }
         let path = Path {
-            root: v.id,
+            root: Root::Local(v.id),
             names: vec![],
         };
         let whole = Expr::new(Kind::Local(v.id), l.ty.clone(), span);
@@ -624,6 +624,9 @@ impl<'s> Check<'s> {
         let mut fr = Frame::new();
         fr.class = self.fr().class;
         fr.asy = sig.asy;
+        if let Code::Arrow(..) = code {
+            fr.flow = self.fr().flow.of_constants();
+        }
         fr.closure = Some(Closure {
             start: match code {
                 Code::Arrow(f, _) => f.span.start,

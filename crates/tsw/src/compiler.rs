@@ -11,7 +11,8 @@ use crate::wit::{Interface, Wit};
 use crate::world::World;
 use crate::write::{self, Written};
 use crate::{
-    check, files, iface, layout, leaves, library, limits, lower, sitetable, version, worldcheck,
+    check, files, iface, layout, leaves, library, limits, lower, sitetable, version, waits,
+    worldcheck,
 };
 
 const MAX_ERRORS: usize = 100;
@@ -424,8 +425,9 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         library_from: text.own as u32,
         world: opts.world,
     };
-    let checked =
+    let mut checked =
         check::check(&ret.program, &input).map_err(|all| CompileError::first_of(all).each(at))?;
+    waits::as_statements(&mut checked.funcs);
     let numbers: Vec<NumberAt> = checked
         .numbers
         .iter()

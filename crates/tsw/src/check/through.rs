@@ -124,7 +124,7 @@ impl<'s> Check<'s> {
             ty: ty.clone(),
             cell: false,
         };
-        let mut locals: Vec<Local> = sig.params.iter().map(plain).collect();
+        let locals: Vec<Local> = sig.params.iter().map(plain).collect();
         let given = |to: &[Ty]| -> Vec<Expr> {
             let all = to.iter().enumerate().map(|(i, ty)| {
                 let own = local(ON + 1 + i, &sig.params[ON + 1 + i]);
@@ -140,7 +140,7 @@ impl<'s> Check<'s> {
             let own = &self.sigs[func];
             let mut args = vec![Expr::new(on, me, NOWHERE)];
             args.extend(given(&own.params));
-            let calls = self.passed_on(&mut locals, sig, (&own.ret, Wait::Call(func, args)));
+            let calls = self.passed_on(sig, (&own.ret, Wait::Call(func, args)));
             let is = Expr::new(is, Ty::Bool, NOWHERE);
             body.push(stmt(StmtKind::If(is, calls, vec![])));
         }
@@ -148,7 +148,7 @@ impl<'s> Check<'s> {
         let field = Expr::new(field, Ty::Method(t.sig), NOWHERE);
         let field = Expr::new(Kind::Fit(Box::new(field)), Ty::Fn(t.sig), NOWHERE);
         let args = given(&self.t.fns[t.sig].params);
-        body.extend(self.passed_on(&mut locals, sig, (&sig.ret, Wait::Value(field, args))));
+        body.extend(self.passed_on(sig, (&sig.ret, Wait::Value(field, args))));
         Func {
             name: t.name.clone(),
             span: NOWHERE,
@@ -173,26 +173,10 @@ impl<'s> Check<'s> {
             .collect()
     }
 
-    fn passed_on(
-        &self,
-        locals: &mut Vec<Local>,
-        sig: &FnSig,
-        (ret, call): (&Ty, Wait),
-    ) -> Vec<Stmt> {
+    fn passed_on(&self, sig: &FnSig, (ret, call): (&Ty, Wait)) -> Vec<Stmt> {
         let gives = sig.ret != Ty::Void;
-        if sig.asy {
-            let got = locals.len();
-            if *ret != Ty::Void {
-                locals.push(Local {
-                    ty: ret.clone(),
-                    cell: false,
-                });
-            }
-            let wait = StmtKind::Wait((*ret != Ty::Void).then_some(got), call);
-            let back = gives.then(|| self.convert(local(got, ret), &sig.ret));
-            return vec![stmt(wait), stmt(StmtKind::Return(back))];
-        }
         let kind = match call {
+            call if sig.asy => Kind::Await(Box::new(call)),
             Wait::Call(f, args) => Kind::Call(f, args),
             Wait::Value(f, args) => Kind::CallValue(Box::new(f), args),
             Wait::Host(..) => unreachable!("a method is of the program"),

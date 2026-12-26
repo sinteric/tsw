@@ -718,11 +718,35 @@ impl Gen<'_> {
         if self.chance(6) {
             return self.generic(t, d);
         }
+        if self.in_async && self.chance(12) {
+            return self.awaited(t, d);
+        }
         match t {
             Ty::I64 => self.int_expr(d),
             Ty::F64 => self.float_expr(d),
             Ty::Bool => self.bool_expr(d),
         }
+    }
+
+    fn expr_at_once(&mut self, t: Ty, d: u32) {
+        let asy = std::mem::replace(&mut self.in_async, false);
+        self.expr(t, d);
+        self.in_async = asy;
+    }
+
+    fn awaited(&mut self, t: Ty, d: u32) {
+        let load = match self.chance(15) {
+            true => "askLater",
+            false => "loadNum",
+        };
+        let (before, after) = match t {
+            Ty::I64 => ("(await ", ")"),
+            Ty::F64 => ("toF64(await ", ")"),
+            Ty::Bool => ("((await ", ") % 2 === 0)"),
+        };
+        let _ = write!(self.out, "{before}{load}(");
+        self.expr(Ty::I64, d + 1);
+        let _ = write!(self.out, "){after}");
     }
 
     fn generic(&mut self, t: Ty, d: u32) {
@@ -1177,7 +1201,7 @@ impl Gen<'_> {
             });
         }
         self.w(") => ");
-        self.expr(ret, d + 1);
+        self.expr_at_once(ret, d + 1);
         self.vars.truncate(mark);
     }
 

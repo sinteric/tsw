@@ -9,7 +9,7 @@ use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
-use super::flow::{Fact, Flow};
+use super::flow::{Fact, Flow, Root};
 use super::generic_local::generic_value;
 use super::infer::{Body, Code};
 use super::rest::{Args, takes_rest};
@@ -330,7 +330,7 @@ impl<'s> Check<'s> {
 
     fn forgotten(&mut self, root: LocalId) {
         self.f().flow.forget_root(root);
-        self.changed(root);
+        self.changed(Root::Local(root));
     }
 
     pub(crate) fn call_local(

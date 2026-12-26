@@ -44,16 +44,15 @@ fn a_sync_function_cannot_wait() {
 }
 
 #[test]
-fn a_promise_passed_along_has_a_hint_but_no_fix() {
-    let (e, _) = reject(
-        "export async function f(k: i64): Promise<i64> {\n  const v = use(loadNum(k));\n  return v;\n}\n",
-    );
+fn a_promise_passed_along_is_awaited_in_parentheses() {
+    let body = "export async function f(k: i64): Promise<i64> {\n  const v = use(loadNum(k));\n  return v;\n}\n";
+    let (e, _) = reject(body);
     assert_eq!(e.rule, Some("no-stored-promise"));
     assert_eq!(
         e.msg,
-        "`loadNum` is async, and a promise cannot be stored or passed: write `const v = await loadNum(...);` as its own statement, then use `v`"
+        "`loadNum` is async, and a promise is not stored or passed: wait for it with `await loadNum(...)`"
     );
-    assert!(e.fix.is_none());
+    assert!(fixed(body).contains("use((await loadNum(k)))"));
 }
 
 #[test]
@@ -70,12 +69,22 @@ fn await_is_inserted_where_it_may_stand() {
 }
 
 #[test]
-fn a_field_does_not_take_a_wait() {
-    let (e, _) = reject(
-        "class Box {\n  n: i64 = 0;\n}\n\nexport async function f(k: i64): Promise<i64> {\n  const b = new Box();\n  b.n = loadNum(k);\n  return b.n;\n}\n",
-    );
-    assert_eq!(e.rule, Some("no-stored-promise"));
-    assert!(e.fix.is_none());
+fn a_field_is_set_after_a_wait_and_not_changed_across_one() {
+    let field = |change: &str| {
+        format!(
+            "class Box {{\n  n: i64 = 0;\n}}\n\nexport async function f(k: i64): Promise<i64> {{\n  const b = new Box();\n  const xs = [k];\n  {change}\n  return b.n;\n}}\n"
+        )
+    };
+    assert!(fixed(&field("b.n = loadNum(k);")).contains("b.n = await loadNum(k);"));
+    for change in [
+        "b.n += await loadNum(k);",
+        "b.n *= 2 + (await loadNum(k));",
+        "xs[0] -= await loadNum(k);",
+        "xs[await loadNum(k)] += k > 0 ? 1 : await loadNum(k);",
+    ] {
+        let (e, _) = reject(&field(change));
+        assert_eq!(e.rule, Some("wait-before-change"), "{change}");
+    }
 }
 
 #[test]

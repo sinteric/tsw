@@ -8,10 +8,11 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, FuncId, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Num, Ty};
+use crate::waits::waits;
 
 use super::accessors::set_call;
 use super::assign_when::When;
-use super::flow::{Fact, Path};
+use super::flow::{Fact, Path, Root};
 use super::keyed::{changing, written_key};
 use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
@@ -83,26 +84,7 @@ impl<'s> Check<'s> {
                 return fail(a.span, "valid-syntax", "a pattern takes `=` alone");
             }
         };
-        if let Expression::AwaitExpression(w) = &a.right {
-            let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target else {
-                return into_locals(w.span);
-            };
-            if op.is_some() {
-                return into_locals(w.span);
-            }
-            let v = self.changeable(id)?;
-            let got = self.await_into(w, out)?;
-            let declared = self.local_ty(v.id).clone();
-            let from = self.origin_of(self.symbol(id));
-            let x = self.put(from, got, &declared, w.span)?;
-            return self.set_local(&v, x, a.span, out);
-        }
-        if op.is_none()
-            && matches!(
-                target,
-                SimpleAssignmentTarget::AssignmentTargetIdentifier(_)
-            )
-        {
+        if op.is_none() {
             self.note_slot(&a.right, false);
         }
         self.change(target, (op, Rhs::Code(&a.right)), a.span, out)
@@ -192,13 +174,13 @@ impl<'s> Check<'s> {
         fr.sets.push(root);
         fr.flow.forget_root(root);
         let path = Path {
-            root,
+            root: Root::Local(root),
             names: vec![],
         };
         if let Some(f) = own {
             self.f().flow.learn(&path, f);
         }
-        self.changed(root);
+        self.changed(Root::Local(root));
         Ok(())
     }
 
@@ -410,6 +392,7 @@ impl<'s> Check<'s> {
                 let Some(x) = self.operand((op, t), rhs, from, loose, span)? else {
                     return Ok(None);
                 };
+                keeps_changes(&x)?;
                 let To::Place(place) = place else {
                     unreachable!("a setter is given a whole value")
                 };
@@ -482,6 +465,7 @@ impl<'s> Check<'s> {
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
                     return Ok(());
                 };
+                keeps_changes(&right)?;
                 let x = self.stepped(now, op, right, span)?;
                 (spot, (None, Rhs::Made(x)))
             }
@@ -671,10 +655,13 @@ impl<'s> Check<'s> {
     }
 }
 
-pub(crate) fn into_locals(span: Span) -> C<()> {
+fn keeps_changes(x: &Expr) -> C<()> {
+    if !waits(x) {
+        return Ok(());
+    }
     fail(
-        span,
-        "await-into-locals",
-        "await can only be assigned to a plain variable: `x = await f(...)`",
+        x.span,
+        "wait-before-change",
+        "the place on the left is read before the wait, so a change made to it while this waits is lost: wait first, `const v = await f(...);`, then change it with `v`",
     )
 }

@@ -1,1 +1,0 @@
-9:9: await can only be assigned to a plain variable: `x = await f(...)` [await-into-locals]

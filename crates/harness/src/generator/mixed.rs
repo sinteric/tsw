@@ -83,7 +83,7 @@ impl Gen<'_> {
                     self.out,
                     "const {o} = {{ a: {a}, b: [{{ c: {b} }}] }};\n{o}.a -= "
                 );
-                self.expr(Ty::F64, 1);
+                self.expr_at_once(Ty::F64, 1);
                 let _ = write!(self.out, ";\n{o}.b.push({{ c: ");
                 self.expr(Ty::F64, 1);
                 let _ = write!(

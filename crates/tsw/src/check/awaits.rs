@@ -1,7 +1,7 @@
 use oxc_ast::ast::{AwaitExpression, CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Stmt, StmtKind, Target, Wait};
+use crate::ir::{Expr, Kind, Target, Wait};
 use crate::library::shown;
 use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
@@ -13,8 +13,6 @@ use super::targs::{Around, Early};
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
 const AWAIT_IN_ASYNC: &str = "await-in-async";
-const AWAIT_ALONE: &str = "await must be the whole value of a statement: `const x = await f(...)`, `x = await f(...)`, `await f(...);` or `return await f(...);`; put the value in a `const` first, then use it";
-
 pub(crate) type Waited = (Wait, Fact);
 
 impl<'s> Check<'s> {
@@ -38,29 +36,23 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let Some((_, alone)) = self.slot.filter(|(at, _)| *at == span) else {
-            return fail(
-                span,
-                if method {
-                    "await-async-methods"
-                } else {
-                    "no-stored-promise"
-                },
-                format!(
-                    "`{shown}` is async, and a promise cannot be stored or passed: write `const v = await {shown}(...);` as its own statement, then use `v`"
-                ),
-            );
-        };
-        let rule = match (method, alone) {
+        let slot = self.slot.filter(|(at, _)| *at == span);
+        let rule = match (method, slot) {
             (true, _) => "await-async-methods",
-            (false, true) => "no-floating-promise",
-            (false, false) => "no-stored-promise",
+            (false, Some((_, true))) => "no-floating-promise",
+            (false, _) => "no-stored-promise",
+        };
+        let fix = match slot {
+            Some(_) => (Span::new(span.start, span.start), "await ".to_owned()),
+            None => (span, format!("(await {})", self.text(span))),
         };
         fail_fix(
             span,
             rule,
-            format!("`{shown}` is async: wait for it with `await {shown}(...)`"),
-            Some((Span::new(span.start, span.start), "await ".to_owned())),
+            format!(
+                "`{shown}` is async, and a promise is not stored or passed: wait for it with `await {shown}(...)`"
+            ),
+            Some(fix),
         )
     }
 
@@ -90,11 +82,6 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn await_inside(&self, a: &'s AwaitExpression<'s>) -> C<Expr> {
-        self.await_allowed(a)?;
-        fail(a.span, "await-alone", AWAIT_ALONE)
-    }
-
     fn await_allowed(&self, a: &'s AwaitExpression<'s>) -> C<()> {
         if self.fr().asy {
             return Ok(());
@@ -106,23 +93,7 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn no_await_here(&self, e: &Expression<'_>) -> C<()> {
-        let a = match unparen(e) {
-            Expression::AwaitExpression(a) => a,
-            Expression::AssignmentExpression(x) => match &x.right {
-                Expression::AwaitExpression(a) => a,
-                _ => return Ok(()),
-            },
-            _ => return Ok(()),
-        };
-        fail(a.span, "await-alone", AWAIT_ALONE)
-    }
-
-    pub(crate) fn await_into(
-        &mut self,
-        a: &'s AwaitExpression<'s>,
-        out: &mut Vec<Stmt>,
-    ) -> C<Expr> {
+    pub(crate) fn awaited(&mut self, a: &'s AwaitExpression<'s>) -> C<Expr> {
         self.await_allowed(a)?;
         let c = match unparen(&a.argument) {
             Expression::CallExpression(c) => c,
@@ -138,13 +109,7 @@ impl<'s> Check<'s> {
         let args = Args::of(&c.arguments);
         let (wait, Fact { ty: ret, known }) = self.waited(a, c, &args)?;
         self.note_num(a.span, &ret);
-        let id = (ret != Ty::Void).then(|| self.new_local(ret.clone()));
-        out.push(Stmt {
-            kind: StmtKind::Wait(id, wait),
-            span: a.span,
-        });
-        let kind = id.map_or(Kind::Null, Kind::Local);
-        Ok(Expr::new(kind, ret, a.span).with(known))
+        Ok(Expr::new(Kind::Await(Box::new(wait)), ret, a.span).with(known))
     }
 
     fn waited(

@@ -155,12 +155,8 @@ impl<'s> Check<'s> {
             Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v, &mut out)?,
             Some(other) => {
                 let e = other.to_expression();
-                self.no_await_here(e)?;
                 out.extend(self.expr_stmt(e)?);
             }
-        }
-        if let Some(u) = &f.update {
-            self.no_await_here(u)?;
         }
         let made = self.run_loop(f.span, |s| {
             let (test, no) = match &f.test {
