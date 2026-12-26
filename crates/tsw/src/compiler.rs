@@ -420,6 +420,9 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         lower::spelled(&mut ret.program, text.spelling, &alloc);
     }
     lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
+    if src[..text.own].contains(library::YIELD) {
+        lower::one_by_one(&mut ret.program, &alloc);
+    }
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_build_nodes(true)

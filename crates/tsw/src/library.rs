@@ -25,7 +25,8 @@ const READER: &str = "$of";
 const POWER: &str = "tsw$Math$pow";
 pub(crate) const SHOWN: &str = "tsw$console$shown";
 const BEFORE: &str = "\n;\n";
-const TYPES: [(&str, &[&str]); 4] = [
+const TYPES: [(&str, &[&str]); 5] = [
+    (GENERATOR, &[]),
     ("Map", &["tsw$Map$entries"]),
     ("ReadonlyMap", &["tsw$Map"]),
     ("Set", &["tsw$Set$values", CHARACTERS]),
@@ -39,6 +40,8 @@ pub(crate) const DATES: [&str; 6] = [
     "ZonedDateTime",
     "Duration",
 ];
+pub(crate) const YIELD: &str = "yield";
+pub(crate) const GENERATOR: &str = "Generator";
 pub(crate) const PLAIN_TEXT: &str = "toJSON";
 const RECORD: &str = "tsw$Record";
 const RECORDS: [&str; 7] = [
@@ -244,6 +247,9 @@ impl Library {
         }
         if !w.member && PATTERN_WORDS.contains(&w.text) {
             return vec![whole(self.by_name[PATTERN])];
+        }
+        if !w.member && w.text == YIELD {
+            return vec![whole(self.by_name["tsw$Generator"])];
         }
         if !w.member && RECORD_WORDS.contains(&w.text) {
             return vec![whole(self.by_name[RECORD])];

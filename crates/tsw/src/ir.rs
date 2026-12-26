@@ -69,6 +69,7 @@ pub(crate) enum Shape {
     Through,
     Ctor { this: LocalId },
     Value { ty: usize, caps: Vec<Capture> },
+    Steps(usize),
     Named { ty: usize, target: Target },
 }
 
@@ -131,6 +132,7 @@ pub(crate) enum StmtKind {
     Throw(Expr),
     Catch(Box<Catch>),
     Finally(Box<Finally>),
+    Close(LocalId, Expr),
 }
 
 pub(crate) struct Catch {
@@ -150,6 +152,7 @@ pub(crate) enum Wait {
     Call(FuncId, Vec<Expr>),
     Host(HostId, Vec<Expr>),
     Value(Expr, Vec<Expr>),
+    Yield(Expr),
 }
 
 pub(crate) enum Place {
@@ -311,6 +314,7 @@ pub(crate) enum Kind {
     TypeOf(Box<Expr>),
     ErrorText(Box<Expr>),
     Await(Box<Wait>),
+    Generator(FuncId, Vec<LocalId>),
 }
 
 pub(crate) enum Bit {
@@ -438,6 +442,7 @@ pub(crate) enum Lib {
     Rank,
     Found,
     Spend,
+    Resume,
     ToBits,
     FromBits,
     Bytes(ByteOp),

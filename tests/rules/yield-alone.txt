@@ -1,0 +1,1 @@
+4:18: `yield` is a statement of its own, since nothing comes back from it: write `yield x;`, and give the generator what it needs as an argument [yield-alone]

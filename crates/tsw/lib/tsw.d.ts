@@ -404,6 +404,11 @@ interface IterableIterator<T, R = any, N = any> extends Iterator<T, R, N> {
   [Symbol.iterator](): IterableIterator<T, R, N>;
 }
 
+interface Generator<T, R = any, N = any> extends IterableIterator<T, R, N> {
+  next(...args: [] | [N]): IteratorResult<T, R>;
+  [Symbol.iterator](): Generator<T, R, N>;
+}
+
 interface TemplateStringsArray extends ReadonlyArray<string> {}
 
 interface PromiseLike<T> {

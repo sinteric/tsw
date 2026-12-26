@@ -67,6 +67,7 @@ impl<'s> Check<'s> {
             goal: Goal::Value,
             from: vec![],
             last: None,
+            steps: false,
         }
     }
 
@@ -168,6 +169,9 @@ impl<'s> Check<'s> {
         let entry = entry.expect("a body is being checked");
         let (want, found) = (entry.want.clone(), entry.found.clone());
         let (lam, goal) = (entry.lam, entry.goal);
+        if entry.steps {
+            return Self::nothing_returned(r);
+        }
         if self.fr().ctor {
             return fail(
                 r.span,
@@ -408,6 +412,11 @@ impl<'s> Check<'s> {
                 self.note_slot(x, true);
                 self.expr(x, None)?
             }
+            Expression::YieldExpression(y) => {
+                let kind = self.yielded(y)?;
+                out.push(Stmt { kind, span: y.span });
+                return Ok(());
+            }
             Expression::UnaryExpression(u) if u.operator == UnaryOperator::Delete => {
                 if self.record_delete(u, out)? {
                     return Ok(());
@@ -427,6 +436,7 @@ impl<'s> Check<'s> {
             }
         };
         self.not_ignored(&x.ty, e.span())?;
+        self.not_unasked(&x, e.span())?;
         let ends = self.ends_here(&x, e)?;
         out.push(Stmt {
             kind: StmtKind::Expr(x),

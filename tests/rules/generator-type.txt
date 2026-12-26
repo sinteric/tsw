@@ -1,0 +1,2 @@
+1:26: calling a `function*` gives a `Generator`, not i64[]: if each `yield` gives one, write `Generator<i64[]>` [generator-type]
+fix 1:26: `i64[]` -> `Generator<i64[]>`

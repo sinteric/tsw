@@ -72,7 +72,7 @@ impl<'s> Check<'s> {
         let knows = arrow && !self.fr().flow.of_constants().knows_nothing();
         let form = if !knows && !self.sharing.reaches_out.contains(&start) {
             Form::Lifted
-        } else if code.asy() || self.sharing.recursive.contains(&start) {
+        } else if code.asy() || code.generator() || self.sharing.recursive.contains(&start) {
             Form::Value
         } else {
             Form::Inline

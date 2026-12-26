@@ -6,7 +6,7 @@ use oxc_span::{GetSpan, Span};
 use std::rc::Rc;
 
 use crate::ir::{Expr, Kind, Loop, Stmt, StmtKind, Target, Walked};
-use crate::library::PREFIX;
+use crate::library::{GENERATOR, PREFIX};
 use crate::syntax::unparen;
 use crate::types::{Nil, Own, Seal, Ty};
 
@@ -25,7 +25,7 @@ use super::{C, Check, Goal, fail, fail_fix};
 const KEY_RULE: &str = "keys-are-values";
 const KEY: &str = "K";
 
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 13] = [
     "Map",
     "ReadonlyMap",
     "Set",
@@ -38,6 +38,7 @@ const KINDS: [&str; 12] = [
     "Items",
     "Places",
     "Numbered",
+    GENERATOR,
 ];
 const NAMED: usize = 4;
 const WALKS: [&str; 4] = [
@@ -90,7 +91,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn library_type(&self, n: &str) -> Option<&'s str> {
-        if !KINDS[..NAMED].contains(&n) || !self.free_name(n) {
+        if !(KINDS[..NAMED].contains(&n) || n == GENERATOR) || !self.free_name(n) {
             return None;
         }
         let name = format!("{PREFIX}{n}");
@@ -103,7 +104,7 @@ impl<'s> Check<'s> {
         };
         let shown = |s: &Self, i: usize| s.name(&args[i]);
         let gives = match kind {
-            "Keys" | "Items" => Some(shown(self, 0)),
+            "Keys" | "Items" | GENERATOR => Some(shown(self, 0)),
             "Values" => Some(shown(self, 1)),
             "Entries" => Some(format!("[{}, {}]", shown(self, 0), shown(self, 1))),
             "Twice" => Some(format!("[{0}, {0}]", shown(self, 0))),
@@ -117,7 +118,8 @@ impl<'s> Check<'s> {
         };
         let def = Rc::make_mut(&mut self.t.structs[*st]);
         if let Some(gives) = gives {
-            def.name = format!("Iterator<{gives}>");
+            let whole = if kind == GENERATOR { kind } else { "Iterator" };
+            def.name = format!("{whole}<{gives}>");
         }
         if let Some(record) = record {
             def.name = record;
@@ -171,7 +173,13 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn part_of(&mut self, own: &Own, part: &str, args: Vec<Expr>, span: Span) -> C<Expr> {
+    pub(crate) fn part_of(
+        &mut self,
+        own: &Own,
+        part: &str,
+        args: Vec<Expr>,
+        span: Span,
+    ) -> C<Expr> {
         let name = match (part, own.steps()) {
             ("_step", true) => self.gfns.get_key_value("tsw$step").map(|(n, _)| *n),
             _ => self.library_fn(own.family(), part),
@@ -205,6 +213,7 @@ impl<'s> Check<'s> {
         };
         let span = x.span;
         if !table_kind(own.kind) {
+            self.goes_on(&x)?;
             return Ok(Some(x));
         }
         let all = if own.family() == "Map" {
@@ -213,6 +222,20 @@ impl<'s> Check<'s> {
             "values"
         };
         self.part_of(&own, all, vec![x], span).map(Some)
+    }
+
+    fn goes_on(&self, walk: &Expr) -> C<()> {
+        if !walk.ty.readonly() {
+            return Ok(());
+        }
+        let x = self.text(walk.span);
+        fail(
+            walk.span,
+            "no-change-captured",
+            format!(
+                "going over `{x}` moves it on, and it is readonly here: a function that runs later holds a copy, which would start over each time. Make it where you go over it, or keep a list of it, `[...{x}]`"
+            ),
+        )
     }
 
     pub(crate) fn walked_list(&mut self, x: Expr) -> C<Expr> {
@@ -482,10 +505,13 @@ impl<'s> Check<'s> {
             step: vec![],
             body,
         };
-        let turns = Stmt {
+        let mut turns = Stmt {
             kind: StmtKind::Loop(Box::new(turns)),
             span: f.span,
         };
+        if own.kind == GENERATOR {
+            turns = self.closed_after(turns, &own, at())?;
+        }
         Ok(StmtKind::Block(vec![first, turns]))
     }
 }

@@ -14,6 +14,7 @@ use crate::library::{PREFIX, call_name, shown};
 
 use super::collections::walks;
 use super::equal::MISSING;
+use super::generators::unknown_type;
 use super::infer::Code;
 use super::objects::Body;
 use super::params::Params;
@@ -440,7 +441,7 @@ impl<'s> Check<'s> {
                 "type-argument-count",
                 format!("`{n}` takes no type arguments"),
             ),
-            (Some(_), false) => fail(span, "known-name", format!("unknown type `{n}`")),
+            (Some(_), false) => unknown_type(n, span),
             (None, true) if self.all_default(n) => self.inst_type(n, vec![], span).map(Some),
             (None, true) => fail(
                 span,

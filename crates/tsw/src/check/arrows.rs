@@ -10,6 +10,7 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::flow::{Fact, Flow, Root};
+use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::{Body, Code};
 use super::rest::{Args, takes_rest};
@@ -239,7 +240,7 @@ impl<'s> Check<'s> {
             return self.define_generic(b, code);
         }
         let again = self.sharing.recursive.contains(&code.span().start);
-        if again || code.asy() {
+        if again || code.asy() || code.generator() {
             return self.define_value(b, code, typed, out);
         }
         if let Some(k) = typed {
@@ -403,11 +404,7 @@ impl<'s> Check<'s> {
                 None => self.named_back(id.name.as_str(), id.span, given, span)?,
             },
             Expression::FunctionExpression(f) => {
-                return fail(
-                    f.span,
-                    "arrow-functions",
-                    "write the callback as an arrow function: `x => ...`",
-                );
+                return no_function_here(f, "write the callback as an arrow function: `x => ...`");
             }
             other => {
                 let x = self.expr(other, None)?;

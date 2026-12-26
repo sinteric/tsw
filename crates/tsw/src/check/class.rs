@@ -13,6 +13,7 @@ use crate::types::{Fields, FnSig, GenericMethod, Method, Ro, Ty};
 use super::accessors::{getter, plain, setter};
 use super::arrows::Given;
 use super::decl::{Job, Work};
+use super::generators::method_name;
 use super::generic::GenFn;
 use super::infer::Code;
 use super::left_out::{no_abstract, one_signature_each};
@@ -205,11 +206,7 @@ impl<'s> Check<'s> {
                 continue;
             };
             let PropertyKey::StaticIdentifier(k) = &m.key else {
-                return fail(
-                    m.span,
-                    "plain-members",
-                    "method names must be plain identifiers",
-                );
+                return fail(m.span, "plain-members", method_name(m));
             };
             self.method_checks(m)?;
             match m.kind {

@@ -33,6 +33,8 @@ type tsw$Places<T> = { list: readonly T[]; at: i64 };
 
 type tsw$Numbered<T> = { list: readonly T[]; at: i64 };
 
+type tsw$Generator<T> = { at: i64; code: i64; held: T; closing: boolean };
+
 type tsw$Next<T> = { done: false; value: T } | { done: true };
 
 function tsw$table<K>(walked: boolean): tsw$Table<K> {
@@ -292,6 +294,40 @@ function tsw$Twice$_list<K>(c: tsw$Twice<K>): [K, K][] {
 
 function tsw$Twice$next<K>(c: tsw$Twice<K>): tsw$Next<[K, K]> {
   return tsw$step<K>(c) ? { done: false, value: tsw$Twice$_item(c) } : { done: true };
+}
+
+function tsw$Generator$_step<T>(c: tsw$Generator<T>): boolean {
+  if (c.at === -1) {
+    return false;
+  }
+  assert(c.at >= 0);
+  tsw$resume(c);
+  return c.at !== -1;
+}
+
+function tsw$Generator$_item<T>(c: tsw$Generator<T>): T {
+  return c.held;
+}
+
+function tsw$Generator$_list<T>(c: tsw$Generator<T>): T[] {
+  const out: T[] = [];
+  while (tsw$Generator$_step(c)) {
+    out.push(c.held);
+  }
+  return out;
+}
+
+function tsw$Generator$_close<T>(c: tsw$Generator<T>): void {
+  if (c.at > 0) {
+    c.closing = true;
+    tsw$resume(c);
+  } else {
+    c.at = -1;
+  }
+}
+
+function tsw$Generator$next<T>(c: tsw$Generator<T>): tsw$Next<T> {
+  return tsw$Generator$_step(c) ? { done: false, value: c.held } : { done: true };
 }
 
 function tsw$Items$_step<T>(c: tsw$Items<T>): boolean {

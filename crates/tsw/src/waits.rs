@@ -192,6 +192,7 @@ impl Lift<'_> {
         let parts = match &mut w {
             Wait::Call(_, args) | Wait::Host(_, args) => args.iter_mut().collect(),
             Wait::Value(f, args) => std::iter::once(f).chain(args).collect(),
+            Wait::Yield(x) => vec![x],
         };
         self.in_order(parts, early);
         w

@@ -44,6 +44,7 @@ mod fit;
 mod flow;
 mod formats;
 mod frozen;
+pub(crate) mod generators;
 mod generic;
 mod generic_local;
 mod given;
@@ -225,6 +226,7 @@ pub(crate) struct Returns<'s> {
     pub(crate) goal: Goal,
     pub(crate) from: Vec<Origin<'s>>,
     pub(crate) last: Option<usize>,
+    pub(crate) steps: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

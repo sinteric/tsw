@@ -725,6 +725,7 @@ impl<'s> Check<'s> {
         let made = self.code_body(code, want, Goal::Value);
         let fr = self.frames.pop().expect("the frame pushed above");
         let (body, ret, gives) = made?;
+        let given = first.len();
         first.extend(body);
         let func = Func {
             name: name.to_owned(),
@@ -736,6 +737,10 @@ impl<'s> Check<'s> {
             ret,
             asy: sig.asy,
             body: first,
+        };
+        let func = match code.generator() {
+            true => self.in_steps(func, given),
+            false => func,
         };
         Ok((func, gives))
     }

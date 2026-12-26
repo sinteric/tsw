@@ -125,7 +125,8 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                         out.recursive.insert(g.span.start);
                     }
                     out.needs.insert(g.span.start, w.needs(s, g.span));
-                    f.local_fns.insert(s, (g.span, once || g.r#async));
+                    let made_once = once || g.r#async || g.generator;
+                    f.local_fns.insert(s, (g.span, made_once));
                     let generic = g.type_parameters.iter();
                     f.generics.extend(generic.map(|_| (g.span, s, false)));
                 }

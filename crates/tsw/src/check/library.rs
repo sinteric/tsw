@@ -546,6 +546,7 @@ impl<'s> Check<'s> {
             "tsw$rank" => (Lib::Rank, Some(Ty::I64)),
             "tsw$found" => return self.found_in(args, c.span).map(Some),
             "tsw$foundBy" => (Lib::Found, Some(Ty::Bool)),
+            "tsw$resume" => (Lib::Resume, Some(Ty::Void)),
             "tsw$spend" => (Lib::Spend, Some(Ty::Void)),
             "tsw$characters" => {
                 let text = Kind::Str(CHARACTER_TABLE.to_owned());

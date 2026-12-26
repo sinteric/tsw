@@ -249,6 +249,7 @@ impl Printer<'_> {
         if top {
             self.w("function ");
         }
+        self.w(if f.generator { "*" } else { "" });
         if let Some(id) = &f.id {
             self.w(&id.name);
         }
@@ -341,6 +342,7 @@ impl Printer<'_> {
         } else {
             self.w(if m.r#static { "static " } else { "" });
             self.w(if m.value.r#async { "async " } else { "" });
+            self.w(if m.value.generator { "*" } else { "" });
             self.w(match m.kind {
                 MethodDefinitionKind::Get => "get ",
                 MethodDefinitionKind::Set => "set ",
@@ -901,6 +903,13 @@ impl Printer<'_> {
                 self.awaits += 1;
                 self.w("(await ");
                 self.expr(&a.argument)?;
+                self.w(")");
+            }
+            Expression::YieldExpression(y) => {
+                self.w(if y.delegate { "(yield* " } else { "(yield " });
+                if let Some(x) = &y.argument {
+                    self.expr(x)?;
+                }
                 self.w(")");
             }
             Expression::TSNonNullExpression(x) => {
