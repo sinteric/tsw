@@ -33,6 +33,7 @@ type Arms = (Vec<Arm>, Option<Vec<Stmt>>);
 impl<'s> Check<'s> {
     fn switched(&mut self, sw: &'s SwitchStatement<'s>) -> C<(Expr, On<'s>)> {
         let value = self.expr(&sw.discriminant, None)?;
+        let value = self.apparent(value);
         if let (Some(on), Kind::TypeOf(x), Ty::Lits(set)) =
             (typeof_on(&sw.discriminant), &value.kind, &value.ty)
         {
@@ -63,7 +64,7 @@ impl<'s> Check<'s> {
                 };
                 Ok((value, on))
             }
-            Ty::Str | Ty::Bool | Ty::Num(_) => Ok((value, On::Values)),
+            Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Param(_) => Ok((value, On::Values)),
             Ty::Null(ref t, _) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
                 Ok((value, On::Values))
             }
@@ -210,6 +211,9 @@ impl<'s> Check<'s> {
             };
             let v = match on {
                 On::Lits { set, members, .. } | On::Kinds { set, members, .. } => {
+                    if self.in_instance() && !self.is_member((*set, members), t) {
+                        continue;
+                    }
                     self.lit_case((*set, members), t, &seen)?
                 }
                 On::Values => unreachable!("a switch on values has its own arms"),
@@ -336,7 +340,9 @@ impl<'s> Check<'s> {
             owner,
             span: t.span(),
         };
-        self.can_be_same(t.span(), &Fact::of(value), &Fact::of(&r))?;
+        if !self.in_instance() {
+            self.can_be_same(t.span(), &Fact::of(value), &Fact::of(&r))?;
+        }
         self.same_test(&pair, now, r)
     }
 

@@ -56,6 +56,7 @@ impl Check<'_> {
                 "no-unknown-across",
                 "`unknown` cannot cross to the host, which needs to know what comes: give the type that it is",
             ),
+            Ty::Param(_) => Ok(()),
             Ty::Open => unreachable!("a value has a whole type"),
             Ty::Never => fail(
                 span,

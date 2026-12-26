@@ -254,8 +254,23 @@ impl<'s> Check<'s> {
         )
     }
 
+    fn never_made(
+        &mut self,
+        b: &'s BinaryExpression<'s>,
+        x: Expr,
+        why: impl FnOnce(&Self) -> String,
+    ) -> C<Test> {
+        if !self.in_instance() {
+            let why = format!("this is never true: {}", why(self));
+            return fail(b.span, CLASSES_ONLY, why);
+        }
+        let not = x.ty.clone();
+        self.kind_test(&b.left, x, (Ty::Never, not), true, b.span)
+    }
+
     pub(crate) fn instance_test(&mut self, b: &'s BinaryExpression<'s>) -> C<Test> {
         let x = self.expr(&b.left, None)?;
+        let x = self.apparent(x);
         if self.t.told_by_maker(&x.ty) {
             return self.made_test(b, x);
         }
@@ -268,10 +283,13 @@ impl<'s> Check<'s> {
         };
         let made = matches!(
             x.ty.there(),
-            Ty::Unknown | Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)
+            Ty::Unknown | Ty::Param(_) | Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)
         );
-        if !made {
+        if !made && !self.in_instance() {
             return self.not_made(&x, b.left.span());
+        }
+        if !made {
+            return self.never_made(b, x, |_| String::new());
         }
         let Some(class) = class else {
             return fail(
@@ -289,36 +307,40 @@ impl<'s> Check<'s> {
         let made = Ty::Struct(self.t.classes[class].st, ro);
         let may_be = match there {
             Ty::Unknown => self.t.error_class(&made).is_some(),
+            Ty::Param(_) => true,
             Ty::Struct(st, _) => own.is_some() || self.t.plain_struct(*st),
             _ => false,
         };
         if !may_be {
             return self.not_made(&x, b.left.span());
         }
-        if own.is_none() && *there != Ty::Unknown && !self.t.assignable(&made, there) {
-            let why = self.why_not(&made, there).unwrap_or_default();
-            return fail(
-                b.span,
-                CLASSES_ONLY,
-                format!(
-                    "this is never true: {} does not fit {}{why}",
-                    self.name(&made),
-                    self.name(there)
-                ),
-            );
+        if own.is_none()
+            && !matches!(there, Ty::Unknown | Ty::Param(_))
+            && !self.t.assignable(&made, there)
+        {
+            return self.never_made(b, x, |s| {
+                let why = s.why_not(&made, there).unwrap_or_default();
+                format!("{} does not fit {}{why}", s.name(&made), s.name(there))
+            });
         }
         let within = own.is_some_and(|c| self.t.derives(c, class));
         if !within && own.is_some_and(|c| !self.t.derives(class, c)) {
-            return fail(
-                b.span,
-                CLASSES_ONLY,
-                format!(
-                    "this is never true: {} is not made from {}, nor the other way round",
-                    self.name(whole.ty.there()),
-                    self.name(&made)
-                ),
-            );
+            return self.never_made(b, x, |s| {
+                let (from, made) = (s.name(there), s.name(&made));
+                format!("{from} is not made from {made}, nor the other way round")
+            });
         }
+        self.learn_made(b, x, class, (made, within))
+    }
+
+    fn learn_made(
+        &mut self,
+        b: &'s BinaryExpression<'s>,
+        x: Expr,
+        class: usize,
+        (made, within): (Ty, bool),
+    ) -> C<Test> {
+        let whole = Fact::of(&x);
         let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
         if let Some(p) = self.path_of(&b.left)? {
             let on = owner(&x);
@@ -326,6 +348,10 @@ impl<'s> Check<'s> {
                 whole.clone().not_null()
             } else {
                 Fact::bare(made)
+            };
+            let is = Fact {
+                ty: self.t.part_of(&whole.ty, is.ty),
+                ..is
             };
             if is != whole {
                 self.learn_part(&mut yes, &p, on.as_ref(), is);
@@ -357,6 +383,12 @@ impl<'s> Check<'s> {
         let [a] = args else {
             return takes(c.span, "`String`", 1);
         };
+        if self.rigid {
+            let x = self.expr(a, None)?;
+            if matches!(x.ty, Ty::Param(_)) {
+                return Ok(Expr::new(Kind::Null, Ty::Str, x.span));
+            }
+        }
         let x = self.printed(a)?;
         if x.ty == Ty::Str {
             return Ok(x);

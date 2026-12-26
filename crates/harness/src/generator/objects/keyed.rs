@@ -1,6 +1,6 @@
 use super::{Field, Gen, Ty};
 
-fn simple(t: Ty) -> bool {
+pub(super) fn simple(t: Ty) -> bool {
     let of = t.always().unwrap_or(t);
     of.plain()
         || matches!(
@@ -9,7 +9,7 @@ fn simple(t: Ty) -> bool {
         )
 }
 
-fn may_miss(t: Ty) -> bool {
+pub(super) fn may_miss(t: Ty) -> bool {
     t.always().is_some() || matches!(t, Ty::MaybeText | Ty::MaybeInt)
 }
 

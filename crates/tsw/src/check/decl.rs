@@ -24,6 +24,7 @@ use super::json::Coder;
 use super::left_out::{no_enum, one_signature};
 use super::named::param_names;
 use super::objects::{Body, parts_of};
+use super::params::Params;
 use super::resolve::{Alias, is_lit_union};
 use super::sigs::host_rest;
 use super::stmt::NewVar;
@@ -132,6 +133,21 @@ pub(crate) fn taken_name<T>(span: Span, n: &str) -> C<T> {
 
 impl<'s> Check<'s> {
     pub(crate) fn program(&mut self, p: &'s Program<'s>) -> Vec<Export> {
+        let Some((d, exports)) = self.declared(p) else {
+            return vec![];
+        };
+        if self.diags.is_empty() {
+            self.run_jobs();
+            self.all_implemented();
+            self.results_cross(&d.funcs);
+            self.wire_types(&exports);
+            self.no_memory();
+            self.fill_through();
+        }
+        exports
+    }
+
+    pub(crate) fn declared(&mut self, p: &'s Program<'s>) -> Option<(Decls<'s>, Vec<Export>)> {
         let mut d = Decls::default();
         for (i, st) in p.body.iter().enumerate() {
             if self.in_library(st.span()) && matches!(st, Statement::EmptyStatement(_)) {
@@ -143,7 +159,7 @@ impl<'s> Check<'s> {
         }
         self.register(&d);
         if !self.diags.is_empty() {
-            return vec![];
+            return None;
         }
         let mut exports = vec![];
         let library = |f: &&Named<'s>| f.span.start >= self.library_from;
@@ -156,7 +172,7 @@ impl<'s> Check<'s> {
         self.fill(&d);
         self.host_decls(&d);
         if !self.diags.is_empty() {
-            return vec![];
+            return None;
         }
         self.module_consts(&d.consts);
         self.keep_widened(false);
@@ -172,15 +188,7 @@ impl<'s> Check<'s> {
                 self.told(r);
             }
         }
-        if self.diags.is_empty() {
-            self.run_jobs();
-            self.all_implemented();
-            self.results_cross(&d.funcs);
-            self.wire_types(&exports);
-            self.no_memory();
-            self.fill_through();
-        }
-        exports
+        Some((d, exports))
     }
 
     fn collect(&mut self, st: &'s Statement<'s>, d: &mut Decls<'s>) -> C<()> {
@@ -317,13 +325,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn gen_type(
-        &mut self,
-        n: &'s str,
-        params: Vec<&'s str>,
-        kind: GenKind<'s>,
-        span: Span,
-    ) -> C<()> {
+    fn gen_type(&mut self, n: &'s str, params: Params<'s>, kind: GenKind<'s>, span: Span) -> C<()> {
         if self.gtypes.contains_key(n) || self.spaces.contains(n) {
             return taken_name(span, n);
         }
@@ -449,6 +451,7 @@ impl<'s> Check<'s> {
         let r = self.settle();
         self.told(r);
         self.filled = true;
+        self.asked_all();
     }
 
     pub(crate) fn taken(&self, name: &str) -> bool {

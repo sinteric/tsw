@@ -164,6 +164,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn match_texts(&self, x: Expr) -> Expr {
+        let x = self.apparent(x);
         let Ty::Struct(st, _) = x.ty else { return x };
         if self.patterned(&x.ty) != Some(MATCH) {
             return x;

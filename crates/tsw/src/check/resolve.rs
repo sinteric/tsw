@@ -436,6 +436,17 @@ impl<'s> Check<'s> {
             x => x,
         };
         match base {
+            Ty::Param(_) => {
+                let bound = self.t.bound(base);
+                let bound = (!self.t.any_type(base)).then(|| bound.deep());
+                let made = self.rigid_made("Readonly", vec![base.clone()], bound);
+                Ok(made.or(inner.nil()))
+            }
+            Ty::Num(_) | Ty::Nums(..) | Ty::Str | Ty::Lits(_) | Ty::Bool | Ty::Is(_)
+                if self.in_instance() =>
+            {
+                Ok(inner)
+            }
             date if self.dated(date).is_some() => Ok(inner),
             own if self.t.own(own).is_some() => {
                 let text = self.text(t.span());

@@ -121,13 +121,14 @@ impl<'s> Naming<'_, 's> {
         let (name, d) = self.cx.gtypes.get_key_value(generic)?;
         let (name, params) = (*name, d.params.clone());
         let args = params
+            .names
             .iter()
             .map(|p| Ty::Res(self.cx.new_resource(p, (*p).to_owned())));
         let args = args.collect();
         let made = self.cx.inst_type(name, args, Span::default()).ok()?;
         let t = WorldType {
             name: name.to_owned(),
-            type_params: params.iter().map(|p| (*p).to_owned()).collect(),
+            type_params: params.names.iter().map(|p| (*p).to_owned()).collect(),
             ty: self.cx.t.wit(&made)?,
         };
         (matches!(t.ty, Wit::Tagged(..)) || t.unused_param().is_none()).then_some(t)

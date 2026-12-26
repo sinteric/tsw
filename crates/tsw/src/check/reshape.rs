@@ -46,23 +46,44 @@ impl<'s> Check<'s> {
         if !self.free_name(n) {
             return Ok(None);
         }
-        let made = match (n, args) {
-            ("Partial", [t]) => self.all_optional(t, span)?,
-            ("Required", [t]) => self.all_there(t, span)?,
-            ("Pick", [t, k]) => self.only_keys(t, k, span)?,
-            ("Omit", [t, k]) => self.without_keys(t, k, span)?,
-            ("Exclude", [t, u]) => self.parted(t, u, false, span)?,
-            ("Extract", [t, u]) => self.parted(t, u, true, span)?,
-            ("NonNullable", [t]) => {
-                let inner = self.resolve(t)?;
-                inner.there().clone()
-            }
-            ("Partial" | "Required" | "NonNullable", _) => return counted(n, "<T>", span),
-            ("Pick" | "Omit", _) => return counted(n, "<T, \"a\" | \"b\">", span),
-            ("Exclude" | "Extract", _) => return counted(n, "<T, U>", span),
+        let shape = match n {
+            "Partial" | "Required" | "NonNullable" => (1, "<T>"),
+            "Pick" | "Omit" => (2, "<T, \"a\" | \"b\">"),
+            "Exclude" | "Extract" => (2, "<T, U>"),
             _ => return Ok(None),
         };
-        Ok(Some(made))
+        if args.len() != shape.0 {
+            return counted(n, shape.1, span);
+        }
+        let mut given = vec![];
+        for a in args {
+            let null = matches!(bare(a), TSType::TSNullKeyword(_));
+            let t = if null { Ty::NullLit } else { self.resolve(a)? };
+            given.push((t, a.span()));
+        }
+        if !given.iter().any(|(t, _)| matches!(t.there(), Ty::Param(_))) {
+            return self.reshaped(n, &given, span).map(Some);
+        }
+        let known = given.iter().map(|(t, at)| (self.t.bound(t), *at));
+        let known: Vec<(Ty, Span)> = known.collect();
+        let any = known.iter().any(|(t, _)| self.t.any_type(t));
+        let bound = if any {
+            None
+        } else {
+            self.tried(|s| s.reshaped(n, &known, span))
+        };
+        let given = given.into_iter().map(|(t, _)| t).collect();
+        Ok(Some(self.rigid_made(n, given, bound)))
+    }
+
+    fn reshaped(&mut self, n: &str, args: &[(Ty, Span)], span: Span) -> C<Ty> {
+        match (n, args) {
+            ("Partial", [(t, _)]) => self.all_optional(t, span),
+            ("Required", [(t, _)]) => self.all_there(t, span),
+            ("Pick" | "Omit", [t, k]) => self.kept_keys(&t.0, k, n, span),
+            (_, [t, u]) => self.parted(t, u, n == "Extract", span),
+            (_, all) => Ok(all[0].0.there().clone()),
+        }
     }
 
     fn object_fields(&mut self, t: &Ty, what: &str, span: Span) -> C<(Fields, Ro)> {
@@ -98,10 +119,9 @@ impl<'s> Check<'s> {
         Ty::Struct(self.inline_struct(f), ro)
     }
 
-    fn all_optional(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
-        let whole = self.resolve(t)?;
+    fn all_optional(&mut self, whole: &Ty, span: Span) -> C<Ty> {
         if self.t.record(whole.there()).is_some() {
-            return self.partial_record(&whole, span);
+            return self.partial_record(whole, span);
         }
         let (mut f, ro) = self.object_fields(whole.there(), "Partial", span)?;
         for (i, (name, t)) in f.all.iter_mut().enumerate() {
@@ -116,8 +136,7 @@ impl<'s> Check<'s> {
         Ok(self.remade(f, ro).or(whole.nil()))
     }
 
-    fn all_there(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
-        let whole = self.resolve(t)?;
+    fn all_there(&mut self, whole: &Ty, span: Span) -> C<Ty> {
         if let Some(own) = self.t.record(whole.there()) {
             let made = self.record_type(own.args[0].clone(), own.args[1].clone(), span)?;
             return Ok(part(
@@ -134,45 +153,36 @@ impl<'s> Check<'s> {
         Ok(self.remade(f, ro).or(whole.nil()))
     }
 
-    fn names_in(&mut self, k: &'s TSType<'s>, what: &str) -> C<Vec<String>> {
-        match self.resolve(k)? {
-            Ty::Lits(set) => Ok(self.t.lits[set].members.clone()),
+    fn names_in(&self, (k, at): &(Ty, Span), what: &str) -> C<Vec<String>> {
+        match k {
+            Ty::Lits(set) => Ok(self.t.lits[*set].members.clone()),
             t => fail(
-                k.span(),
+                *at,
                 KEYS_RULE,
                 format!(
                     "`{what}` takes the names of fields, `{what}<T, \"a\" | \"b\">`, not {}",
-                    self.name(&t)
+                    self.name(t)
                 ),
             ),
         }
     }
 
-    fn only_keys(&mut self, t: &'s TSType<'s>, k: &'s TSType<'s>, span: Span) -> C<Ty> {
-        self.kept_keys(t, k, "Pick", span)
-    }
-
-    fn without_keys(&mut self, t: &'s TSType<'s>, k: &'s TSType<'s>, span: Span) -> C<Ty> {
-        self.kept_keys(t, k, "Omit", span)
-    }
-
-    fn kept_keys(&mut self, t: &'s TSType<'s>, k: &'s TSType<'s>, what: &str, span: Span) -> C<Ty> {
-        let whole = self.resolve(t)?;
+    fn kept_keys(&mut self, whole: &Ty, k: &(Ty, Span), what: &str, span: Span) -> C<Ty> {
         let names = self.names_in(k, what)?;
         let stays = |n: &String| names.contains(n) == (what == "Pick");
-        if let Some(own) = self.t.record(&whole) {
+        if let Some(own) = self.t.record(whole) {
             let Ty::Lits(set) = own.args[0] else {
                 return fail(
                     span,
                     FORM_RULE,
                     format!(
                         "the keys of {} are any strings, so there are no fields for `{what}`",
-                        self.name(&whole)
+                        self.name(whole)
                     ),
                 );
             };
             let all = self.t.lits[set].members.clone();
-            self.names_there(&names, &all, &whole, k.span())?;
+            self.names_there(&names, &all, whole, k.1)?;
             let kept: Vec<String> = all.into_iter().filter(stays).collect();
             if kept.is_empty() {
                 return self.nothing_left(what, span);
@@ -190,9 +200,9 @@ impl<'s> Check<'s> {
                 if whole.readonly() { Ro::Deep } else { Ro::Mut },
             ));
         }
-        let (f, ro) = self.object_fields(&whole, what, span)?;
+        let (f, ro) = self.object_fields(whole, what, span)?;
         let all: Vec<String> = f.all.iter().map(|(n, _)| n.clone()).collect();
-        self.names_there(&names, &all, &whole, k.span())?;
+        self.names_there(&names, &all, whole, k.1)?;
         let mut out = Fields::default();
         for (i, (name, t)) in f.all.into_iter().enumerate() {
             if stays(&name) {
@@ -255,15 +265,16 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn parted(&mut self, t: &'s TSType<'s>, u: &'s TSType<'s>, keep: bool, span: Span) -> C<Ty> {
-        let from = self.resolve(t)?;
-        let by = match bare(u) {
-            TSType::TSNullKeyword(_) => Ty::NullLit,
-            _ => self.resolve(u)?,
-        };
-        let with = self.atoms(&by, u.span())?;
+    fn parted(
+        &mut self,
+        (from, at): &(Ty, Span),
+        (by, by_at): &(Ty, Span),
+        keep: bool,
+        span: Span,
+    ) -> C<Ty> {
+        let with = self.atoms(by, *by_at)?;
         let mut left = vec![];
-        for a in self.atoms(&from, t.span())? {
+        for a in self.atoms(from, *at)? {
             if with.iter().any(|w| self.t.assignable(&a, w)) == keep {
                 left.push((a, span));
             }

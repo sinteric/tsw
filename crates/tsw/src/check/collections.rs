@@ -141,7 +141,7 @@ impl<'s> Check<'s> {
         let Some(key) = key.and_then(|i| args.get(i)) else {
             return Ok(());
         };
-        let value = self.t.compared(key.there());
+        let value = self.t.compared(self.t.bound(key).there());
         if value && key.nil() != Some(Nil::Either) {
             return Ok(());
         }

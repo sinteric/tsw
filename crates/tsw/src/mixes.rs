@@ -18,6 +18,7 @@ pub(crate) enum Sort {
     List,
     Object,
     Handle,
+    Rigid(usize),
 }
 
 const PLAIN: [Sort; 8] = [
@@ -59,6 +60,7 @@ impl Sort {
             Sort::Decimal => Ty::Dec,
             Sort::Function => Ty::Fn(ANY_FN),
             Sort::List | Sort::Object => Ty::Unknown,
+            Sort::Rigid(p) => Ty::Param(p),
             Sort::Handle => Ty::Res(0),
         }
     }
@@ -69,7 +71,7 @@ impl Sort {
             Sort::Number(_) => "number",
             Sort::Flag => "boolean",
             Sort::Function => "function",
-            Sort::Decimal | Sort::List | Sort::Object | Sort::Handle => "object",
+            Sort::Decimal | Sort::List | Sort::Object | Sort::Handle | Sort::Rigid(_) => "object",
         }
     }
 }
@@ -95,6 +97,7 @@ impl Types {
             Ty::Struct(i, _) if self.listed(*i) => Sort::List,
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => Sort::Object,
             Ty::Res(_) => Sort::Handle,
+            Ty::Param(p) => Sort::Rigid(*p),
             _ => return None,
         })
     }
@@ -229,7 +232,9 @@ impl Types {
     }
 
     pub(crate) fn compared(&self, t: &Ty) -> bool {
-        self.parts(t).iter().all(Ty::compared)
+        self.parts(t)
+            .iter()
+            .all(|t| t.compared() || matches!(t, Ty::Param(_)))
     }
 
     pub(crate) fn written(&self, t: &Ty) -> bool {

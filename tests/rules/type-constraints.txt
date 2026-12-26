@@ -1,0 +1,1 @@
+2:10: `T` may be any type, so it may be one that has no `name`: say what it needs, `<T extends { name: ... }>` [type-constraints]

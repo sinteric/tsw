@@ -180,7 +180,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn run_with_needs(&mut self, first: usize) {
+    pub(crate) fn run_with_needs(&mut self, first: usize) {
         let mut stack = vec![(first, false)];
         while let Some((at, begun)) = stack.last_mut() {
             let at = *at;

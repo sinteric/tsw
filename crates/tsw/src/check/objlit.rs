@@ -117,6 +117,7 @@ impl<'s> Check<'s> {
 
     fn copied(&mut self, e: &'s Expression<'s>) -> C<Copied> {
         let x = self.expr(e, None)?;
+        let x = self.apparent(x);
         match x.ty {
             Ty::Struct(..) if self.t.error_class(&x.ty).is_some() => fail(
                 e.span(),
@@ -131,6 +132,7 @@ impl<'s> Check<'s> {
                 Ok(Copied { x, st, ro })
             }
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
+            Ty::Param(_) => self.any_type(&x.ty, "has no fields", "{ id: string }", e.span()),
             Ty::Union(u, _) | Ty::Cases(u, ..) => fail(
                 e.span(),
                 "check-kind-first",
@@ -201,6 +203,9 @@ impl<'s> Check<'s> {
         };
         if let Some(t) = record {
             return self.record_literal(o, &t);
+        }
+        if let Some(x) = self.rigid_object(o)? {
+            return Ok(x);
         }
         let items = self.items(o)?;
         let mut tag = None;

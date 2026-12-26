@@ -80,7 +80,7 @@ impl<'s> Check<'s> {
                 }
                 Some(Name::Var(v)) => {
                     let f = self.var_value(&v, id.span);
-                    if !is_fn(&f.ty) {
+                    if !is_fn(&self.t.bound(&f.ty)) {
                         return fail(
                             id.span,
                             "callable-values",
@@ -104,7 +104,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn callable(&self, f: &Expr, callee: &'s Expression<'s>) -> C<usize> {
-        match &f.ty {
+        match &self.t.bound(&f.ty) {
             Ty::Fn(k) => Ok(*k),
             t if is_fn(t) => {
                 let shown = self.text(callee.span());

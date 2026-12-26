@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+mod generics;
 mod keyed;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -315,6 +316,7 @@ impl Gen<'_> {
         self.line(
             "function turned<K, V>(all: readonly (readonly [K, V])[]): [V, K][] { return all.map(([k, v]) => [v, k]); }",
         );
+        self.line(generics::HEAD);
         self.line("export function run(n: i64): string {");
         self.line("const out: string[] = [];");
         for _ in 0..6 + self.pick(14) {
@@ -597,7 +599,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(14) {
+        match self.pick(17) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -644,6 +646,7 @@ impl Gen<'_> {
             9 => self.wider(),
             10 => self.rest(),
             11 | 12 => self.keyed(),
+            14..=16 => self.generic(),
             _ => self.tagged(),
         }
     }

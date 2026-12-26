@@ -7,6 +7,7 @@ impl Types {
             return true;
         }
         match (from, to) {
+            (Ty::Param(_), _) | (_, Ty::Param(_)) => self.rigid_castable(from, to),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.castable(a, b),
             (Ty::Null(a, _), b) => self.castable(a, b),
             (a, Ty::Null(b, _)) => self.castable(a, b),

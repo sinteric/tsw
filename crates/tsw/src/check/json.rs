@@ -342,7 +342,7 @@ impl<'s> Check<'s> {
     }
 
     fn json_in(&self, ty: &Ty, at: &str, span: Span, seen: &mut Vec<Ty>) -> C<()> {
-        let plain = ty.plain();
+        let plain = self.t.bound(ty).plain();
         let no = |why: &str| {
             let whole = self.name(ty);
             let place = match at {
@@ -355,6 +355,7 @@ impl<'s> Check<'s> {
             Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Dec | Ty::Lits(_) | Ty::Is(_) => {
                 Ok(())
             }
+            Ty::Param(_) => Ok(()),
             Ty::Array(el, ..) => self.json_in(el, &format!("{at}[0]"), span, seen),
             Ty::Null(t, _) => self.json_in(t, at, span, seen),
             Ty::Mix(parts) => {

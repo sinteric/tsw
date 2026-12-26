@@ -7,7 +7,7 @@ use crate::known::{Known, Value};
 use crate::mixes::boxes;
 use crate::typenames::list_name;
 use crate::types::{
-    ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
+    ClassDef, FnSig, LitSet, Own, ParamDef, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
 };
 use crate::wit::{param_name, text_ts};
 
@@ -27,6 +27,7 @@ pub(crate) struct Types {
     pub(crate) fns: Vec<Rc<FnSig>>,
     pub(crate) error: usize,
     pub(crate) wires: HashMap<usize, Rc<Wire>>,
+    pub(crate) params: RefCell<Vec<ParamDef>>,
     held_by: HashMap<usize, Vec<usize>>,
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
@@ -119,6 +120,7 @@ impl Types {
             Ty::NullLit => "null".into(),
             Ty::Never => "never".into(),
             Ty::Unknown => "unknown".into(),
+            Ty::Param(p) => self.rigid_name(*p),
             Ty::Open => "...".into(),
             Ty::Struct(i, r) => {
                 let st = &self.structs[*i];

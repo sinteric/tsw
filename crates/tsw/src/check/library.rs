@@ -273,6 +273,7 @@ impl<'s> Check<'s> {
         match &x.ty {
             Ty::Array(..) => Ok(x),
             Ty::Null(..) => self.maybe_null(&x.ty, x.span),
+            t @ Ty::Param(_) => self.any_type(t, "is no list", "unknown[]", x.span),
             t => fail(x.span, "object-spread", spreads_arrays(&self.name(t))),
         }
     }
@@ -419,7 +420,7 @@ impl<'s> Check<'s> {
         m: &'s StaticMemberExpression<'s>,
         span: Span,
     ) -> C<()> {
-        if self.t.compared(el) {
+        if self.t.compared(&self.t.bound(el)) {
             return Ok(());
         }
         fail(
@@ -616,7 +617,7 @@ mod tests {
         };
         let mut cx = Check::new(&input, [].into());
         cx.program(&ret.program);
-        let plain = cx.gfns.iter().filter(|(_, f)| f.params.is_empty());
+        let plain = cx.gfns.iter().filter(|(_, f)| f.params.names.is_empty());
         let mut names: Vec<&str> = plain.map(|(n, _)| *n).collect();
         names.sort_unstable();
         assert!(names.len() > 500, "only {} functions", names.len());
