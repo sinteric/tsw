@@ -4,9 +4,9 @@ use crate::decops::MAX_SCALE;
 use crate::ir::{Bit, ByteOp, DecOp, Expr, Lib, StrOp};
 use crate::layout::{
     F_ALLOC, F_CPAT, F_DADD, F_DCMP, F_DDIV, F_DFIX, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN,
-    F_DTOS, F_FTOS, F_ITOS, F_PINT, F_PNUM, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SETU,
-    F_SFIND, F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED,
-    F_ULIM, STR_HEAD, TID_RAW, ma,
+    F_DTOS, F_FTOS, F_ITOS, F_PINT, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SETU, F_SFIND,
+    F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED, F_ULIM,
+    STR_HEAD, TID_RAW, ma,
 };
 use crate::strops::B;
 use crate::types::{Num, Ty};
@@ -169,9 +169,9 @@ impl<'c> Out<'c> {
 
     pub(crate) fn number_text(&mut self, lib: Lib) {
         match lib {
-            Lib::ParseInt | Lib::ParseNum => {
+            Lib::ParseInt => {
                 self.uses_numparse = true;
-                self.help(if lib == Lib::ParseInt { F_PINT } else { F_PNUM });
+                self.help(F_PINT);
             }
             Lib::Fixed => {
                 self.uses_ftos = true;

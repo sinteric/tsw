@@ -13,7 +13,7 @@ use super::members::not_null;
 use super::regex::{PARSE, PATTERN};
 use super::rest::Args;
 use super::targs::Around;
-use super::{C, Check, Defaults, Fail, Name, fail, fail_fix};
+use super::{C, Check, Defaults, Fail, Name, fail, fail_fix, json};
 
 pub(crate) type Counted<'a, 's> = &'a [&'s Expression<'s>];
 
@@ -182,7 +182,7 @@ impl<'s> Check<'s> {
             if name == PATTERN && self.free_name(name) {
                 return self.made_pattern(&c.arguments, c.span);
             }
-            if c.type_arguments.is_some() {
+            if c.type_arguments.is_some() && name != json::PARSE {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
             if builtin(name)
@@ -240,6 +240,7 @@ impl<'s> Check<'s> {
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
             PARSE => self.parsed_pattern(c, args, exp)?,
+            json::PARSE => self.parse_json(c, args, exp)?,
             _ => return Ok(None),
         }))
     }

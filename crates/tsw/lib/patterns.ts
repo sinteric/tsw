@@ -1370,7 +1370,7 @@ function tsw$compiled(text: string, given: string): tsw$RegExp {
 function tsw$parseRegExp(
   text: string,
   flags: string = "",
-): { readonly ok: true; readonly pattern: tsw$RegExp } | { readonly ok: false; readonly error: string } {
+): { ok: true; pattern: tsw$RegExp } | { ok: false; error: string } {
   try {
     return { ok: true, pattern: tsw$compiled(text, flags) };
   } catch (e) {

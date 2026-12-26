@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
-    Expression, FormalParameter, FormalParameters, PropertyKey, TSFunctionType, TSSignature,
-    TSTupleType, TSType, TSTypeName, TSTypeOperatorOperator, TSTypeParameterInstantiation,
-    TSTypeReference,
+    Expression, FormalParameter, FormalParameters, PropertyKey, TSFunctionType, TSLiteral,
+    TSSignature, TSTupleType, TSType, TSTypeName, TSTypeOperatorOperator,
+    TSTypeParameterInstantiation, TSTypeReference,
 };
 use oxc_span::{GetSpan, Span};
 use std::rc::Rc;
@@ -623,7 +623,7 @@ impl<'s> Check<'s> {
                 match (rest.as_slice(), &got.ty) {
                     (_, Ty::NullLit) => Ok(()),
                     ([one], _) => self.unify(one, &got.clone().not_null(), params, binds, span),
-                    _ => Ok(()),
+                    _ => self.unify_kinds(&rest, got.ty.there(), params, binds, span),
                 }
             }
             TSType::TSTypeReference(r) => self.unify_ref(r, got, params, binds, span),
@@ -776,13 +776,20 @@ impl<'s> Check<'s> {
                 let Some(GenDecl { params: aps, kind }) = self.gtypes.get(n) else {
                     return Ok(());
                 };
-                let members = match kind {
-                    GenKind::Iface(d) => &d.body.body,
-                    GenKind::Alias(TSType::TSTypeLiteral(l)) => &l.members,
-                    _ => return Ok(()),
-                };
                 let mut inner: Vec<Option<Bound>> = vec![None; aps.len()];
-                self.unify_fields(members, &got.ty, aps, &mut inner, span)?;
+                match kind {
+                    GenKind::Iface(d) => {
+                        self.unify_fields(&d.body.body, &got.ty, aps, &mut inner, span)?;
+                    }
+                    GenKind::Alias(TSType::TSTypeLiteral(l)) => {
+                        self.unify_fields(&l.members, &got.ty, aps, &mut inner, span)?;
+                    }
+                    GenKind::Alias(TSType::TSUnionType(u)) => {
+                        let kinds: Vec<&'s TSType<'s>> = u.types.iter().collect();
+                        self.unify_kinds(&kinds, &got.ty, aps, &mut inner, span)?;
+                    }
+                    _ => return Ok(()),
+                }
                 self.unify_args(&ta.params, inner, params, binds, span)
             }
         }
@@ -803,6 +810,50 @@ impl<'s> Check<'s> {
             }
         }
         Ok(())
+    }
+
+    fn unify_kinds(
+        &self,
+        kinds: &[&'s TSType<'s>],
+        got: &Ty,
+        params: &[&'s str],
+        binds: &mut Binds,
+        span: Span,
+    ) -> C<()> {
+        for kind in kinds {
+            let TSType::TSTypeLiteral(l) = kind else {
+                continue;
+            };
+            for st in self.t.members(got) {
+                if self.of_kind(&l.members, st) {
+                    let one = Ty::Struct(st, Ro::Mut);
+                    self.unify_fields(&l.members, &one, params, binds, span)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn of_kind(&self, members: &[TSSignature<'s>], st: usize) -> bool {
+        let kind = members.iter().find_map(|m| {
+            let TSSignature::TSPropertySignature(p) = m else {
+                return None;
+            };
+            let TSType::TSLiteralType(l) = &p.type_annotation.as_ref()?.type_annotation else {
+                return None;
+            };
+            let value = match &l.literal {
+                TSLiteral::StringLiteral(s) => Value::Str(s.value.as_str()?.into()),
+                TSLiteral::BooleanLiteral(b) => Value::Bool(b.value),
+                _ => return None,
+            };
+            let PropertyKey::StaticIdentifier(k) = &p.key else {
+                return None;
+            };
+            let own = self.t.type_of_field(st, k.name.as_str())?;
+            Some(self.t.only_value(own)? == value)
+        });
+        kind == Some(true)
     }
 
     fn unify_fields(

@@ -224,6 +224,15 @@ call, so the budget covers the work between two awaits.
     `regex/table.rs` says how that text is made from `regex-syntax` and
     `regex/names.txt`, and `TSW_BLESS=1 cargo test -p tsw --lib` writes it
     again.
+    `parseJson` and `JSON.stringify` are `lib/json.ts`: the parts that read and
+    write one text, number, list, `Record` or date; `check/json.rs` writes, for
+    each object type, tuple, string union and tagged union that a program reads
+    or writes, a function of its own out of them, so a module holds only what
+    its types need, and refuses a type that has no form in JSON. The place and
+    the line in an error are worked out only when a text does not fit.
+    `parseF64` is `lib/float.ts`, which JSON uses too: it gives the number
+    nearest to the text, from whole numbers of any length where a plain
+    division is not exact.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -558,6 +567,9 @@ call, so the budget covers the work between two awaits.
     (`cargo run --release -p bench --bin dates`),
     and of regular expressions against the crate `regex`, from
     `crates/bench/apps/regex.ts` (`cargo run --release -p bench --bin regex`),
+    and of rows and numbers read from JSON and written as JSON against the crate
+    `serde_json`, from `crates/bench/apps/json.ts`
+    (`cargo run --release -p bench --bin json`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -619,7 +631,9 @@ that `crates/harness/package-lock.json` pins.
   every kind in lists, objects and generic calls
   (`crates/harness/src/generator/dates.rs`), and one in sixteen with random
   regular expressions, written or read with `parseRegExp`, over random texts
-  (`crates/harness/src/generator/patterns.rs`);
+  (`crates/harness/src/generator/patterns.rs`), and one in sixteen that reads
+  JSON texts, whole, cut short and changed, into random types and writes them
+  again (`crates/harness/src/generator/json.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -699,6 +713,18 @@ that `crates/harness/package-lock.json` pins.
   that `parseRegExp` reads, with the reasons it gives, patterns made to be
   large, and every property against the written pattern.
   `tests/corpus/regex.ts` runs them against Node.
+- `crates/tsw/tests/json.rs`: the errors and fixes of `parseJson` and `JSON`,
+  the types without a form in JSON and the size of a module that reads or
+  writes one. `crates/tsw-host/tests/json.rs`: on wasmi and on wasmtime, the
+  error for each way a text does not fit, nesting past the limit both ways,
+  values that a kept function holds and that go on after an `await` and a
+  compaction, and a long text on a small budget.
+  `crates/tsw-host/tests/number_read.rs`: `parseF64` and an `f32` in JSON
+  against Rust, with texts halfway between two numbers and hundreds of digits.
+  `tests/corpus/json.ts` runs them against Node, where
+  `crates/harness/src/js/json.rs` prints each type as a shape that the oracle
+  checks what `JSON.parse` gives against; the oracle does not say where a text
+  does not fit, so only the start of that error is compared.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

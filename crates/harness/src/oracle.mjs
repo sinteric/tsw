@@ -209,7 +209,7 @@ function __f32s(x) {
   if (!Number.isFinite(x) || x === 0) return String(x);
   for (let p = 1; p < 9; p++) {
     const s = x.toPrecision(p);
-    if (Math.fround(Number(s)) === x) return String(Number(s));
+    if (__nearF32(s) === x) return String(Number(s));
   }
   return String(Number(x.toPrecision(9)));
 }
@@ -608,27 +608,193 @@ function __pint(t) {
   const v = BigInt(t);
   return v < __MIN || v > __MAX ? null : v;
 }
+function __plain(v) {
+  const g = /^(\d)(?:\.(\d+))?e\+(\d+)$/.exec(String(Math.abs(v)));
+  return g === null ? String(Math.abs(v)) : (g[1] + (g[2] ?? "")).padEnd(Number(g[3]) + 1, "0");
+}
 function __pnum(t) {
   if (typeof t !== "string") throw new __Mixed("parseF64 of " + typeof t);
-  const g = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/.exec(t);
-  if (g === null) return null;
-  const fp = g[3] ?? "";
-  if (g[2].length + fp.length === 0) return null;
-  const digits = (g[2] + fp).replace(/^0+/, "");
-  const kept = digits.replace(/0+$/, "");
-  if (kept === "") return g[1] === "-" ? -0 : 0;
-  const top = 2n ** 53n;
-  let w = BigInt(kept);
-  if (w > top) return null;
-  const ex = g[4] === undefined ? 0 : Math.max(-1e6, Math.min(1e6, Number(g[4])));
-  let e = digits.length - kept.length - fp.length + ex;
-  while (e > 22) {
-    w *= 10n;
-    e -= 1;
-    if (w > top) return null;
+  if (!/^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(t)) return null;
+  const v = Number(t);
+  if (!Number.isFinite(v)) return null;
+  const g = /^[+-]?0*([0-9]+)$/.exec(t);
+  return g !== null && __plain(v) !== g[1] ? null : v;
+}
+class __Unfit extends Error {}
+function __unfit() { throw new __Unfit(); }
+function __tree(text) {
+  JSON.parse(text);
+  const all = text.matchAll(/"(?:[^"\\]|\\.)*"|[\[\]{},:]|[^\s\[\]{},:"]+/g);
+  const next = () => all.next().value[0];
+  const quoted = (t) => (JSON.parse(t).isWellFormed() ? JSON.parse(t) : __unfit());
+  const read = (t, deep) => {
+    if (t[0] === '"') return { text: quoted(t) };
+    if (t !== "{" && t !== "[") return { word: t };
+    if (deep === 128) __unfit();
+    const out = [];
+    for (let u = next(); u !== "]" && u !== "}"; u = next()) {
+      if (u === ",") u = next();
+      const name = t === "{" ? quoted(u) : null;
+      if (t === "{") next();
+      const v = read(t === "{" ? next() : u, deep + 1);
+      out.push(t === "{" ? [name, v] : v);
+    }
+    return t === "{" ? { fields: out } : { list: out };
+  };
+  return read(next(), 0);
+}
+function __shape(s) { while (typeof s === "function") s = s(); return s; }
+function __part(s) { const [kind, keys, , of] = __shape(s); return [kind, keys, true, of]; }
+function __exact(word) {
+  const g = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(word ?? "") ?? __unfit();
+  const digits = g[2] + (g[3] ?? "");
+  const more = Number(g[4] ?? 0);
+  if (/^0+$/.test(digits)) return [0n, more === 0 ? (g[3] ?? "").length : 0];
+  if (Math.abs(more) > 400) __unfit();
+  const after = (g[3] ?? "").length - more;
+  const n = BigInt(digits) * 10n ** BigInt(Math.max(-after, 0));
+  return [g[1] === "-" ? -n : n, Math.max(after, 0)];
+}
+function __keys(s) {
+  const [kind, a] = __shape(s);
+  return kind === "either" ? a.flatMap(__keys) : kind === "is" ? [a] : [];
+}
+function __fields(x, shape) {
+  if (x.fields === undefined) __unfit();
+  const [kind, a, partial, of] = shape;
+  const out = {};
+  const put = (k, v) => Object.defineProperty(out, k, { value: v, writable: true, enumerable: true, configurable: true });
+  if (kind === "object") {
+    for (const [name, optional, how] of a) {
+      const all = x.fields.filter(([k]) => k === name);
+      if (all.length > 1 || (all.length === 0 && !optional)) __unfit();
+      if (all.length === 1) put(name, __fit(all[0][1], how));
+    }
+    return out;
   }
-  if (e < -22) return null;
-  return Number(t);
+  const keys = a === null || __shape(a)[0] === "text" ? null : __keys(a);
+  for (const [k, v] of x.fields) {
+    if (keys !== null && !keys.includes(k)) continue;
+    if (Object.hasOwn(out, k)) __unfit();
+    put(k, __fit(v, of));
+  }
+  return keys === null || partial || keys.every((k) => Object.hasOwn(out, k)) ? out : __unfit();
+}
+function __either(x, all) {
+  for (const s of all) {
+    try { return __fit(x, s); } catch (e) { if (!(e instanceof __Unfit)) throw e; }
+  }
+  return __unfit();
+}
+function __nearF32(word) {
+  const [n, after] = __exact(word);
+  const size = n < 0n ? -n : n;
+  const f = Math.fround(Math.abs(Number(word)));
+  if (!Number.isFinite(f)) return word[0] === "-" ? -f : f;
+  const near = new Float32Array([f]);
+  const bits = new Int32Array(near.buffer);
+  const off = () => {
+    const d = BigInt(near[0] * 2 ** 149) * 10n ** BigInt(after) - size * 2n ** 149n;
+    return d < 0n ? -d : d;
+  };
+  let best = [off(), bits[0]];
+  for (const at of [bits[0] - 1, bits[0] + 1]) {
+    bits[0] = at;
+    if (at < 0 || !Number.isFinite(near[0])) continue;
+    const d = off();
+    if (d < best[0] || (d === best[0] && at % 2 === 0)) best = [d, at];
+  }
+  bits[0] = best[1];
+  return word[0] === "-" ? -near[0] : near[0];
+}
+function __single(word) {
+  const f = __nearF32(word);
+  const same = !/^-?\d+$/.test(word) || __plain(Number(__f32s(f))) === String(__exact(word)[0]).replace("-", "");
+  return Number.isFinite(f) && same ? f : __unfit();
+}
+function __fit(x, how) {
+  const shape = __shape(how);
+  const [kind, a] = shape;
+  switch (kind) {
+    case "text": return x.text ?? __unfit();
+    case "flag": return x.word === "true" || (x.word !== "false" && __unfit());
+    case "null": return x.word === "null" ? null : __unfit();
+    case "is": return (typeof a === "string" ? x.text === a : x.word === String(a)) ? a : __unfit();
+    case "whole": {
+      const [n, after] = __exact(x.word);
+      const v = n / 10n ** BigInt(after);
+      return v * 10n ** BigInt(after) === n && v >= __lo(a) && v <= __hi(a) ? v : __unfit();
+    }
+    case "f64": __exact(x.word?.replace(/[eE].*/, "")); return __pnum(x.word) ?? __unfit();
+    case "f32": __exact(x.word?.replace(/[eE].*/, "")); return __single(x.word);
+    case "decimal": {
+      const [n, after] = __exact(x.word);
+      const text = String(n < 0n ? -n : n).padStart(after + 1, "0");
+      const whole = text.slice(0, text.length - after);
+      return parseDecimal((n < 0n ? "-" : "") + whole + (after > 0 ? "." + text.slice(-after) : "")) ?? __unfit();
+    }
+    case "list": return (x.list ?? __unfit()).map((y) => __fit(y, a));
+    case "tuple": return x.list?.length === a.length ? a.map((s, i) => __fit(x.list[i], s)) : __unfit();
+    case "either": return __either(x, a);
+    case "date":
+      try { return a.from(x.text ?? __unfit()); } catch (e) {
+        if (e instanceof __Error) return __unfit();
+        throw e;
+      }
+    default: return __fields(x, shape);
+  }
+}
+function __read_json(text, how) {
+  try {
+    return { ok: true, value: __fit(__tree(text), how) };
+  } catch (e) {
+    if (e instanceof __Unfit || e instanceof SyntaxError) return { ok: false, error: "line\0" };
+    throw e;
+  }
+}
+function __meant(x, all) {
+  const shapes = all.map(__shape).flatMap((s) => (s[0] === "either" ? s[1].map(__shape) : [s]));
+  if (x === null || x === undefined) return ["null"];
+  const rest = shapes.filter(([kind]) => kind !== "null");
+  return rest.find(([kind, a]) => {
+    if (kind === "is") return a === x;
+    if (kind !== "object") return true;
+    return a.every(([name, optional, how]) => {
+      const [k, v] = __shape(how);
+      return optional || k !== "is" || x[name] === v;
+    });
+  });
+}
+function __json_text(x, how, space = "") {
+  const gap = typeof space === "bigint" ? " ".repeat(Number(space < 0n ? 0n : space > 10n ? 10n : space)) : space.slice(0, 10);
+  return __written(x, how, gap, "", 0);
+}
+function __written(x, how, gap, lead, deep) {
+  let shape = __shape(how);
+  if (shape[0] === "either") shape = __meant(x, shape[1]);
+  const [kind, a, , of] = shape;
+  const group = (open, parts, close) => {
+    if (deep === 128) throw new __Error("the value is nested more than 128 deep, or it holds itself");
+    const made = parts((v, s) => __written(v, s, gap, lead + gap, deep + 1));
+    if (made.length === 0) return open + close;
+    if (gap === "") return open + made.join(",") + close;
+    return open + made.map((p) => "\n" + lead + gap + p).join(",") + "\n" + lead + close;
+  };
+  const named = (k, v) => JSON.stringify(k) + (gap === "" ? ":" : ": ") + v;
+  switch (kind) {
+    case "null": return "null";
+    case "text": case "is": case "flag": case "f64": return JSON.stringify(x);
+    case "f32": return Number.isFinite(x) ? __f32s(x === 0 ? 0 : x) : "null";
+    case "whole": case "decimal": return String(x);
+    case "date": return JSON.stringify(String(x));
+    case "list": return group("[", (w) => x.map((v) => w(v, a)), "]");
+    case "tuple": return group("[", (w) => x.map((v, i) => w(v, a[i])), "]");
+    case "record": return group("{", (w) => Object.keys(x).map((k) => named(k, w(x[k], of))), "}");
+    default: {
+      const there = a.filter(([name, optional]) => !optional || (x[name] ?? null) !== null);
+      return group("{", (w) => there.map(([name, , s]) => named(name, w(x[name], s))), "}");
+    }
+  }
 }
 function places(n) { __int(n, 0n, "places"); return n >= 0n && n <= 28n ? n : null; }
 function toDecimal(n) { __int(n, 0n, "toDecimal"); return new __Dec(n, 0); }

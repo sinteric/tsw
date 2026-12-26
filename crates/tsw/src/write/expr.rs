@@ -391,7 +391,7 @@ impl<'c> Out<'c> {
             Lib::JoinArray => self.join_array(args),
             Lib::Text(op) => self.string_op(op, args),
             Lib::Dec(op) => self.decimal_op(op, args),
-            Lib::ParseInt | Lib::ParseNum | Lib::Fixed | Lib::Places => {
+            Lib::ParseInt | Lib::Fixed | Lib::Places => {
                 self.exprs(args);
                 self.number_text(lib);
             }

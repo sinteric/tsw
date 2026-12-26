@@ -14,6 +14,7 @@ use super::calls::{Counted, takes};
 use super::chain::is_equal;
 use super::flow::Fact;
 use super::given::{CONSOLE, LEVELS};
+use super::json::JSON;
 use super::library::Called;
 use super::powers::REAL;
 use super::rest::Args;
@@ -28,8 +29,8 @@ const OBJECT: [&str; 6] = [
     "keys",
     "values",
 ];
-const SPACES: [&str; 7] = [
-    "Math", "Number", "String", "Array", "Map", "Object", CONSOLE,
+const SPACES: [&str; 8] = [
+    "Math", "Number", "String", "Array", "Map", "Object", CONSOLE, JSON,
 ];
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
@@ -181,6 +182,7 @@ impl<'s> Check<'s> {
             || space == "Map" && name == "groupBy"
             || space == CONSOLE && LEVELS.contains(&name)
             || space == "Object" && OBJECT.contains(&name)
+            || space == JSON && matches!(name, "parse" | "stringify")
     }
 
     pub(crate) fn no_static<T>(&self, space: &str, name: &str, span: Span) -> C<T> {
@@ -197,6 +199,7 @@ impl<'s> Check<'s> {
             "String" => "fromCharCode and fromCodePoint",
             "Map" => "groupBy",
             CONSOLE => "debug, error, info, log and warn",
+            JSON => "stringify, and `parseJson<T>(text)` reads a text",
             "Object" => "entries, fromEntries, groupBy, hasOwn, keys and values",
             _ => "from",
         };
@@ -243,6 +246,7 @@ impl<'s> Check<'s> {
             "Array" => return self.array_static(c, m, args, exp),
             "Object" => return self.object_static(c, m, args, exp),
             CONSOLE => return self.console_call(m, c, args.counted()?),
+            JSON => return self.json_static(c, m, args),
             "Math" if REAL.contains(&name) => return self.real_call(c, name, args, exp),
             "Math" => match self.library_fn(space, name) {
                 Some(f) => {

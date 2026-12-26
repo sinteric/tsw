@@ -16,6 +16,7 @@ use super::consts::not_constant;
 use super::expr::spreads_arrays;
 use super::flow::Fact;
 use super::infer::Code;
+use super::json::Way;
 use super::rest::Args;
 use super::targs::Around;
 use super::widen::Origin;
@@ -503,6 +504,15 @@ impl<'s> Check<'s> {
             }
             return Ok(Some(Expr::new(Kind::Host(host, out), ret, c.span)));
         }
+        let way = match name {
+            "tsw$readJson" => Some(Way::Read),
+            "tsw$jsonName" => Some(Way::Name),
+            "tsw$writeJson" => Some(Way::Write),
+            _ => None,
+        };
+        if let Some(way) = way {
+            return self.json_call(c, way, args).map(Some);
+        }
         let (lib, gives) = match name {
             "tsw$nothing" => return Ok(Some(Expr::new(Kind::Null, Ty::Unknown, c.span))),
             "tsw$at" => (Lib::At, None),
@@ -535,8 +545,14 @@ impl<'s> Check<'s> {
             "tsw$key" => return self.key_call(args).map(Some),
             _ => return Ok(None),
         };
-        let mut out = vec![];
+        let mut out: Vec<Expr> = vec![];
         for a in args {
+            if lib == Lib::Put && out.len() == 2 {
+                let element = Fact::element(&out[0].ty).ty;
+                let x = self.expr(a, Some(&element))?;
+                out.push(self.fit(x, &element, a.span())?);
+                continue;
+            }
             let x = self.expr(a, None)?;
             let key = matches!(lib, Lib::Hash | Lib::Same);
             if x.ty == Ty::NullLit {

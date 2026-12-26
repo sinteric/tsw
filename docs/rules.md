@@ -113,11 +113,12 @@ below the code's `###` heading, and their errors carry the code above.
 - `parseI64(s)` reads a whole number from a string and gives `i64 | null`,
   and `parseF64(s)` reads an `f64` and gives `f64 | null`. The whole string
   must be the number, with no spaces, so `"12abc"`, `" 1"`, `""`,
-  `"Infinity"`, `"NaN"` and `"0x10"` give `null`. A number is read only when
-  it is exact: `parseI64` gives `null` outside the `i64` range, and
-  `parseF64` gives `null` when the digits do not fit in 53 bits or the power
-  of ten is past 22 after moving the point, as in `"1e23"` or
-  `"0.30000000000000004"`. JavaScript's `parseInt`, `parseFloat` and
+  `"Infinity"`, `"NaN"` and `"0x10"` give `null`. `parseI64` gives
+  `null` outside the `i64` range. `parseF64` gives the `f64` nearest to the
+  text, as JavaScript does, so what `${x}` writes reads back as `x`; it gives
+  `null` past the largest `f64`, as in `"1e400"`, and for a whole number that
+  an `f64` would change, as in `"9007199254740993"`, which `parseI64` reads.
+  JavaScript's `parseInt`, `parseFloat` and
   `Number` are not part of tsw, see [`strict-parse`](#strict-parse). Read
   money with `parseDecimal`, see [Decimals](#decimals).
 - `x.toFixed(n)` writes a number with `n` digits after the point, as
@@ -5046,6 +5047,102 @@ parameter `text: string` and no result, and a module imports only those it
 calls. `console` is part of the language, so a program does not declare it,
 and one compiled against a world that lacks a function it calls is refused,
 see [`host-from-world`](#host-from-world).
+
+## JSON
+
+`parseJson<T>(text)` reads a JSON text into a value of the type `T`, and checks
+all of it. It gives `{ ok: true; value }`, or `{ ok: false; error }` where
+`error` says where the text does not fit and why, so a program uses the value
+only after it has looked at `ok`. `JSON.stringify(value)` writes a value as
+JSON text.
+
+```ts example
+type Item = { name: string; count: i64; note?: string };
+type Order = { id: i64; to: string | null; items: Item[] };
+
+export function heavyItems(text: string): string {
+  const read = parseJson<Order>(text);
+  if (!read.ok) return read.error;
+  const heavy: Item[] = read.value.items.filter((item) => item.count > 10);
+  return JSON.stringify(heavy);
+}
+```
+
+- For `{"id": 7, "to": null, "items": [{"name": "nut", "count": 2.5}]}` this
+  gives `line 1, items[0].count: expected a whole number, not 2.5`.
+- `T` may hold strings, booleans, every number type, `decimal`, string unions,
+  `| null`, lists, tuples, object types and unions of them that a field tells
+  apart, `Record`, `Partial` of one, and the types of `Temporal` as their
+  texts. Types may hold themselves. Others are refused, see
+  [`json-types`](#json-types).
+- A field that `T` does not have is passed over, and one that is missing is an
+  error unless it is written with `?`. `null` fits only `| null`, not a field
+  that may be left out. The field that tells the types of a union apart may
+  stand anywhere in the object.
+- A whole number is read exactly, up to the largest `u64`, and `14.0` and
+  `1.4e1` are whole numbers too. A `number` is the nearest one to the text, but
+  a whole number with more digits than a `number` keeps is an error, since an
+  id must not change on its way in: read it into an `i64`. A `decimal` keeps
+  its digits, so `12.50` stays `12.50`.
+- Two fields of one name, half of a surrogate pair, comments, a comma after the
+  last item and lists or objects more than 128 deep are errors.
+- `JSON.stringify(value, null, 2)` puts each field on a line of its own, two
+  spaces further in at each level. The indent may be a text, and JavaScript's
+  limit of 10 characters holds.
+- Fields are written in the order of the type, not of the literal that made the
+  value, and a field that is missing is left out. A `number` that is `NaN` or
+  infinite is written `null`, as JavaScript does, and `parseJson` does not read
+  that back into a `number`. A value more than 128 deep, or one that holds
+  itself, throws an error that the program can catch.
+- What `JSON.stringify` writes, `parseJson` reads back as the same value.
+
+### `json-needs-type`
+
+`JSON.parse` gives a value that nothing has checked, and `as Settings` after it
+only claims a type: a missing field is found much later, somewhere else.
+`parseJson` checks the text against the type and gives the reason when it does
+not fit.
+
+```ts reject json-needs-type
+type Settings = { dark: boolean; size: i64 };
+
+export function size(text: string): i64 {
+  const settings = JSON.parse(text);
+  return settings.size;
+}
+```
+
+```ts fix json-needs-type
+type Settings = { dark: boolean; size: i64 };
+
+export function size(text: string): i64 {
+  const settings = parseJson<Settings>(text);
+  return settings.ok ? settings.value.size : 12;
+}
+```
+
+### `json-types`
+
+JSON has texts, numbers, booleans, `null`, lists and objects. In JavaScript
+`JSON.stringify` writes a `Map` or a `Set` as `{}` and drops a function without
+a word, so what was written does not read back. Here a type without a JSON form
+is refused: put a list or a `Record` in its place, or make an object with the
+fields to write.
+
+```ts reject json-types
+export function saved(names: string[]): string {
+  const seen = new Set(names);
+  return JSON.stringify(seen);
+}
+```
+
+```ts fix json-types
+export function saved(names: string[]): string {
+  const seen = new Set(names);
+  const once: string[] = [...seen];
+  return JSON.stringify(once);
+}
+```
 
 ## Dates
 
