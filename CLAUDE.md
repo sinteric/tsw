@@ -322,6 +322,12 @@ call, so the budget covers the work between two awaits.
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
     or the whole program when they are in a module constant.
+    An `await` is `Kind::Await` in what the checker gives, wherever it stands.
+    `waits.rs` then takes each async function apart, so that every wait is a
+    statement of its own (`StmtKind::Wait`): what was worked out before one goes
+    into a local first, in the order of the text, and a `?:`, `&&`, `??` or `?.`
+    around one becomes an `if`. `write/asyncs.rs` saves those locals with the
+    others in the function's frame.
     `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
     out in the data section. `typenames.rs`
@@ -761,8 +767,9 @@ that `crates/harness/package-lock.json` pins.
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
   with JavaScript's library. `COMPILE` names those that tsw compiles as they
   are, and those must pass `tsc` with tsw's library too and match Node when
-  `tests/ordinary/runs/<name>.ts` calls them; the test prints the first error
-  of each of the others.
+  `tests/ordinary/runs/<name>.ts` calls them; a host function that the run file
+  defines itself takes the place of the program's `declare`; the test prints
+  the first error of each of the others.
 - `crates/harness/tests/test262.rs`: every function in `tests/test262/` in wasm
   and in Node, and `tsc --strict` over them. `differs.ts` holds those that
   must differ, since tsw keeps the counts of a duration exact where JavaScript
@@ -807,6 +814,12 @@ that `crates/harness/package-lock.json` pins.
   `crates/harness/tests/choice_abi.rs`: such a number stops the program when
   a host lets it in. `tests/corpus/number_unions.ts` runs them against Node, and generated
   programs have them as fields, as keys and in JSON.
+- `crates/tsw-host/tests/await_parts.rs`: on wasmi and on wasmtime, an `await`
+  inside expressions, with a compaction at each wait: what was worked out before
+  it, a host that refuses there, the place of a stop after it and the budget of
+  a loop whose test waits. `tests/corpus/await_parts.ts` runs the same against
+  Node with the order of every step, and generated programs wait inside
+  expressions too.
 - `crates/tsw/tests/plain_unions.rs`: what a value of several kinds refuses
   before a test and which test the error names, tests that always give the same,
   the kinds that nothing tells apart, unions made of others and taken apart, and

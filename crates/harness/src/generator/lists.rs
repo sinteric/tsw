@@ -90,7 +90,7 @@ impl Gen<'_> {
                 ty: Ty::I64,
                 mutable: false,
             });
-            self.expr(Ty::I64, 1);
+            self.expr_at_once(Ty::I64, 1);
             self.vars.truncate(mark);
             self.w(")");
         }

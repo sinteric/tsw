@@ -7,6 +7,8 @@ const COMPILE: &[&str] = &[
     "meeting-slots",
     "percent-done",
     "permission-check",
+    "queue-retry",
+    "save-draft",
     "task-board",
     "word-stats",
 ];
@@ -56,6 +58,16 @@ fn ordinary_programs_that_compile() {
     assert_eq!(tsc(&sources).expect("tsc runs"), []);
 }
 
+fn with_hosts_of(program: &str, run: &str) -> String {
+    let given = |line: &str| {
+        let host = line.strip_prefix("declare function ");
+        let name = host.and_then(|l| l.split_once('('));
+        name.is_some_and(|(name, _)| run.contains(&format!("function {name}(")))
+    };
+    let own = program.lines().filter(|l| !given(l));
+    own.flat_map(|l| [l, "\n"]).collect()
+}
+
 #[test]
 fn ordinary_programs_match_node() {
     let programs = programs();
@@ -63,7 +75,7 @@ fn ordinary_programs_match_node() {
     for name in COMPILE {
         let run = root().join(format!("tests/ordinary/runs/{name}.ts"));
         let run = std::fs::read_to_string(run).expect("a program that compiles has a run");
-        let src = format!("{}{run}", programs[*name]);
+        let src = format!("{}{run}", with_hosts_of(&programs[*name], &run));
         let got = c.check(&src).unwrap_or_else(|m| panic!("{name}: {m}"));
         assert!(got.calls > 0, "{name} runs");
     }
