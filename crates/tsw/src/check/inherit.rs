@@ -8,7 +8,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Func, FuncId, Kind, Place, Shape, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::{Fields, FnSig, Method, Nil, Ro, Ty};
+use crate::types::{Fields, FnSig, GenericMethod, Method, Nil, Ro, Ty};
 use crate::typetab::{ERROR_MESSAGE, ERROR_NAME, ERROR_SITE};
 
 use super::accessors::{getter, setter};
@@ -305,11 +305,19 @@ impl<'s> Check<'s> {
         })
     }
 
+    pub(crate) fn generic_of(&self, class: usize, name: &str) -> Option<(usize, &GenericMethod)> {
+        self.t.bases(class).find_map(|c| {
+            let all = &self.t.classes[c].generics;
+            all.iter().find(|m| m.name == name).map(|m| (c, m))
+        })
+    }
+
     fn member_of_base(&self, base: usize, name: &str) -> Option<usize> {
         [name.to_owned(), getter(name), setter(name)]
             .iter()
             .find_map(|n| self.method_of(base, n))
             .map(|(c, _)| c)
+            .or_else(|| self.generic_of(base, name).map(|(c, _)| c))
     }
 
     pub(crate) fn base_fills(&self, class: usize) -> (Vec<Ty>, Option<Defaults<'s>>) {

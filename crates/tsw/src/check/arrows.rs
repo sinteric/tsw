@@ -10,10 +10,11 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::flow::{Fact, Flow};
+use super::generic_local::generic_value;
 use super::infer::{Body, Code};
 use super::rest::{Args, takes_rest};
 use super::stmt::NewVar;
-use super::targs::always_throws;
+use super::targs::{Early, always_throws};
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, LocalFn, Name, Returns, Var, fail};
 
@@ -66,7 +67,7 @@ impl<'s> Check<'s> {
             return fail(
                 code.span(),
                 "no-generic-arrow",
-                "a function inside a function is not generic: write a top-level generic function, `function f<T>(x: T): T { ... }`",
+                "a function used as a value has one type, so it is not generic: give the function a name, `const f = <T,>(x: T): T => ...`, and pass an arrow function that calls it, `(x) => f(x)`",
             );
         }
         code.plain()
@@ -234,6 +235,9 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let sym = b.symbol_id.get().expect("a binding has a symbol");
         self.f().names.insert(sym, Name::Bad);
+        if typed.is_none() && code.generics().is_some() {
+            return self.define_generic(b, code);
+        }
         let again = self.sharing.recursive.contains(&code.span().start);
         if again || code.asy() {
             return self.define_value(b, code, typed, out);
@@ -241,16 +245,24 @@ impl<'s> Check<'s> {
         if let Some(k) = typed {
             self.async_fits(code, k)?;
         }
+        let k = self.local_fn(code, typed)?;
+        let fr = self.f();
+        let defaults = Rc::clone(&fr.fns[k].defaults);
+        fr.names.insert(sym, Name::Lam(k));
+        self.local_defaults.insert(sym, defaults);
+        Ok(())
+    }
+
+    pub(crate) fn local_fn(&mut self, code: Code<'s>, typed: Option<usize>) -> C<usize> {
         let ft = typed.map(|k| Rc::clone(&self.t.fns[k]));
         if let Some(ft) = &ft {
             self.arrow_form(code)?;
             self.arrow_fits(code, ft, |_, a, b| a == b)?;
         } else {
-            self.plain_form(code)?;
+            code.plain()?;
         }
         let params = self.local_params(code, ft.as_deref())?;
         let defaults = self.fn_defaults(code, &params)?;
-        self.local_defaults.insert(sym, Rc::clone(&defaults));
         let want = match (code.ret(), &ft) {
             (Some(rt), _) => Some(self.result_type(&rt.type_annotation)?),
             (None, Some(ft)) => Some(ft.ret.clone()),
@@ -284,8 +296,7 @@ impl<'s> Check<'s> {
         def.ret = gives;
         def.sets = sets;
         fr.lams.push(lam);
-        fr.names.insert(sym, Name::Lam(k));
-        Ok(())
+        Ok(k)
     }
 
     fn define_value(
@@ -327,12 +338,13 @@ impl<'s> Check<'s> {
         k: usize,
         name: &str,
         args: &Args<'s>,
+        early: Early,
         span: Span,
     ) -> C<Expr> {
         let def = &self.fr().fns[k];
         let (params, defaults) = (def.params.clone(), Rc::clone(&def.defaults));
         let shown = format!("`{name}`");
-        let out = self.arguments(&shown, Some(&defaults), &params, args, vec![], span)?;
+        let out = self.arguments(&shown, Some(&defaults), &params, args, early, span)?;
         let def = self.ready_local(k);
         let Fact { ty, known } = def.ret;
         Ok(Expr::new(Kind::Inline(def.lam, out), ty, span).with(known))
@@ -370,6 +382,7 @@ impl<'s> Check<'s> {
             }
             Expression::Identifier(id) => match self.no_local_rest(id).and(self.lookup(id))? {
                 Some(Name::Bad) => return Err(Fail::Told),
+                Some(Name::Gen(_)) => return generic_value(id.name.as_str(), id.span),
                 Some(Name::Lam(k)) => {
                     let def = self.ready_local(k);
                     self.passes(&def.params, given, ("this function", "but gets"), span)?;
@@ -446,11 +459,7 @@ impl<'s> Check<'s> {
         span: Span,
     ) -> C<(Back, Fact)> {
         if self.gfns.contains_key(n) {
-            return fail(
-                at,
-                "generic-needs-arguments",
-                format!("`{n}` is generic: call it inside an arrow function, `(x) => {n}(x)`"),
-            );
+            return generic_value(n, at);
         }
         let Some(target) = self.named_target(n) else {
             return fail(at, "known-name", format!("unknown `{n}`"));

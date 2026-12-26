@@ -7,11 +7,13 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Func, Host, ParamName, Shape};
-use crate::types::{Fields, FnSig, Method, Ro, Ty};
+use crate::library::WITHIN;
+use crate::types::{Fields, FnSig, GenericMethod, Method, Ro, Ty};
 
 use super::accessors::{getter, plain, setter};
 use super::arrows::Given;
 use super::decl::{Job, Work};
+use super::generic::GenFn;
 use super::infer::Code;
 use super::left_out::{no_abstract, one_signature_each};
 use super::named::param_names;
@@ -68,6 +70,14 @@ fn field_name<'s>(p: &'s PropertyDefinition<'s>) -> C<&'s str> {
         );
     }
     Ok(k.name.as_str())
+}
+
+fn member_name(m: &MethodDefinition<'_>, name: &str) -> String {
+    match m.kind {
+        MethodDefinitionKind::Get => getter(name),
+        MethodDefinitionKind::Set => setter(name),
+        _ => name.to_owned(),
+    }
 }
 
 impl<'s> Check<'s> {
@@ -210,6 +220,9 @@ impl<'s> Check<'s> {
                 MethodDefinitionKind::Constructor => {
                     own = Some(self.ctor_params(m)?);
                 }
+                MethodDefinitionKind::Method if m.value.type_parameters.is_some() => {
+                    self.add_generic(ci, &cname, k.name.as_str(), m)?;
+                }
                 MethodDefinitionKind::Method => {
                     let made = self.fn_sig(Code::Fn(&m.value))?;
                     self.add_method(ci, &cname, k.name.as_str(), (m, made))?;
@@ -284,25 +297,8 @@ impl<'s> Check<'s> {
         name: &str,
         (m, (sig, open)): (&'s MethodDefinition<'s>, (FnSig, bool)),
     ) -> C<()> {
-        let mname = match m.kind {
-            MethodDefinitionKind::Get => getter(name),
-            MethodDefinitionKind::Set => setter(name),
-            _ => name.to_owned(),
-        };
-        let st = self.t.classes[ci].st;
-        let taken = |x: &Method| {
-            x.name == mname || plain(&x.name) == name && (x.name == name || mname == name)
-        };
-        if self.t.classes[ci].methods.iter().any(taken)
-            || self.t.structs[st].fields.iter().any(|(n, _)| n == name)
-        {
-            return fail(
-                m.span,
-                "one-definition",
-                format!("`{name}` is already a member of {cname}"),
-            );
-        }
-        self.not_overriding(ci, name, m.span)?;
+        let mname = member_name(m, name);
+        self.new_member(ci, cname, name, m)?;
         let fname = format!("{cname}.{mname}");
         let written = (!open).then(|| self.t.fn_index(sig.clone()));
         let func = self.push_fn(Code::Fn(&m.value), &fname, sig, open, Some(ci));
@@ -318,6 +314,54 @@ impl<'s> Check<'s> {
             private,
         });
         Ok(())
+    }
+
+    fn new_member(&self, ci: usize, cname: &str, name: &str, m: &'s MethodDefinition<'s>) -> C<()> {
+        let mname = member_name(m, name);
+        let class = &self.t.classes[ci];
+        let taken = |x: &Method| {
+            x.name == mname || plain(&x.name) == name && (x.name == name || mname == name)
+        };
+        if class.methods.iter().any(taken)
+            || class.generics.iter().any(|x| x.name == name)
+            || self.t.fields(class.st).iter().any(|(n, _)| n == name)
+        {
+            return fail(
+                m.span,
+                "one-definition",
+                format!("`{name}` is already a member of {cname}"),
+            );
+        }
+        self.not_overriding(ci, name, m.span)
+    }
+
+    fn add_generic(
+        &mut self,
+        ci: usize,
+        cname: &str,
+        name: &'s str,
+        m: &'s MethodDefinition<'s>,
+    ) -> C<()> {
+        self.new_member(ci, cname, name, m)?;
+        let code = Code::Fn(&m.value);
+        code.plain()?;
+        let params = self.type_params(code.generics())?.within(&self.gcx);
+        let own = GenFn {
+            this: Some(ci),
+            ..GenFn::plain(code, params)
+        };
+        self.gfns.insert(self.method_key(ci, name), own);
+        let private = matches!(m.accessibility, Some(TSAccessibility::Private));
+        let class = Rc::make_mut(&mut self.t.classes[ci]);
+        class.generics.push(GenericMethod {
+            name: name.to_owned(),
+            private,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn method_key(&self, class: usize, name: &str) -> &'s str {
+        self.alloc.alloc_str(&format!("{class}{WITHIN}{name}"))
     }
 
     fn method_checks(&self, m: &'s MethodDefinition<'s>) -> C<()> {
@@ -346,13 +390,6 @@ impl<'s> Check<'s> {
                 m.span,
                 "plain-members",
                 "`protected` needs inheritance, which is not supported: use `private`",
-            );
-        }
-        if m.value.type_parameters.is_some() {
-            return fail(
-                m.span,
-                "no-generic-methods",
-                "generic methods are not supported yet: give the class the type parameter, `class C<T>`, or write a top-level generic function",
             );
         }
         Ok(())
@@ -385,7 +422,7 @@ impl<'s> Check<'s> {
                 return fail(
                     m.span,
                     "no-generic-methods",
-                    "generic methods are not supported yet: give the resource the type parameter, `declare class C<T>`",
+                    "a method of the host is not generic: give the resource the type parameter, `declare class C<T>`, or declare a function, `declare function f<T>(...): T;`",
                 );
             }
             let sig = self.host_sig(&m.value)?;

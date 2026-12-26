@@ -66,6 +66,19 @@ impl Job<'_> {
             Work::Json(coder) => ("JSON".into(), coder.span),
         }
     }
+
+    pub(crate) fn code_span(&self) -> Option<Span> {
+        match &self.work {
+            Work::Body { code, .. } => Some(code.span()),
+            Work::Ctor { c, .. } | Work::Init { c, .. } => Some(c.span),
+            Work::Json(_) => None,
+        }
+    }
+
+    pub(crate) fn for_every_type(&self) -> bool {
+        let generic = matches!(&self.work, Work::Body { code, .. } if code.generics().is_some());
+        generic && self.gcx.label.is_none()
+    }
 }
 
 #[derive(Clone)]
@@ -485,9 +498,11 @@ impl<'s> Check<'s> {
         }
         if f.type_parameters.is_some() {
             let params = self.type_params(f.type_parameters.as_deref())?;
-            let host = true;
-            let code = Code::Fn(f);
-            self.gfns.insert(name, GenFn { code, params, host });
+            let own = GenFn {
+                host: true,
+                ..GenFn::plain(Code::Fn(f), params)
+            };
+            self.gfns.insert(name, own);
             return Ok(());
         }
         let h = self.host_decl(f, name)?;
@@ -554,8 +569,7 @@ impl<'s> Check<'s> {
         }
         if self.in_library(span) {
             let params = self.type_params(code.generics())?;
-            let host = false;
-            self.gfns.insert(name, GenFn { code, params, host });
+            self.gfns.insert(name, GenFn::plain(code, params));
             return Ok(());
         }
         if let (Some(ps), Code::Fn(_) | Code::Arrow(_, None)) = (code.generics(), code) {
@@ -569,8 +583,7 @@ impl<'s> Check<'s> {
                 );
             }
             let params = self.type_params(Some(ps))?;
-            let host = false;
-            self.gfns.insert(name, GenFn { code, params, host });
+            self.gfns.insert(name, GenFn::plain(code, params));
             return Ok(());
         }
         let (sig, open) = self.fn_sig(code)?;
@@ -689,6 +702,7 @@ impl<'s> Check<'s> {
         this: Option<usize>,
     ) -> C<(Func, Fact)> {
         self.frames.push(Frame::new());
+        self.within_itself(code);
         let mut params = vec![];
         if let Some(ci) = this {
             let me = Ty::Struct(self.t.classes[ci].st, Ro::Mut);

@@ -157,3 +157,109 @@ export function run(n: i64): i64 {{ return told(n); }}"
     let (one, all) = (size(&told("")), size(&told(more)));
     assert!(all < one + 40, "{one} {all}");
 }
+
+#[test]
+fn a_method_with_type_parameters_of_its_own_is_checked_for_every_type() {
+    let class = |rest: &str| {
+        format!("class A<S> {{ own: S; constructor(own: S) {{ this.own = own; }} {rest} }}")
+    };
+    for (body, says) in [
+        (
+            "f<T>(x: T): string { return x.name; }",
+            "type-constraints: `T` may be any type, so it may be one that has no `name`: say what it needs, `<T extends { name: ... }>`",
+        ),
+        (
+            "f<T>(x: T): S { return x; }",
+            "type-mismatch: expected S, got T",
+        ),
+        (
+            "#f<T>(x: T): T { return x; } g(): string { return this.#f(1); }",
+            "type-mismatch: expected string, got i64",
+        ),
+    ] {
+        assert_eq!(told(&class(body)), [says], "{body}");
+    }
+    let of_host = "declare class R { f<T>(x: T): T; }";
+    assert!(told(of_host)[0].starts_with("no-generic-methods: "));
+}
+
+#[test]
+fn a_generic_method_does_not_stand_for_one_that_an_interface_asks_for() {
+    let src = "interface Asked { f(n: i64): i64; }
+class A implements Asked { f<T>(x: T): T { return x; } }";
+    let told = told(src);
+    assert!(
+        matches!(&told[..], [one] if one.starts_with("implements-fits: ") && one.contains("`f` is generic in A")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_generic_function_inside_another_is_checked_for_every_type() {
+    for (body, says) in [
+        (
+            "const f = <T,>(x: T): string => x.name; return n;",
+            "type-constraints: `T` may be any type, so it may be one that has no `name`: say what it needs, `<T extends { name: ... }>`",
+        ),
+        (
+            "const f = <T,>(x: T): i64 => n + m; return f(1);",
+            "known-name: unknown `m`",
+        ),
+        (
+            "function f<T>(x: T, k: i64): i64 { return k > 0 ? f<T[]>([x], k - 1) : n; } return f(1, 2);",
+            "generic-local: `f` uses variables of the function around it, so in its own body it calls itself only as `f<T>`, and this is `f<T[]>`: pass it those variables as parameters",
+        ),
+        (
+            "const f = <T,>(x: T): T => x; return [n].map(f).length;",
+            "generic-needs-arguments: `f` is generic: pass an arrow function that calls it, `(x) => f(x)`",
+        ),
+    ] {
+        let src = format!("export function run(n: i64): i64 {{ {body} }}");
+        assert_eq!(told(&src), [says], "{body}");
+    }
+}
+
+#[test]
+fn a_part_that_is_only_left_is_not_calculated_with() {
+    let src = |body: &str| {
+        format!("function f<T extends string | i64>(x: T, xs: i64[]): i64 {{ {body} }}")
+    };
+    for body in [
+        "return typeof x === \"string\" ? 1 : x + 1;",
+        "if (typeof x === \"string\") { return 1; } return 2 * x;",
+        "if (typeof x === \"string\") { return 1; } return x < 3 ? 1 : 2;",
+        "if (typeof x === \"string\") { return 1; } const y = x; return y - 1;",
+        "if (typeof x === \"string\") { return 1; } let y = 1; y += x; return y;",
+        "if (typeof x === \"string\") { return 1; } return xs[x] ?? 0;",
+        "switch (typeof x) { case \"string\": return 1; default: return x + 1; }",
+    ] {
+        let all = told(&src(body));
+        assert!(
+            matches!(&all[..], [one] if one.starts_with("type-constraints: ") && one.contains("only because the other kinds are ruled out")),
+            "{body}: {all:?}"
+        );
+    }
+    for body in [
+        "return typeof x === \"number\" ? x + 1 : 1;",
+        "if (typeof x === \"string\") { return 1; } const y: i64 = x; return y + 1;",
+        "if (typeof x === \"string\") { return 1; } return x === 3 ? -x : idiv(x, 2);",
+        "return typeof x === \"number\" ? 1 : (x + \"a\").length;",
+        "switch (typeof x) { case \"number\": return x + 1; default: return x.length; }",
+    ] {
+        assert_eq!(told(&src(body)), [""; 0], "{body}");
+    }
+}
+
+#[test]
+fn generic_functions_that_nothing_calls_leave_nothing_in_the_module() {
+    let run = |rest: &str| format!("export function run(n: i64): i64 {{ {rest}return n; }}");
+    let unused = "const f = <T,>(x: T): T[] => [x, x]; function g<T>(x: T): i64 { return n; } ";
+    assert_eq!(size(&run(unused)), size(&run("")));
+    let class = |rest: &str| {
+        format!(
+            "class A {{ n: i64 = 1; {rest} }} export function run(): i64 {{ return new A().n; }}"
+        )
+    };
+    let method = "f<T>(x: T): T[] { return [x, x]; }";
+    assert_eq!(size(&class(method)), size(&class("")));
+}

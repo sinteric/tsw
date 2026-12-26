@@ -270,7 +270,12 @@ call, so the budget covers the work between two awaits.
     the errors: `check/rigid.rs` says what such a value can do, and `rigid.rs`
     holds what is known of each (`ParamDef`), a parameter itself or a type made
     from one, `keyof T`, `T[K]`, `Partial<T>`, `NonNullable<T>` or the part of
-    a `T` that a test left. In an instance a test that always gives the same is
+    a `T` that a test asked for or left (`Found`). A method's own parameters
+    stand before those of its class in its `Params`, whose `around` holds the
+    types of the class's. `check/generic_local.rs` checks a generic function
+    inside another: one that uses nothing around it is compiled as a function
+    of the program, one that does is made in place for each set of type
+    arguments, as a value when it is async or calls itself. In an instance a test that always gives the same is
     no error, and what is behind it is not written. `check/adapt.rs`
     passes a function where more arguments are given than it takes, or values of
     a narrower type, `string` where it takes `string | i64`; a whole number does
@@ -835,11 +840,14 @@ that `crates/harness/package-lock.json` pins.
   generated object types (`crates/harness/src/generator/objects/keyed.rs`).
 - `crates/tsw/tests/generics.rs`: the errors of a generic that nothing uses, of
   a type argument outside its constraint and of defaults, the use that an error
-  names, and what the check for every type leaves in a module, which is
-  nothing. `crates/tsw-host/tests/generics.rs`: on wasmi and on wasmtime,
-  records of the host through generics and back, a kept function and an `await`
-  with a compaction, `x as T` and the memory of a loop of spreads.
-  `tests/corpus/constraints.ts` runs them against Node, and so do the generated
+  names, generic methods and generic functions inside others, what a part of a
+  `T` that a test only left refuses, and what the check for every type leaves in
+  a module, which is nothing. `crates/tsw-host/tests/generics.rs`: on wasmi and
+  on wasmtime, records of the host through generics and back, a kept function
+  and an `await` with a compaction, generic methods and local generics in both,
+  a stop in one, `x as T` and the memory of a loop of spreads.
+  `tests/corpus/constraints.ts`, `tests/corpus/generic_methods.ts` and
+  `tests/corpus/generic_locals.ts` run them against Node, and so do the generated
   object types (`crates/harness/src/generator/objects/generics.rs`).
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as

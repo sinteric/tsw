@@ -209,6 +209,7 @@ impl<'s> Check<'s> {
             return takes(c.span, &format!("`{name}`"), 1);
         };
         let x = self.expr(a, None)?;
+        let x = self.apparent(x);
         if x.ty.num().is_none() {
             return fail(
                 a.span(),
@@ -224,7 +225,10 @@ impl<'s> Check<'s> {
             .iter()
             .position(|a| !flexible(self.src, a) && !float_lit(self.src, a));
         match at {
-            Some(i) => Ok(Some((i, self.expr(args[i], None)?))),
+            Some(i) => {
+                let x = self.expr(args[i], None)?;
+                Ok(Some((i, self.apparent(x))))
+            }
             None => Ok(None),
         }
     }
@@ -347,6 +351,7 @@ impl<'s> Check<'s> {
                 Some(x) => x,
                 None => self.expr(a, hint.as_ref())?,
             };
+            let x = self.apparent(x);
             let Ty::Num(n) = x.ty else {
                 self.maybe_number(&x.ty, x.span, method)?;
                 unreachable!("a value that is not a number is refused")

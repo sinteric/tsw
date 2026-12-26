@@ -145,7 +145,8 @@ impl Check<'_> {
 
     fn method_apart(&self, from: (usize, Ro), name: &str, want: usize) -> Option<String> {
         let shown = |k| format!("`{name}{}`", self.name(&Ty::Method(k)));
-        let of = self.name(&Ty::Struct(from.0, from.1));
+        let of_class = Ty::Struct(from.0, from.1);
+        let of = self.name(&of_class);
         let Some(class) = self.t.structs[from.0].cls else {
             let i = self.t.public_field(from.0, name);
             let own = i.map(|i| &self.t.fields(from.0)[i].1);
@@ -168,6 +169,10 @@ impl Check<'_> {
             ),
             None if self.t.field_named(from.0, name).is_some() => format!(
                 " (it needs {}, and `{name}` is a field of {of}: write it as a method)",
+                shown(want)
+            ),
+            None if self.has_generic(&of_class, name) => format!(
+                " (it needs {}, and `{name}` is generic in {of}: write one that takes these types)",
                 shown(want)
             ),
             None => format!(" (it has no method `{name}`)"),

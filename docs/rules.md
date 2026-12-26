@@ -6900,11 +6900,19 @@ export function f(): i64 {
 
 ## Generics
 
-- Object types, interfaces, classes and top-level functions take type
+- Object types, interfaces, classes, methods and functions take type
   parameters: `type Box<T> = { v: T }`, `interface Page<T> { items: T[] }`,
   `class Stack<T> { ... }`, `function first<T>(xs: T[]): T | null`. A
   plain alias works too, `type List<T> = T[]`, and so does a result union,
   `type Outcome<T> = { kind: "ok"; value: T } | { kind: "err"; msg: string }`.
+- A method of a class takes type parameters of its own beside those of its
+  class: `class Shelf<T> { map<U>(f: (x: T) => U): Shelf<U> { ... } }`. Which
+  method runs is known when the program compiles, so one with type parameters
+  of its own does not stand for a method that an interface asks for.
+- A function or an arrow inside another function may be generic too,
+  `const pair = <T,>(x: T): T[] => [x, x]`, and uses the variables around it as
+  any other does. One that uses such variables calls itself only with its own
+  type parameters.
 - Type arguments are any type: `i64`, `f64`, `boolean`, `string`, object
   types, classes, arrays, `T | null`, resources, and other generic types,
   `Box<Box<i64>>`, `Pair<i64, string>[]`. A generic type can hold itself
@@ -6944,6 +6952,10 @@ export function f(): i64 {
   that its parameters may be, whether anything uses it or not. A `T` without a
   constraint may be anything, so the body can keep it, pass it on, compare it
   and test it with `typeof`, but not read a field of it.
+- An `x` of type `T extends string | i64` is a number after
+  `typeof x === "number"`. Where the other kinds are only ruled out, as after
+  `if (typeof x === "string") return`, it goes wherever a number is asked for,
+  `const n: i64 = x`, but is not calculated with, as in TypeScript.
 - It is then compiled for each set of type arguments, and a type can still ask
   for more than the constraint says: `${x}` writes a number and not an object.
   The error then names the use and where it is,
@@ -7124,54 +7136,71 @@ export function sameI64(x: i64): i64 {
 
 ### `no-generic-methods`
 
-A method takes the type parameters of its class, not its own.
+A method of an object type, or of a class of the host, has no type parameters
+of its own: which one runs is known only when the program runs, and a generic is
+compiled for each type argument before that. The type takes the parameter.
 
 ```ts reject no-generic-methods
-class Shelf {
-  n: i64 = 0;
-
-  put<T>(x: T): i64 {
-    this.n += 1;
-    return this.n;
-  }
+interface Shelf {
+  put<T>(x: T): i64;
 }
 
 export function f(): i64 {
-  return new Shelf().put("a");
+  const shelf: Shelf = { put: (x) => 1 };
+  return shelf.put("a");
 }
 ```
 
 ```ts fix no-generic-methods
-class Shelf<T> {
-  n: i64 = 0;
-
-  put(x: T): i64 {
-    this.n += 1;
-    return this.n;
-  }
+interface Shelf<T> {
+  put(x: T): i64;
 }
 
 export function f(): i64 {
-  return new Shelf<string>().put("a");
+  const shelf: Shelf<string> = { put: (x) => 1 };
+  return shelf.put("a");
 }
 ```
 
 ### `no-generic-arrow`
 
+A function used as a value has one type. A generic one has a name, and an arrow
+that calls it is the value.
+
 ```ts reject no-generic-arrow
 export function f(): i64 {
-  const same = <T>(x: T): T => x;
-  return same(1);
+  return [1, 2].map(<T,>(x: T): T => x).length;
 }
 ```
 
 ```ts fix no-generic-arrow
-function same<T>(x: T): T {
-  return x;
-}
-
 export function f(): i64 {
-  return same(1);
+  const same = <T,>(x: T): T => x;
+  return [1, 2].map((x) => same(x)).length;
+}
+```
+
+### `generic-local`
+
+A generic function inside another that uses the variables around it calls
+itself with its own type parameters. To call itself with other types it takes
+those variables as parameters.
+
+```ts reject generic-local
+export function f(n: i64): i64 {
+  function deep<T>(x: T, left: i64): i64 {
+    return left > 0 ? deep<string>("a", left - 1) : n;
+  }
+  return deep(1, 2);
+}
+```
+
+```ts fix generic-local
+export function f(n: i64): i64 {
+  function deep<T>(x: T, left: i64, n: i64): i64 {
+    return left > 0 ? deep<string>("a", left - 1, n) : n;
+  }
+  return deep(1, 2, n);
 }
 ```
 

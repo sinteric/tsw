@@ -340,7 +340,7 @@ impl<'s> Check<'s> {
             return fail(
                 m.span,
                 "no-generic-methods",
-                "generic methods are not supported yet: give the type the type parameter, `interface Store<T>`",
+                "a method of an object type is not generic, because which method runs is known only when the program runs, and a generic is made for each type when it compiles: give the type the type parameter, `interface Store<T>`, or use the class itself",
             );
         }
         let Some(ret) = &m.return_type else {

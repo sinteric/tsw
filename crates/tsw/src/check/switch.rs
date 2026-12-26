@@ -24,6 +24,7 @@ enum On<'s> {
         members: Vec<usize>,
         on: &'s Expression<'s>,
         whole: Fact,
+        own: Ty,
     },
     Values,
 }
@@ -37,7 +38,7 @@ impl<'s> Check<'s> {
         if let (Some(on), Kind::TypeOf(x), Ty::Lits(set)) =
             (typeof_on(&sw.discriminant), &value.kind, &value.ty)
         {
-            let whole = Fact::of(x);
+            let whole = Fact::new(self.t.bound(&x.ty), x.known.clone());
             let words = self.t.words(&whole.ty);
             let members = 0..WORDS.len();
             let members = members.filter(|k| words.contains(&WORDS[*k])).collect();
@@ -47,6 +48,7 @@ impl<'s> Check<'s> {
                 members,
                 on,
                 whole,
+                own: x.ty.clone(),
             };
             return Ok((value, on));
         }
@@ -103,7 +105,7 @@ impl<'s> Check<'s> {
         Expr::new(Kind::Local(id), ty, span)
     }
 
-    fn arm_flow(&mut self, start: &Flow, on: &On<'s>, group: &[usize]) {
+    fn arm_flow(&mut self, start: &Flow, on: &On<'s>, (group, rest): (&[usize], bool)) {
         let mut flow = start.clone();
         if let On::Lits {
             set,
@@ -118,9 +120,10 @@ impl<'s> Check<'s> {
             let f = Fact::new(Ty::Lits(*set), Some(known));
             self.learn_part(&mut flow, p, owner.as_ref(), f);
         }
-        if let On::Kinds { on, whole, .. } = on {
+        if let On::Kinds { on, whole, own, .. } = on {
             let words: Vec<&str> = group.iter().map(|k| WORDS[*k]).collect();
             let ty = self.t.with_words(&whole.ty, &words, true);
+            let ty = if rest { self.t.left_of(own, ty) } else { ty };
             let learnt = self.learn_kind(&mut flow, on, whole, &ty);
             self.told(learnt);
         }
@@ -205,7 +208,7 @@ impl<'s> Check<'s> {
                     .map(|(v, _)| *v)
                     .filter(|v| !seen.contains(v))
                     .collect();
-                self.arm_flow(start, on, &left);
+                self.arm_flow(start, on, (&left, true));
                 rest = Some(self.arm_body(c, last));
                 continue;
             };
@@ -223,7 +226,7 @@ impl<'s> Check<'s> {
             if c.consequent.is_empty() {
                 continue;
             }
-            self.arm_flow(start, on, &group);
+            self.arm_flow(start, on, (&group, false));
             let body = self.arm_body(c, last);
             arms.push(Arm {
                 test: ArmTest::Cases(std::mem::take(&mut group)),

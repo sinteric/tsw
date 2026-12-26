@@ -297,6 +297,7 @@ impl<'s> Check<'s> {
                 };
                 let loose = loose && super::chain::on_bits(op);
                 let x = self.expr(r, (!loose).then_some(hint))?;
+                self.asked_for(&x.ty, r)?;
                 if (x.ty == Ty::F64 || matches!(op, B::Division | B::Exponential))
                     && t.int().is_some()
                 {
@@ -626,7 +627,7 @@ impl<'s> Check<'s> {
             return self.keyed_spot(on, c);
         }
         let to = self.indexed(&on.ty, c.span)?;
-        let at = self.expr_as(&c.expression, &Ty::I64)?;
+        let at = self.list_place(&c.expression)?;
         Ok(Spot {
             place: To::Place(Place::Index(on, at)),
             to,

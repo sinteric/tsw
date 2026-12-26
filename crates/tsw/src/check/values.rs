@@ -12,6 +12,7 @@ use crate::typetab::Types;
 use super::arrows::Given;
 use super::expr::root_ident;
 use super::flow::Path;
+use super::generic_local::generic_value;
 use super::infer::Code;
 use super::rest::takes_rest;
 use super::undo::Made;
@@ -47,7 +48,10 @@ impl<'s> Check<'s> {
         let way = c.way;
         let found = match self.find(sym, at - 1, span)? {
             None => return Ok(None),
-            Some(Name::Bad) => return Ok(Some(Name::Bad)),
+            Some(name @ (Name::Bad | Name::Gen(_))) => {
+                self.frames[at].names.insert(sym, name.clone());
+                return Ok(Some(name));
+            }
             Some(Name::Lam(j)) => {
                 let deeper = self.frames.split_off(at);
                 let made = self
@@ -266,6 +270,7 @@ impl<'s> Check<'s> {
                 self.lam_value(j, k, self.ref_way(id.span), id.span)
                     .map(Some)
             }
+            Some(Name::Gen(_)) => generic_value(n, id.span),
             Some(_) => Ok(None),
             None if self.const_names.contains_key(n) => Ok(None),
             None => self.named_value(n, id.span, k).map(Some),
@@ -278,7 +283,7 @@ impl<'s> Check<'s> {
         me: Option<&'s BindingIdentifier<'s>>,
     ) -> C<Expr> {
         match me {
-            Some(_) => self.plain_form(code)?,
+            Some(_) => code.plain()?,
             None => self.arrow_form(code)?,
         }
         let mut params = vec![];
@@ -386,13 +391,7 @@ impl<'s> Check<'s> {
         let ft = Rc::clone(&self.t.fns[k]);
         let Some(target) = self.named_target(n) else {
             if self.gfns.contains_key(n) {
-                return fail(
-                    at,
-                    "generic-needs-arguments",
-                    format!(
-                        "`{n}` is generic: make a function value that calls it, `(x) => {n}(x)`"
-                    ),
-                );
+                return generic_value(n, at);
             }
             return fail(at, "known-name", format!("unknown `{n}`"));
         };

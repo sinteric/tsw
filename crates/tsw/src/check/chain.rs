@@ -157,6 +157,12 @@ impl<'s> Check<'s> {
         if is_cmp(n.operator) && self.any_order(&l.ty, &r.ty) {
             return Ok(compare(n, l, r));
         }
+        let joined = n.operator == B::Addition && (l.ty == Ty::Str || r.ty == Ty::Str);
+        let ordered = is_cmp(n.operator) && l.ty == r.ty;
+        if !joined && !ordered {
+            self.asked_for(&l.ty, &n.left)?;
+            self.asked_for(&r.ty, &n.right)?;
+        }
         let (l, r) = (self.apparent(l), self.apparent(r));
         for (x, e) in [(&l, &n.left), (&r, &n.right)] {
             if let Ty::Param(_) = x.ty.there() {

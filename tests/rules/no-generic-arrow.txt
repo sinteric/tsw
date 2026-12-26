@@ -1,1 +1,1 @@
-2:16: a function inside a function is not generic: write a top-level generic function, `function f<T>(x: T): T { ... }` [no-generic-arrow]
+2:21: a function used as a value has one type, so it is not generic: give the function a name, `const f = <T,>(x: T): T => ...`, and pass an arrow function that calls it, `(x) => f(x)` [no-generic-arrow]

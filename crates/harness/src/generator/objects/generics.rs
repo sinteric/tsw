@@ -17,6 +17,19 @@ function told<T>(x: T): string {
   if (typeof x === \"boolean\") { return x ? \"t\" : \"f\"; }
   if (x == null) { return \"-\"; }
   return Array.isArray(x) ? \"l\" : \"o\";
+}
+class Kit<S> {
+  seen: i64 = 0;
+  own: S;
+  constructor(own: S) { this.own = own; }
+  both<T, U>(x: T, y: U, show: (x: T, y: U, own: S) => string): string {
+    this.seen += 1;
+    return `${show(x, y, this.own)}${this.seen}`;
+  }
+  last<T = i64>(...xs: T[]): T | null { return this.#cut(xs, 1)[0] ?? null; }
+  #cut<T>(xs: readonly T[], n: i64): T[] { this.seen += n; return xs.slice(-n); }
+  turned<T>(f: (own: S) => T): Kit<T> { const kit = new Kit(f(this.own)); kit.seen = this.seen; return kit; }
+  static of<T>(x: T): Kit<T> { return new Kit(x); }
 }";
 
 fn nullable(f: &Field) -> bool {
@@ -31,12 +44,16 @@ impl Gen<'_> {
         let at = self.pick(v.of.fields.len());
         let f = v.of.fields[at].clone();
         let first = if v.of.class { 3 } else { 0 };
-        match first + self.pick(6 - first) {
+        match first + self.pick(10 - first) {
             0 => self.peeked(&v, &f),
             1 => self.put(&v, &f),
             2 => self.column(&v, &f),
             3 => self.moved(&v),
             4 => self.merged(&v),
+            5 => self.methods(&v, &f),
+            6 => self.captures(&v, &f),
+            7 => self.again(&v, &f),
+            8 => self.within(&v, &f),
             _ => self.line(&format!("out.push(told({}.{}));", v.name, f.name)),
         }
     }
@@ -89,5 +106,86 @@ impl Gen<'_> {
         }
         let value = format!("merged({}, {{ {} }})", v.name, parts.join(", "));
         self.declare(&value, &v.of, false, v.exact);
+    }
+
+    fn methods(&mut self, v: &Var, f: &Field) {
+        let (x, n, shown) = (&v.name, f.name, super::read("x", f));
+        let kit = self.name("kit");
+        let made = match self.pick(3) {
+            0 => format!("Kit.of({x})"),
+            1 => format!("Kit.of(n).turned((n) => n + {x}.{n}.length).turned(() => {x})"),
+            _ => format!("new Kit({x})"),
+        };
+        let made = if f.ty == Ty::Text {
+            made
+        } else {
+            made.replace(&format!(" + {x}.{n}.length"), "")
+        };
+        self.line(&format!("const {kit} = {made};"));
+        self.line(&format!(
+            "out.push({kit}.both({x}, n, (x, y, own) => `{shown}${{y}}${{told(own)}}`));"
+        ));
+        if self.chance(50) {
+            self.line(&format!(
+                "out.push(`${{told({kit}.last({x}, {x}))}}${{{kit}.last(\"a\", \"b\") ?? \"\"}}${{{kit}.last() ?? -1}}`);"
+            ));
+        }
+    }
+
+    fn captures(&mut self, v: &Var, f: &Field) {
+        let (x, shown) = (&v.name, super::read("x", f));
+        let (g, sum) = (self.name("g"), self.name("sum"));
+        let by = self.pick(9);
+        self.line(&format!("let {sum} = {by};"));
+        let own = super::read(x, f);
+        let body = format!("{{ {sum} += n; out.push(`${{show(x)}}{own}${{{sum}}}`); return x; }}");
+        if self.chance(50) {
+            self.line(&format!(
+                "const {g} = <T,>(x: T, show: (x: T) => string): T => {body};"
+            ));
+        } else {
+            self.line(&format!(
+                "function {g}<T>(x: T, show: (x: T) => string): T {body}"
+            ));
+        }
+        self.line(&format!("{g}({x}, (x) => `{shown}`);"));
+        self.line(&format!(
+            "out.push(`${{{g}({sum}, (x) => `${{x}}`)}}${{{g}(\"t\", (x) => x).length}}`);"
+        ));
+        if self.chance(50) {
+            let late = self.name("late");
+            self.line(&format!(
+                "const {late} = (by: i64) => {g}(by, (x) => `${{x + 1}}`) + {sum};"
+            ));
+            self.line(&format!("out.push(`${{{late}({by})}}`);"));
+        }
+    }
+
+    fn again(&mut self, v: &Var, f: &Field) {
+        let (x, shown) = (&v.name, super::read("x", f));
+        let g = self.name("g");
+        let left = self.pick(4);
+        let own = if self.chance(50) {
+            super::read(x, f)
+        } else {
+            String::new()
+        };
+        self.line(&format!(
+            "function {g}<T>(xs: T[], show: (x: T) => string, left: i64): string {{ const x = xs[0]; if (left <= 0 || x == null) {{ return `{own}`; }} return `${{show(x)}}${{{g}([x, ...xs], show, left - 1)}}`; }}"
+        ));
+        self.line(&format!(
+            "out.push({g}([{x}], (x) => `{shown}`, {left}) + {g}([1.5], (x) => `${{x}}`, 2));"
+        ));
+    }
+
+    fn within(&mut self, v: &Var, f: &Field) {
+        let (x, shown) = (&v.name, super::read("x", f));
+        let g = self.name("g");
+        self.line(&format!(
+            "const {g} = <T,>(x: T, show: (x: T) => string): string => {{ const two = <U,>(y: U): [T, U] => [x, y]; const [a, b] = two(n); const [c, d] = two({x}); return `${{show(a)}}${{b}}${{show(c)}}${{told(d)}}`; }};"
+        ));
+        self.line(&format!(
+            "out.push({g}({x}, (x) => `{shown}`) + {g}(n, (x) => `${{x}}`));"
+        ));
     }
 }

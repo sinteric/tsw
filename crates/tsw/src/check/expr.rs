@@ -13,6 +13,7 @@ use crate::types::{Nil, Ty};
 
 use super::cond::Test;
 use super::flow::{Fact, Path};
+use super::generic_local::generic_value;
 use super::held::Held;
 use super::infer::Code;
 use super::members::nothing;
@@ -258,6 +259,7 @@ impl<'s> Check<'s> {
         match self.lookup(id)? {
             Some(Name::Bad) => return Err(Fail::Told),
             Some(Name::Lam(k)) => return self.local_fn_value(k, id.span),
+            Some(Name::Gen(_)) => return generic_value(n, id.span),
             Some(Name::Var(v)) => {
                 let x = self.var_value(&v, id.span);
                 return Ok(self.as_lits(x, exp));

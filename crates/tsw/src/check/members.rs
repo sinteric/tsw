@@ -154,6 +154,12 @@ impl<'s> Check<'s> {
         self.t
             .class_of(ot)
             .is_some_and(|c| self.method_of(c, name).is_some())
+            || self.has_generic(ot, name)
+    }
+
+    pub(crate) fn has_generic(&self, ot: &Ty, name: &str) -> bool {
+        let class = self.t.class_of(ot);
+        class.is_some_and(|c| self.generic_of(c, name).is_some())
     }
 
     pub(crate) fn private_ok(&self, ot: &Ty, name: &str, span: Span) -> C<()> {
@@ -164,10 +170,11 @@ impl<'s> Check<'s> {
         let fields = &self.t.structs[class.st].fields;
         let owner = match fields.iter().position(|(n, _)| n == name) {
             Some(p) => class.private[p].then_some(class.owner[p]),
-            None => self
-                .method_of(ci, name)
-                .filter(|(_, m)| m.private)
-                .map(|(c, _)| c),
+            None => {
+                let plain = self.method_of(ci, name).map(|(c, m)| (c, m.private));
+                let own = plain.or_else(|| self.generic_of(ci, name).map(|(c, m)| (c, m.private)));
+                own.filter(|(_, private)| *private).map(|(c, _)| c)
+            }
         };
         if let Some(own) = owner.filter(|c| !self.inside(*c, span)) {
             return fail(
@@ -359,7 +366,7 @@ impl<'s> Check<'s> {
             return self.maybe_known(c, x);
         }
         let el = self.indexed(&on.ty, c.span)?.or_null();
-        let at = self.expr_as(&c.expression, &Ty::I64)?;
+        let at = self.list_place(&c.expression)?;
         if let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..]) {
             match self.surely_at(on, f64::from_bits(*i), c.span)? {
                 Ok(x) => return self.maybe_known(c, x),
@@ -371,6 +378,16 @@ impl<'s> Check<'s> {
         self.maybe_known(c, x)
     }
 
+    pub(crate) fn list_place(&mut self, at: &'s Expression<'s>) -> C<Expr> {
+        let x = self.expr_as(at, &Ty::I64)?;
+        let from = match &x.kind {
+            Kind::Fit(from) => &from.ty,
+            _ => &x.ty,
+        };
+        self.asked_for(from, at)?;
+        Ok(x)
+    }
+
     fn maybe_known(&mut self, c: &'s ComputedMemberExpression<'s>, x: Expr) -> C<Expr> {
         Ok(match self.path_of_index(c)? {
             Some(p) => self.narrowed(&p, x, true),
@@ -379,10 +396,7 @@ impl<'s> Check<'s> {
     }
 
     fn character(&mut self, on: Expr, c: &'s ComputedMemberExpression<'s>) -> C<Expr> {
-        let args = vec![
-            self.convert(on, &Ty::Str),
-            self.expr_as(&c.expression, &Ty::I64)?,
-        ];
+        let args = vec![self.convert(on, &Ty::Str), self.list_place(&c.expression)?];
         let kind = Kind::Lib(Lib::Text(StrOp::At), args);
         self.maybe_known(c, Expr::new(kind, Ty::Str.or(Some(Nil::Null)), c.span))
     }

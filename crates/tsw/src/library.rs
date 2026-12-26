@@ -133,10 +133,12 @@ fn declared(text: &'static str) -> &'static str {
     words(text).nth(1).map_or("", |w| w.text)
 }
 
+pub(crate) const WITHIN: &str = "::";
+
 pub(crate) fn shown(name: &str) -> &str {
     match name.strip_prefix(PREFIX) {
         Some(own) => own.split('$').nth(1).unwrap_or(own),
-        None => name,
+        None => name.split_once(WITHIN).map_or(name, |(_, own)| own),
     }
 }
 

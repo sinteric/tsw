@@ -447,7 +447,7 @@ impl<'s> Check<'s> {
                     known: v.known.clone(),
                 }))
             }
-            Name::Lam(_) => self.no_type_of(id.name.as_str(), id.span),
+            Name::Lam(_) | Name::Gen(_) => self.no_type_of(id.name.as_str(), id.span),
             Name::Bad => Err(Fail::Told),
         })
     }

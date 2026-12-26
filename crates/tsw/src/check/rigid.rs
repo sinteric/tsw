@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, Program};
 use oxc_span::{GetSpan, Span};
@@ -56,9 +57,13 @@ impl<'s> Check<'s> {
                 let r = cx.for_every_type(*one);
                 cx.told(r);
             }
+            cx.around_local_generics();
             if !cx.again {
-                cx.diags.retain(|e| e.rule != Some(ELSEWHERE));
-                let within = own.iter().map(|(_, s)| *s);
+                let within = own.iter().map(|(_, s)| *s).chain(cx.local_generics());
+                let within: Vec<Span> = within.collect();
+                let kept = |e: &CompileError| within.iter().any(|s| holds(*s, e));
+                cx.diags.retain(|e| e.rule != Some(ELSEWHERE) && kept(e));
+                let within = within.into_iter();
                 let within = within.filter(|s| cx.diags.iter().any(|e| holds(*s, e)));
                 return Faults {
                     within: within.collect(),
@@ -69,8 +74,36 @@ impl<'s> Check<'s> {
         }
     }
 
+    fn local_generics(&self) -> impl Iterator<Item = Span> {
+        let all = self.sharing.generics.iter().copied();
+        all.filter(|s| !self.in_library(*s))
+    }
+
+    fn around_local_generics(&mut self) {
+        let all: Vec<Span> = self.local_generics().collect();
+        for at in 0..self.jobs.len() {
+            let job = &self.jobs[at];
+            let around = |code: Span| all.iter().any(|s| code.contains_inclusive(*s));
+            if job.gcx.label.is_none() && job.code_span().is_some_and(around) {
+                self.run_from(at, at + 1);
+            }
+        }
+    }
+
+    fn run_from(&mut self, first: usize, until: usize) {
+        let mut at = first;
+        while at < self.jobs.len() {
+            if at < until || self.jobs[at].for_every_type() {
+                self.run_with_needs(at);
+            }
+            at += 1;
+        }
+    }
+
     fn own_generics(&self) -> Vec<(Own<'s>, Span)> {
+        let of_instance = |ci: usize| self.inst_args.contains_key(&self.class_ty(ci));
         let fns = self.gfns.iter().filter(|(_, g)| !g.host);
+        let fns = fns.filter(|(_, g)| !g.this.is_some_and(of_instance));
         let fns = fns.map(|(n, g)| (Own::Fn(n), g.code.span()));
         let types = self.gtypes.iter().filter_map(|(n, g)| match g.kind {
             GenKind::Res(_) => None,
@@ -109,19 +142,35 @@ impl<'s> Check<'s> {
                     GenKind::Res(_) => unreachable!("the host's types have no bodies"),
                 };
                 let args = self.rigid_params(n, &g.params, at)?;
-                self.inst_type(n, args, at)?;
+                let made = self.inst_type(n, args, at)?;
+                self.run_from(first, self.jobs.len());
+                self.methods_for_every_type(&made);
+                return Ok(());
             }
         }
-        for at in first..self.jobs.len() {
-            self.run_with_needs(at);
-        }
+        self.run_from(first, self.jobs.len());
         Ok(())
     }
 
-    fn rigid_params(&mut self, n: &'s str, params: &Params<'s>, at: Span) -> C<Vec<Ty>> {
+    fn methods_for_every_type(&mut self, made: &Ty) {
+        let Some(class) = self.t.class_of(made) else {
+            return;
+        };
+        let own = Rc::clone(&self.t.classes[class]);
+        for m in &own.generics {
+            let r = self.for_every_type(Own::Fn(self.method_key(class, &m.name)));
+            self.told(r);
+        }
+    }
+
+    pub(crate) fn rigid_params(&mut self, n: &'s str, params: &Params<'s>, at: Span) -> C<Vec<Ty>> {
         let named = |p: &&str| Rigid::Named((*p).to_owned(), at.start);
-        let own = params.names.iter().map(named);
-        let args: Vec<Ty> = own.map(|r| self.t.rigid(r, None)).collect();
+        let own = params.names.iter().take(params.own()).map(named);
+        let own: Vec<Ty> = own.map(|r| self.t.rigid(r, None)).collect();
+        let args: Vec<Ty> = own
+            .into_iter()
+            .chain(params.around.iter().cloned())
+            .collect();
         self.for_all = Some((n, args.clone()));
         self.asks_wait = true;
         let bound = self.rigid_bounds(params, &args);
@@ -225,6 +274,23 @@ impl<'s> Check<'s> {
     pub(crate) fn any_order(&self, l: &Ty, r: &Ty) -> bool {
         let kinds = matches!(self.t.bound(l), Ty::Param(_) | Ty::Mix(..));
         matches!(l, Ty::Param(_)) && l == r && kinds
+    }
+
+    pub(crate) fn asked_for(&self, t: &Ty, e: &'s Expression<'s>) -> C<()> {
+        if !self.t.is_left(t) {
+            return Ok(());
+        }
+        let part = self.t.bound(t);
+        let (text, name) = (self.text(e.span()), self.name(part.there()));
+        let words = self.t.words(part.there());
+        let word = words.first().copied().unwrap_or("object");
+        fail(
+            e.span(),
+            RULE,
+            format!(
+                "`{text}` is known to be {name} only because the other kinds are ruled out, which is not enough to calculate with it, as in TypeScript: ask for it, `typeof {text} === \"{word}\"`, or hold it first, `const n: {name} = {text};`"
+            ),
+        )
     }
 
     pub(crate) fn no_sum<T>(&self, t: &Ty, span: Span) -> C<T> {

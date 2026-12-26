@@ -29,6 +29,8 @@ pub(crate) struct Sharing {
     pub(crate) sets: Vec<Set>,
     pub(crate) recursive: HashSet<u32>,
     pub(crate) needs: HashMap<u32, Vec<u32>>,
+    pub(crate) generics: Vec<Span>,
+    pub(crate) reaches_out: HashSet<u32>,
 }
 
 enum Use {
@@ -111,6 +113,8 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     }
                     if !w.fns.contains_key(&n.id()) {
                         f.local_fns.insert(s, (a.span, once));
+                        let generic = a.type_parameters.iter();
+                        f.generics.extend(generic.map(|_| (a.span, s, true)));
                     }
                 }
             }
@@ -122,14 +126,23 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     }
                     out.needs.insert(g.span.start, w.needs(s, g.span));
                     f.local_fns.insert(s, (g.span, once || g.r#async));
+                    let generic = g.type_parameters.iter();
+                    f.generics.extend(generic.map(|_| (g.span, s, false)));
                 }
             }
+            AstKind::ThisExpression(t) => f.this.push(t.span),
             AstKind::IdentifierReference(id) => {
                 if let Some(s) = sem.scoping().get_reference(id.reference_id()).symbol_id() {
                     f.refs.push((id.span, s));
                 }
             }
             _ => {}
+        }
+    }
+    for (code, s, arrow) in &f.generics {
+        out.generics.push(*code);
+        if w.reaches_out(&f, (*code, *s, *arrow)) {
+            out.reaches_out.insert(code.start);
         }
     }
     w.local_fn_refs(&mut f, &leaves, &mut out);
@@ -195,6 +208,8 @@ struct Found {
     local_fns: HashMap<SymbolId, (Span, bool)>,
     refs: Vec<(Span, SymbolId)>,
     todo: Vec<Span>,
+    this: Vec<Span>,
+    generics: Vec<(Span, SymbolId, bool)>,
 }
 
 enum Judged {
@@ -230,6 +245,18 @@ impl<'s> Walk<'_, 's> {
         scoping
             .get_resolved_references(s)
             .any(|r| inside(code, self.sem.nodes().get_node(r.node_id()).kind().span()))
+    }
+
+    fn reaches_out(&self, f: &Found, (code, own, arrow): (Span, SymbolId, bool)) -> bool {
+        let scoping = self.sem.scoping();
+        let outside = |s: SymbolId| {
+            s != own
+                && scoping.symbol_scope_id(s) != scoping.root_scope_id()
+                && scoping.symbol_flags(s).is_value()
+                && !inside(code, scoping.symbol_span(s))
+        };
+        let uses = |(at, s): &(Span, SymbolId)| inside(code, *at) && outside(*s);
+        f.refs.iter().any(uses) || arrow && f.this.iter().any(|at| inside(code, *at))
     }
 
     fn needs(&self, f: SymbolId, code: Span) -> Vec<u32> {

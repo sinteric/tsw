@@ -102,7 +102,7 @@ impl<'s> Check<'s> {
         Ok(Some(Maker { name, class }))
     }
 
-    pub(crate) fn made_test(&mut self, b: &'s BinaryExpression<'s>, x: Expr) -> C<Test> {
+    pub(crate) fn made_test(&mut self, b: &'s BinaryExpression<'s>, x: Expr, own: &Ty) -> C<Test> {
         let Some(by) = self.maker(&b.right)? else {
             return fail(
                 b.right.span(),
@@ -117,6 +117,7 @@ impl<'s> Check<'s> {
         if is == Ty::Never || not == Ty::Never {
             self.always_made(&x.ty, by.name, is != Ty::Never, b.span)?;
         }
+        let not = self.t.left_of(own, not);
         self.kind_test(&b.left, x, (is, not), true, b.span)
     }
 
