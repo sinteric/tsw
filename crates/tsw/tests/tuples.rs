@@ -111,12 +111,12 @@ export function run(n: i64): i64 {
 #[test]
 fn a_list_of_mixed_values_names_the_tuple_to_write() {
     let src = "export function run(n: i64): i64 {
-  const all = [1, 2].map((x) => [x, \"a\"]);
+  const all = [1, 2].map((x) => [{ a: x }, { b: x }]);
   return all.length;
 }
 ";
-    assert_eq!(errors(src), ["2:37 type-mismatch"]);
-    assert!(message(src).ends_with("write that type, `[i64, string]`"));
+    assert_eq!(errors(src), ["2:44 type-mismatch"]);
+    assert!(message(src).ends_with("write that type, `[{ a: i64 }, { b: i64 }]`"));
 }
 
 #[test]

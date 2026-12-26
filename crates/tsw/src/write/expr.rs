@@ -109,6 +109,11 @@ impl<'c> Out<'c> {
             }
             Kind::Closure(f) => self.closure(*f),
             Kind::IsA(on, class) => self.is_a(on, *class),
+            Kind::Is(on, to) => {
+                self.expr(on);
+                self.holds(&on.ty, to);
+            }
+            Kind::TypeOf(on) => self.typeof_word(on),
             Kind::ErrorText(on) => self.error_text(on),
         }
     }
@@ -238,6 +243,9 @@ impl<'c> Out<'c> {
                 self.trap(TrapKind::Assert);
             }
             (Ty::Null(t, _), Ty::NullLit) => self.is_nothing(t, check),
+            (Ty::Null(a, _), Ty::Null(b, _)) if matches!(**a, Ty::Mix(..)) && a != b => {
+                self.mix_or_null(a, b, check);
+            }
             (Ty::Null(a, _), Ty::Null(b, _)) if check && a != b => {
                 let p = self.tmp(ValType::I32);
                 self.e(I::LocalTee(p));
@@ -252,8 +260,13 @@ impl<'c> Out<'c> {
                 self.not_null(a, check);
                 self.narrow(a, b, check);
             }
-            (Ty::Union(u, _) | Ty::Cases(u, ..), Ty::Struct(..) | Ty::Cases(..)) if check => {
-                self.one_of_kinds(*u, to);
+            (Ty::Mix(..), to) => self.part_of_mix(from, to, check),
+            (Ty::Union(..) | Ty::Cases(..), Ty::Struct(..) | Ty::Cases(..)) if check => {
+                let p = self.tmp(ValType::I32);
+                self.e(I::LocalTee(p));
+                self.holds(from, to);
+                self.stop_if_zero();
+                self.e(I::LocalGet(p));
             }
             (Ty::Unknown | Ty::Struct(..), Ty::Struct(st, _)) if check && from != to => {
                 self.still_a(*st);
@@ -305,7 +318,7 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    fn one_of_kinds(&mut self, u: usize, to: &Ty) {
+    pub(crate) fn is_of_kinds(&mut self, u: usize, to: &Ty) {
         let kept = self.t.members(to);
         let all = self.kind_ids(u);
         let own = self.t.unions[u].variants.iter().zip(all);
@@ -313,14 +326,10 @@ impl<'c> Out<'c> {
             .filter(|(st, _)| kept.contains(st))
             .map(|(_, id)| id)
             .collect();
-        let p = self.tmp(ValType::I32);
         let tag = self.tmp(ValType::I32);
-        self.e(I::LocalTee(p));
         self.e(I::I32Load(ma(self.tag_off(u), 2)));
         self.e(I::LocalSet(tag));
         self.is_one_of(tag, &ids);
-        self.stop_if_zero();
-        self.e(I::LocalGet(p));
     }
 
     pub(crate) fn lam_body(&mut self, lam: &'c Lam) {

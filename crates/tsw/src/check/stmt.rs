@@ -213,6 +213,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn declare(&mut self, b: &'s BindingIdentifier<'s>, id: LocalId, new: &NewVar) {
         self.f().locals[id].cell = self.sharing.cells.contains(&b.span.start);
+        self.f().declared.push((id, b.span.start));
         self.bind_var(
             b,
             Var {

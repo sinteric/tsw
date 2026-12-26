@@ -169,7 +169,8 @@ below the code's `###` heading, and their errors carry the code above.
   [Object types](#object-types).
 - A union of string literals, `type Size = "small" | "large"`, see
   [String unions](#string-unions), and one of numbers, `1 | 2 | 3`, see
-  [Number unions](#number-unions).
+  [Number unions](#number-unions). A union of kinds, `string | number`, see
+  [Unions of kinds](#unions-of-kinds).
 - A type can be made from another one, `keyof T`, `T["name"]`, `typeof x`,
   `Partial<T>`, `Pick<T, "a">`, see
   [Types made from other types](#types-made-from-other-types).
@@ -744,8 +745,8 @@ export function start(): i64 {
 ### `known-type-form`
 
 A type is a name, an array, a tuple, a function type, a union with `null`, a
-union of strings, a union of numbers, a union of object types with a `kind`,
-or one [made from other types](#types-made-from-other-types). A tuple type
+union of strings, of numbers, of object types with a `kind` or of kinds,
+`string | number`, or one [made from other types](#types-made-from-other-types). A tuple type
 names a fixed number of values.
 
 ```ts reject known-type-form
@@ -881,7 +882,9 @@ export function run(n: i64): i64 {
 
 The members of a union of object types share one field that tells them apart,
 and a literal of the union says which one it is. The field has any name, and
-in each member a string literal, `true` or `false` of its own.
+in each member a string literal, `true` or `false` of its own. Classes need no
+such field, since `x instanceof Box` tells them apart, and one object type may
+stand beside them.
 
 ```ts reject tag-in-unions
 type Shape = { kind: "dot" } | { side: i64 };
@@ -3093,8 +3096,9 @@ export function due(n: i64): string {
 
 - `type Size = "small" | "medium" | "large"` is a type whose values are
   those strings and no others. A field or parameter may write the union in
-  place: `state: "todo" | "done"`. A union of string literals takes only
-  string literals; other unions are `T | null` or made of object types, see
+  place: `state: "todo" | "done"`. A string literal beside another kind of
+  value, `"auto" | number`, is one kind of a union, see
+  [Unions of kinds](#unions-of-kinds); for object types see
   [Object types](#object-types).
 - A string literal where a union is wanted must be one of its members, and
   the compiler names the nearest member when it is not.
@@ -3182,32 +3186,6 @@ export function f(n: i64): i64 {
 }
 ```
 
-### `literals-only-union`
-
-A union of string literals takes only string literals. A value that is one
-of several shapes is a union of object types.
-
-```ts reject literals-only-union
-type Id = "none" | i64;
-
-export function f(n: i64): i64 {
-  const id: Id = n;
-  return 0;
-}
-```
-
-```ts fix literals-only-union
-type Id = { kind: "none" } | { kind: "id"; id: i64 };
-
-export function f(n: i64): i64 {
-  const id: Id = n > 0 ? { kind: "id", id: n } : { kind: "none" };
-  if (id.kind === "none") {
-    return 0;
-  }
-  return id.id;
-}
-```
-
 ### `whole-boolean-across`
 
 `true` or `false` alone as a type does not cross to the host, which could
@@ -3273,6 +3251,113 @@ export function shown(n: i64): string {
 }
 ```
 
+## Unions of kinds
+
+- `string | number` is a type whose values are strings and numbers. The kinds
+  are: strings or some strings, one number type, booleans, decimals, one list
+  type, one function type, object types and one class of the host, and any of
+  them may stand beside `null`.
+- `typeof v === "string"` says which kind a value is, and after the test `v`
+  is that kind in one branch and the others in the other. `typeof` gives
+  `"string"`, `"number"` for every number type, `"boolean"`, `"function"` and
+  `"object"` for the rest and for `null`, and `"undefined"` for what is
+  missing. A `switch (typeof v)` has a case for each kind that `v` may be.
+- `Array.isArray(v)` tells a list from the rest, and `v instanceof Box` what
+  `new Box(...)` made, a `Map`, a `Set`, a date or an object of the host.
+- `===` works between a union and one of its kinds: `size === "auto"`, after
+  which `size` is only a number where the test was false.
+- A template and `join` write a union as text when each kind can be written,
+  `${id}`, and it is a key of a `Map` or a value of a `Set` when each kind can
+  be one. The key `1` and the key `"1"` are two keys.
+- Everything else asks for one kind: `+`, a method, a field, an index and a
+  condition work after a test, see [`typeof-first`](#typeof-first).
+- `c ? "a" : 1`, `n ?? "none"`, `["a", 1]` and a function with a `return` of
+  each make a union, as in TypeScript. `||` and `&&` do not, see
+  [`one-type-both-sides`](#one-type-both-sides).
+- `parseJson` reads a union by what the text holds, when JSON writes each kind
+  in its own way: a `string` and a date are both a text there, so that union
+  has no form in JSON.
+- A union of kinds stays in the program, see
+  [`stays-in-program`](#stays-in-program).
+
+```ts example
+type Size = "auto" | number;
+type Child = string | number | Part[] | null;
+type Part = { name: string; size?: Size };
+
+function width(size: Size): string {
+  return size === "auto" ? "auto" : `${size.toFixed(1)}px`;
+}
+
+function shown(c: Child): string {
+  if (c === null) return "-";
+  if (Array.isArray(c)) {
+    return c.map((x) => `${x.name} ${width(x.size ?? "auto")}`).join(", ");
+  }
+  switch (typeof c) {
+    case "string":
+      return c.toUpperCase();
+    case "number":
+      return c.toFixed(2);
+  }
+}
+
+export function page(n: i64): string {
+  const all: Child[] = ["title", n, [{ name: "a", size: n }, { name: "b" }], null];
+  return all.map(shown).join("; ");
+}
+```
+
+### `typeof-first`
+
+A value that may be of several kinds has no `+`, method, field or index until
+the program has said which kind it is.
+
+```ts reject typeof-first
+export function next(n: i64): string {
+  const id: string | i64 = n > 9 ? "last" : n;
+  return `${id + 1}`;
+}
+```
+
+```ts fix typeof-first
+export function next(n: i64): string {
+  const id: string | i64 = n > 9 ? "last" : n;
+  if (typeof id === "string") {
+    return id;
+  }
+  return `${id + 1}`;
+}
+```
+
+### `parts-told-apart`
+
+A program tells the kinds of a union apart by `typeof`, `Array.isArray` and
+`instanceof`. Two lists, two functions, two number types or two classes of the
+host look the same to those tests, so a union has one of each: a list whose
+elements are a union, `(A | B)[]`, one number type, or an object type for each
+with a field that tells them apart.
+
+```ts reject parts-told-apart
+function count(rows: string[] | i64[]): i64 {
+  return rows.length;
+}
+
+export function run(): i64 {
+  return count(["a"]);
+}
+```
+
+```ts fix parts-told-apart
+function count(rows: readonly (string | i64)[]): i64 {
+  return rows.length;
+}
+
+export function run(): i64 {
+  return count(["a"]);
+}
+```
+
 ## Types made from other types
 
 - `keyof T` is the union of the names of the fields of `T`, or the keys of a
@@ -3287,7 +3372,7 @@ export function shown(n: i64): string {
   `Omit<T, "a">` the others. Each is an object type like one written out, and
   they go inside each other: `Partial<Omit<T, "id">>`.
 - `Exclude<U, V>` takes members out of a union and `Extract<U, V>` keeps
-  them, for unions of texts, numbers and object types:
+  them, for unions of texts, numbers, object types and kinds:
   `Extract<Shape, { kind: "circle" }>`. `NonNullable<T>` is `T` without `null`.
 - `Partial`, `Required`, `Pick` and `Omit` are for object types, not for a
   class or a union, see [`known-type-form`](#known-type-form). `Omit` takes
@@ -5220,7 +5305,7 @@ export function heavyItems(text: string): string {
   gives `line 1, items[0].count: expected a whole number, not 2.5`.
 - `T` may hold strings, booleans, every number type, `decimal`, string unions,
   `| null`, lists, tuples, object types and unions of them that a field tells
-  apart, `Record`, `Partial` of one, and the types of `Temporal` as their
+  apart, unions of kinds that JSON writes each in its own way, `Record`, `Partial` of one, and the types of `Temporal` as their
   texts. Types may hold themselves. Others are refused, see
   [`json-types`](#json-types).
 - A field that `T` does not have is passed over, and one that is missing is an
@@ -5665,7 +5750,9 @@ export function f(n: i64): i64 {
 
 A regular expression, a match and what goes through a `Map`, a `Set` or a text
 stay in the program. Give the host the pattern's text, `x.source`, or a list of
-what was found, `[...x]`. An object type with a method stays there too: give
+what was found, `[...x]`. A union of kinds, `string | i64`, stays there too:
+give the host an object type for each, `{ kind: "text"; text: string } |
+{ kind: "count"; count: i64 }`. An object type with a method stays there too: give
 the host one with a function in a field, `area: () => f64`.
 
 ```ts reject stays-in-program
@@ -5706,36 +5793,6 @@ export function run(n: i64): string {
   } catch (e) {
     return String(e);
   }
-}
-```
-
-### `no-unions-across`
-
-A union of types that are not object types, like `string | i64`, does not
-exist, in the program or at the host: make an object type for each, with a
-field that tells them apart.
-
-```ts reject no-unions-across
-declare function total(rs: (string | i64)[]): i64;
-
-export function f(n: i64): i64 {
-  return total([n]);
-}
-```
-
-```ts fix no-unions-across
-type Pick = { kind: "text"; text: string } | { kind: "number"; n: i64 };
-
-export function total(rs: Pick[]): i64 {
-  let out = 0;
-  for (const r of rs) {
-    if (r.kind === "number") {
-      out = out + r.n;
-    } else {
-      out = out + r.text.length;
-    }
-  }
-  return out;
 }
 ```
 
@@ -6276,8 +6333,10 @@ export function f(): i64 {
 
 `x instanceof Box` says whether `new Box(...)` made `x`, and then `x` is a
 `Box` in the code after the test. The left side is an object whose type a
-`Box` fits, an error or `unknown`. The right side is a class without type
-parameters, or `Error`. A test that can never hold is an error: a class that
+`Box` fits, a union that has a `Box` among its kinds, an error or `unknown`.
+The right side is a class without type parameters, or `Error`; for a union it
+may be a class with type parameters, `Map`, `Set`, a date such as
+`Temporal.PlainDate` or a class of the host too. A test that can never hold is an error: a class that
 does not fit the type of `x`, or two classes where neither is made from the
 other.
 
@@ -6866,8 +6925,8 @@ error.
 ```ts reject checked-per-use
 function total<T>(xs: T[]): i64 {
   let t = 0;
-  for (let i = 0; i < xs.length; i++) {
-    t += xs[i] ?? 0;
+  for (const x of xs) {
+    t += x;
   }
   return t;
 }
@@ -6880,8 +6939,8 @@ export function f(): i64 {
 ```ts fix checked-per-use
 function total<T>(xs: T[]): i64 {
   let t = 0;
-  for (let i = 0; i < xs.length; i++) {
-    t += xs[i] ?? 0;
+  for (const x of xs) {
+    t += x;
   }
   return t;
 }

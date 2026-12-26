@@ -125,8 +125,7 @@ fn a_switch_on_every_number_needs_no_default() {
 #[test]
 fn a_type_of_numbers_that_cannot_be() {
     let cases = [
-        ("1 | \"a\"", "literals-only-union"),
-        ("1 | string", "no-unions-across"),
+        ("1 | f32", "parts-told-apart"),
         ("9007199254740993", "number-in-range"),
         ("{ s: 200; a: i64 } | { s: 404; b: i64 }", "tag-in-unions"),
     ];

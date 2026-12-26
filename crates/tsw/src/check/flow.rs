@@ -159,6 +159,21 @@ impl Flow {
         self.facts.remove(&root);
     }
 
+    pub(crate) fn without(&self, changed: &[LocalId], fields: bool) -> Flow {
+        let mut left = self.clone();
+        left.facts.retain(|root, at| {
+            at.retain(|(names, _)| {
+                if names.is_empty() {
+                    !changed.contains(root)
+                } else {
+                    !fields && !changed.contains(root)
+                }
+            });
+            !at.is_empty()
+        });
+        left
+    }
+
     pub(crate) fn closed(&self, lets: &[(LocalId, u32)], start: u32) -> Flow {
         let mut facts = Facts::new();
         for (root, at) in &self.facts {
@@ -322,6 +337,11 @@ impl Check<'_> {
     }
 
     fn wider(&self, a: &Fact, b: &Fact) -> Option<Fact> {
+        let whole = |f: &Fact| f.clone().opened().held();
+        let of_kinds = self.wider_ty(&whole(a), &whole(b));
+        if let Some(ty) = of_kinds.filter(|t| matches!(t.there(), Ty::Mix(..))) {
+            return Some(Fact::bare(ty));
+        }
         let (a, b) = (&a.clone().opened(), &b.clone().opened());
         let known = match (&a.ty, &b.ty) {
             (Ty::Never | Ty::NullLit, _) => b.known.clone(),
@@ -345,7 +365,11 @@ impl Check<'_> {
             (Ty::Null(a, n), b) | (b, Ty::Null(a, n)) => {
                 self.wider_ty(a, b).map(|t| t.or(Some(*n)))
             }
-            (a, b) => self.t.joined(a, b),
+            (a, b) => {
+                let both = |a: &Ty, b: &Ty| self.wider_ty(a, b);
+                let met = self.t.joined(a, b);
+                met.or_else(|| self.t.kinds_met(a, b, &both))
+            }
         }
     }
 
@@ -354,6 +378,7 @@ impl Check<'_> {
             Ty::Null(t, _) => self.every_value(t, k),
             Ty::Bool => k.vals.len() == 2,
             Ty::Is(_) => !k.is_empty(),
+            Ty::Mix(..) => true,
             Ty::Lits(set) => k.vals.len() == self.t.lits[*set].members.len(),
             _ => false,
         }
@@ -456,6 +481,19 @@ impl Check<'_> {
                 (ty.or(Some(*n)), holds)
             }
             (Ty::Null(t, _), o) => self.reduced(t, o),
+            (Ty::Mix(..), Ty::Mix(..)) => {
+                let own = self.t.parts(own);
+                let left = |t: Option<&Ty>| {
+                    let t = t?;
+                    let o = own.iter().find(|o| self.t.same_kind(o, t))?;
+                    Some(self.reduced(t, o).0)
+                };
+                (self.t.only(declared, &left), false)
+            }
+            (Ty::Mix(..), own) => match self.t.part_for(declared, own) {
+                Some(part) => self.reduced(&part, own),
+                None => (declared.clone(), false),
+            },
             (Ty::Union(u, r), own) => match self.t.cases_in(*u, own) {
                 Some(cases) => (self.t.of_cases(*u, &cases, *r), false),
                 None => (declared.clone(), false),

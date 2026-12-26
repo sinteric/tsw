@@ -50,8 +50,8 @@ impl Check<'_> {
                 let fits = self.t.members(from).into_iter();
                 let fits = fits.filter(|m| self.t.assignable(&Ty::Struct(*m, Ro::Mut), to));
                 (fits.count() > 0).then(|| {
-                    let tag = &self.t.unions[*u].tag;
-                    format!(" (only some members of it fit: test `.{tag}` first)")
+                    let how = self.t.how_to_tell(*u);
+                    format!(" (only some members of it fit: {how} first)")
                 })
             }
             _ => None,

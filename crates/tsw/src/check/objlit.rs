@@ -130,17 +130,15 @@ impl<'s> Check<'s> {
                 Ok(Copied { x, st, ro })
             }
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
-            Ty::Union(u, _) | Ty::Cases(u, ..) => {
-                let tag = &self.t.unions[u].tag;
-                fail(
-                    e.span(),
-                    "check-kind-first",
-                    format!(
-                        "a spread copies one member of {}: test `.{tag}` first",
-                        self.name(&x.ty)
-                    ),
-                )
-            }
+            Ty::Union(u, _) | Ty::Cases(u, ..) => fail(
+                e.span(),
+                "check-kind-first",
+                format!(
+                    "a spread copies one member of {}: {} first",
+                    self.name(&x.ty),
+                    self.t.how_to_tell(u)
+                ),
+            ),
             _ if self.dated(&x.ty).is_some() => fail(
                 e.span(),
                 SPREAD_RULE,
@@ -286,6 +284,9 @@ impl<'s> Check<'s> {
     fn picked(&mut self, u: usize, items: &[Item<'s>], span: Span) -> C<(usize, Read)> {
         let mut read = None;
         let tag = self.t.unions[u].tag.clone();
+        if tag.is_empty() {
+            return self.only_plain(u, span).map(|st| (st, None));
+        }
         let value = match items.iter().rfind(|i| self.gives(i, &tag)) {
             Some(Item::Field(f)) => {
                 let (value, x) = self.tag_value(f.value)?;
@@ -321,6 +322,22 @@ impl<'s> Check<'s> {
                     "{} has no member with `{tag}: {}`",
                     self.t.unions[u].name,
                     value.shown()
+                ),
+            ),
+        }
+    }
+
+    fn only_plain(&self, u: usize, span: Span) -> C<usize> {
+        let def = &self.t.unions[u];
+        let plain = |i: &&usize| self.t.made_name(**i).is_none();
+        match def.variants.iter().find(plain) {
+            Some(st) => Ok(*st),
+            None => fail(
+                span,
+                "new-for-classes",
+                format!(
+                    "each member of {} is made with `new`, not with an object literal",
+                    def.name
                 ),
             ),
         }

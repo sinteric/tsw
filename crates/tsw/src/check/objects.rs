@@ -464,9 +464,13 @@ impl<'s> Check<'s> {
                 }
             }
         }
-        let tag = self.tag_of(&all, u.span)?;
+        let made: Vec<usize> = all.iter().map(|(i, _)| *i).collect();
+        let tag = match self.tag_of(&all, u.span) {
+            Err(_) if self.t.told_by_make(&made) => String::new(),
+            tag => tag?,
+        };
         for &(i, _) in &all {
-            if self.variants.remove(&i) {
+            if self.variants.remove(&i) && !tag.is_empty() {
                 let p = self.t.field_named(i, &tag).expect("each case has the tag");
                 let kind = self.t.only_value(&self.t.fields(i)[p].1);
                 let kind = kind.expect("a tag is one literal").shown();

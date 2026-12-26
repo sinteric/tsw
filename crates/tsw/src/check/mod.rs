@@ -53,6 +53,7 @@ mod left_out;
 mod library;
 mod literal;
 mod loops;
+mod made;
 mod members;
 mod named;
 mod nested;
@@ -61,6 +62,7 @@ mod objects;
 mod objlit;
 mod operators;
 mod optional;
+mod parts;
 mod powers;
 mod readonly;
 mod recall;
@@ -79,6 +81,7 @@ mod temporal;
 mod through;
 mod tries;
 mod tuples;
+mod typeofs;
 mod unclear;
 mod undo;
 mod values;
@@ -88,8 +91,10 @@ mod wires;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;
-pub(crate) use regex::PATTERN;
+
+pub(crate) use regex::{MATCH, PATTERN};
 use through::Through;
+pub(crate) use typeofs::{WORDS, none_word};
 pub(crate) use values::kept_in_env;
 pub(crate) use widen::mixed;
 
@@ -249,6 +254,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) closure: Option<Closure>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) lets: Vec<(LocalId, u32)>,
+    pub(crate) declared: Vec<(LocalId, u32)>,
     pub(crate) cuts: Vec<Cut<'s>>,
     pub(crate) chains: HashMap<Span, Learned<'s>>,
 }
@@ -275,6 +281,7 @@ impl Frame<'_> {
             closure: None,
             sets: vec![],
             lets: vec![],
+            declared: vec![],
             cuts: vec![],
             chains: HashMap::new(),
         }
@@ -342,6 +349,7 @@ pub(crate) struct Check<'s> {
     pub(crate) widenings: Widenings,
     pub(crate) slot: Option<(Span, bool)>,
     pub(crate) heads: HashMap<(usize, u32), Flow>,
+    pub(crate) refused_loops: HashSet<(usize, u32)>,
     pub(crate) frames: Vec<Frame<'s>>,
     pub(crate) regexes: Vec<Regex>,
     pub(crate) regex_at: HashMap<&'s str, usize>,
@@ -395,7 +403,7 @@ impl<'s> Check<'s> {
             entry_from: input.entry_from,
             library_from: input.library_from,
             world: input.world,
-            t: Types::default(),
+            t: Types::start(),
             diags: vec![],
             spaces: HashSet::new(),
             aliases: HashMap::new(),
@@ -448,6 +456,7 @@ impl<'s> Check<'s> {
             widenings: Widenings::new(),
             slot: None,
             heads: HashMap::new(),
+            refused_loops: HashSet::new(),
             frames: vec![],
             regexes: vec![],
             regex_at: HashMap::new(),

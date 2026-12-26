@@ -1,1 +1,1 @@
-4:19: in `total<string>` called at 10:10: expected string, got i64 [checked-per-use]
+4:10: in `total<string>` called at 10:10: expected i64, got string [checked-per-use]

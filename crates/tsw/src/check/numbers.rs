@@ -365,6 +365,9 @@ impl<'s> Check<'s> {
         if let Ty::Null(..) = t {
             return self.maybe_null(t, span);
         }
+        if let Ty::Mix(..) = t {
+            return self.one_part_first(t, span);
+        }
         fail(
             span,
             "type-mismatch",

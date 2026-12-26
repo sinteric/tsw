@@ -56,6 +56,16 @@ impl Links<'_> {
             (Ty::Null(a, _), b) => self.types(a, b),
             (a, Ty::Null(b, _)) => self.types(a, b),
             (Ty::Array(a, ..), Ty::Array(b, ..)) => self.types(a, b),
+            (Ty::Mix(..), b) => {
+                for a in self.t.parts(a) {
+                    self.types(&a, b);
+                }
+            }
+            (a, Ty::Mix(..)) => {
+                for b in self.t.parts(b) {
+                    self.types(a, &b);
+                }
+            }
             (a, b) if holds_objects(a) && holds_objects(b) => {
                 let to = self.t.members(b);
                 for a in self.t.members(a) {
@@ -92,6 +102,11 @@ impl Links<'_> {
                 }
             }
             Ty::Array(t, ..) | Ty::Null(t, _) => self.unions_in(t),
+            Ty::Mix(..) => {
+                for t in self.t.parts(t) {
+                    self.unions_in(&t);
+                }
+            }
             _ => {}
         }
     }

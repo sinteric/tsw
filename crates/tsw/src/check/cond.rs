@@ -74,6 +74,7 @@ impl<'s> Check<'s> {
             Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
                 return self.instance_test(b);
             }
+            Expression::CallExpression(c) if self.is_list_test(c)? => return self.list_test(c),
             Expression::BooleanLiteral(b) => {
                 let x = Expr::new(Kind::Bool(b.value), Ty::Bool, b.span);
                 let x = x.with(Some(Known::one(Value::Bool(b.value))));
@@ -130,7 +131,8 @@ impl<'s> Check<'s> {
                 "boolean-conditions",
                 "condition must be a value, and this is void",
             ),
-            _ if matches!(t, Ty::Null(..)) => Ok(()),
+            _ if matches!(t, Ty::Null(..)) && !matches!(inner, Ty::Mix(..)) => Ok(()),
+            Ty::Mix(..) => self.one_part_first(t, span),
             _ => fail(
                 span,
                 "never-null",
@@ -327,6 +329,7 @@ impl<'s> Check<'s> {
             Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
                 return self.instance_test(b);
             }
+            Expression::CallExpression(c) if self.is_list_test(c)? => return self.list_test(c),
             Expression::BooleanLiteral(_) => return self.cond(e),
             _ => {}
         }
@@ -383,7 +386,7 @@ impl<'s> Check<'s> {
         let mut kept = vec![];
         for p in parts.iter().rev() {
             let f = self.part(and, p, false);
-            ty = match self.both_types(&f.ty.clone().value(), &ty) {
+            ty = match self.one_kind(&f.ty.clone().value(), &ty) {
                 Some(t) => t,
                 None => return self.no_one_type(l, and, &f.ty, &ty),
             };

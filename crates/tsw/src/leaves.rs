@@ -13,6 +13,12 @@ use crate::check::is_array_method;
 use crate::library::PREFIX;
 use crate::syntax::unparen;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Set {
+    pub(crate) at: u32,
+    pub(crate) declared: Option<u32>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Sharing {
     pub(crate) shared: HashSet<u32>,
@@ -20,6 +26,7 @@ pub(crate) struct Sharing {
     pub(crate) cells: HashSet<u32>,
     pub(crate) why: HashMap<u32, Span>,
     pub(crate) last: HashMap<u32, u32>,
+    pub(crate) sets: Vec<Set>,
     pub(crate) recursive: HashSet<u32>,
     pub(crate) needs: HashMap<u32, Vec<u32>>,
 }
@@ -77,6 +84,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     let mut f = Found::default();
     let mut out = Sharing {
         last: last_sets(sem),
+        sets: all_sets(sem),
         ..Sharing::default()
     };
     for n in sem.nodes().iter() {
@@ -127,6 +135,32 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     w.local_fn_refs(&mut f, &leaves, &mut out);
     w.spread(f, &mut out);
     out
+}
+
+fn all_sets(sem: &Semantic<'_>) -> Vec<Set> {
+    let scoping = sem.scoping();
+    let mut all = vec![];
+    for s in scoping.symbol_ids() {
+        let declared = Some(scoping.symbol_span(s).start);
+        let sets = scoping.get_resolved_references(s).filter(|r| r.is_write());
+        all.extend(sets.map(|r| Set {
+            at: sem.nodes().get_node(r.node_id()).kind().span().start,
+            declared,
+        }));
+    }
+    let of_field = |target: &AssignmentTarget<'_>| target.as_member_expression().is_some();
+    all.extend(sem.nodes().iter().filter_map(|n| {
+        let at = match n.kind() {
+            AstKind::AssignmentExpression(a) if of_field(&a.left) => a.span.start,
+            AstKind::UpdateExpression(u) if u.argument.as_member_expression().is_some() => {
+                u.span.start
+            }
+            _ => return None,
+        };
+        Some(Set { at, declared: None })
+    }));
+    all.sort_unstable_by_key(|s| s.at);
+    all
 }
 
 fn last_sets(sem: &Semantic<'_>) -> HashMap<u32, u32> {

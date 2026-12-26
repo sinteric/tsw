@@ -144,7 +144,9 @@ call, so the budget covers the work between two awaits.
     conversion and copy written out); `write/` turns that program into wasm
     with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
     follows what each place is known to hold along the paths through a body,
-    by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
+    by type and by literal value (`known.rs`), as `tsc` does; a loop whose body does not check with
+    what was known before it is checked once more without what was known of the
+    variables it sets (`check/loops.rs`); `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and
     `check/unclear.rs` refuses one that would take a `0` or empty text as
     missing; every
@@ -255,7 +257,9 @@ call, so the budget covers the work between two awaits.
     only when it calls a function of the program. `check/targs.rs` works out
     type arguments: from the receiver, then the plain arguments, then the
     place the result goes to, then what an arrow returns. `check/adapt.rs`
-    passes a function where more arguments are given than it takes. `write/throws.rs`
+    passes a function where more arguments are given than it takes, or values of
+    a narrower type, `string` where it takes `string | i64`; a whole number does
+    not become a `number` this way. `write/throws.rs`
     finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
     after each call of one, and the jumps through `finally`.
@@ -267,6 +271,15 @@ call, so the budget covers the work between two awaits.
     `1 | 2 | 3`, is `Ty::Nums` (`types.rs`), the type of a place only: a value
     read from it is a plain number with the numbers it may be as its `known`,
     so it calculates as one, and it stays in the program.
+    A union of kinds, `string | number`, is `Ty::Mix` (`mixes.rs`), a list of
+    its types with one of each `Sort`; `| null` stays outside it. A value of one
+    is the address of a box whose type says which kind it holds, and an object
+    or a list in one is boxed as well. `check/parts.rs` puts a value into one
+    and refuses what needs one kind first, `check/typeofs.rs` checks `typeof`
+    and `Array.isArray`, `check/made.rs` `instanceof` over kinds, classes, maps,
+    dates and the host's classes, and `write/mixes.rs` writes the boxes and the
+    tests. `kinds_met` makes one where a conditional, `??`, a list or two ways
+    through the code give different kinds.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
     `crossed.rs` walks every type that crosses. For a map, a set, a record and a
@@ -686,7 +699,9 @@ that `crates/harness/package-lock.json` pins.
   regular expressions, written or read with `parseRegExp`, over random texts
   (`crates/harness/src/generator/patterns.rs`), and one in sixteen that reads
   JSON texts, whole, cut short and changed, into random types and writes them
-  again (`crates/harness/src/generator/json.rs`), and one in sixteen with classes of
+  again (`crates/harness/src/generator/json.rs`), and one in sixteen with unions
+  of random kinds, changed and tested in every way
+  (`crates/harness/src/generator/kinds.rs`), and one in sixteen with classes of
   random fields, getters, setters and static members, private ones too, called
   through an interface next to objects written as literals
   (`crates/harness/src/generator/members.rs`);
@@ -756,6 +771,14 @@ that `crates/harness/package-lock.json` pins.
   and on wasmtime, kept functions, map keys, an `await` with a compaction and
   JSON. `tests/corpus/number_unions.ts` runs them against Node, and generated
   programs have them as fields, as keys and in JSON.
+- `crates/tsw/tests/plain_unions.rs`: what a value of several kinds refuses
+  before a test and which test the error names, tests that always give the same,
+  the kinds that nothing tells apart, unions made of others and taken apart, and
+  that they stay in the program. `crates/tsw-host/tests/plain_unions.rs`: on
+  wasmi and on wasmtime, values of every kind that a kept function holds and
+  that go on after an `await` and a compaction, constant ones, the memory of one
+  that changes its kind and JSON. `tests/corpus/plain_unions*.ts` run them
+  against Node.
 - `crates/tsw/tests/class_members.rs`: the errors of `#name`s, getters and
   setters, static members and a private constructor, and the fix of a static
   field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and

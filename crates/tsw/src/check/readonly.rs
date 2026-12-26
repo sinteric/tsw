@@ -51,6 +51,8 @@ impl<'s> Check<'s> {
         };
         let place = if shared || has_parts(got) {
             String::new()
+        } else if let Some(class) = self.t.class_in(got) {
+            format!(", or write `readonly` at every field of `{class}`")
         } else {
             format!(
                 ", or declare that place as {}",

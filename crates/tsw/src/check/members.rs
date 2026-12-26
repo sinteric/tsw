@@ -1,5 +1,5 @@
 use oxc_ast::ast::{ComputedMemberExpression, Expression, NewExpression, StaticMemberExpression};
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, StrOp, Target};
 use crate::known::{Known, Value};
@@ -43,6 +43,7 @@ impl<'s> Check<'s> {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             Ty::Null(..) => return self.maybe_null(ot, span),
             Ty::Unknown => return self.unknown_member(name, span),
+            Ty::Mix(..) => return self.parts_at(ot, name, span),
             _ => return self.no_field(ot, name, span),
         };
         let at: Vec<Option<usize>> = ids.iter().map(|i| self.t.field_named(*i, name)).collect();
@@ -89,7 +90,6 @@ impl<'s> Check<'s> {
         let (Ty::Union(u, _) | Ty::Cases(u, _, _)) = ot else {
             unreachable!("one object type has the field or not")
         };
-        let tag = &self.t.unions[*u].tag;
         let all = self.t.members(ot);
         let whole = self.name(ot);
         let why = if all.iter().any(|i| self.t.field_named(*i, name).is_none()) {
@@ -100,7 +100,7 @@ impl<'s> Check<'s> {
         fail(
             span,
             "check-kind-first",
-            format!("{why}: test `.{tag}` first"),
+            format!("{why}: {} first", self.t.how_to_tell(*u)),
         )
     }
 
@@ -341,6 +341,9 @@ impl<'s> Check<'s> {
             let key = self.record_key(&own, &c.expression)?;
             let x = self.record_at(&own, on, key, c.span)?;
             return self.maybe_known(c, x);
+        }
+        if let Ty::Mix(..) = on.ty.there() {
+            return self.one_part_first(&on.ty, c.object.span());
         }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;

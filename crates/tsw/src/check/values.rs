@@ -408,8 +408,8 @@ impl<'s> Check<'s> {
             asy: ft.asy,
             ..(*sig).clone()
         });
-        let fewer = self.takes_fewer(&sig, &ft);
-        if !fewer && !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
+        let as_it_is = self.t.read_as(&Ty::Fn(own), &Ty::Fn(k));
+        if !as_it_is && !self.goes_through(&sig, &ft) {
             return fail(at, "type-mismatch", format!("`{n}` is not {want}"));
         }
         if asy != ft.asy {
@@ -447,7 +447,11 @@ impl<'s> Check<'s> {
         }
         let func = self.named_func(n, target, own, at);
         let x = Expr::new(Kind::Closure(func), Ty::Fn(own), at);
-        Ok(if fewer { self.passing_fewer(x, k) } else { x })
+        Ok(if as_it_is {
+            x
+        } else {
+            self.passed_through(x, k)
+        })
     }
 
     fn named_func(&mut self, n: &str, target: Target, k: usize, span: Span) -> FuncId {

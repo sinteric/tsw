@@ -315,6 +315,7 @@ impl<'s> Check<'s> {
             Rhs::One => match t {
                 Ty::Num(n) if n.is_float() => Expr::new(Kind::Float(1.0), t.clone(), span),
                 Ty::Num(_) => Expr::new(Kind::Int(1), t.clone(), span),
+                Ty::Mix(..) => return self.many_parts(t, None, span),
                 _ => return fail(span, "known-operator", "++/-- needs a number"),
             },
         };
@@ -575,6 +576,9 @@ impl<'s> Check<'s> {
             let path = self.path_of_index(c)?;
             let from = Origin::of(&c.object).element();
             return Ok(self.record_spot(&own, (on, key), from, path));
+        }
+        if let Ty::Mix(..) = on.ty.there() {
+            return self.one_part_first(&on.ty, c.object.span());
         }
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;

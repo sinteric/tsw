@@ -44,16 +44,17 @@ impl<'c> Out<'c> {
         self.help(F_ITOS);
     }
 
-    fn text_of(&mut self, t: &Ty) {
+    pub(crate) fn text_of(&mut self, t: &Ty) {
         match t {
             Ty::Lits(set) => self.widen(*set),
-            Ty::Num(n) => self.num_text(*n),
+            Ty::Mix(..) => self.text_of_mix(t),
+            Ty::Num(n) | Ty::Nums(n, _) => self.num_text(*n),
             Ty::Places => self.num_text(Num::U8),
             Ty::Dec => {
                 self.uses_dec = true;
                 self.help(F_DTOS);
             }
-            Ty::Bool => {
+            Ty::Bool | Ty::Is(_) => {
                 let (yes, no) = (self.intern("true"), self.intern("false"));
                 let v = self.tmp(ValType::I32);
                 self.e(I::LocalSet(v));

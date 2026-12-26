@@ -33,10 +33,14 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    fn hash_of(&mut self, t: &Ty) {
+    pub(crate) fn hash_of(&mut self, t: &Ty) {
         match t {
             Ty::Str => {
                 self.e(I::Call(self.fb + F_SHASH));
+                return;
+            }
+            Ty::Mix(..) => {
+                self.hash_of_mix(t);
                 return;
             }
             Ty::Num(n) | Ty::Nums(n, _) if n.is_float() => self.float_bits(*n),
@@ -79,7 +83,7 @@ impl<'c> Out<'c> {
         self.e(I::I64ReinterpretF64);
     }
 
-    fn no_sign_on_zero(&mut self, n: Num) {
+    pub(crate) fn no_sign_on_zero(&mut self, n: Num) {
         if n == Num::F32 {
             self.e(I::F32Const(0.0.into()));
             self.e(I::F32Add);
@@ -91,6 +95,10 @@ impl<'c> Out<'c> {
 
     pub(crate) fn key_kept(&mut self, k: &'c Expr) {
         self.expr(k);
+        if let mix @ Ty::Mix(..) = k.ty.there() {
+            self.mix_kept(mix, matches!(k.ty, Ty::Null(..)));
+            return;
+        }
         let n = k.ty.there().num().expect("only a float is changed");
         if !matches!(k.ty, Ty::Null(..)) {
             self.no_sign_on_zero(n);

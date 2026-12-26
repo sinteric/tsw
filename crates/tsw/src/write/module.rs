@@ -17,6 +17,7 @@ use crate::layout::{
     G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RMODE, G_SITE, G_STACK, G_THROWN, G_TO, INBOX_LEN,
     N_HELPERS, STACK_AT, THROWN_SIZE, TID_RAW, ma,
 };
+use crate::mixes::ANY_FN;
 use crate::regex::help;
 use crate::runtime::{self, helpers};
 use crate::sites::{
@@ -283,6 +284,7 @@ impl Out<'_> {
 
     fn may_be_host(&self, t: &Ty) -> bool {
         match t {
+            Ty::Fn(ANY_FN) => self.keep_idx.is_some(),
             Ty::Fn(k) | Ty::Method(k) => self.crossing.one(&self.t, *k).is_some(),
             Ty::Null(x, _) => self.may_be_host(x),
             _ => false,

@@ -174,6 +174,13 @@ impl Printer<'_> {
             }
             Declaration::ClassDeclaration(c) => {
                 if c.declare {
+                    if let Some(id) = &c.id {
+                        let name = &id.name;
+                        let _ = writeln!(
+                            self.out,
+                            "const {name} = typeof __{name} === \"function\" ? __{name} : null;"
+                        );
+                    }
                     return Ok(());
                 }
                 self.class(c)
@@ -906,6 +913,11 @@ impl Printer<'_> {
                     self.w(")");
                 }
             }
+            UnaryOperator::Typeof => {
+                self.w("__typeof(");
+                self.expr(&u.argument)?;
+                self.w(")");
+            }
             UnaryOperator::LogicalNot => {
                 self.w("(!");
                 self.paren(&u.argument)?;
@@ -1040,7 +1052,10 @@ impl Printer<'_> {
         if let Expression::StaticMemberExpression(m) = &c.callee
             && is_named(&m.object, "Array")
         {
-            self.w("__from");
+            self.w(match &m.property.name[..] {
+                "isArray" => "Array.isArray",
+                _ => "__from",
+            });
             return self.args(&c.arguments);
         }
         if let Expression::StaticMemberExpression(m) = &c.callee

@@ -35,6 +35,7 @@ mod iface;
 mod ints;
 mod keys;
 mod lits;
+mod mixes;
 mod module;
 mod nums;
 mod object;

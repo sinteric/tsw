@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use oxc_ast::ast::{
     BindingPattern, DoWhileStatement, Expression, ForOfStatement, ForStatement, ForStatementInit,
     ForStatementLeft, WhileStatement,
@@ -5,6 +7,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, ForOf, Kind, Loop, Stmt, StmtKind};
+use crate::leaves::Set;
 use crate::types::Ty;
 
 use super::cond::Test;
@@ -26,6 +29,7 @@ impl<'s> Check<'s> {
         if let Some(known) = self.heads.get(&key).filter(|h| h.live && head.live) {
             head = self.join(head, known.clone());
         }
+        let mut before: Option<(Flow, HashMap<_, _>, usize)> = None;
         loop {
             self.f().flow = head.clone();
             let m = self.mark();
@@ -35,6 +39,24 @@ impl<'s> Check<'s> {
             let back = self.take_flow();
             let next = self.join(head.clone(), back);
             if next == head {
+                let wrong = self.diags.len() - m.diags;
+                let free = match before.take() {
+                    Some((own, heads, fewest)) if wrong >= fewest => {
+                        self.refused_loops.insert(key);
+                        self.heads = heads;
+                        Some(own)
+                    }
+                    None if wrong > 0 && !self.refused_loops.contains(&key) => {
+                        before = Some((head.clone(), self.heads.clone(), wrong));
+                        Some(self.unlearned(&head, at))
+                    }
+                    _ => None,
+                };
+                if let Some(other) = free.filter(|f| *f != head) {
+                    self.undo(&m);
+                    head = other;
+                    continue;
+                }
                 self.heads.insert(key, head);
                 self.f().flow = self.join(exit, own.breaks);
                 return made;
@@ -42,6 +64,21 @@ impl<'s> Check<'s> {
             self.undo(&m);
             head = next;
         }
+    }
+
+    fn unlearned(&self, head: &Flow, at: Span) -> Flow {
+        let sets = &self.sharing.sets;
+        let from = sets.partition_point(|s| s.at < at.start);
+        let inside = sets[from..].iter().take_while(|s| s.at < at.end);
+        let (whole, fields): (Vec<&Set>, Vec<&Set>) = inside.partition(|s| s.declared.is_some());
+        let changed = |start: u32| whole.iter().any(|s| s.declared == Some(start));
+        let declared = self
+            .fr()
+            .declared
+            .iter()
+            .filter(|(_, start)| changed(*start));
+        let changed: Vec<_> = declared.map(|(id, _)| *id).collect();
+        head.without(&changed, !fields.is_empty())
     }
 
     pub(crate) fn join_continues(&mut self) {
@@ -204,6 +241,7 @@ impl<'s> Check<'s> {
                     Some((e.span(), entries)),
                 )
             }
+            t if matches!(t.there(), Ty::Mix(..)) => self.one_part_first(t, e.span()),
             t => fail(
                 e.span(),
                 "for-of-arrays",

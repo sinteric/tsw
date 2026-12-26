@@ -35,13 +35,25 @@ pub(crate) fn root_ident<'s>(e: &'s Expression<'s>) -> Option<&'s IdentifierRefe
 }
 
 pub(crate) fn peel(x: Expr) -> Expr {
-    match x.kind {
-        Kind::Narrow(inner, _) if matches!(inner.ty, Ty::Null(..)) => Expr {
+    let Kind::Narrow(inner, sure) = x.kind else {
+        return x;
+    };
+    if !matches!(inner.ty, Ty::Null(..)) || matches!(x.ty, Ty::Null(..)) {
+        let kind = Kind::Narrow(inner, sure);
+        return Expr { kind, ..x };
+    }
+    let ty = match x.ty {
+        Ty::Never | Ty::NullLit => inner.ty.clone(),
+        ty => ty.or(inner.ty.nil()),
+    };
+    if ty == inner.ty {
+        return Expr {
             known: x.known,
             ..*inner
-        },
-        kind => Expr { kind, ..x },
+        };
     }
+    let kind = Kind::Narrow(inner, sure);
+    Expr { kind, ty, ..x }
 }
 
 const NULL_LEFT: &str = "`null ??` always gives its right side: write that alone";
@@ -59,6 +71,14 @@ impl<'s> Check<'s> {
 
     fn expr_in(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let exp = exp.filter(|t| takes_open(e) || !self.t.open(t));
+        let part = match exp.map(Ty::there) {
+            Some(mix @ Ty::Mix(..)) if !passes_on(e) => Some(self.part_meant(mix, e)),
+            _ => None,
+        };
+        let exp = match &part {
+            Some(part) => part.as_ref(),
+            None => exp,
+        };
         if let Some(Ty::Fn(k)) = exp.map(Ty::there)
             && let Some(x) = self.fn_value(e, *k)?
         {
@@ -276,6 +296,7 @@ impl<'s> Check<'s> {
                             Some((u.span, fix)),
                         );
                     }
+                    Ty::Mix(..) => return self.one_part_first(&x.ty, u.argument.span()),
                     t => {
                         return fail(
                             u.span,
@@ -311,11 +332,7 @@ impl<'s> Check<'s> {
                 let ty = x.ty.clone();
                 Ok(Expr::new(Kind::Flip(Box::new(x)), ty, u.span))
             }
-            UnaryOperator::Typeof => fail(
-                u.span,
-                "known-operator",
-                "`typeof` is not allowed: types are known statically; use `=== null` or `.kind`",
-            ),
+            UnaryOperator::Typeof => self.typeof_value(u),
             _ => fail(
                 u.span,
                 "known-operator",
@@ -328,7 +345,11 @@ impl<'s> Check<'s> {
         if let Expression::ConditionalExpression(c) = unparen(e) {
             return self.either(c, Some(t).filter(|t| **t != Ty::NullLit));
         }
-        let hint = match (t.plain_lits(), unparen(e)) {
+        let lits = match t.there() {
+            Ty::Mix(all) => all.iter().find_map(Ty::plain_lits),
+            _ => t.plain_lits(),
+        };
+        let hint = match (lits, unparen(e)) {
             (Some(set), Expression::StringLiteral(s)) => {
                 let known = s
                     .value
@@ -336,9 +357,9 @@ impl<'s> Check<'s> {
                     .is_some_and(|v| self.t.lit_index(set, v).is_some());
                 known.then_some(t)
             }
-            (Some(_), _) => None,
-            (None, Expression::ObjectExpression(_)) if self.t.holds_literals(t) => None,
-            (None, Expression::LogicalExpression(_)) => None,
+            (Some(_), _) if t.plain_lits().is_some() => None,
+            (_, Expression::ObjectExpression(_)) if self.t.holds_literals(t) => None,
+            (_, Expression::LogicalExpression(_)) => None,
             _ if *t == Ty::NullLit => None,
             _ => Some(t),
         };
@@ -381,6 +402,14 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn both_types(&self, x: &Ty, y: &Ty) -> Option<Ty> {
+        self.one_kind(x, y).or_else(|| {
+            let both = |a: &Ty, b: &Ty| self.one_kind(a, b);
+            let met = self.t.kinds_met(x.there(), y.there(), &both)?;
+            Some(met.or(x.nil()).or(y.nil()))
+        })
+    }
+
+    pub(crate) fn one_kind(&self, x: &Ty, y: &Ty) -> Option<Ty> {
         let text = Ty::Str;
         let fit = |t: &Ty| self.t.assignable(x, t) && self.t.assignable(y, t);
         Some(match (x, y) {
@@ -390,7 +419,7 @@ impl<'s> Check<'s> {
             (x, y) if self.t.assignable(x, y) => y.clone(),
             _ if fit(&text) => text,
             (x, y) if x.nil().is_some() || y.nil().is_some() => {
-                let there = self.both_types(x.there(), y.there())?;
+                let there = self.one_kind(x.there(), y.there())?;
                 there.or(x.nil()).or(y.nil())
             }
             _ => return None,
@@ -615,7 +644,7 @@ impl<'s> Check<'s> {
                 }
                 _ if !named => match self.element_or_wider(a, e, &el) {
                     Ok(x) => x,
-                    Err(f) => match self.element_joined(e, &el.ty) {
+                    Err(f) => match self.elements_joined(a, e, &el.ty) {
                         Some(t) => return self.array(a, Some(&Ty::arr(t))),
                         None => return Err(self.other_kind(e, &el.ty, f)),
                     },
@@ -646,9 +675,24 @@ impl<'s> Check<'s> {
         done
     }
 
-    fn element_joined(&mut self, e: &'s Expression<'s>, el: &Ty) -> Option<Ty> {
-        let own = self.tried(|s| s.expr(e, None).map(|x| x.ty.value()))?;
-        self.both_types(el, &own).filter(|t| t != el)
+    fn elements_joined(
+        &mut self,
+        a: &'s ArrayExpression<'s>,
+        from: &'s Expression<'s>,
+        el: &Ty,
+    ) -> Option<Ty> {
+        let mut all = el.clone();
+        let items = a.elements.iter().filter_map(|x| x.as_expression());
+        for e in items.skip_while(|e| e.span() != from.span()) {
+            let own = self.tried(|s| s.expr(e, None).map(|x| x.ty.value()));
+            let met = own.and_then(|own| self.both_types(&all, &own));
+            match met {
+                Some(met) => all = met,
+                None if all == *el => return None,
+                None => {}
+            }
+        }
+        Some(all).filter(|t| t != el)
     }
 
     fn widen_before(
@@ -771,7 +815,8 @@ impl<'s> Check<'s> {
     pub(crate) fn printed(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
         match &x.ty {
-            Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Places | Ty::Dec | Ty::Bool => Ok(x),
+            t if self.t.written(t) => Ok(x),
+            Ty::Mix(..) => self.one_part_first(&x.ty, e.span()),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
             t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),
             t if self.t.assignable(t, &Ty::Unknown) => {
@@ -798,6 +843,19 @@ impl<'s> Check<'s> {
             ),
         }
     }
+}
+
+fn passes_on(e: &Expression<'_>) -> bool {
+    matches!(
+        e,
+        Expression::ParenthesizedExpression(_)
+            | Expression::ConditionalExpression(_)
+            | Expression::LogicalExpression(_)
+            | Expression::AwaitExpression(_)
+            | Expression::CallExpression(_)
+            | Expression::NullLiteral(_)
+            | Expression::TSNonNullExpression(_)
+    )
 }
 
 fn takes_open(e: &Expression<'_>) -> bool {

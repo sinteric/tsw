@@ -176,6 +176,8 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Truthy(a)
         | Kind::ToNum(a)
         | Kind::IsA(a, _)
+        | Kind::Is(a, _)
+        | Kind::TypeOf(a)
         | Kind::ErrorText(a) => v.expr(a),
         Kind::Index(a, b) | Kind::Compare(_, a, b) => {
             v.expr(a);

@@ -19,7 +19,7 @@ struct FrameMark {
 }
 
 pub(crate) struct Mark {
-    diags: usize,
+    pub(crate) diags: usize,
     numbers: usize,
     widened: usize,
     made: usize,
@@ -116,6 +116,7 @@ impl Check<'_> {
                 });
             }
             f.lets.retain(|(id, _)| *id < at.locals);
+            f.declared.retain(|(id, _)| *id < at.locals);
             f.this = f.this.filter(|id| *id < at.locals);
             f.locals.truncate(at.locals);
             f.lams.truncate(at.lams);

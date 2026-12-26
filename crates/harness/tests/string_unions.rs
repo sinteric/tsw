@@ -273,11 +273,6 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "type Dir = \"up\" | \"down\";\ntype Move = \"up\" | \"down\" | \"left\";\nfunction g(d: Dir): i64 {\n  return d === \"up\" ? 1 : 0;\n}\nexport function f(): i64 {\n  const m: Move = \"left\";\n  return g(m);\n}\n",
         "8:12: expected Dir, got Move (Move has \"left\", which Dir does not) [known-literal]",
     ),
-    (
-        "mixed union",
-        "type Id = \"none\" | i64;\nexport function f(x: Id): i64 {\n  return 0;\n}\n",
-        "1:11: a union of string literals takes only string literals; other unions are `T | null` or object types with a field that tells them apart [literals-only-union]",
-    ),
 ];
 
 #[test]

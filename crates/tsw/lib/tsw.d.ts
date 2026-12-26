@@ -274,6 +274,7 @@ declare function parseBase64(text: string): u8[] | null;
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };
+  isArray(x: unknown): x is readonly unknown[];
   from<T>(values: Iterable<T>): T[];
   from<T, U>(values: Iterable<T>, change: (value: T, index: i64) => U): U[];
   from<U>(places: { length: i64 }, make: (nothing: unknown, index: i64) => U): U[];
@@ -299,6 +300,7 @@ interface Map<K, V> extends ReadonlyMap<K, V> {
 }
 
 interface MapConstructor {
+  [Symbol.hasInstance](x: unknown): x is ReadonlyMap<unknown, unknown>;
   new <K, V>(entries?: Iterable<readonly [K, V]>): Map<K, V>;
   groupBy<K, T>(values: readonly T[], key: (value: T, index: i64) => K): Map<K, T[]>;
 }
@@ -329,6 +331,7 @@ interface Set<T> extends ReadonlySet<T> {
 }
 
 interface SetConstructor {
+  [Symbol.hasInstance](x: unknown): x is ReadonlySet<unknown>;
   new <T>(values?: Iterable<T>): Set<T>;
 }
 
@@ -372,6 +375,7 @@ interface Symbol {}
 
 interface SymbolConstructor {
   readonly iterator: unique symbol;
+  readonly hasInstance: unique symbol;
 }
 
 declare const Symbol: SymbolConstructor;

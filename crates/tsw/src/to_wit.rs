@@ -12,6 +12,7 @@ impl Types {
             | Ty::Is(_)
             | Ty::Nums(..)
             | Ty::Unknown
+            | Ty::Mix(..)
             | Ty::Open
             | Ty::Method(_) => return None,
             Ty::Num(n) => n.wit(),
