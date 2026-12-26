@@ -210,7 +210,7 @@ impl<T: 'static> Host<T> {
         let mut uses = Vec::new();
         for (n, t) in &self.types {
             let fits = match t {
-                Wit::Record(_) => true,
+                Wit::Record(_) | Wit::Choice(_) => true,
                 Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => {
                     e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
@@ -218,7 +218,7 @@ impl<T: 'static> Host<T> {
             };
             if !fits {
                 return Err(Error::World(format!(
-                    "`name_type` names `{n}` {t:?}, and only a record, or an enum or a tagged union of that name, takes a name"
+                    "`name_type` names `{n}` {t:?}, and only a record or a choice of numbers, or an enum or a tagged union of that name, takes a name"
                 )));
             }
             keys_fit(t)?;

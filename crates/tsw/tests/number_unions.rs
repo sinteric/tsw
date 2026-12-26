@@ -135,20 +135,3 @@ fn a_type_of_numbers_that_cannot_be() {
         assert_eq!((e.line, e.rule), (1, Some(rule)), "{ty}: {}", e.msg);
     }
 }
-
-#[test]
-fn numbers_of_a_union_stay_in_the_program() {
-    for src in [
-        "export function run(p: 1 | 2): void {}",
-        "export function run(): { p: 1 | 2 } { return { p: 1 }; }",
-        "declare function put(p: (1 | 2)[]): void;\nexport function run(): void { put([1]); }",
-    ] {
-        let e = tsw::compile(src).err().unwrap_or_else(|| panic!("{src}"));
-        assert_eq!(e.rule, Some("stays-in-program"), "{src}: {}", e.msg);
-        assert!(
-            e.msg.contains("give the host the whole number type"),
-            "{}",
-            e.msg
-        );
-    }
-}

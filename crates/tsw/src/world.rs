@@ -115,6 +115,7 @@ impl World {
         for t in &self.types {
             let body = match &t.ty {
                 Wit::Enum(_, cases) => enum_ts(cases),
+                Wit::Choice(c) => c.ts(),
                 Wit::Record(fs) => record_ts(fs, &self.types),
                 Wit::Tagged(_, tag, cs) => tagged_ts(tag, cs, &self.types),
                 _ => continue,
@@ -782,6 +783,10 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
         Wit::Date(kind) => format!("Temporal.{}", kind.name()),
         Wit::List(_) | Wit::Option(_) | Wit::Tuple(_) | Wit::Set(_) | Wit::Map(..) => {
             moved_ts(w, Way::Neither, named)
+        }
+        Wit::Choice(c) => {
+            let own = named.iter().find(|t| t.ty == *w);
+            own.map_or_else(|| c.ts(), |t| t.name.clone())
         }
         Wit::Record(fs) => named
             .iter()

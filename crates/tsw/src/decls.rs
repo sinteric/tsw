@@ -1,10 +1,11 @@
-use crate::wit::{DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
+use crate::wit::{Choices, DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
 use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
     Word(String),
     Text(String),
+    Num(String),
     Punct(char),
     Arrow,
 }
@@ -34,6 +35,24 @@ fn literals(arms: &[Arm]) -> Option<Vec<String>> {
         _ => None,
     });
     Some(members.collect::<Option<Vec<_>>>()?.concat())
+}
+
+fn numbers(arms: &[Arm]) -> Option<Choices> {
+    let mut all = arms.iter().map(|a| match a {
+        Arm::Ty(Wit::Choice(c)) => Some(c),
+        _ => None,
+    });
+    let first = all.next()??.clone();
+    all.try_fold(first, |c, next| c.either(next?))
+}
+
+fn one_number(text: &str) -> Option<Choices> {
+    let base = if text.contains(['.', 'e', 'E']) {
+        Wit::F64
+    } else {
+        Wit::S64
+    };
+    Choices::new(&base, [text.replace('_', "").parse().ok()?])
 }
 
 fn cases(arms: Vec<Arm>, shown: &str, line: usize) -> Result<(Tag, Vec<Case>), String> {
@@ -74,6 +93,22 @@ fn lex(text: &str) -> Result<Lexed, String> {
             continue;
         }
         if c.is_whitespace() {
+            continue;
+        }
+        let signed = c == '-' && it.peek().is_some_and(|&(_, d)| d.is_ascii_digit());
+        if signed || c.is_ascii_digit() {
+            let mut end = i + 1;
+            let mut last = c;
+            while let Some(&(j, d)) = it.peek() {
+                let sign = matches!(d, '+' | '-') && matches!(last, 'e' | 'E');
+                if !(d.is_ascii_alphanumeric() || matches!(d, '.' | '_') || sign) {
+                    break;
+                }
+                end = j + 1;
+                last = d;
+                it.next();
+            }
+            toks.push((Tok::Num(text[i..end].to_owned()), line, i));
             continue;
         }
         if c.is_alphanumeric() || c == '_' || c == '$' {
@@ -178,6 +213,7 @@ impl Reader<'_> {
         let got = match self.toks.get(self.at).map(|t| &t.0) {
             Some(Tok::Word(w)) => format!("`{w}`"),
             Some(Tok::Text(s)) => format!("\"{s}\""),
+            Some(Tok::Num(n)) => n.clone(),
             Some(Tok::Punct(c)) => format!("`{c}`"),
             Some(Tok::Arrow) => "`=>`".to_owned(),
             None => "the end".to_owned(),
@@ -338,8 +374,11 @@ impl Reader<'_> {
     }
 
     fn alias_body(&mut self, n: &str, type_params: &[String], line: usize) -> Result<Wit, String> {
-        if !matches!(self.peek(), Some(Tok::Text(_) | Tok::Punct('{'))) {
-            return self.fail("a record `{ ... }` or cases in quotes");
+        if !matches!(
+            self.peek(),
+            Some(Tok::Text(_) | Tok::Num(_) | Tok::Punct('{'))
+        ) {
+            return self.fail("a record `{ ... }`, cases in quotes or numbers");
         }
         let mut arms = self.arms()?;
         if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
@@ -359,10 +398,13 @@ impl Reader<'_> {
             }
             return Ok(Wit::Enum(Some(n.to_owned()), members));
         }
+        if let Some(c) = numbers(&arms) {
+            return Ok(Wit::Choice(c));
+        }
         match arms.pop() {
             Some(Arm::Ty(w @ Wit::Record(_))) if arms.is_empty() => Ok(w),
             _ => Err(format!(
-                "line {line}: `{n}` names a record, a set of texts in quotes or a union of cases that one field tells apart"
+                "line {line}: `{n}` names a record, a set of texts in quotes, a set of numbers or a union of cases that one field tells apart"
             )),
         }
     }
@@ -607,6 +649,8 @@ impl Reader<'_> {
             arms.remove(0).alone()
         } else if let Some(members) = literals(&arms) {
             Wit::Enum(None, members)
+        } else if let Some(c) = numbers(&arms) {
+            Wit::Choice(c)
         } else if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
             let (tag, cases) = cases(arms, "a union", line)?;
             Wit::Tagged(None, tag, cases)
@@ -768,6 +812,13 @@ impl Reader<'_> {
             let w = Wit::Enum(None, vec![s.clone()]);
             self.at += 1;
             return Ok(w);
+        }
+        if let Some(Tok::Num(n)) = self.peek() {
+            let Some(c) = one_number(n) else {
+                return self.fail("a number that a type can hold");
+            };
+            self.at += 1;
+            return Ok(Wit::Choice(c));
         }
         let start = self.toks.get(self.at).map_or(0, |t| t.2);
         if self.peek_at(1) == Some(&Tok::Punct('<')) {

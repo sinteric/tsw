@@ -153,11 +153,16 @@ impl<'a> Reach<'a> {
     fn names<'h>(&self, out: &Out<'_>, sets: impl IntoIterator<Item = &'h Hosts>) -> Vec<String> {
         let own = &self.checked.hosts;
         let all: BTreeSet<usize> = sets.into_iter().flat_map(|s| s.iter().copied()).collect();
-        let names = all.into_iter().map(|h| match own.get(h) {
-            Some(h) => h.name.clone(),
-            None => out.value_import(h - own.len()),
-        });
-        let mut names: Vec<String> = names.collect();
+        let mut names = vec![];
+        for h in all {
+            match own.get(h) {
+                Some(h) => names.push(h.name.clone()),
+                None => {
+                    let like = out.crossing.like(&out.t, h - own.len());
+                    names.extend(like.map(|k| out.value_import(k)));
+                }
+            }
+        }
         names.sort_unstable();
         names.dedup();
         names

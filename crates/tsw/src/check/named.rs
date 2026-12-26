@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use oxc_ast::ast::{BindingPattern, FormalParameters};
-use oxc_span::Span;
+use oxc_ast::ast::{BindingPattern, FormalParameters, TSType};
+use oxc_span::{GetSpan, Span};
 
 use crate::ir::ParamName;
 use crate::types::{Ro, Ty};
@@ -9,6 +9,7 @@ use crate::typetab::Types;
 use crate::wit::{Wit, param_name};
 use crate::world::WorldType;
 
+use super::resolve::Alias;
 use super::{Check, Checked};
 
 struct Naming<'c, 's> {
@@ -42,7 +43,7 @@ fn is_name(n: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
-impl Naming<'_, '_> {
+impl<'s> Naming<'_, 's> {
     fn all<'t>(&mut self, ts: impl IntoIterator<Item = &'t Ty>) {
         for t in ts {
             self.ty(t);
@@ -71,8 +72,30 @@ impl Naming<'_, '_> {
             Ty::Lits(i) if types.lits[*i].name.is_some() => {
                 self.shape(t.clone(), &types.lits_name(*i), []);
             }
+            Ty::Nums(..) => {
+                if let Some(name) = self.number_alias(t) {
+                    self.shape(t.clone(), name, []);
+                }
+            }
             _ => {}
         }
+    }
+
+    fn number_alias(&mut self, t: &Ty) -> Option<&'s str> {
+        let own = self.cx.library_from;
+        let aliases = self.cx.aliases.iter();
+        let mut written: Vec<(u32, &'s str, &'s TSType<'s>)> = aliases
+            .filter_map(|(name, a)| match a {
+                Alias::Plain(t) => Some((t.span().start, *name, *t)),
+                Alias::Made(_) => None,
+            })
+            .filter(|(at, ..)| *at < own)
+            .collect();
+        written.sort_by_key(|(at, ..)| *at);
+        let mut names = written.into_iter();
+        names
+            .find(|(.., w)| self.cx.resolve(w).is_ok_and(|w| w == *t))
+            .map(|(_, name, _)| name)
     }
 
     fn shape<'t>(&mut self, t: Ty, name: &str, parts: impl IntoIterator<Item = &'t Ty>) {

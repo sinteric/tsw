@@ -386,7 +386,7 @@ fn reading_declarations_names_the_line() {
         ),
         (
             "type T = { a: i64 } | \"x\";\n",
-            "line 1: `T` names a record, a set of texts in quotes or a union of cases that one field tells apart",
+            "line 1: `T` names a record, a set of texts in quotes, a set of numbers or a union of cases that one field tells apart",
         ),
     ] {
         assert_eq!(

@@ -7,6 +7,7 @@ const COMPILE: &[&str] = &[
     "meeting-slots",
     "percent-done",
     "permission-check",
+    "task-board",
     "word-stats",
 ];
 

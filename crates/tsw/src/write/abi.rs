@@ -3,6 +3,7 @@ use std::rc::Rc;
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
+use crate::known::Value;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
 use crate::types::{Num, Ty};
 
@@ -254,6 +255,13 @@ impl<'c> Out<'c> {
         self.get(v);
     }
 
+    fn check_choice(&mut self, n: Num, vals: &[Value]) {
+        let x = self.is_among(n, vals);
+        self.e(I::I32Eqz);
+        self.trap_if();
+        self.get(x);
+    }
+
     fn lift_decimal(&mut self, addr: u32, off: u32) {
         let d = self.alloc_raw(DEC_SIZE as u32);
         for o in [0, 8] {
@@ -336,7 +344,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
         match t {
-            Ty::Num(n) => {
+            Ty::Num(n) | Ty::Nums(n, _) => {
                 self.get(addr);
                 self.get(v);
                 self.e(n.store(off));
@@ -502,6 +510,11 @@ impl<'c> Out<'c> {
                 self.get(addr);
                 self.e(n.load(off));
             }
+            Ty::Nums(n, vals) => {
+                self.get(addr);
+                self.e(n.load(off));
+                self.check_choice(*n, vals);
+            }
             Ty::Bool => {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
@@ -660,7 +673,7 @@ impl<'c> Out<'c> {
 
     fn flat_from_mem(&mut self, t: &Ty, addr: u32, off: u32) {
         match t {
-            Ty::Num(n) => {
+            Ty::Num(n) | Ty::Nums(n, _) => {
                 self.get(addr);
                 self.e(n.load(off));
             }
@@ -759,7 +772,7 @@ impl<'c> Out<'c> {
             self.e(I::I32Ne);
         }
         self.e(match t {
-            Ty::Num(n) => n.store(off),
+            Ty::Num(n) | Ty::Nums(n, _) => n.store(off),
             Ty::Bool => I::I32Store8(ma(off, 0)),
             _ => I::I32Store(ma(off, 2)),
         });
@@ -862,6 +875,7 @@ impl<'c> Out<'c> {
             Ty::Fn(_) => self.check_fn_value(),
             Ty::Lits(i) => self.lit_in(*i),
             Ty::Places => self.check_places(),
+            Ty::Nums(n, vals) => self.check_choice(*n, vals),
             Ty::Bool => {
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);

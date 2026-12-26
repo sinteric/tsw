@@ -1,10 +1,12 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::wit::{DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, Wit};
+use crate::wit::{
+    Choices, DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, Wit,
+};
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 6;
+pub const INTERFACE_FORMAT: u32 = 7;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -150,6 +152,14 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
             out.push(12);
             type_name(n.as_ref(), out);
             texts(ms, out);
+        }
+        Wit::Choice(c) => {
+            out.push(28);
+            wit(&c.base(), out);
+            count(c.values().len(), out);
+            for v in c.values() {
+                out.extend(v.to_bits().to_le_bytes());
+            }
         }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
@@ -316,6 +326,14 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
                 cs.push((k, read_fields(r, depth + 1)?));
             }
             Wit::Tagged(n, Tag { field, bools }, cs)
+        }
+        28 => {
+            let base = read_wit(r, depth + 1)?;
+            let mut values = Vec::new();
+            for _ in 0..r.read_var_u32().ok()? {
+                values.push(f64::from_bits(r.read_u64().ok()?));
+            }
+            Wit::Choice(Choices::new(&base, values)?)
         }
         15 => Wit::Decimal,
         16 => Wit::Places,

@@ -1,3 +1,8 @@
+declare class Cell<T> {
+  get(): T;
+  set(v: T): void;
+}
+declare function cell<T>(v: T): Cell<T>;
 declare function askLater(k: i64): Promise<i64>;
 
 type Priority = 1 | 2 | 3;
@@ -145,4 +150,17 @@ export async function waits(n: i64): Promise<string> {
   const got = await askLater(n);
   const q: Priority | null = level(got);
   return `${p}${q ?? 0}`;
+}
+
+export function crossed(n: i64): string {
+  const held = cell<Priority>(level(n) ?? 3);
+  held.set(up(held.get()));
+  const heads = cell<Head[]>([{ level: held.get(), text: "a" }]);
+  const steps = cell(new Map<Step, Priority | null>([[1.5, null], [0.5, level(n)]]));
+  const all = [...steps.get()].map(([k, v]) => `${k}:${v ?? 0}`);
+  return `${held.get()}${heads.get().map((h) => up(h.level)).join()}${all.join()}`;
+}
+
+export function choice(p: Priority, q: Priority | null): Step {
+  return p === q ? 0.5 : p === 1 ? 1 : 1.5;
 }

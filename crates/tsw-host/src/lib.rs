@@ -28,7 +28,9 @@ pub use jiff;
 pub use program::{Export, Program, Run, Task};
 pub use rust_decimal::Decimal;
 pub use scope::Scope;
-pub use tsw::{ABI_VERSION, DateKind, Field, FuncType, MapKind, Tag, TrapKind, Wit, WorldFunc};
+pub use tsw::{
+    ABI_VERSION, Choices, DateKind, Field, FuncType, MapKind, Tag, TrapKind, Wit, WorldFunc,
+};
 pub use tsw_host_derive::{Enum, Record, Tagged};
 pub use val::{
     Args, FuncRef, Generic, MAX_PLACES, Places, Ret, Val, Value, name_type, optional_field, ts_name,

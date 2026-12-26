@@ -1,7 +1,7 @@
 use crate::known::Value;
 use crate::types::{Own, Ty};
 use crate::typetab::Types;
-use crate::wit::{DateKind, Field, FuncType, MapKind, Tag, Wit};
+use crate::wit::{Choices, DateKind, Field, FuncType, MapKind, Tag, Wit};
 
 impl Types {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
@@ -10,12 +10,14 @@ impl Types {
             | Ty::NullLit
             | Ty::Never
             | Ty::Is(_)
-            | Ty::Nums(..)
             | Ty::Unknown
             | Ty::Mix(..)
             | Ty::Open
             | Ty::Method(_) => return None,
             Ty::Num(n) => n.wit(),
+            Ty::Nums(n, vals) => {
+                Wit::Choice(Choices::new(&n.wit(), vals.iter().map(Value::number))?)
+            }
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),

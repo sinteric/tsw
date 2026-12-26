@@ -458,7 +458,11 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
                     _ => true,
                 }
         }
-        (Wit::Func(ft), Val::Func(f)) => **ft == *f.ty,
+        (Wit::Choice(c), Val::S64(x)) => c.base() == Wit::S64 && c.has_whole(*x),
+        (Wit::Choice(c), Val::F64(x)) => c.base() == Wit::F64 && c.has(*x),
+        (Wit::Func(_), Val::Func(f)) => {
+            fit(&Wit::Func(Box::new((*f.ty).clone())), w, &[], &mut vec![])
+        }
         (Wit::Enum(_, cases), Val::Enum(c)) => cases.contains(c),
         (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
         (Wit::Option(t), Val::Option(o)) => o.as_deref().is_none_or(|x| conforms(x, t)),
@@ -656,6 +660,8 @@ impl Val {
             Wit::Decimal => Val::Decimal(r.decimal(w)?),
             Wit::Places => Val::Places(r.places(w)?),
             Wit::Enum(..) => Val::Enum(r.case(w)?.to_owned()),
+            Wit::Choice(c) if c.base() == Wit::S64 => Val::S64(r.s64(w)?),
+            Wit::Choice(_) => Val::F64(r.f64(w)?),
             Wit::String => Val::String(r.string(w)?),
             Wit::List(_) => Val::List(r.list(w, Val::lift)?),
             Wit::Record(_) => {
@@ -712,8 +718,8 @@ impl Val {
             (Wit::U32, Val::U32(x)) => wr.u32(w, *x),
             (Wit::U64, Val::U64(x)) => wr.u64(w, *x),
             (Wit::F32, Val::F32(x)) => wr.f32(w, *x),
-            (Wit::S64, Val::S64(x)) => wr.s64(w, *x),
-            (Wit::F64, Val::F64(x)) => wr.f64(w, *x),
+            (Wit::S64 | Wit::Choice(_), Val::S64(x)) => wr.s64(w, *x),
+            (Wit::F64 | Wit::Choice(_), Val::F64(x)) => wr.f64(w, *x),
             (Wit::Bool, Val::Bool(x)) => wr.bool(w, *x),
             (Wit::Decimal, Val::Decimal(d)) => wr.decimal(w, *d),
             (Wit::Places, Val::Places(n)) => wr.places(w, *n),
@@ -825,6 +831,7 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
             }
         }
         (Wit::Handle(n), Wit::Handle(m)) => subst(n, args) == *m,
+        (Wit::S64 | Wit::F64, Wit::Choice(c)) => c.base() == *host,
         (Wit::List(x), Wit::List(y))
         | (Wit::Option(x), Wit::Option(y))
         | (Wit::Set(x), Wit::Set(y)) => fit(x, y, args, bound),
