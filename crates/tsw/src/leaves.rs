@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    Argument, BinaryOperator, CallExpression, Expression, FormalParameters, Function,
-    IdentifierReference, MethodDefinitionKind, TSType, TSTypeName, VariableDeclarationKind,
-    VariableDeclarator,
+    Argument, AssignmentTarget, BinaryOperator, CallExpression, Expression, FormalParameter,
+    FormalParameters, Function, IdentifierReference, MethodDefinitionKind, ObjectProperty,
+    PropertyKey, TSType, TSTypeName, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -24,16 +24,40 @@ pub(crate) struct Sharing {
     pub(crate) needs: HashMap<u32, Vec<u32>>,
 }
 
-#[derive(Clone, Copy)]
 enum Use {
     Stay,
     Leave(Span),
-    Into(SymbolId, Span),
+    Into(Vec<SymbolId>, Span),
+}
+
+struct Taken {
+    params: Vec<Option<SymbolId>>,
+    rest: bool,
+}
+
+impl Taken {
+    fn of(ps: &FormalParameters<'_>) -> Taken {
+        let one = |p: &FormalParameter<'_>| {
+            let name = p.pattern.get_binding_identifier();
+            name.and_then(|b| b.symbol_id.get())
+        };
+        Taken {
+            params: ps.items.iter().map(one).collect(),
+            rest: ps.rest.is_some(),
+        }
+    }
+
+    fn at(&self, i: usize) -> Option<&Option<SymbolId>> {
+        self.params.get(i)
+    }
 }
 
 struct Walk<'a, 's> {
     sem: &'a Semantic<'s>,
-    fns: HashMap<NodeId, (String, Vec<Option<SymbolId>>)>,
+    fns: HashMap<NodeId, Taken>,
+    by_key: HashMap<String, NodeId>,
+    methods: HashMap<String, Vec<(NodeId, usize)>>,
+    unseen: HashSet<String>,
 }
 
 fn inside(outer: Span, s: Span) -> bool {
@@ -44,6 +68,9 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     let mut w = Walk {
         sem,
         fns: HashMap::new(),
+        by_key: HashMap::new(),
+        methods: HashMap::new(),
+        unseen: HashSet::new(),
     };
     w.collect_fns();
     let leaves = w.param_leaves();
@@ -146,7 +173,7 @@ fn judge(u: Use, leaves: &HashMap<SymbolId, Span>) -> Judged {
     match u {
         Use::Stay => Judged::Neither,
         Use::Leave(s) => Judged::Leaves(s),
-        Use::Into(q, _) => match leaves.get(&q) {
+        Use::Into(all, _) => match all.iter().find_map(|q| leaves.get(q)) {
             Some(s) => Judged::Leaves(*s),
             None => Judged::Stays,
         },
@@ -182,24 +209,45 @@ impl<'s> Walk<'_, 's> {
     }
 
     fn collect_fns(&mut self) {
-        for n in self.sem.nodes().iter() {
+        let sem = self.sem;
+        for n in sem.nodes().iter() {
+            self.no_code_seen(n.kind());
             let found = match n.kind() {
                 AstKind::Function(f) if f.body.is_some() => {
                     self.fn_key(n.id()).map(|key| (key, &*f.params))
                 }
                 AstKind::VariableDeclarator(d) => self.top_arrow(n.id(), d),
+                AstKind::ObjectProperty(p) => object_method(p),
                 _ => None,
             };
             let Some((key, ps)) = found else {
                 continue;
             };
-            let ps = ps.items.iter().map(|p| {
-                p.pattern
-                    .get_binding_identifier()
-                    .and_then(|b| b.symbol_id.get())
-            });
-            self.fns.insert(n.id(), (key, ps.collect()));
+            let library = key.starts_with(PREFIX);
+            let method = if library { '$' } else { '.' };
+            if let Some((_, name)) = key.rsplit_once(method) {
+                let all = self.methods.entry(name.to_owned()).or_default();
+                all.push((n.id(), usize::from(library)));
+            }
+            self.by_key.entry(key).or_insert(n.id());
+            self.fns.insert(n.id(), Taken::of(ps));
         }
+    }
+
+    fn no_code_seen(&mut self, k: AstKind<'_>) {
+        let name = match k {
+            AstKind::Function(f) if f.body.is_none() => f.id.as_ref().map(|b| b.name.to_string()),
+            AstKind::MethodDefinition(m) if m.value.body.is_none() => key_name(&m.key),
+            AstKind::TSPropertySignature(p) => key_name(&p.key),
+            AstKind::PropertyDefinition(p) => key_name(&p.key),
+            AstKind::ObjectProperty(p) if object_method(p).is_none() => key_name(&p.key),
+            AstKind::AssignmentExpression(a) => match &a.left {
+                AssignmentTarget::StaticMemberExpression(m) => Some(m.property.name.to_string()),
+                _ => None,
+            },
+            _ => None,
+        };
+        self.unseen.extend(name);
     }
 
     fn top_arrow<'a>(
@@ -220,8 +268,8 @@ impl<'s> Walk<'_, 's> {
 
     fn param_leaves(&self) -> HashMap<SymbolId, Span> {
         let mut uses: HashMap<SymbolId, Vec<Use>> = HashMap::new();
-        for (_, ps) in self.fns.values() {
-            for p in ps.iter().flatten() {
+        for f in self.fns.values() {
+            for p in f.params.iter().flatten() {
                 let mut seen = vec![];
                 uses.insert(*p, self.uses_of(*p, &mut seen));
             }
@@ -233,10 +281,13 @@ impl<'s> Walk<'_, 's> {
                 if leaves.contains_key(p) {
                     continue;
                 }
-                let at = us.iter().find_map(|u| match *u {
+                let at = us.iter().find_map(|u| match u {
                     Use::Stay => None,
-                    Use::Leave(s) => Some(s),
-                    Use::Into(q, s) => leaves.contains_key(&q).then_some(s),
+                    Use::Leave(s) => Some(*s),
+                    Use::Into(all, s) => {
+                        let left = all.iter().any(|q| leaves.contains_key(q));
+                        left.then_some(*s)
+                    }
                 });
                 if let Some(s) = at {
                     leaves.insert(*p, s);
@@ -432,18 +483,17 @@ impl<'s> Walk<'_, 's> {
             {
                 self.param_use(&format!("{PREFIX}Map${}", m.property.name), i, call)
             }
-            Expression::StaticMemberExpression(m) if self.unknown_class(at, &m.object) => {
-                self.library_use(m.property.name.as_str(), i, call)
-            }
             Expression::StaticMemberExpression(m) => {
                 let class = match unparen(&m.object) {
                     Expression::ThisExpression(_) => self.class_name(at),
                     Expression::Identifier(id) => self.class_of(id),
                     _ => None,
                 };
-                match class {
-                    Some(class) => self.param_use(&format!("{class}.{}", m.property.name), i, call),
-                    None => Use::Leave(call),
+                let method = m.property.name.as_str();
+                let key = class.map(|c| format!("{c}.{method}"));
+                match key.filter(|k| self.by_key.contains_key(k)) {
+                    Some(key) => self.param_use(&key, i, call),
+                    None => self.method_use(method, i, call),
                 }
             }
             Expression::Identifier(id) => {
@@ -454,9 +504,9 @@ impl<'s> Walk<'_, 's> {
                     .symbol_id()
                     .map(|s| self.sem.scoping().symbol_declaration(s))
                     .and_then(|decl| self.fns.get(&decl))
-                    .and_then(|(_, ps)| ps.get(i).copied().flatten());
+                    .and_then(|f| f.at(i).copied().flatten());
                 match found {
-                    Some(p) => Use::Into(p, call),
+                    Some(p) => Use::Into(vec![p], call),
                     None => Use::Leave(call),
                 }
             }
@@ -464,25 +514,23 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
-    fn unknown_class(&self, at: NodeId, on: &Expression<'_>) -> bool {
-        let class = match unparen(on) {
-            Expression::ThisExpression(_) => self.class_name(at),
-            Expression::Identifier(id) => self.class_of(id),
-            _ => None,
+    fn method_use(&self, method: &str, i: usize, call: Span) -> Use {
+        let Some(all) = self.methods.get(method) else {
+            return Use::Leave(call);
         };
-        class.is_none()
-    }
-
-    fn library_use(&self, method: &str, i: usize, call: Span) -> Use {
-        let named = |k: &str| k.rsplit(['.', ':', '$']).next() == Some(method);
-        let mut found = self.fns.values().filter(|(k, _)| named(k));
-        match (found.next(), found.next()) {
-            (Some((k, ps)), None) if k.starts_with(PREFIX) => match ps.get(i + 1) {
-                Some(Some(p)) => Use::Into(*p, call),
-                _ => Use::Leave(call),
-            },
-            _ => Use::Leave(call),
+        let mut into = vec![];
+        for (f, on) in all {
+            let f = &self.fns[f];
+            match f.at(i + on) {
+                Some(Some(p)) => into.push(*p),
+                None if !f.rest => {}
+                _ => return Use::Leave(call),
+            }
         }
+        if self.unseen.contains(method) {
+            return Use::Leave(call);
+        }
+        Use::Into(into, call)
     }
 
     fn class_of(&self, id: &IdentifierReference<'_>) -> Option<String> {
@@ -493,7 +541,7 @@ impl<'s> Walk<'_, 's> {
             .symbol_id()?;
         let decl = self.sem.scoping().symbol_declaration(sym);
         let named = |t: &TSType<'_>| match t {
-            TSType::TSTypeReference(r) if r.type_arguments.is_none() => match &r.type_name {
+            TSType::TSTypeReference(r) => match &r.type_name {
                 TSTypeName::IdentifierReference(n) => Some(n.name.to_string()),
                 _ => None,
             },
@@ -521,16 +569,23 @@ impl<'s> Walk<'_, 's> {
     }
 
     fn param_use(&self, key: &str, i: usize, call: Span) -> Use {
-        let found = self
-            .fns
-            .values()
-            .find(|(k, _)| k == key)
-            .and_then(|(_, ps)| ps.get(i).copied().flatten());
-        match found {
-            Some(p) => Use::Into(p, call),
+        let f = self.by_key.get(key).map(|f| &self.fns[f]);
+        match f.and_then(|f| f.at(i).copied().flatten()) {
+            Some(p) => Use::Into(vec![p], call),
             None => Use::Leave(call),
         }
     }
+}
+
+fn key_name(k: &PropertyKey<'_>) -> Option<String> {
+    Some(k.static_name()?.as_str()?.to_owned())
+}
+
+fn object_method<'a>(p: &'a ObjectProperty<'a>) -> Option<(String, &'a FormalParameters<'a>)> {
+    let Expression::ArrowFunctionExpression(f) = unparen(&p.value) else {
+        return None;
+    };
+    Some((format!("{{}}.{}", key_name(&p.key)?), &f.params))
 }
 
 fn is_named(e: &Expression<'_>, name: &str) -> bool {

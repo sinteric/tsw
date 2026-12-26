@@ -171,9 +171,11 @@ impl<'s> Check<'s> {
         }
         if self.diags.is_empty() {
             self.run_jobs();
+            self.all_implemented();
             self.results_cross(&d.funcs);
             self.wire_types(&exports);
             self.no_memory();
+            self.fill_through();
         }
         exports
     }
@@ -615,7 +617,7 @@ impl<'s> Check<'s> {
         let (func, gcx, work) = (job.func, job.gcx.clone(), job.work.clone());
         self.heads.clear();
         let sig = Rc::clone(&self.sigs[func]);
-        let open = self.open.contains_key(&func) || self.unknown.contains(&func);
+        let open = self.open.contains_key(&func) || self.t.unknown.contains(&func);
         let r = self.in_gen(gcx, |s| match work {
             Work::Body { code, name, this } => {
                 let want = (!open).then_some(&sig.ret);

@@ -529,7 +529,7 @@ impl<'s> Check<'s> {
                 return fail_fix(
                     span,
                     "async-matches-type",
-                    format!("this place wants {want}: write `async` before the arrow"),
+                    format!("this place wants {want}: write `async` before the function"),
                     Some((Span::new(span.start, span.start), "async ".to_owned())),
                 );
             }

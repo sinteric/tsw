@@ -1,7 +1,8 @@
 use crate::check::PATTERN;
+use crate::ir::FuncId;
 use crate::known::Known;
 use crate::library::DATES;
-use crate::types::{Elems, Nil, Num, Own, Ro, Seal, Shape, Ty};
+use crate::types::{Elems, Method, Nil, Num, Own, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,7 +101,9 @@ impl Types {
                         self.same_in(a, b, by)
                     }
             }
-            (Ty::Fn(a), Ty::Fn(b)) => self.fns_fit(*a, *b, by),
+            (Ty::Fn(a) | Ty::Method(a), Ty::Method(b)) | (Ty::Fn(a), Ty::Fn(b)) => {
+                self.fns_fit(*a, *b, by)
+            }
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => value,
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
@@ -218,6 +221,9 @@ impl Types {
 
     fn field_fits(&self, a: Obj, b: Obj, j: usize, by: &mut Trust) -> bool {
         let (name, to) = &self.fields(b.st)[j];
+        if let (Ty::Method(k), Some(class)) = (to, self.structs[a.st].cls) {
+            return a.ro <= b.ro && self.method_fits(class, name, *k, by);
+        }
         let Some(i) = self.public_field(a.st, name) else {
             return false;
         };
@@ -234,6 +240,49 @@ impl Types {
             return self.fits(&from, &to, false, by);
         }
         a.ro != Ro::Deep && !self.field_kept(a.st, i) && self.same_in(&from, &to, by)
+    }
+
+    pub(crate) fn class_method(&self, class: usize, name: &str) -> Option<&Method> {
+        self.bases(class).find_map(|c| {
+            let all = &self.classes[c].methods;
+            all.iter().find(|m| m.name == name)
+        })
+    }
+
+    fn method_fits(&self, class: usize, name: &str, want: usize, by: &mut Trust) -> bool {
+        let Some(own) = self.class_method(class, name).filter(|m| !m.private) else {
+            return false;
+        };
+        let Some(own) = own.sig else {
+            if self.unknown.contains(&own.func) {
+                return true;
+            }
+            self.asked.borrow_mut().push(own.func);
+            return false;
+        };
+        self.called_as(own, want, by)
+    }
+
+    pub(crate) fn may_be_called_as(&self, own: usize, want: usize) -> bool {
+        self.called_as(own, want, &mut Trust::default())
+    }
+
+    fn called_as(&self, own: usize, want: usize, by: &mut Trust) -> bool {
+        let (own, want) = (&self.fns[own], &self.fns[want]);
+        let mut params = own.params.iter().zip(&want.params);
+        own.asy == want.asy
+            && own.params.len() <= want.params.len()
+            && params.all(|(own, given)| self.passed(given, own, by))
+            && (want.ret == Ty::Void || self.passed(&own.ret, &want.ret, by))
+    }
+
+    fn passed(&self, from: &Ty, to: &Ty, by: &mut Trust) -> bool {
+        let widened = from.num() != to.there().num() && from.num().is_some();
+        !widened && self.fits(from, to, true, by)
+    }
+
+    pub(crate) fn asked(&self) -> Vec<FuncId> {
+        self.asked.take()
     }
 
     pub(crate) fn public_field(&self, st: usize, name: &str) -> Option<usize> {

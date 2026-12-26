@@ -156,7 +156,7 @@ impl<'s> Check<'s> {
             self.needs.push(f);
             return Err(Fail::Told);
         }
-        if self.unknown.contains(&f) {
+        if self.t.unknown.contains(&f) {
             return Err(Fail::Told);
         }
         Ok(())
@@ -193,6 +193,7 @@ impl<'s> Check<'s> {
             let func = self.jobs[at].func;
             let done = self.run_job(at);
             let mut needs = std::mem::take(&mut self.needs);
+            needs.extend(self.t.asked());
             needs.retain(|f| self.open.contains_key(f));
             let widened =
                 needs.is_empty() && self.keep_widened(!self.jobs[at].gcx.subst.is_empty());
@@ -259,14 +260,14 @@ impl<'s> Check<'s> {
         let (name, span) = self.jobs[job].named();
         let r = Self::needs_result::<()>(&name, span);
         self.told(r);
-        self.unknown.insert(f);
+        self.t.unknown.insert(f);
     }
 
     fn finish(&mut self, func: FuncId, done: Option<(crate::ir::Func, Fact)>) {
         let open = self.open.remove(&func).is_some();
         let Some((done, gives)) = done else {
             if open {
-                self.unknown.insert(func);
+                self.t.unknown.insert(func);
             }
             return;
         };
@@ -275,6 +276,10 @@ impl<'s> Check<'s> {
                 ret: done.ret.clone(),
                 ..(*self.sigs[func]).clone()
             };
+            if let Some((class, at)) = self.open_methods.remove(&func) {
+                let sig = self.t.fn_index(sig.clone());
+                Rc::make_mut(&mut self.t.classes[class]).methods[at].sig = Some(sig);
+            }
             self.sigs[func] = Rc::new(sig);
             if gives != Fact::bare(done.ret.clone()) {
                 self.gives.insert(func, gives);

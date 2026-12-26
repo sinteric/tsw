@@ -19,7 +19,7 @@ use super::stmt::NewVar;
 use super::{C, Check, Name, fail, fail_fix};
 
 const ERRORS_ONLY: &str = "throw-errors-only";
-const CLASSES_ONLY: &str = "instanceof-errors";
+const CLASSES_ONLY: &str = "instanceof-classes";
 
 struct Held {
     breaks: Flow,
@@ -247,7 +247,8 @@ impl<'s> Check<'s> {
         let x = self.expr(&b.left, None)?;
         let class = match unparen(&b.right) {
             Expression::Identifier(id) if self.lookup(id)?.is_none() => {
-                self.error_named(id.name.as_str())
+                let name = id.name.as_str();
+                self.error_named(name).or_else(|| self.class_at_name(name))
             }
             _ => None,
         };
@@ -255,22 +256,43 @@ impl<'s> Check<'s> {
             return fail(
                 b.right.span(),
                 CLASSES_ONLY,
-                "the right side of `instanceof` is `Error` or a class made from it",
+                "the right side of `instanceof` is the name of a class that has no type parameters",
             );
         };
         let whole = Fact::of(&x);
-        let own = self.t.error_class(whole.ty.there());
-        if own.is_none() && *whole.ty.there() != Ty::Unknown {
+        let there = whole.ty.there();
+        let (own, ro) = match there {
+            Ty::Struct(st, ro) => (self.t.structs[*st].cls, *ro),
+            _ => (None, Ro::Mut),
+        };
+        let made = Ty::Struct(self.t.classes[class].st, ro);
+        let may_be = match there {
+            Ty::Unknown => self.t.error_class(&made).is_some(),
+            Ty::Struct(st, _) => own.is_some() || self.t.plain_struct(*st),
+            _ => false,
+        };
+        if !may_be {
             return fail(
                 b.left.span(),
                 CLASSES_ONLY,
                 format!(
-                    "`instanceof` tells errors apart, and this is {}",
+                    "`instanceof` asks which class an object was made from, and this is {}",
                     self.name(&x.ty)
                 ),
             );
         }
-        let made = Ty::Struct(self.t.classes[class].st, Ro::Mut);
+        if own.is_none() && *there != Ty::Unknown && !self.t.assignable(&made, there) {
+            let why = self.why_not(&made, there).unwrap_or_default();
+            return fail(
+                b.span,
+                CLASSES_ONLY,
+                format!(
+                    "this is never true: {} does not fit {}{why}",
+                    self.name(&made),
+                    self.name(there)
+                ),
+            );
+        }
         let within = own.is_some_and(|c| self.t.derives(c, class));
         if !within && own.is_some_and(|c| !self.t.derives(class, c)) {
             return fail(

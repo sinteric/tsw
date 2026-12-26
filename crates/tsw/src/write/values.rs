@@ -196,7 +196,7 @@ impl<'c> Out<'c> {
         let env = self.tmp(ValType::I32);
         self.e(I::LocalTee(env));
         self.exprs(args);
-        if self.in_library {
+        if self.in_library && !matches!(self.func, Some(f) if matches!(f.shape, Shape::Through)) {
             self.spend();
         }
         self.indirect(env, k);

@@ -404,6 +404,7 @@ fn compile_here(text: &Text, opts: &Options<'_>) -> Result<Output, CompileError>
         let statics = as_written(src)?;
         lower::lower(&mut ret.program, &statics, &alloc).map_err(at)?;
     }
+    lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
     if let Some(w) = opts.world {
         worldcheck::hosts_fit(&ret.program, text.prelude as u32, w).map_err(at)?;
     }

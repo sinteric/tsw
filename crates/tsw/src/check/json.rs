@@ -344,7 +344,7 @@ impl<'s> Check<'s> {
                     self.json_in(t, &at, span, seen)
                 })
             }
-            Ty::Fn(_) => no("leave it out of the type"),
+            Ty::Fn(_) | Ty::Method(_) => no("leave it out of the type"),
             Ty::Res(_) => no("use what it holds"),
             Ty::Places => no("use an `i64`"),
             _ => no("give the type that it is"),

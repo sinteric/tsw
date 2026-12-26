@@ -1,0 +1,1 @@
+6:10: this is never true: Late is not made from Full, nor the other way round [instanceof-classes]

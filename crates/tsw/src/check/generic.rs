@@ -282,6 +282,7 @@ impl<'s> Check<'s> {
             readonly: vec![],
             private: vec![],
             owner: vec![],
+            fits: vec![],
         }));
         st
     }

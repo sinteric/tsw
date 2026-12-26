@@ -313,16 +313,14 @@ impl<'s> Check<'s> {
 
     pub(crate) fn readable(&mut self, ot: &Ty, name: &str, span: Span) -> C<(usize, Ty)> {
         if self.has_method(ot, name) {
-            return fail(
-                span,
-                "no-detached-method",
-                format!(
-                    "methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"
-                ),
-            );
+            return detached(name, span);
         }
         self.private_ok(ot, name, span)?;
-        self.field(ot, name, span)
+        let (i, ty) = self.field(ot, name, span)?;
+        if let Ty::Method(_) = ty {
+            return detached(name, span);
+        }
+        Ok((i, ty))
     }
 
     pub(crate) fn index_get(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Expr> {
@@ -475,4 +473,14 @@ impl<'s> Check<'s> {
             .iter()
             .position(|s| s.name == name && s.cls.is_some())
     }
+}
+
+pub(crate) fn detached<T>(name: &str, span: Span) -> C<T> {
+    fail(
+        span,
+        "no-detached-method",
+        format!(
+            "methods cannot be taken as values: call it, `x.{name}(...)`; there are no detached methods or closures"
+        ),
+    )
 }

@@ -188,7 +188,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
   laterAsync(() => k);
 }
 ",
-        "5:14: this place wants () => Promise<i64>: write `async` before the arrow [async-matches-type]",
+        "5:14: this place wants () => Promise<i64>: write `async` before the function [async-matches-type]",
     ),
     (
         "plain top-level function to a function the host starts",

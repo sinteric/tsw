@@ -6,9 +6,10 @@ use oxc_ast::ast::BinaryOperator as B;
 use crate::folds;
 use crate::ir::{
     Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
+    Wait,
 };
 use crate::types::{Num, Ty};
-use crate::visit::each_expr;
+use crate::visit::{each_expr, each_stmt};
 
 use super::Out;
 use super::nums::MAX_EXACT;
@@ -57,6 +58,11 @@ fn same(op: B, equal: bool) -> Option<bool> {
 }
 
 fn add_calls(f: &Func, out: &mut Vec<FuncId>) {
+    each_stmt(f, |s| {
+        if let StmtKind::Wait(_, Wait::Call(f, _)) = &s.kind {
+            out.push(*f);
+        }
+    });
     each_expr(f, |x| {
         let back = match &x.kind {
             Kind::Call(f, _) | Kind::Closure(f) => return out.push(*f),

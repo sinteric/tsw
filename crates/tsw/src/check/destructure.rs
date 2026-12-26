@@ -500,6 +500,7 @@ impl<'s> Check<'s> {
             };
             return fail(span, RULE, text);
         }
+        self.no_methods_left(st, span)?;
         let mut out = Fields::default();
         let mut pairs = vec![];
         for (i, (n, t)) in self.t.fields(st).iter().enumerate() {

@@ -81,13 +81,6 @@ impl<'s> Check<'s> {
                 "a class with type parameters does not extend another: keep the other object in a field",
             );
         }
-        if !c.implements.is_empty() {
-            return fail(
-                c.span,
-                "no-implements",
-                "`implements` is not supported: a class is checked by its own fields and methods",
-            );
-        }
         if c.r#abstract {
             return fail(
                 c.span,
@@ -113,6 +106,7 @@ impl<'s> Check<'s> {
             }
             None => Members::default(),
         };
+        self.implemented(ci, c)?;
         for el in &c.body.body {
             match el {
                 ClassElement::PropertyDefinition(p) => self.class_field(ci, p, &mut own)?,
@@ -312,11 +306,17 @@ impl<'s> Check<'s> {
         }
         self.not_overriding(ci, name, m.span)?;
         let fname = format!("{cname}.{mname}");
+        let written = (!open).then(|| self.t.fn_index(sig.clone()));
         let func = self.push_fn(Code::Fn(&m.value), &fname, sig, open, Some(ci));
+        if open {
+            let at = self.t.classes[ci].methods.len();
+            self.open_methods.insert(func, (ci, at));
+        }
         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
         Rc::make_mut(&mut self.t.classes[ci]).methods.push(Method {
             name: mname,
             func,
+            sig: written,
             private,
         });
         Ok(())

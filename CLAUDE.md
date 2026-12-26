@@ -161,8 +161,15 @@ call, so the budget covers the work between two awaits.
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
     each static member after its class as a function or a constant named
-    `Box.make`. A getter or a setter is a method named `get area` or
+    `Box.make`. `lower/methods.rs` makes a method written in an object literal
+    an arrow function, for every program. A getter or a setter is a method named `get area` or
     `set area`, which `check/accessors.rs` calls where the name is read or set.
+    A method that an object type asks for is a field of type `Ty::Method`, a
+    function value in an object made by a literal and nothing in a class
+    instance. `check/through.rs` makes one function for each such method that a
+    program calls: it asks the object which class made it and calls that class's
+    method, and otherwise the value in the field, so a call of it is a plain
+    call for the rest of the compiler. The same file checks `implements`.
     A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
     `check/tuples.rs` checks its literals and indexes. `Ty::Open` stands only
     in an expected type, for the part that a generic call has yet to find
@@ -670,7 +677,8 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/patterns.rs`), and one in sixteen that reads
   JSON texts, whole, cut short and changed, into random types and writes them
   again (`crates/harness/src/generator/json.rs`), and one in sixteen with classes of
-  random fields, getters, setters and static members, private ones too
+  random fields, getters, setters and static members, private ones too, called
+  through an interface next to objects written as literals
   (`crates/harness/src/generator/members.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
@@ -731,6 +739,13 @@ that `crates/harness/package-lock.json` pins.
   setters, static members and a private constructor, and the fix of a static
   field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and
   `tests/corpus/static_members.ts` run them against Node.
+- `crates/tsw/tests/interface_methods.rs`: the errors of `implements`, of the
+  methods that an object type may have, of methods in object literals and of
+  `instanceof`, and when a callback given to such a method leaves its call.
+  `crates/tsw-host/tests/interface_methods.rs`: on wasmi and on wasmtime, a
+  stop inside such a call with its call stack, the budget it spends and async
+  ones that wait for the host. `tests/corpus/methods_in_types.ts` runs them
+  against Node.
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as
   const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against

@@ -66,6 +66,7 @@ pub(crate) struct Capture {
 pub(crate) enum Shape {
     Plain,
     Constant,
+    Through,
     Ctor { this: LocalId },
     Value { ty: usize, caps: Vec<Capture> },
     Named { ty: usize, target: Target },

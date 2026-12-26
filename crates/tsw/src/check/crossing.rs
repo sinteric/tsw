@@ -32,6 +32,11 @@ impl Check<'_> {
                 }
                 Ok(())
             }
+            Ty::Method(_) => fail(
+                span,
+                "stays-in-program",
+                "an object type with a method stays in the program: give the host a type with a function field, `name: () => T`",
+            ),
             Ty::Is(b) => fail(
                 span,
                 "whole-boolean-across",
