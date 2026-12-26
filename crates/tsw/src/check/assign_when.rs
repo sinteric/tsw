@@ -63,6 +63,9 @@ impl<'s> Check<'s> {
             }
             other => return fail(other.span(), "known-syntax", "cannot assign to this"),
         };
+        if when != When::Nothing {
+            self.clear_assign(a, when, &now)?;
+        }
         let Test { x: test, yes, no } = self.when_test(when, now, path.as_ref(), at)?;
         self.f().flow = yes;
         let mut then = vec![];

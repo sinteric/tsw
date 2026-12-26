@@ -11,6 +11,7 @@ use crate::types::{Nil, Ty};
 use super::chain::is_eq;
 use super::flow::{Fact, Flow, Path, owner};
 use super::members::not_null;
+use super::unclear::Ask;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) struct Test {
@@ -49,15 +50,19 @@ fn literal(e: &Expression<'_>) -> bool {
 
 impl<'s> Check<'s> {
     pub(crate) fn cond(&mut self, e: &'s Expression<'s>) -> C<Test> {
+        self.cond_ask(e, Some(Ask::There(e)))
+    }
+
+    pub(crate) fn cond_ask(&mut self, e: &'s Expression<'s>, ask: Option<Ask<'s>>) -> C<Test> {
         let start = self.fr().flow.clone();
-        let r = self.cond_in(e);
+        let r = self.cond_in(e, ask);
         if r.is_err() {
             self.f().flow = start;
         }
         r
     }
 
-    fn cond_in(&mut self, e: &'s Expression<'s>) -> C<Test> {
+    fn cond_in(&mut self, e: &'s Expression<'s>, ask: Option<Ask<'s>>) -> C<Test> {
         match unparen(e) {
             Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
                 return self.logic(l, None, Use::Test);
@@ -91,6 +96,10 @@ impl<'s> Check<'s> {
         }
         let x = self.expr(e, None)?;
         self.can_test(&x.ty, e.span())?;
+        if let Some(ask) = ask {
+            let clear = self.clear_test(&x, ask);
+            self.told(clear);
+        }
         self.truth(e, x)
     }
 
@@ -187,7 +196,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn not_test(&mut self, u: &'s UnaryExpression<'s>) -> C<Test> {
-        let Test { x, yes, no } = self.cond(&u.argument)?;
+        let Test { x, yes, no } = self.cond_ask(&u.argument, Some(Ask::Not(u)))?;
         let of = match &x.kind {
             Kind::Truthy(x) => Fact::of(x),
             _ => Fact::of(&x),
@@ -223,18 +232,20 @@ impl<'s> Check<'s> {
 
     fn logic(&mut self, l: &'s LogicalExpression<'s>, exp: Option<&Ty>, how: Use) -> C<Test> {
         let and = l.operator == LogicalOperator::And;
-        let mut rights = vec![&l.right];
+        let mut rights = vec![l];
         let mut first = &l.left;
         while let Expression::LogicalExpression(c) = first
             && c.operator == l.operator
         {
-            rights.push(&c.right);
+            rights.push(c);
             first = &c.left;
         }
         let t = self.operand_test(first, exp, how)?;
+        self.clear_operand(&t.x, first, (l, rights.last().copied()), how)?;
         let (mut go, mut out) = if and { (t.yes, t.no) } else { (t.no, t.yes) };
         let mut parts = vec![t.x];
-        while let Some(r) = rights.pop() {
+        while let Some(own) = rights.pop() {
+            let r = &own.right;
             self.f().flow = go;
             let hint = match (exp, &parts[0].ty) {
                 (Some(t), _) => Some(t.clone()),
@@ -248,6 +259,7 @@ impl<'s> Check<'s> {
             } else {
                 self.operand_test(r, exp, how)?
             };
+            self.clear_operand(&t.x, r, (l, rights.last().copied()), how)?;
             parts.push(t.x);
             let (next, left) = if and { (t.yes, t.no) } else { (t.no, t.yes) };
             go = next;
@@ -275,13 +287,31 @@ impl<'s> Check<'s> {
         Ok(Test { x, yes, no })
     }
 
+    fn clear_operand(
+        &self,
+        x: &Expr,
+        e: &'s Expression<'s>,
+        (l, next): (&'s LogicalExpression<'s>, Option<&'s LogicalExpression<'s>>),
+        how: Use,
+    ) -> C<()> {
+        let Some(next) = next.filter(|_| how == Use::Value) else {
+            return Ok(());
+        };
+        let ask = if l.operator == LogicalOperator::And {
+            Ask::There(e)
+        } else {
+            Ask::Or(e, next)
+        };
+        self.clear_test(x, ask)
+    }
+
     fn operand_test(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>, how: Use) -> C<Test> {
         match unparen(e) {
             _ if how == Use::Test => self.cond(e),
             Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
                 self.logic(l, exp, how)
             }
-            _ => self.cond(e).map(Test::value),
+            _ => self.cond_ask(e, None).map(Test::value),
         }
     }
 

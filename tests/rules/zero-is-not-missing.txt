@@ -1,0 +1,2 @@
+5:8: this is i64 | null, and a condition would take 0 as missing too: write `it.stock === null`, or `(it.stock ?? 0) === 0` if you mean that [zero-is-not-missing]
+fix 5:7: `!it.stock` -> `it.stock === null`

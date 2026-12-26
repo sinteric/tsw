@@ -12,7 +12,7 @@ function level(n: i64) { if (n > 10) return "high"; if (n > 5) return "mid"; ret
 const twice = (n: i64) => n * 2;
 const typed: (n: i64) => i64 = (n) => twice(n) + 1;
 const gen = <T>(x: T) => [x, x];
-const word = (n: i64) => { const w = maybe(n); if (w) { return w; } return "none"; };
+const word = (n: i64) => { const w = maybe(n); if (w !== null) { return w; } return "none"; };
 class Counter {
   n: i64 = 0;
   inc() { this.n += 1; return this.n; }

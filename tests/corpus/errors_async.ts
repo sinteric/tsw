@@ -41,7 +41,7 @@ export async function ret(n: i64): Promise<i64> {
 }
 export async function die(n: i64): Promise<i64> {
   const v = await loadNum(n);
-  try { throw new Error(`d${v}`); } finally { await loadNum(1); if (n > 5) return 5; }
+  try { throw new Error(`d${v}`); } finally { await loadNum(1); if (n > 5) throw new Error("last"); }
 }
 async function nope(m: string): Promise<never> { await loadNum(1); throw new Error(m); }
 export async function nv(n: i64): Promise<i64> {

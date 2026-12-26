@@ -15,7 +15,7 @@ function shown(r: Row): string {
 export function fields(n: i64): string {
   const r = row(n);
   r.name ??= "named";
-  r.note ||= "noted";
+  r.note ??= "noted";
   r.done &&= n > 3;
   r.size ??= "s";
   r.ratio ||= 7;
@@ -60,8 +60,8 @@ export function once(n: i64): string {
   xs[at(1)] ??= log.hit("b");
   xs[at(2)] ??= log.hit("c");
   const ys = [0, n, 3];
-  ys[at(0)] ||= log.hit("d");
-  ys[at(1)] &&= log.hit("e");
+  ys[at(0)] ??= log.hit("d");
+  if (ys[at(1)] !== null) ys[at(1)] = log.hit("e");
   const rows = [row(n), row(n + 1)];
   rows[at(1)]!.name ??= `f${log.hit("f")}`;
   rows[0]!.next ??= rows[1]!;
@@ -92,14 +92,14 @@ export function tests(n: i64): string {
     all.push(row(i));
   }
   const done = all.filter((r) => r.done);
-  const named = all.filter((r) => r.name && r.note);
+  const named = all.filter((r) => r.name != null && r.note !== null);
   const last = all.find((r) => r.next);
-  const at = all.findIndex((r) => r.name);
+  const at = all.findIndex((r) => r.name != null);
   const any = all.some((r) => {
     if (r.id > 1) {
       return r.done;
     }
-    return r.next?.note;
+    return r.next?.note != null;
   });
   const every = all.every((r) => r.ratio || r.id % 2);
   return `${done.length} ${named.length} ${last?.id ?? -1} ${at} ${any} ${every}`;

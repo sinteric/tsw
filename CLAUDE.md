@@ -146,7 +146,9 @@ call, so the budget covers the work between two awaits.
     with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
     follows what each place is known to hold along the paths through a body,
     by type and by literal value (`known.rs`), as `tsc` does; `check/cond.rs`
-    reads conditions, `||`, `&&` and what each side of a test says, and every
+    reads conditions, `||`, `&&` and what each side of a test says, and
+    `check/unclear.rs` refuses one that would take a `0` or empty text as
+    missing; every
     refusal is a `fail` or `fail_fix` with its rule's id. A value that may be
     missing (`?.`, `?:`) has a type of its own there, `Nil::Missing` beside
     `Nil::Null` (`types.rs`), because `tsc` calls it `undefined`; in the wasm and
@@ -836,7 +838,8 @@ that `crates/harness/package-lock.json` pins.
 - `crates/tsw/tests/missing_values.rs`: the errors for values that may be
   missing, each with its rule and what its fix gives: `=== null` and
   `undefined` on one, one meeting `null`, a `?` where nothing is missing, a
-  spread that may leave a field out and an assignment that never sets.
+  spread that may leave a field out, an assignment that never sets and a
+  condition on a number or a string that may be missing.
   `crates/tsw-host/tests/optional.rs`: on wasmi and on wasmtime, records with
   `?:` fields and a parameter with `?` crossing both ways as `option<T>`,
   after an `await` and in a kept function. `tests/corpus/optional_*.ts` and

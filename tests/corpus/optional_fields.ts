@@ -5,7 +5,7 @@ interface Opts { limit?: i64; readonly name?: string; tag?: "a" | "b" }
 class Box {
   label?: string;
   size?: i64 = 3;
-  constructor(label?: string) { if (label) { this.label = label; } }
+  constructor(label?: string) { if (label != null) { this.label = label; } }
   grow(by?: i64): i64 { this.size = (this.size ?? 0) + (by ?? 1); return this.size; }
 }
 function make(n: i64): Todo {
@@ -40,7 +40,7 @@ export function args(n: i64): string {
 }
 export function narrow(n: i64): i64 {
   const t = make(n);
-  if (t.count) { return t.count; }
+  if (t.count != null) { return t.count; }
   if (t.due != null && t.due === "mon") { return t.due.length; }
   t.due = "later";
   const { due = "never", hours, ...rest } = t;

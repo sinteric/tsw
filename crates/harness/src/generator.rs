@@ -56,6 +56,7 @@ struct Gen<'b> {
     loops: u32,
     in_loop: bool,
     in_switch: bool,
+    in_finally: bool,
     in_async: bool,
     hands: bool,
     inside: u32,
@@ -145,6 +146,7 @@ pub fn generate(bytes: &[u8]) -> String {
         loops: 0,
         in_loop: false,
         in_switch: false,
+        in_finally: false,
         in_async: false,
         hands: false,
         inside: 0,
@@ -635,6 +637,9 @@ impl Gen<'_> {
     }
 
     fn early_return(&mut self, ret: Ty) {
+        if self.in_finally {
+            return self.w(";\n");
+        }
         self.w("if (");
         self.expr(Ty::Bool, 1);
         self.w(") {\n");

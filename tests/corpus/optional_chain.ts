@@ -22,7 +22,7 @@ export function text(n: i64): string {
 export function narrowed(n: i64): i64 {
   const e = edge(n);
   if (e?.name === "e3") { return e.n; }
-  if (e?.next?.tag) { return e.next.tag.length + e.next.n; }
+  if (e?.next?.tag != null) { return e.next.tag.length + e.next.n; }
   if (e?.next != null) { return e.next.n * 100; }
   return e == null ? -5 : -6;
 }
@@ -43,7 +43,7 @@ export function shapes(n: i64): f64 {
 export function at(n: i64): i64 {
   const h: Holder | null = n === 0 ? null : { shape: null, xs: n > 1 ? [n, 2, 3] : null };
   const got = h?.xs?.[1];
-  if (got) { return got; }
+  if (got != null) { return got; }
   return h?.xs?.map((x) => x + 1).length ?? -1;
 }
 export function guard(n: i64): i64 {

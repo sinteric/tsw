@@ -122,7 +122,9 @@ below the code's `###` heading, and their errors carry the code above.
   with JavaScript's meaning: `0`, `""`, `false`, `NaN` and `null` are false.
   `a || b` and `a && b` give one of their sides, `!a` a boolean. What the
   function of `filter`, `some`, `every`, `find` or `findIndex` returns is a
-  condition too: `rows.filter((r) => r.name && r.note)`.
+  condition too: `rows.filter((r) => r.name && r.size)`. A number or a string
+  that may be `null` is not a condition, since a `0` or `""` that is there
+  would count as missing, see [`zero-is-not-missing`](#zero-is-not-missing).
 - `x ??= 1` sets `x` when it holds nothing, `x ||= 1` when it is false as a
   condition and `x &&= f(x)` when it is true. The right side runs only then,
   and `rows[next()].n ??= 1` calls `next` once.
@@ -1136,8 +1138,39 @@ export function label(name: string, count: i64): string {
   if (!it.name) {
     return "none";
   }
-  const note = it.note || "no note";
-  return it.count && it.note ? `${it.name}: ${it.note}` : note;
+  const note = it.note ?? "no note";
+  return it.count && it.note !== null ? `${it.name}: ${it.note}` : note;
+}
+```
+
+### `zero-is-not-missing`
+
+A condition takes `0` and empty text as false, and `null` too. So a number or
+text that may be missing is compared with `null`, or given a value with `??`,
+and a `0` that is there counts as there. The fix does this. To take `0` or
+empty text as missing as well, write it: `(n ?? 0) !== 0`.
+
+```ts reject zero-is-not-missing
+type Item = { stock: i64 | null; note?: string };
+
+export function label(n: i64): string {
+  const it: Item = { stock: n > 5 ? null : n };
+  if (!it.stock) {
+    return "not counted yet";
+  }
+  return `${it.stock} left, ${it.note ?? "no note"}`;
+}
+```
+
+```ts fix zero-is-not-missing
+type Item = { stock: i64 | null; note?: string };
+
+export function label(n: i64): string {
+  const it: Item = { stock: n > 5 ? null : n };
+  if (it.stock === null) {
+    return "not counted yet";
+  }
+  return `${it.stock} left, ${it.note ?? "no note"}`;
 }
 ```
 
@@ -2120,9 +2153,9 @@ export function run(n: i64): string {
   the value before the `?` is there. When it is `null` or missing, the whole chain
   stops there and gives a missing value: in `p?.next.name`, `next` is not read
   either, and in `p?.add(cost())`, `cost` is not called.
-- A missing value is read with `??`, `!= null` or a plain condition:
-  `p?.name ?? "none"`, `if (t.due != null)`, `if (t.due)`. TypeScript gives it
-  the type `undefined`, so error messages call it `string | undefined`, and
+- A missing value is read with `??` or `!= null`: `p?.name ?? "none"`,
+  `if (t.due != null)`. One that cannot be a number or a string is a condition
+  as it is, `if (p?.next)`. TypeScript gives it the type `undefined`, so error messages call it `string | undefined`, and
   `!== null` does not find it, see [`missing-is-not-null`](#missing-is-not-null).
 - A test on a chain says that all of it is there: after
   `if (p?.next?.kind === "file")` the code reads `p.next.size`, and
@@ -4624,9 +4657,10 @@ export function run(n: i64): i64 {
 ## Errors
 
 - `throw`, `try`, `catch` and `finally` work as in JavaScript. `finally` runs
-  on every way out, a `return`, `break`, `continue` or an error, and one of
-  its own takes the place of the way out that led to it. Any of them may hold
-  an `await`.
+  on every way out, a `return`, `break`, `continue` or an error, and then that
+  way goes on: a `finally` does not `return`, `break` or `continue` out of
+  itself, see [`finally-goes-on`](#finally-goes-on). An error it throws takes
+  the place of the one before. Any of them may hold an `await`.
 - Only an `Error` is thrown, or an object of a class made from it. An `Error`
   has a `message` and a `name`, both strings; `new Error()` has an empty
   message. `stack` and `cause` are not there.
@@ -4712,6 +4746,49 @@ export function check(n: i64): i64 {
     throw new Error("below zero");
   }
   return n;
+}
+```
+
+### `finally-goes-on`
+
+A `finally` runs to its end, and then the `return` or the error that led to it
+goes on. JavaScript drops the error when the `finally` returns or leaves a
+loop, and nobody hears of it.
+
+```ts reject finally-goes-on
+function price(id: i64): i64 {
+  if (id > 3) {
+    throw new Error("no item");
+  }
+  return id * 100;
+}
+
+export function total(id: i64): i64 {
+  let sum = 0;
+  try {
+    sum = price(id);
+  } finally {
+    return sum;
+  }
+}
+```
+
+```ts fix finally-goes-on
+function price(id: i64): i64 {
+  if (id > 3) {
+    throw new Error("no item");
+  }
+  return id * 100;
+}
+
+export function total(id: i64): i64 {
+  let sum = 0;
+  try {
+    sum = price(id);
+  } catch {
+    sum = 0;
+  }
+  return sum;
 }
 ```
 

@@ -11,6 +11,7 @@ use super::cond::Test;
 use super::destructure::From;
 use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
+use super::tries::leaves_finally;
 use super::widen::Origin;
 use super::{C, Check, LoopFlow, fail};
 
@@ -50,6 +51,10 @@ impl<'s> Check<'s> {
         let Some(at) = at else {
             return fail(span, "known-statement", "break/continue outside a loop");
         };
+        if self.finally_at().is_some_and(|k| at < k) {
+            self.stop_here();
+            return leaves_finally(span);
+        }
         let flow = self.take_flow();
         let own = &mut self.f().loops[at];
         let slot = if out {

@@ -19,14 +19,14 @@ impl Gen<'_> {
         }
     }
 
-    fn enter(&mut self) -> (bool, bool) {
-        let was = (self.in_loop, self.in_switch);
-        (self.in_loop, self.in_switch) = (false, false);
+    pub(super) fn enter(&mut self) -> [bool; 3] {
+        let was = [self.in_loop, self.in_switch, self.in_finally];
+        self.leave([false; 3]);
         was
     }
 
-    fn leave(&mut self, was: (bool, bool)) {
-        (self.in_loop, self.in_switch) = was;
+    pub(super) fn leave(&mut self, was: [bool; 3]) {
+        [self.in_loop, self.in_switch, self.in_finally] = was;
     }
 
     fn named(&mut self, prefix: &str, ty: Ty, mutable: bool) -> String {
