@@ -227,6 +227,7 @@ impl<'s> Check<'s> {
             "String" => self.string_call(c, args)?,
             "decimal" | "parseDecimal" | "toDecimal" => self.dec_builtin(c, name, args)?,
             "parseI64" | "parseF64" => self.parse_call(c, name, args)?,
+            "isNaN" | "isFinite" => return self.number_test(c, name, args.len()),
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
             _ => return Ok(None),
@@ -260,19 +261,12 @@ impl<'s> Check<'s> {
         if matches!(method, "then" | "catch" | "finally") {
             self.promise_method(m)?;
         }
-        if let Expression::Identifier(id) = unparen(&m.object)
-            && id.name.as_str() == "Math"
-            && self.lookup(id)?.is_none()
-        {
+        if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
-            plain_call(c, method)?;
-            return self.math_call(c, method, m.span, args.counted()?, exp);
-        }
-        if let Expression::Identifier(id) = unparen(&m.object)
-            && self.is_array(id)?
-        {
-            self.surely_called(c)?;
-            return self.array_static(c, m, args, exp);
+            if space != "Array" {
+                plain_call(c, method)?;
+            }
+            return self.static_call((space, m), c, args, exp);
         }
         if method == "fill"
             && let Some(x) = self.new_list(&m.object)?
@@ -305,7 +299,7 @@ impl<'s> Check<'s> {
             Ty::Dec => self.dec_method(on, method, args.counted()?, c.span),
             Ty::Str | Ty::Lits(_) => {
                 let on = self.convert(on, &Ty::Str);
-                self.string_method(on, method, args.counted()?, c.span)
+                self.string_method((on, m), c, args, exp)
             }
             Ty::Array(..) => self.array_method(on, m, c, args, exp),
             Ty::Res(_) => self.res_method(c, m, on, args),

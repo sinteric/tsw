@@ -5,8 +5,10 @@ mod forms;
 mod lists;
 mod mixed;
 mod objects;
+mod texts;
 
 pub use objects::generate_objects;
+pub use texts::generate_texts;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {

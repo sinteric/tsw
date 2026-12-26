@@ -1,12 +1,14 @@
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::decops::MAX_SCALE;
-use crate::ir::{Bit, DecOp, Expr, Lib, StrOp};
+use crate::ir::{Bit, ByteOp, DecOp, Expr, Lib, StrOp};
 use crate::layout::{
-    F_ALLOC, F_DADD, F_DCMP, F_DDIV, F_DFIX, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN, F_DTOS,
-    F_FTOS, F_ITOS, F_PINT, F_PNUM, F_SAT, F_SCASE, F_SFIND, F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE,
-    F_SSPLIT, F_STRIM, F_SUNITS, F_TOFIXED, F_ULIM, STR_HEAD, TID_RAW, ma,
+    F_ALLOC, F_CPAT, F_DADD, F_DCMP, F_DDIV, F_DFIX, F_DFROM, F_DMUL, F_DPARSE, F_DROUND, F_DSIGN,
+    F_DTOS, F_FTOS, F_ITOS, F_PINT, F_PNUM, F_SAT, F_SBYTE, F_SCASE, F_SCHAR, F_SCODE, F_SFIND,
+    F_SJOIN, F_SPAD, F_SREPEAT, F_SSLICE, F_SSPLIT, F_SSUB, F_STRIM, F_SUNITS, F_TOFIXED, F_ULIM,
+    STR_HEAD, TID_RAW, ma,
 };
+use crate::strops::B;
 use crate::types::{Num, Ty};
 
 use super::Out;
@@ -280,7 +282,49 @@ impl<'c> Out<'c> {
                 self.e(I::I32Const(i32::from(op == StrOp::PadStart)));
                 self.help(F_SPAD);
             }
+            StrOp::At => self.help(F_SCHAR),
             _ => self.help(F_SREPEAT),
+        }
+    }
+
+    pub(crate) fn byte_op(&mut self, op: ByteOp, args: &'c [Expr]) {
+        for a in args {
+            self.expr(a);
+            if a.ty == Ty::I64 && op != ByteOp::Char {
+                self.e(I::I32WrapI64);
+            }
+        }
+        self.e(match op {
+            ByteOp::Length => I::I64Load32U(ma(0, 2)),
+            ByteOp::Find => I::Call(self.fb + F_SFIND),
+            ByteOp::Holds => I::Call(self.fb + F_SAT),
+            ByteOp::Place => I::Call(self.fb + F_SBYTE),
+            ByteOp::Units => I::Call(self.fb + F_SUNITS),
+            ByteOp::Cut => I::Call(self.fb + F_SSUB),
+            ByteOp::Code => I::Call(self.fb + F_CPAT),
+            ByteOp::Char => I::Call(self.fb + F_SCODE),
+        });
+        if matches!(
+            op,
+            ByteOp::Find | ByteOp::Place | ByteOp::Units | ByteOp::Code
+        ) {
+            self.e(I::I64ExtendI32S);
+        }
+    }
+
+    pub(crate) fn next_character(&mut self, s: u32, at: u32) {
+        let (from, first) = (self.tmp(ValType::I32), self.tmp(ValType::I32));
+        self.e(I::LocalGet(at));
+        self.e(I::I32WrapI64);
+        self.e(I::LocalSet(from));
+        let mut code = B::default();
+        code.byte(s, from).s(first);
+        code.g(s).g(from).g(from).char_len(first).i(I::I32Add);
+        code.call(self.fb, F_SSUB).t(first);
+        code.g(at).g(first).i(I::I64Load32U(ma(0, 2)));
+        code.i(I::I64Add).s(at);
+        for i in code.into_code() {
+            self.e(i);
         }
     }
 

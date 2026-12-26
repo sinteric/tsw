@@ -1,0 +1,2 @@
+2:10: `slice(start, end)` is the one way to take a part of a string: `substr` swaps, counts or cuts its two numbers in a way of its own [slice-takes-parts]
+fix 2:14: `substr(5, 2` -> `slice(5, 5 + 2`

@@ -218,6 +218,7 @@ impl<'s> Check<'s> {
                 self.const_shape(&c.consequent, me)?;
                 self.const_shape(&c.alternate, me)
             }
+            e if self.own_constant(e) => Ok(()),
             Expression::StaticMemberExpression(m) => self.const_shape(&m.object, me),
             Expression::ArrayExpression(a) => {
                 for el in &a.elements {
@@ -315,7 +316,7 @@ fn converts(c: &CallExpression<'_>) -> bool {
     ident_of(&c.callee).is_some_and(|name| Num::ALL.iter().any(|n| n.conv() == name))
 }
 
-fn not_constant<T>(span: Span) -> C<T> {
+pub(crate) fn not_constant<T>(span: Span) -> C<T> {
     fail(
         span,
         "constants-from-literals",

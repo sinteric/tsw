@@ -64,6 +64,9 @@ impl B {
     pub(crate) fn trap_if(&mut self) -> &mut Self {
         self.when().i(I::Unreachable).end()
     }
+    pub(crate) fn whole_at(&mut self, l: u32) -> &mut Self {
+        self.t(l).k(0).i(I::I32LtS).trap_if()
+    }
     pub(crate) fn ret_if(&mut self, l: u32) -> &mut Self {
         self.when().g(l).i(I::Return).end()
     }
@@ -120,6 +123,9 @@ impl B {
             self.k(shift).i(I::I32Shl);
         }
         self.i(I::I32Or)
+    }
+    pub(crate) fn into_code(self) -> Vec<I<'static>> {
+        self.c
     }
     pub(crate) fn done(&self, locals: &[(u32, ValType)]) -> WFunction {
         let mut f = WFunction::new(locals.iter().copied());
@@ -233,7 +239,8 @@ fn byte_at() -> WFunction {
     f.g(i).g(len).i(I::I32GeU).i(I::BrIf(1));
     count_units(&mut f, s, i, u, b);
     f.close();
-    f.g(u).g(k).i(I::I32GtU).trap_if();
+    f.g(u).g(k).i(I::I32GtU).when();
+    f.k(0).g(i).i(I::I32Sub).i(I::Return).end();
     f.open();
     f.g(i).g(len).i(I::I32GeU).i(I::BrIf(1));
     f.byte(s, i).lead().i(I::BrIf(1));
@@ -432,18 +439,19 @@ fn clamp_index(f: &mut B, x: u32, len: u32, out: u32) {
 }
 
 fn slice(fb: u32) -> WFunction {
-    let (s, a, b, len, from, to) = (0, 1, 2, 3, 4, 5);
+    let (s, a, b, len, from, to, b0, b1) = (0, 1, 2, 3, 4, 5, 6, 7);
     let mut f = B::default();
     f.g(s).call(fb, F_SLEN).s(len);
     clamp_index(&mut f, a, len, from);
     clamp_index(&mut f, b, len, to);
     f.g(to).g(from).i(I::I64LeS).when();
     f.g(s).k(0).k(0).call(fb, F_SSUB).i(I::Return).end();
-    f.g(s);
     f.g(s).g(from).i(I::I32WrapI64).call(fb, F_SBYTE);
+    f.whole_at(b0);
     f.g(s).g(to).i(I::I32WrapI64).call(fb, F_SBYTE);
-    f.call(fb, F_SSUB);
-    f.done(&[(3, ValType::I64)])
+    f.whole_at(b1);
+    f.g(s).g(b0).g(b1).call(fb, F_SSUB);
+    f.done(&[(3, ValType::I64), (2, ValType::I32)])
 }
 
 fn trim(fb: u32) -> WFunction {
@@ -620,7 +628,8 @@ fn pad(fb: u32) -> WFunction {
     f.g(fill).call(fb, F_SLEN).s(fu);
     f.g(need).g(fu).i(I::I64DivU).i(I::I32WrapI64).s(whole);
     f.g(need).g(fu).i(I::I64RemU).i(I::I32WrapI64).s(pb);
-    f.g(pb).when().g(fill).g(pb).call(fb, F_SBYTE).s(pb).end();
+    f.g(pb).when().g(fill).g(pb).call(fb, F_SBYTE);
+    f.whole_at(pb).end();
     f.len(s).s(ls);
     f.g(ls)
         .g(whole)

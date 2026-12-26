@@ -1,10 +1,10 @@
 use oxc_ast::ast::{ComputedMemberExpression, Expression, NewExpression, StaticMemberExpression};
 use oxc_span::Span;
 
-use crate::ir::{Expr, Kind, Lib, Target};
+use crate::ir::{Expr, Kind, Lib, StrOp, Target};
 use crate::known::{Known, Value};
-use crate::syntax::{ident_of, unparen};
-use crate::types::{Ro, Ty};
+use crate::syntax::unparen;
+use crate::types::{Nil, Ro, Ty};
 
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
@@ -174,9 +174,13 @@ impl<'s> Check<'s> {
         Ok(me)
     }
 
-    pub(crate) fn static_member(&mut self, m: &'s StaticMemberExpression<'s>) -> C<Expr> {
-        if ident_of(&m.object) == Some("Math") {
-            return fail(m.span, "known-field", "Math constants are not supported");
+    pub(crate) fn static_member(
+        &mut self,
+        m: &'s StaticMemberExpression<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        if let Some(x) = self.constant_of(m, exp)? {
+            return Ok(x);
         }
         let on = self.object_of(m)?;
         self.member_of(on, m)
@@ -258,6 +262,9 @@ impl<'s> Check<'s> {
         if c.optional {
             on = self.cut(on, &c.object, "")?;
         }
+        if matches!(on.ty, Ty::Str | Ty::Lits(_)) {
+            return self.character(on, c);
+        }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         if let Some(spots) = on.ty.spots().cloned()
@@ -267,16 +274,34 @@ impl<'s> Check<'s> {
         }
         let kind = Kind::Index(Box::new(on), Box::new(at));
         let x = Expr::new(kind, el.ty, c.span).with(el.known);
+        self.maybe_known(c, x)
+    }
+
+    fn maybe_known(&mut self, c: &'s ComputedMemberExpression<'s>, x: Expr) -> C<Expr> {
         Ok(match self.path_of_index(c)? {
             Some(p) => self.narrowed(&p, x, true),
             None => x,
         })
     }
 
+    fn character(&mut self, on: Expr, c: &'s ComputedMemberExpression<'s>) -> C<Expr> {
+        let args = vec![
+            self.convert(on, &Ty::Str),
+            self.expr_as(&c.expression, &Ty::I64)?,
+        ];
+        let kind = Kind::Lib(Lib::Text(StrOp::At), args);
+        self.maybe_known(c, Expr::new(kind, Ty::Str.or(Some(Nil::Null)), c.span))
+    }
+
     pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Fact> {
         match t {
             Ty::Array(..) => Ok(Fact::element(t)),
             Ty::Null(..) => self.maybe_null(t, span),
+            Ty::Str | Ty::Lits(_) => fail(
+                span,
+                "index-arrays",
+                "a string does not change: make a new one, `s.slice(0, i) + c + s.slice(i + 1)`",
+            ),
             _ => fail(
                 span,
                 "index-arrays",

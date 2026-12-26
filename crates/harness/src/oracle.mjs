@@ -69,9 +69,31 @@ function __wide(x, ...fields) {
   if (x > 2n ** 53n || x < -(2n ** 53n)) __trap("a whole number past 2^53 as a number");
   return Number(x);
 }
+function __most(xs, t, m, pick) {
+  if (t === "f64" || t === "f32") return Math[m](...xs.map((x) => (typeof x === "bigint" ? __wide(x) : x)));
+  if (xs.length === 0) __trap("no value to pick");
+  return xs.reduce((a, b) => (__same(a, b, m) ? pick(a, b) : Math[m](a, b)));
+}
+const __number = {
+  isNaN: (x) => Number.isNaN(x),
+  isFinite: (x) => typeof x === "bigint" || Number.isFinite(x),
+  isInteger: (x) => typeof x === "bigint" || Number.isInteger(x),
+  isSafeInteger: (x) => (typeof x === "bigint" ? Number.isSafeInteger(Number(x)) : Number.isSafeInteger(x)),
+};
+const __text = {
+  fromCharCode: (...units) => {
+    if (units.some((u) => u < 0n || u > 0xffffn)) __trap("not a UTF-16 unit");
+    return __whole(String.fromCharCode(...units.map(Number)));
+  },
+  fromCodePoint: (...codes) => {
+    if (codes.some((c) => c < 0n || c > 0x10ffffn)) __trap("not a character");
+    return codes.map((c) => __whole(String.fromCodePoint(Number(c)))).join("");
+  },
+};
 const __math = {
-  min: (...xs) => xs.reduce((a, b) => (__same(a, b, "min") ? (b < a ? b : a) : Math.min(a, b))),
-  max: (...xs) => xs.reduce((a, b) => (__same(a, b, "max") ? (b > a ? b : a) : Math.max(a, b))),
+  min: (xs, t) => __most(xs, t, "min", (a, b) => (b < a ? b : a)),
+  max: (xs, t) => __most(xs, t, "max", (a, b) => (b > a ? b : a)),
+  sign: (x) => (typeof x === "bigint" ? (x > 0n ? 1n : x < 0n ? -1n : 0n) : Math.sign(x)),
   abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
 };
 function __there_in(x) {
@@ -147,6 +169,7 @@ function toF64(x) {
 function __order(r) { return typeof r === "bigint" ? (r > 0n ? 1 : r < 0n ? -1 : 0) : r; }
 function __len(a) { return BigInt(a.length); }
 function __arr(o, m, args) {
+  if (typeof o === "string") return __str(o, m, args);
   if (!Array.isArray(o)) return o[m](...args);
   const f = args[0];
   const g = (x, i) => f(x, BigInt(i));
@@ -185,6 +208,7 @@ function __arr(o, m, args) {
   throw new Error("no array method " + m);
 }
 function __from(of, make) {
+  if (typeof of === "string") return [...of];
   const xs = Array.isArray(of) ? of : Array.from({ length: Number(of.length) });
   return make === undefined ? [...xs] : xs.map((x, i) => make(x, BigInt(i)));
 }
@@ -195,6 +219,10 @@ function __places(n) {
 function __none(x) { return x === undefined ? null : x; }
 function __half(s) {
   return typeof s === "string" && /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+function __whole(s) {
+  if (__half(s)) __trap("a string cannot hold half a character");
+  return s;
 }
 function __str(o, m, args) {
   if (Array.isArray(o)) {
@@ -212,15 +240,20 @@ function __str(o, m, args) {
     return o.toFixed(Number(f));
   }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
+  if (m === "replace" || m === "replaceAll") {
+    const [part, to] = args;
+    return __whole(o[m](part, typeof to === "function" ? (found) => to(found) : () => to));
+  }
   const r = o[m](...args.map((a) => (typeof a === "bigint" ? Number(a) : a)));
-  if (__half(r) || (Array.isArray(r) && r.some(__half))) __trap("a string cannot hold half a character");
-  return typeof r === "number" ? BigInt(r) : r;
+  if (r === undefined || Number.isNaN(r)) return null;
+  if (Array.isArray(r)) return r.map(__whole);
+  return typeof r === "number" ? BigInt(r) : __whole(r);
 }
 function __inRange(a, i) {
   if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
   return i >= 0n && i < BigInt(a.length);
 }
-function __get(a, i) { return __inRange(a, i) ? a[Number(i)] : null; }
+function __get(a, i) { return __inRange(a, i) ? __whole(a[Number(i)]) : null; }
 function __set(a, i, v) {
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;

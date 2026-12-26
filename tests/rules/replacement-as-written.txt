@@ -1,0 +1,1 @@
+2:29: the new text goes in as it is written, and JavaScript would read `$&` in it as a command: write `$` for a `$`, or pass a function that gives the text, `(found) => ...` [replacement-as-written]

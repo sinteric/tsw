@@ -317,6 +317,7 @@ impl<'c> Out<'c> {
         let base = self.shown.len();
         let (arr, i) = (self.var(f.held), self.var(f.at));
         let el = self.local_ty(f.item);
+        let text = f.list.ty == Ty::Str;
         self.guarded_if(n > 0, |s| {
             s.expr(&f.list);
             s.e(I::LocalSet(arr));
@@ -344,8 +345,12 @@ impl<'c> Out<'c> {
         self.e(I::I32Eqz);
         self.e(I::BrIf(1));
         self.guarded_if(n > 0, |s| {
-            s.index_addr(arr, i, el);
-            s.load(el, 0);
+            if text {
+                s.next_character(arr, i);
+            } else {
+                s.index_addr(arr, i, el);
+                s.load(el, 0);
+            }
             s.start_local(f.item);
         });
         self.shown.push(f.item);
@@ -353,10 +358,12 @@ impl<'c> Out<'c> {
         self.label(Label::Continue);
         self.stmts(&f.body);
         self.e(I::End);
-        self.e(I::LocalGet(i));
-        self.e(I::I64Const(1));
-        self.e(I::I64Add);
-        self.e(I::LocalSet(i));
+        if !text {
+            self.e(I::LocalGet(i));
+            self.e(I::I64Const(1));
+            self.e(I::I64Add);
+            self.e(I::LocalSet(i));
+        }
         self.end_loop();
         self.shown.truncate(base);
     }

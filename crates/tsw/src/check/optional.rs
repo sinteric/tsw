@@ -27,7 +27,7 @@ impl<'s> Check<'s> {
         let before = self.fr().flow.clone();
         let x = match &ch.expression {
             ChainElement::CallExpression(c) => self.call(c, exp),
-            ChainElement::StaticMemberExpression(m) => self.static_member(m),
+            ChainElement::StaticMemberExpression(m) => self.static_member(m, exp),
             ChainElement::ComputedMemberExpression(c) => self.index_get(c),
             ChainElement::TSNonNullExpression(x) => self.expr(&x.expression, exp),
             ChainElement::PrivateFieldExpression(p) => {

@@ -4,12 +4,13 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind, Lib, Target};
-use crate::library::{PREFIX, shown};
+use crate::ir::{ByteOp, Expr, Kind, Lib, Piece, Target};
+use crate::library::{CHARACTERS, PREFIX, shown};
 use crate::syntax::unparen;
 use crate::types::{Nil, Ty};
 
 use super::calls::Counted;
+use super::consts::not_constant;
 use super::flow::Fact;
 use super::infer::Code;
 use super::rest::Args;
@@ -18,11 +19,11 @@ use super::widen::Origin;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) struct Called<'a, 's> {
-    name: &'s str,
-    types: Option<&'s TSTypeParameterInstantiation<'s>>,
-    args: &'a Args<'s>,
-    on: Option<(Expr, &'s Expression<'s>)>,
-    span: Span,
+    pub(crate) name: &'s str,
+    pub(crate) types: Option<&'s TSTypeParameterInstantiation<'s>>,
+    pub(crate) args: &'a Args<'s>,
+    pub(crate) on: Option<(Expr, &'s Expression<'s>)>,
+    pub(crate) span: Span,
 }
 
 impl<'s> Check<'s> {
@@ -44,9 +45,20 @@ impl<'s> Check<'s> {
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
-        let Some(name) = self.library_fn(kind, method) else {
-            return self.no_method(&on.ty, method, m.span);
-        };
+        match self.library_fn(kind, method) {
+            Some(name) => self.library_named(name, (on, m), c, args, exp),
+            None => self.no_method(&on.ty, method, m.span),
+        }
+    }
+
+    pub(crate) fn library_named(
+        &mut self,
+        name: &'s str,
+        (on, m): (Expr, &'s StaticMemberExpression<'s>),
+        c: &'s CallExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
         let called = Called {
             name,
             types: c.type_arguments.as_deref(),
@@ -103,7 +115,10 @@ impl<'s> Check<'s> {
         let rest = match self.arguments(&shown, fills.as_ref(), &given, args, early, span) {
             Ok(rest) => rest,
             Err(f) => match &on {
-                Some((on, object)) if self.wider_elements(object, &on.ty, args) => {
+                Some((on, object))
+                    if matches!(on.ty, Ty::Array(..))
+                        && self.wider_elements(object, &on.ty, args) =>
+                {
                     return Ok(self.assumed(&gives.ty, span));
                 }
                 _ => return Err(f),
@@ -132,6 +147,9 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
+        if let Some(text) = self.characters(c, args)? {
+            return Ok(text);
+        }
         let made = match args.plain.first().map(|a| unparen(a)) {
             Some(Expression::ObjectExpression(_)) => "from",
             _ if args.plain.len() == 1 => "copy",
@@ -162,6 +180,63 @@ impl<'s> Check<'s> {
             span: c.span,
         };
         self.library_function(called, exp)
+    }
+
+    fn characters(&mut self, c: &'s CallExpression<'s>, args: &Args<'s>) -> C<Option<Expr>> {
+        let Some(first) = args.plain.first().map(|a| unparen(a)) else {
+            return Ok(None);
+        };
+        if matches!(first, Expression::ObjectExpression(_)) {
+            return Ok(None);
+        }
+        let Some(text) = self.tried(|s| s.expr(first, None)) else {
+            return Ok(None);
+        };
+        if !matches!(text.ty, Ty::Str | Ty::Lits(_)) {
+            return Ok(None);
+        }
+        let Some(change) = args.plain.get(1) else {
+            return self.characters_of(text).map(Some);
+        };
+        let (s, f) = (self.text(first.span()), self.text(change.span()));
+        let list = format!("[...{s}].map({f})");
+        fail_fix(
+            c.span,
+            "new-array",
+            format!(
+                "`Array.from` changes the values of a list, and this is a string: take its characters first, `{list}`"
+            ),
+            Some((c.span, list)),
+        )
+    }
+
+    pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
+        match x.ty {
+            Ty::Str | Ty::Lits(_) => self.characters_of(x),
+            _ => Ok(x),
+        }
+    }
+
+    pub(crate) fn characters_of(&mut self, text: Expr) -> C<Expr> {
+        let span = text.span;
+        if let Kind::Str(t) = &text.kind {
+            let each = t.chars().map(|c| {
+                let one = Expr::new(Kind::Str(c.to_string()), Ty::Str, span);
+                Piece::One(one)
+            });
+            let kind = Kind::Array(each.collect());
+            return Ok(Expr::new(kind, Ty::arr(Ty::Str), span));
+        }
+        if !self.gfns.contains_key(CHARACTERS) {
+            return not_constant(span);
+        }
+        let text = self.convert(text, &Ty::Str);
+        let made = self.inst_fn(CHARACTERS, vec![], span)?;
+        let Target::Func(func) = made else {
+            unreachable!("the library is part of the program")
+        };
+        let kind = Kind::Call(func, vec![text]);
+        Ok(Expr::new(kind, Ty::arr(Ty::Str), span))
     }
 
     fn makes_each(&self, c: &'s CallExpression<'s>, args: &Args<'s>) -> C<()> {
@@ -331,11 +406,19 @@ impl<'s> Check<'s> {
         name: &str,
         args: Counted<'_, 's>,
     ) -> C<Option<Expr>> {
-        let (lib, element) = match name {
+        let (lib, gives) = match name {
             "tsw$nothing" => return Ok(Some(Expr::new(Kind::Null, Ty::Unknown, c.span))),
-            "tsw$at" => (Lib::At, true),
-            "tsw$resize" => (Lib::Resize, false),
-            "tsw$copy" => (Lib::Copy, false),
+            "tsw$at" => (Lib::At, None),
+            "tsw$resize" => (Lib::Resize, Some(Ty::Void)),
+            "tsw$copy" => (Lib::Copy, Some(Ty::Void)),
+            "tsw$bytes" => (Lib::Bytes(ByteOp::Length), Some(Ty::I64)),
+            "tsw$find" => (Lib::Bytes(ByteOp::Find), Some(Ty::I64)),
+            "tsw$holds" => (Lib::Bytes(ByteOp::Holds), Some(Ty::Bool)),
+            "tsw$place" => (Lib::Bytes(ByteOp::Place), Some(Ty::I64)),
+            "tsw$units" => (Lib::Bytes(ByteOp::Units), Some(Ty::I64)),
+            "tsw$cut" => (Lib::Bytes(ByteOp::Cut), Some(Ty::Str)),
+            "tsw$code" => (Lib::Bytes(ByteOp::Code), Some(Ty::I64)),
+            "tsw$char" => (Lib::Bytes(ByteOp::Char), Some(Ty::Str)),
             _ => return Ok(None),
         };
         let mut out = vec![];
@@ -347,11 +430,7 @@ impl<'s> Check<'s> {
                 x
             });
         }
-        let ty = if element {
-            Fact::element(&out[0].ty).ty
-        } else {
-            Ty::Void
-        };
+        let ty = gives.unwrap_or_else(|| Fact::element(&out[0].ty).ty);
         Ok(Some(Expr::new(Kind::Lib(lib, out), ty, c.span)))
     }
 }

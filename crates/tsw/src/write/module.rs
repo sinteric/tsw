@@ -22,7 +22,7 @@ use crate::sites::{
     BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, THROW, THROWN_GLOBAL,
 };
 use crate::types::Ty;
-use crate::{R, casemap, decops, err_rule, numparse, remainder, strops, text};
+use crate::{R, casemap, chars, decops, err_rule, numparse, remainder, strops, text};
 
 const MAX_PAGES: u64 = 1 << 16;
 
@@ -198,6 +198,8 @@ impl Out<'_> {
         code.function(&self.note_fn(thrown));
         code.function(&self.new_error_fn());
         code.function(&self.give_fn());
+        code.function(&chars::char_at(fb));
+        code.function(&chars::from_code(fb));
         for b in bodies {
             code.function(b);
         }
@@ -527,6 +529,8 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![], vec![]),
         (vec![ValType::I32; 4], vec![ValType::I32]),
         (vec![ValType::I32], vec![]),
+        (vec![ValType::I32, ValType::I64], vec![ValType::I32]),
+        (vec![ValType::I64], vec![ValType::I32]),
     ])
     .collect()
 }

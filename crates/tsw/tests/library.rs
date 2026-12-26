@@ -1,6 +1,8 @@
 use tsw::{CompileError, compile};
 
 const LISTS: &str = include_str!("../lib/array.ts");
+const NUMBERS: &str = include_str!("../lib/number.ts");
+const TEXTS: &str = include_str!("../lib/string.ts");
 const TYPES: &str = include_str!("../lib/tsw.d.ts");
 
 fn first(src: &str) -> CompileError {
@@ -28,7 +30,9 @@ fn size(code: &str) -> usize {
 
 #[test]
 fn the_library_cannot_end_what_a_program_left_open() {
-    assert!(!LISTS.contains('`') && !LISTS.contains("*/"));
+    for part in [LISTS, NUMBERS, TEXTS] {
+        assert!(!part.contains('`') && !part.contains("*/"));
+    }
     for (src, line, col) in [
         (
             "export function f(xs: i64[]): i64 {\n  return xs.at(0",
@@ -53,19 +57,32 @@ fn the_library_cannot_end_what_a_program_left_open() {
 }
 
 #[test]
-fn every_list_method_is_in_the_types() {
-    let named = LISTS
-        .lines()
-        .filter_map(|l| l.strip_prefix("function tsw$Array$"));
-    for name in named {
-        let end = name.find(['<', '(', '$']).expect("a name ends");
-        let shown = format!("  {}", &name[..end]);
-        assert!(
-            TYPES.lines().any(|l| l.starts_with(&format!("{shown}("))
-                || l.starts_with(&format!("{shown}<"))
-                || l.contains(&format!("{{ {}", shown.trim()))),
-            "{shown} is not in tsw.d.ts"
-        );
+fn every_method_is_in_the_types() {
+    let named = [LISTS, NUMBERS, TEXTS]
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|l| {
+            let own = l.strip_prefix("function tsw$")?;
+            let (kind, name) = own.split_once('$')?;
+            Some((kind, name.split_once(['<', '(', '$'])?.0))
+        });
+    for (kind, name) in named {
+        let of = |head: &str| {
+            let from = TYPES.find(head)?;
+            TYPES[from..].split_once("\n}").map(|(body, _)| body)
+        };
+        let heads = [
+            format!("interface {kind} "),
+            format!("interface {kind}<"),
+            format!("interface {kind}Constructor "),
+            format!("interface Readonly{kind}<"),
+        ];
+        let held = heads.iter().filter_map(|h| of(h)).any(|body| {
+            [format!(" {name}("), format!(" {name}<")]
+                .iter()
+                .any(|w| body.contains(w))
+        });
+        assert!(held, "{kind}.{name} is not in tsw.d.ts");
     }
 }
 
@@ -176,4 +193,102 @@ fn a_name_of_the_librarys_own_is_refused() {
         &on("i64[]", "tsw$resize(xs, 9); return n;"),
         "`tsw$`",
     );
+}
+
+#[test]
+fn new_text_goes_in_as_it_is_written() {
+    let program = |to: &str| {
+        format!(
+            "const DEAR = \"$$\"; export function f(s: string): string {{ return s.replace(\"a\", {to}); }}"
+        )
+    };
+    for to in ["\"$&\"", "`$'${s}`", "\"a$`\"", "DEAR"] {
+        refused("replacement-as-written", &program(to), "as it is written");
+    }
+    let e = refused("replacement-as-written", &program("\"$$5\""), "`$$`");
+    let fix = e.fix.expect("one `$` is left");
+    assert_eq!(fix.text, "\"$5\"");
+    for to in ["\"$1\"", "\"$\"", "() => \"$&\"", "s"] {
+        assert!(compile(&program(to)).is_ok(), "{to}");
+    }
+}
+
+#[test]
+fn a_part_of_a_string_is_taken_with_slice() {
+    for (own, fixed) in [
+        ("s.substring(1, n)", "s.slice(1, n)"),
+        ("s.substring(n)", "s.slice(n)"),
+        ("s.substr(n)", "s.slice(n)"),
+        ("s.substr(0, n)", "s.slice(0, n)"),
+        ("s.substr(n, 2)", "s.slice(n, n + 2)"),
+    ] {
+        let program =
+            |x: &str| format!("export function f(s: string, n: i64): string {{ return {x}; }}");
+        let src = program(own);
+        let e = refused("slice-takes-parts", &src, "`slice(start, end)`");
+        let fix = e.fix.expect("`slice` takes the same part");
+        assert_eq!(fix.apply(&src).as_deref(), Some(&*program(fixed)));
+        assert!(compile(&program(fixed)).is_ok(), "{fixed}");
+    }
+}
+
+#[test]
+fn numbers_are_tested_by_their_own_names() {
+    let program = |x: &str| {
+        format!("export function f(x: number, xs: i64[], s: string): boolean {{ return {x}; }}")
+    };
+    for (own, fixed) in [
+        ("isNaN(x)", "Number.isNaN(x)"),
+        ("isFinite(x)", "Number.isFinite(x)"),
+        ("x === NaN", "Number.isNaN(x)"),
+        ("Number.NaN !== x", "!Number.isNaN(x)"),
+    ] {
+        let src = program(own);
+        let fix = first(&src).fix.expect("`Number` tests it");
+        assert_eq!(fix.apply(&src).as_deref(), Some(&*program(fixed)));
+        assert!(compile(&program(fixed)).is_ok(), "{fixed}");
+    }
+    for (rule, x, says) in [
+        (
+            "known-name",
+            "Math.cosh(x) > 1",
+            "`Math` has no `cosh` here",
+        ),
+        ("known-name", "Number.PI > x", "`Number` has no `PI` here"),
+        ("known-name", "String.raw(s) === s", "fromCodePoint"),
+        (
+            "no-detached-method",
+            "xs.some(Number.isInteger)",
+            "`(x) => Number.isInteger(x)`",
+        ),
+        ("type-mismatch", "Math.max(...s) > 1", "not string"),
+        ("argument-count", "Math.max() > 1", "at least 1"),
+        ("argument-count", "Number.isNaN(x, x)", "takes 1 argument"),
+    ] {
+        refused(rule, &program(x), says);
+    }
+}
+
+#[test]
+fn a_program_may_use_the_names_itself() {
+    for src in [
+        "const Infinity = 3; export function f(): i64 { return Infinity; }",
+        "const Math = { PI: 3 }; export function f(): i64 { return Math.PI; }",
+        "class Number { x: i64 = 1; } export function f(): i64 { return new Number().x; }",
+        "export function f(NaN: i64): boolean { return NaN > 2; }",
+    ] {
+        compile(src).unwrap_or_else(|e| panic!("{e}: {src}"));
+    }
+}
+
+#[test]
+fn a_constant_holds_the_characters_of_a_literal() {
+    let held = |init: &str| {
+        format!(
+            "const A = \"x\"; const L = {init}; export function f(): i64 {{ return L.length; }}"
+        )
+    };
+    assert!(compile(&held("[...\"a나😀\"]")).is_ok());
+    assert!(compile(&held("[Infinity, -Math.PI, Number.MAX_SAFE_INTEGER]")).is_ok());
+    refused("constants-from-literals", &held("[...`${A}b`]"), "literals");
 }

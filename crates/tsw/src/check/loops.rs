@@ -177,20 +177,19 @@ impl<'s> Check<'s> {
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
         match &list.ty {
+            Ty::Str | Ty::Lits(_) => {
+                let one = Fact::new(Ty::Str, None);
+                Ok((self.convert(list, &Ty::Str), one))
+            }
             Ty::Array(..) => {
                 let el = Fact::element(&list.ty);
                 Ok((list, el))
             }
-            Ty::Str => fail(
-                e.span(),
-                "for-of-arrays",
-                "for-of loops over arrays, and a string is not one: there is no loop over its characters, so use `s.length` or keep the parts in a `string[]`",
-            ),
             t => fail(
                 e.span(),
                 "for-of-arrays",
                 format!(
-                    "for-of loops over arrays, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
+                    "for-of loops over arrays and strings, and this is {}: loop with an index, `for (let i = 0; i < n; i++)`",
                     self.name(t)
                 ),
             ),

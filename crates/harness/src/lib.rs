@@ -9,7 +9,7 @@ mod tsc;
 mod wasm;
 
 pub use diff::{Checker, Mismatch, Report};
-pub use generator::{generate, generate_objects};
+pub use generator::{generate, generate_objects, generate_texts};
 pub use js::{Export, Scalar, to_js};
 pub use node::Node;
 pub use programs::{

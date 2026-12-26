@@ -1,0 +1,2 @@
+2:10: `NaN` is not equal to anything, itself included, so this always gives the same answer: `Number.isNaN(x)` [compare-with-nan]
+fix 2:10: `x === NaN` -> `Number.isNaN(x)`
