@@ -42,7 +42,7 @@ pub(crate) struct Copied {
 pub(crate) fn key_name<'s>(k: &PropertyKey<'s>) -> Option<&'s str> {
     match k {
         PropertyKey::StaticIdentifier(k) => Some(k.name.as_str()),
-        PropertyKey::StringLiteral(s) => s.value.as_str(),
+        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => s.value.as_str(),
         _ => None,
     }
 }
@@ -79,7 +79,11 @@ impl<'s> Check<'s> {
             };
             let name = key_name(&p.key).filter(|_| !p.key.is_computed());
             let Some(name) = name else {
-                return fail(p.span, "known-syntax", "only `name: value` properties");
+                return fail(
+                    p.span,
+                    "known-syntax",
+                    "a key worked out while the program runs is for a `Record`: give this object the type `Record<string, V>`",
+                );
             };
             let twice = |i: &Item<'s>| matches!(i, Item::Field(f) if f.name == name);
             if out.iter().any(twice) {
@@ -103,7 +107,8 @@ impl<'s> Check<'s> {
                 "a spread does not copy an error's `message` and `name`: write the fields you need, `{ message: e.message }`",
             ),
             Ty::Struct(st, ro)
-                if self.t.structs[st].shape == Shape::Object && self.t.own(&x.ty).is_none() =>
+                if self.t.structs[st].shape == Shape::Object
+                    && self.t.structs[st].own.is_none() =>
             {
                 Ok(Copied { x, st, ro })
             }
@@ -146,11 +151,19 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn object(&mut self, o: &'s ObjectExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
-        let items = self.items(o)?;
         let want = match exp {
             Some(Ty::Null(t, _)) => Some(&**t),
             t => t,
         };
+        let record = match want {
+            Some(t) if self.record_here(t, o.span).is_some() => Some(t.clone()),
+            Some(Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)) => None,
+            _ => self.spread_record(o)?,
+        };
+        if let Some(t) = record {
+            return self.record_literal(o, &t);
+        }
+        let items = self.items(o)?;
         let mut tag = None;
         let known = match want {
             Some(Ty::Struct(i, _)) => Some(*i),

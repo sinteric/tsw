@@ -93,8 +93,8 @@ impl Types {
                     Some(own) if *r != Ro::Mut && matches!(own.kind, "Map" | "Set") => {
                         format!("Readonly{}", st.name)
                     }
-                    Some(_) => st.name.clone(),
-                    None => ro_name(&st.name, *r),
+                    Some(own) if !own.keyed() => st.name.clone(),
+                    _ => ro_name(&st.name, *r),
                 }
             }
             Ty::Union(i, r) => ro_name(&self.unions[*i].name, *r),
@@ -267,7 +267,14 @@ impl Types {
 
     pub(crate) fn own(&self, t: &Ty) -> Option<Own> {
         match t {
-            Ty::Struct(i, r) => self.own_at(*i, *r),
+            Ty::Struct(i, r) => self.own_at(*i, *r).filter(|own| !own.keyed()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record(&self, t: &Ty) -> Option<Own> {
+        match t {
+            Ty::Struct(i, r) => self.own_at(*i, *r).filter(Own::keyed),
             _ => None,
         }
     }

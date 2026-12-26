@@ -333,10 +333,9 @@ impl<'s> Check<'s> {
     }
 
     fn field_of(&mut self, src: &Source<'s>, key: &'s PropertyKey<'s>, span: Span) -> C<From<'s>> {
-        let PropertyKey::StaticIdentifier(k) = key else {
+        let Some(name) = key_name(key) else {
             return fail(key.span(), RULE, "name the field: `const { a } = p`");
         };
-        let name = k.name.as_str();
         let x = self.member(src.whole(span), name, span)?;
         let path = src.part(name);
         let origin = src.origin.as_ref().map(|o| o.field(name));
@@ -467,6 +466,16 @@ impl<'s> Check<'s> {
                     self.name(&src.ty)
                 ),
             );
+        }
+        if self.t.structs[st].own.is_some() {
+            let text = match self.t.record(&src.ty) {
+                Some(_) => format!(
+                    "copy {} and take the keys out of the copy, `const rest = {{ ...r }}; delete rest.a;`",
+                    self.name(&src.ty)
+                ),
+                None => format!("{} has methods and no fields to take", self.name(&src.ty)),
+            };
+            return fail(span, RULE, text);
         }
         let mut out = Fields::default();
         let mut pairs = vec![];

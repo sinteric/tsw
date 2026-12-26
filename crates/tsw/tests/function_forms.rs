@@ -217,7 +217,7 @@ fn a_rest_parameter_takes_what_fits_its_list() {
         ("sum(...[1])", "rest-parameters"),
         ("sum(1, \"a\")", "type-mismatch"),
         ("sum(1, ...[\"a\"])", "type-mismatch"),
-        ("sum(1, ...5)", "type-mismatch"),
+        ("sum(1, ...5)", "object-spread"),
         ("Math.max(...[\"a\"])", "type-mismatch"),
     ] {
         let src = format!("{sum}export function run(): i64 {{\n  return {call};\n}}\n");

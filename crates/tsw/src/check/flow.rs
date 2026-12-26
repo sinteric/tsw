@@ -366,7 +366,8 @@ impl Check<'_> {
         match &x.kind {
             Kind::Null if x.ty.nil() != Some(Nil::Missing) => Fact::bare(Ty::NullLit),
             Kind::Fit(from) => {
-                let own = self.own(from);
+                let mut own = self.own(from);
+                own.known = own.known.or_else(|| x.known.clone());
                 match number_of(&own.ty) {
                     Some(ty) if numeric(&x.ty) => Fact { ty, ..own },
                     _ => own,

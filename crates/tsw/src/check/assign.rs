@@ -350,7 +350,13 @@ impl<'s> Check<'s> {
                     Rhs::One => unreachable!("`++` has an operator"),
                 };
                 let own = self.assigned(t, &x);
-                (StmtKind::Set(place, x), own)
+                let set = match place {
+                    Place::Index(on, key) if self.t.record(&on.ty).is_some() => {
+                        self.record_set((on, key), x)?
+                    }
+                    place => StmtKind::Set(place, x),
+                };
+                (set, own)
             }
             Some(op) => {
                 if let Some(k) = &to.known {
@@ -398,9 +404,20 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let there = spot.path.as_ref().and_then(|p| self.fr().flow.get(p));
         let there = there.is_some_and(|f| f.ty.nil().is_none());
+        let entry = self.is_entry(&spot.place);
+        if let (Some(op), rhs) = &by
+            && entry
+            && !there
+        {
+            let by = match rhs {
+                Rhs::Code(e) => self.text(e.span()),
+                _ => "1",
+            };
+            return self.no_bump(&spot, (op.as_str(), by), span);
+        }
         let (spot, by) = match by {
-            (Some(op), rhs) if there && spot.to.ty.nil().is_some() => {
-                let (spot, now) = self.kept_spot(spot, span, out);
+            (Some(op), rhs) if there && (entry || spot.to.ty.nil().is_some()) => {
+                let (spot, now) = self.kept_spot(spot, span, out)?;
                 let ty = now.ty.clone();
                 let from = spot.from.clone();
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
@@ -444,6 +461,12 @@ impl<'s> Check<'s> {
                 on
             }
         };
+        if let Some(own) = self.record_here(&on.ty, m.span) {
+            let key = self.record_name(&on.ty, &own, name, m.span)?;
+            let path = self.path_of_member(m)?;
+            let from = Origin::of(&m.object).field(name);
+            return Ok(self.record_spot(&own, (on, key), from, path));
+        }
         on.ty = match on.ty {
             Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
             Ty::Union(u, _) => Ty::Union(u, Ro::Mut),
@@ -483,6 +506,12 @@ impl<'s> Check<'s> {
         self.writable(&c.object, &on.ty)?;
         if self.t.tuple(&on.ty).is_some() {
             return self.tuple_spot(on, c);
+        }
+        if let Some(own) = self.record_here(&on.ty, c.span) {
+            let key = self.record_key(&own, &c.expression)?;
+            let path = self.path_of_index(c)?;
+            let from = Origin::of(&c.object).element();
+            return Ok(self.record_spot(&own, (on, key), from, path));
         }
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;

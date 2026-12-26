@@ -24,6 +24,11 @@ impl Check<'_> {
                 " (its elements are kept in another form there: copy it, `[...xs]`)".to_owned(),
             ),
             (Ty::Array(a, ..), Ty::Array(b, ..)) => self.why_not(a, b),
+            (Ty::Struct(a, _), Ty::Struct(b, _))
+                if [a, b].iter().any(|st| self.t.structs[**st].own.is_some()) =>
+            {
+                None
+            }
             (Ty::Struct(a, f), Ty::Struct(b, t)) if self.t.structs[*b].cls.is_none() => {
                 (0..self.t.fields(*b).len()).find_map(|j| self.field_apart((*a, *f), (*b, *t), j))
             }

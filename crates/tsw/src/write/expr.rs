@@ -365,6 +365,7 @@ impl<'c> Out<'c> {
             Lib::Same => self.same_key(&args[0], &args[1]),
             Lib::Key => self.key_kept(&args[0]),
             Lib::Forget => self.forget(args),
+            Lib::Rank => self.rank(&args[0]),
             Lib::Bytes(op) => self.byte_op(op, args),
             Lib::Includes => self.array_search(&args[0], &args[1], true),
             Lib::IndexOf => self.array_search(&args[0], &args[1], false),

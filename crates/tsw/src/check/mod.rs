@@ -52,6 +52,7 @@ mod objects;
 mod objlit;
 mod optional;
 mod readonly;
+mod records;
 mod resolve;
 mod rest;
 mod sigs;

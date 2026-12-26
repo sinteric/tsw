@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 4] = [
+const FILES: [&str; 5] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/collections.ts"),
     include_str!("../lib/number.ts"),
+    include_str!("../lib/records.ts"),
     include_str!("../lib/string.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
@@ -17,6 +18,17 @@ const TYPES: [(&str, &[&str]); 4] = [
     ("Set", &["tsw$Set$values", CHARACTERS]),
     ("ReadonlySet", &["tsw$Set"]),
 ];
+const RECORD: &str = "tsw$Record";
+const RECORDS: [&str; 7] = [
+    "tsw$Partial",
+    "tsw$Keyed",
+    "tsw$Map",
+    "tsw$Map$get",
+    "tsw$Map$has",
+    "tsw$Map$set",
+    "tsw$Map$delete",
+];
+const RECORD_WORDS: [&str; 3] = ["Record", "Partial", "Object"];
 const STARTS: [&str; 4] = ["function tsw$", "class tsw$", "const tsw$", "type tsw$"];
 
 struct Part {
@@ -134,6 +146,9 @@ impl Library {
             let uses: Vec<Use> = uses.iter().map(|n| whole(out.by_name[n])).collect();
             out.parts[of].uses.extend(uses);
         }
+        let record = out.by_name[RECORD];
+        let uses: Vec<Use> = RECORDS.iter().map(|n| whole(out.by_name[n])).collect();
+        out.parts[record].uses.extend(uses);
         out
     }
 
@@ -152,6 +167,9 @@ impl Library {
                 .map(|i| whole(*i))
                 .into_iter()
                 .collect();
+        }
+        if !w.member && RECORD_WORDS.contains(&w.text) {
+            return vec![whole(self.by_name[RECORD])];
         }
         if !w.member {
             let known = TYPES.iter().any(|(name, _)| *name == w.text);
@@ -182,6 +200,13 @@ pub(crate) fn used_by(src: &str) -> String {
     let mut todo: Vec<Use> = words(src).flat_map(|w| lib.named(w)).collect();
     if src.contains("...") {
         todo.push(whole(lib.by_name[CHARACTERS]));
+    }
+    if src
+        .split("string")
+        .skip(1)
+        .any(|s| s.trim_start().starts_with(']'))
+    {
+        todo.push(whole(lib.by_name[RECORD]));
     }
     let mut waiting: HashMap<usize, Vec<usize>> = HashMap::new();
     while let Some(Use { part, named }) = todo.pop() {

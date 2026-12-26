@@ -3,7 +3,9 @@ use std::time::Instant;
 
 const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/apps/maps.ts");
 const RUNS: usize = 9;
-const EXPORTS: [&str; 5] = ["numbers", "words", "members", "constant", "keys"];
+const EXPORTS: [&str; 7] = [
+    "numbers", "words", "record", "members", "constant", "union", "keys",
+];
 const COLORS: [&str; 10] = [
     "red", "orange", "yellow", "green", "blue", "indigo", "violet", "black", "white", "gray",
 ];
@@ -76,6 +78,16 @@ fn constant(n: i64) -> i64 {
         .sum()
 }
 
+fn union(n: i64) -> i64 {
+    let hours = [72, 24, 8, 1];
+    let mut spent = [0_i64; 4];
+    for i in 0..n {
+        let level = std::hint::black_box(i as usize % 4);
+        spent[level] += hours[level];
+    }
+    spent.iter().fold(0, |a, b| a * 3 + b)
+}
+
 fn keys(n: i64) -> i64 {
     (0..n)
         .map(|i| format!("task {}", i % 1000).len() as i64)
@@ -90,7 +102,7 @@ macro_rules! engine {
             pub(crate) struct Maps {
                 store: Store<()>,
                 reset: TypedFunc<(), ()>,
-                fns: [TypedFunc<i64, i64>; 5],
+                fns: [TypedFunc<i64, i64>; 7],
             }
 
             impl Maps {
@@ -106,7 +118,7 @@ macro_rules! engine {
                     Maps { store, reset, fns }
                 }
 
-                pub(crate) fn times(&mut self, n: i64) -> [(f64, i64); 5] {
+                pub(crate) fn times(&mut self, n: i64) -> [(f64, i64); 7] {
                     let Maps { store, reset, fns } = self;
                     fns.clone().map(|f| {
                         super::time(&mut || {
@@ -134,7 +146,7 @@ fn main() {
         "{:<10}{:<10}{:>10}{:>10}{:>12}",
         "", "n", "wasmi", "wasmtime", "native Rust"
     );
-    let native: [fn(i64) -> i64; 5] = [numbers, words, members, constant, keys];
+    let native: [fn(i64) -> i64; 7] = [numbers, words, words, members, constant, union, keys];
     for n in [100, 10_000, 1_000_000] {
         let runs = [interp.times(n), jit.times(n)];
         for (i, f) in native.iter().enumerate() {

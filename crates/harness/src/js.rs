@@ -544,6 +544,22 @@ impl Printer<'_> {
                 Ok(())
             }
             Expression::ParenthesizedExpression(p) => self.expr_stmt(&p.expression),
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::Delete => {
+                match u.argument.get_inner_expression() {
+                    Expression::ComputedMemberExpression(c) => {
+                        self.w("delete ");
+                        self.on(&c.object, false)?;
+                        self.w("[");
+                        self.expr(&c.expression)?;
+                        self.w("]");
+                        Ok(())
+                    }
+                    e => {
+                        self.w("delete ");
+                        self.expr(e)
+                    }
+                }
+            }
             other => self.expr(other),
         }
     }
@@ -858,7 +874,13 @@ impl Printer<'_> {
             self.w(")");
             return Ok(());
         }
+        let sides = [&b.left, &b.right].map(Expression::get_inner_expression);
+        let by_null = sides
+            .iter()
+            .any(|e| matches!(e, Expression::NullLiteral(_)));
         let op = match b.operator {
+            BinaryOperator::StrictEquality if by_null => "==",
+            BinaryOperator::StrictInequality if by_null => "!=",
             BinaryOperator::StrictEquality => "===",
             BinaryOperator::StrictInequality => "!==",
             BinaryOperator::Equality => "==",
@@ -871,11 +893,23 @@ impl Printer<'_> {
             other => return Err(format!("cannot print binary {}", other.as_str())),
         };
         self.w("(");
-        self.paren(&b.left)?;
+        self.side(&b.left)?;
         let _ = write!(self.out, " {op} ");
-        self.paren(&b.right)?;
+        self.side(&b.right)?;
         self.w(")");
         Ok(())
+    }
+
+    fn side(&mut self, e: &Expression) -> R {
+        match e.get_inner_expression() {
+            Expression::Identifier(_) | Expression::StaticMemberExpression(_) => {
+                self.w("__none(");
+                self.expr(e)?;
+                self.w(")");
+                Ok(())
+            }
+            _ => self.paren(e),
+        }
     }
 
     fn chain(&mut self, c: &ChainExpression) -> R {
@@ -998,11 +1032,8 @@ impl Printer<'_> {
                 let _ = write!(self.out, "]{t})");
                 return Ok(());
             }
-            Expression::StaticMemberExpression(m)
-                if is_named(&m.object, "Number") || is_named(&m.object, "String") =>
-            {
-                let number = is_named(&m.object, "Number");
-                self.w(if number { "__number." } else { "__text." });
+            Expression::StaticMemberExpression(m) if let Some(space) = space(&m.object) => {
+                self.w(space);
                 self.w(&m.property.name);
             }
             Expression::StaticMemberExpression(m)
@@ -1085,11 +1116,18 @@ impl Printer<'_> {
             };
             match &p.key {
                 PropertyKey::StaticIdentifier(id) => self.w(&id.name),
-                PropertyKey::StringLiteral(s) => {
+                PropertyKey::StaticStringLiteral(s) => {
                     let lit = json_string(s.value.as_str().unwrap_or(""));
                     self.w(&lit);
                 }
-                other => return Err(format!("cannot print key at {:?}", other.span())),
+                other => {
+                    let Some(e) = other.as_expression() else {
+                        return Err(format!("cannot print key at {:?}", other.span()));
+                    };
+                    self.w("[");
+                    self.expr(e)?;
+                    self.w("]");
+                }
             }
             self.w(": ");
             self.expr(&p.value)?;
@@ -1116,6 +1154,18 @@ impl Printer<'_> {
         }
         self.w("]");
         Ok(())
+    }
+}
+
+fn space(e: &Expression) -> Option<&'static str> {
+    let Expression::Identifier(id) = e else {
+        return None;
+    };
+    match id.name.as_str() {
+        "Number" => Some("__number."),
+        "String" => Some("__text."),
+        "Object" => Some("__object."),
+        _ => None,
     }
 }
 

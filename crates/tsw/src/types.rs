@@ -73,6 +73,10 @@ impl Own {
         self.kind.strip_prefix("Readonly").unwrap_or(self.kind)
     }
 
+    pub(crate) fn keyed(&self) -> bool {
+        matches!(self.kind, "Record" | "Partial" | "Keyed")
+    }
+
     pub(crate) fn steps(&self) -> bool {
         matches!(self.kind, "Keys" | "Values" | "Entries" | "Twice")
     }
@@ -259,13 +263,21 @@ impl Ty {
     }
 
     pub(crate) fn value(self) -> Ty {
-        match self {
-            Ty::Cases(u, _, r) => Ty::Union(u, r),
+        match self.every_case() {
             Ty::Is(_) => Ty::Bool,
-            Ty::Null(t, n) => Ty::Null(Box::new(t.value()), n),
+            Ty::Null(t, n) if matches!(*t, Ty::Is(_)) => Ty::Bool.or(Some(n)),
             t => t,
         }
     }
+
+    pub(crate) fn every_case(self) -> Ty {
+        match self {
+            Ty::Cases(u, _, r) => Ty::Union(u, r),
+            Ty::Null(t, n) => Ty::Null(Box::new(t.every_case()), n),
+            t => t,
+        }
+    }
+
     pub(crate) fn scalar_vt(&self) -> Option<ValType> {
         match self {
             Ty::Num(n) => Some(n.val()),

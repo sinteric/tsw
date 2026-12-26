@@ -172,6 +172,10 @@ impl<'s> Check<'s> {
     fn index_name(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Option<&'s str>> {
         let name = match unparen(&c.expression) {
             Expression::NumericLiteral(n) => n.value.to_string(),
+            Expression::StringLiteral(s) => match s.value.as_str() {
+                Some(s) => s.to_owned(),
+                None => return Ok(None),
+            },
             Expression::Identifier(id) => match self.lookup(id)? {
                 Some(Name::Var(v)) if !v.mutable => format!("#{}", v.id),
                 _ => return Ok(None),
@@ -680,11 +684,8 @@ impl<'s> Check<'s> {
             ArrayExpressionElement::Elision(x) => return hole(x.span),
             ArrayExpressionElement::SpreadElement(s) => {
                 let x = self.expr(&s.argument, None)?;
-                let x = self.listed(x)?;
-                return match &x.ty {
-                    Ty::Array(t, ..) => Ok(((**t).clone(), x)),
-                    t => fail(s.span, "object-spread", spreads_arrays(&self.name(t))),
-                };
+                let x = self.spread_list(x)?;
+                return Ok((Fact::element(&x.ty).ty, x));
             }
             x => {
                 let x = x.to_expression();
@@ -804,7 +805,7 @@ fn takes_open(e: &Expression<'_>) -> bool {
     )
 }
 
-fn spreads_arrays(got: &str) -> String {
+pub(crate) fn spreads_arrays(got: &str) -> String {
     format!("`...` spreads an array or a string, not {got}")
 }
 

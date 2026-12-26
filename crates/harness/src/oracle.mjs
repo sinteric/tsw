@@ -96,6 +96,14 @@ const __math = {
   sign: (x) => (typeof x === "bigint" ? (x > 0n ? 1n : x < 0n ? -1n : 0n) : Math.sign(x)),
   abs: (x, t) => (typeof x === "bigint" ? __chk(x < 0n ? -x : x, t) : Math.abs(x)),
 };
+const __object = {
+  keys: Object.keys,
+  values: Object.values,
+  entries: Object.entries,
+  hasOwn: Object.hasOwn,
+  fromEntries: Object.fromEntries,
+  groupBy: (xs, f) => Object.groupBy(xs, (x, i) => f(x, BigInt(i))),
+};
 function __there_in(x) {
   const o = { ...x };
   for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
@@ -277,8 +285,15 @@ function __inRange(a, i) {
   if (typeof i !== "bigint") throw new __Mixed("index is " + typeof i);
   return i >= 0n && i < BigInt(a.length);
 }
-function __get(a, i) { return __inRange(a, i) ? __whole(a[Number(i)]) : null; }
+function __get(a, i) {
+  if (typeof i === "string") return Object.hasOwn(a, i) ? a[i] : null;
+  return __inRange(a, i) ? __whole(a[Number(i)]) : null;
+}
 function __set(a, i, v) {
+  if (typeof i === "string") {
+    a[i] = v;
+    return;
+  }
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;
 }
@@ -294,6 +309,10 @@ function __at(a, i) {
   };
 }
 function __upd(a, i, f) {
+  if (typeof i === "string") {
+    a[i] = f(a[i]);
+    return;
+  }
   if (!__inRange(a, i)) __trap("index out of range");
   const j = Number(i);
   a[j] = f(a[j]);

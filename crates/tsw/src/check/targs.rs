@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use crate::fits::part;
 use crate::ir::Expr;
+use crate::known::{Known, Value};
 use crate::library::PREFIX;
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
@@ -17,6 +18,7 @@ use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenKind};
 use super::infer::Code;
 use super::objects::parts_of;
+use super::records::sole_index;
 use super::rest::{Args, element_type};
 use super::tuples::value_type;
 use super::widen::Origin;
@@ -48,6 +50,7 @@ fn skip_arg(e: &Expression<'_>) -> bool {
 struct Bound {
     ty: Ty,
     near: Option<Fact>,
+    literal: Option<Known>,
     held: bool,
 }
 
@@ -56,6 +59,7 @@ impl Bound {
         Bound {
             ty,
             near: None,
+            literal: None,
             held: true,
         }
     }
@@ -186,6 +190,9 @@ pub(crate) fn mentions(t: &TSType<'_>, params: &[&str]) -> bool {
                 let ta = p.type_annotation.as_ref();
                 ta.is_some_and(|ta| mentions(&ta.type_annotation, params))
             }
+            TSSignature::TSIndexSignature(p) => {
+                mentions(&p.type_annotation.type_annotation, params)
+            }
             _ => false,
         }),
         TSType::TSTypeReference(r) => {
@@ -309,10 +316,12 @@ impl<'s> Check<'s> {
             let Some(mut got) = got else {
                 continue;
             };
-            if spread || takes.walks && k == 0 {
+            if spread {
+                got = self.spread_list(got)?;
+            } else if takes.walks && k == 0 {
                 got = self.listed(got)?;
             }
-            let fact = self.exact(&got.ty.clone().value(), &got);
+            let fact = self.exact(&got.ty.clone().every_case(), &got);
             let fact = if left_out { fact.not_null() } else { fact };
             self.unify(pat, &fact, takes.params, &mut binds, a.span())?;
             early[k] = Some(got);
@@ -619,6 +628,21 @@ impl<'s> Check<'s> {
             }
             TSType::TSTypeReference(r) => self.unify_ref(r, got, params, binds, span),
             TSType::TSTupleType(l) => self.unify_tuple(l, &got.ty, params, binds, span),
+            TSType::TSTypeLiteral(l) if let Some(one) = sole_index(&l.members) => {
+                match self.t.record(got.ty.there()) {
+                    Some(own) => {
+                        let value = Fact::bare(own.args[1].clone());
+                        self.unify(
+                            &one.type_annotation.type_annotation,
+                            &value,
+                            params,
+                            binds,
+                            span,
+                        )
+                    }
+                    None => Ok(()),
+                }
+            }
             TSType::TSTypeLiteral(l) => self.unify_fields(&l.members, &got.ty, params, binds, span),
             TSType::TSFunctionType(f) => self.unify_fn(f, &got.ty, params, binds, span),
             _ => Ok(()),
@@ -709,12 +733,23 @@ impl<'s> Check<'s> {
                 self.unify(body, got, &aps, &mut inner, span)?;
                 self.unify_args(&ta.params, inner, params, binds, span)
             }
+            Some(ta) if n == "Partial" && ta.params.len() == 1 && self.free_name(n) => {
+                self.unify(&ta.params[0], got, params, binds, span)
+            }
+            Some(ta) if n == "Record" && self.free_name(n) => {
+                let own = self.t.record(got.ty.there());
+                for (p, a) in ta.params.iter().zip(own.iter().flat_map(|own| &own.args)) {
+                    self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
+                }
+                Ok(())
+            }
             Some(ta) if self.library_type(n).is_some() || kind_named(n).is_some() => {
                 let family =
                     |k: &'s str| k.trim_start_matches(PREFIX).trim_start_matches("Readonly");
                 let own = self
                     .t
                     .own(got.ty.there())
+                    .or_else(|| self.t.record(got.ty.there()))
                     .filter(|own| own.family() == family(n));
                 for (p, a) in ta.params.iter().zip(own.iter().flat_map(|own| &own.args)) {
                     self.unify(p, &Fact::bare(a.clone()), params, binds, span)?;
@@ -802,6 +837,15 @@ impl<'s> Check<'s> {
         }
     }
 
+    fn among<'t>(&self, names: &'t Ty, literal: Option<&Known>) -> Option<&'t Ty> {
+        let one = |v: &Value| match (names.there(), v) {
+            (Ty::Lits(set), Value::Str(s)) => self.t.lit_index(*set, s).is_some(),
+            (Ty::Is(is), Value::Bool(b)) => is == b,
+            _ => false,
+        };
+        literal?.vals.iter().all(one).then_some(names)
+    }
+
     fn bind_type(&self, p: &str, slot: &mut Option<Bound>, got: &Fact, span: Span) -> C<()> {
         let ty = match &got.ty {
             Ty::NullLit => return Ok(()),
@@ -812,21 +856,37 @@ impl<'s> Check<'s> {
                     format!("the argument for `{p}` is void: pass a value"),
                 );
             }
-            t => t.clone().value(),
+            t => t.clone().every_case(),
         };
         let only = got.known.is_some() && !got.is_new();
         let near = (only || got.ty != ty).then(|| got.clone());
         if slot.as_ref().is_some_and(|b| b.held) {
             return Ok(());
         }
+        let flag = *ty.there() == Ty::Bool;
+        let literal = got.known.clone();
+        let literal = literal.filter(|k| (k.fresh || flag) && !k.is_empty());
         let Some(b) = slot.take() else {
             *slot = Some(Bound {
                 ty,
                 near,
+                literal,
                 held: false,
             });
             return Ok(());
         };
+        let named = self.among(&ty, b.literal.as_ref());
+        let named = named.or_else(|| self.among(&b.ty, literal.as_ref()));
+        if let Some(named) = named {
+            let ty = named.clone().or(b.ty.nil()).or(ty.nil());
+            *slot = Some(Bound {
+                ty,
+                near: None,
+                literal: None,
+                held: false,
+            });
+            return Ok(());
+        }
         let near = b
             .near
             .and_then(|b| near.map(|n| self.both(b, &n)))
@@ -847,6 +907,7 @@ impl<'s> Check<'s> {
             );
         };
         *slot = Some(Bound {
+            literal: b.literal.zip(literal).map(|(a, b)| a.or(&b)),
             ty,
             near,
             held: false,

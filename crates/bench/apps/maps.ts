@@ -72,3 +72,30 @@ export function constant(n: i64): i64 {
   }
   return h;
 }
+
+type Level = "low" | "mid" | "high" | "urgent";
+
+const HOURS: Record<Level, i64> = { low: 72, mid: 24, high: 8, urgent: 1 };
+const LEVELS: Level[] = ["low", "mid", "high", "urgent"];
+
+export function record(n: i64): i64 {
+  const r: Record<string, i64> = {};
+  for (let i = 0; i < n; i++) {
+    const k = `task ${i % 1000}`;
+    r[k] = (r[k] ?? 0) + i;
+  }
+  let h = 17;
+  for (const [k, v] of Object.entries(r)) {
+    h = (h * 31 + k.length * v) % 1000000007;
+  }
+  return h;
+}
+
+export function union(n: i64): i64 {
+  const spent: Record<Level, i64> = { low: 0, mid: 0, high: 0, urgent: 0 };
+  for (let i = 0; i < n; i++) {
+    const level = LEVELS[i % 4] ?? "low";
+    spent[level] += HOURS[level];
+  }
+  return Object.values(spent).reduce((a, b) => a * 3 + b, 0);
+}

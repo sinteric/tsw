@@ -5,7 +5,7 @@ use oxc_ast::ast::BinaryOperator as B;
 
 use crate::folds;
 use crate::ir::{
-    Back, Bit, Expr, Func, FuncId, Kind, Moved, Part, Piece, Shape, Step, StmtKind, Target,
+    Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
 };
 use crate::types::{Num, Ty};
 use crate::visit::each_expr;
@@ -159,7 +159,12 @@ impl<'c> Out<'c> {
             },
             (_, Ty::Bool) => Fixed::Bits(u64::from(self.fixed_flag(x)?)),
             (Kind::Call(f, _), _) if self.fixed.contains_key(f) => Fixed::Held(*f),
-            (Kind::Call(_, args), ty) => self.fixed_collection(args, ty)?,
+            (Kind::Call(f, args), ty) => self.fixed_collection(*f, args, ty)?,
+            (Kind::Lib(Lib::Rank, on), _) => Fixed::Bits(self.fixed_rank(&on[0])? as u64),
+            (Kind::Lib(Lib::At, on), _) => {
+                let i = usize::try_from(self.fixed_bits(&on[1])?).ok()?;
+                self.fixed_items(&on[0])?.get(i)?.clone()
+            }
             _ => return None,
         })
     }

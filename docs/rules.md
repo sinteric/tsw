@@ -785,10 +785,11 @@ export function run(n: i64): i64 {
 
 ### `plain-fields`
 
-An object type lists fields, each `name: Type`.
+An object type lists fields, each `name: Type`. Keys that come while the
+program runs are a [record](#records), which has no other fields.
 
 ```ts reject plain-fields
-type Scores = { [name: string]: i64 };
+type Scores = { [name: string]: i64; best: i64 };
 
 export function run(n: i64): i64 {
   return n;
@@ -796,15 +797,14 @@ export function run(n: i64): i64 {
 ```
 
 ```ts fix plain-fields
-type Score = { name: string; points: i64 };
+type Scores = { points: Record<string, i64>; best: i64 };
 
 export function run(n: i64): i64 {
-  const all: Score[] = [{ name: "a", points: n }];
-  let sum = 0;
-  for (const s of all) {
-    sum += s.points;
+  const all: Scores = { points: { a: n, b: 2 }, best: 0 };
+  for (const p of Object.values(all.points)) {
+    all.best = Math.max(all.best, p);
   }
-  return sum;
+  return all.best;
 }
 ```
 
@@ -2496,6 +2496,88 @@ export function count(names: string[]): i64 {
   const seen = new Map<string, User>();
   for (const name of names) {
     seen.set(name, { id: name, name });
+  }
+  return seen.size;
+}
+```
+
+## Records
+
+- `Record<string, i64>` holds a value for each key that the program puts in,
+  and `{ [name: string]: i64 }` is another way to write it. `r[key]` and
+  `r.name` are `i64 | null`, `null` when the key is not there. `r[key] = v`
+  puts a value in, `delete r[key]` takes one out, and
+  `Object.hasOwn(r, key)` asks for a key. A record has only the keys that were
+  put in, so `r["constructor"]` is `null`, where JavaScript finds a function
+  that every object has.
+- `Record<Status, i64>`, whose keys are a string union, has a value for every
+  key: the object that makes one names them all, `r[status]` is `i64` and
+  nothing is taken out. The place of each key is known when the program is
+  compiled, so nothing is searched for.
+- `Partial<Record<Status, i64>>` may leave keys out: `r[status]` is a value
+  that may be missing.
+- `r[key] += 1` counts only in a record that has a value for every key. In the
+  others the key may not be there yet, so say what it starts from: `r[key] =
+  (r[key] ?? 0) + 1`, or `r[key] ??= 0`.
+- `{ ...r }` is a copy, and `{ ...defaults, ...changes, [key]: v }` puts one
+  over another. A key worked out while the program runs, `[key]: v`, is only
+  for a record.
+- `Object.keys(r)`, `Object.values(r)` and `Object.entries(r)` give lists, and
+  `for (const [key, v] of Object.entries(r))` goes through them. The order is
+  that of TypeScript: keys that are whole numbers come first, from the
+  smallest, then the others as they were put in.
+- `Object.fromEntries(pairs)` makes a `Record<string, V>` of a list or a
+  `Map`, and `Object.groupBy(rows, (r) => r.kind)` a `Partial<Record<K, T[]>>`.
+- `Readonly<Record<string, i64>>` does not change. A module constant can be a
+  record, and is made when the program is compiled.
+- For keys that are numbers or booleans, and for a table that changes all the
+  time, use a `Map`.
+
+```ts example
+type Status = "open" | "held" | "done";
+type Row = { id: string; status: Status; hours: i64 };
+
+const LABEL: Record<Status, string> = { open: "Open", held: "On hold", done: "Done" };
+
+export function run(n: i64): string {
+  const rows: Row[] = [
+    { id: "a", status: "open", hours: n },
+    { id: "b", status: "done", hours: 2 },
+    { id: "c", status: "open", hours: 3 },
+  ];
+  const hours: Record<Status, i64> = { open: 0, held: 0, done: 0 };
+  const words: Record<string, i64> = {};
+  for (const r of rows) {
+    hours[r.status] += r.hours;
+    words[r.id] = (words[r.id] ?? 0) + 1;
+  }
+  const lines = Object.entries(hours).map(([status, h]) => `${LABEL[status]}: ${h}`);
+  return `${lines.join(", ")} (${Object.keys(words).length})`;
+}
+```
+
+### `record-keys`
+
+The keys of a `Record` are strings or a string union. For other keys use a
+`Map`, which keeps them as they are. `Object.keys` and the others take a
+record only: the fields of an object type are known when it is written, so
+name them.
+
+```ts reject record-keys
+export function run(ids: i64[]): i64 {
+  const seen: Record<i64, boolean> = {};
+  for (const id of ids) {
+    seen[id] = true;
+  }
+  return Object.keys(seen).length;
+}
+```
+
+```ts fix record-keys
+export function run(ids: i64[]): i64 {
+  const seen = new Map<i64, boolean>();
+  for (const id of ids) {
+    seen.set(id, true);
   }
   return seen.size;
 }
@@ -4783,8 +4865,10 @@ export function stock(n: i64): Stock {
 
 ### `no-maps-across`
 
-A `Map`, a `Set` and what goes through one stay in the program. Give the host
-a list: `[...s]` for a set, and records that hold the key for a map.
+A `Map`, a `Set`, what goes through one and a `Record` stay in the program.
+Give the host a list: `[...s]` for a set, and objects that hold the key for a
+map or a record. A record that has a value for every key is an object type with
+those fields at the host.
 
 ```ts reject no-maps-across
 export function counts(words: string[]): Map<string, i64> {

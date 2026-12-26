@@ -260,6 +260,24 @@ interface SetConstructor {
 declare const Set: SetConstructor;
 
 type Readonly<T> = { readonly [K in keyof T]: T[K] };
+type Partial<T> = { [K in keyof T]?: T[K] };
+type Record<K extends string, V> = { [P in K]: V };
+
+interface ObjectConstructor {
+  keys<K extends string>(record: Readonly<Partial<Record<K, unknown>>>): K[];
+  values<V>(record: Readonly<Partial<Record<string, V>>>): V[];
+  entries<K extends string, V>(record: Readonly<Partial<Record<K, V>>>): [K, V][];
+  hasOwn(record: object, key: string): boolean;
+  fromEntries<K extends string, V>(
+    entries: Iterable<readonly [K, V]>,
+  ): string extends K ? Record<string, V> : Partial<Record<K, V>>;
+  groupBy<K extends string, T>(
+    values: readonly T[],
+    key: (value: T, index: i64) => K,
+  ): Partial<Record<K, T[]>>;
+}
+
+declare const Object: ObjectConstructor;
 
 interface Boolean {}
 interface Object {}

@@ -16,6 +16,7 @@ use super::calls::{plain_call, takes};
 use super::destructure::From;
 use super::flow::Fact;
 use super::library::Called;
+use super::records::RECORDS;
 use super::rest::Args;
 use super::widen::Origin;
 use super::{C, Check, Goal, fail, fail_fix};
@@ -60,7 +61,8 @@ pub(crate) fn walks(name: &str) -> bool {
 
 pub(crate) fn kind_named(name: &str) -> Option<&'static str> {
     let kind = name.strip_prefix(PREFIX)?;
-    KINDS.into_iter().find(|k| *k == kind)
+    let mut all = KINDS.into_iter().chain(RECORDS);
+    all.find(|k| *k == kind)
 }
 
 fn two_names<'s>(p: &'s BindingPattern<'s>) -> Option<Vec<Option<&'s BindingPattern<'s>>>> {
@@ -79,13 +81,15 @@ fn two_names<'s>(p: &'s BindingPattern<'s>) -> Option<Vec<Option<&'s BindingPatt
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn library_type(&self, n: &str) -> Option<&'s str> {
-        if !KINDS[..NAMED].contains(&n)
-            || self.gtypes.contains_key(n)
+    pub(crate) fn free_name(&self, n: &str) -> bool {
+        !(self.gtypes.contains_key(n)
             || self.aliases.contains_key(n)
             || self.gcx.get(n).is_some()
-            || self.class_named(n).is_some()
-        {
+            || self.class_named(n).is_some())
+    }
+
+    pub(crate) fn library_type(&self, n: &str) -> Option<&'s str> {
+        if !KINDS[..NAMED].contains(&n) || !self.free_name(n) {
             return None;
         }
         let name = format!("{PREFIX}{n}");
@@ -106,9 +110,16 @@ impl<'s> Check<'s> {
             "Numbered" => Some(format!("[i64, {}]", shown(self, 0))),
             _ => None,
         };
+        let record = match args {
+            [k, v] => Self::note_record(kind, [k, v].map(|t| self.name(t))),
+            _ => None,
+        };
         let def = Rc::make_mut(&mut self.t.structs[*st]);
         if let Some(gives) = gives {
             def.name = format!("Iterator<{gives}>");
+        }
+        if let Some(record) = record {
+            def.name = record;
         }
         def.own = Some(Rc::new(Own {
             kind,

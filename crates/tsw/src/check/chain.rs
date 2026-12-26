@@ -62,7 +62,11 @@ pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
             "strict-equality",
             "`==` and `!=` compare only with `null`: use `===` or `!==`",
         ),
-        B::In => fail(b.span, "known-operator", "`in` is not allowed"),
+        B::In => fail(
+            b.span,
+            "known-operator",
+            "`in` is not allowed: ask a `Record` with `Object.hasOwn(record, key)`, and a value that may be left out with `!= null`",
+        ),
         B::Exponential | B::ShiftRightZeroFill => fail(
             b.span,
             "known-operator",

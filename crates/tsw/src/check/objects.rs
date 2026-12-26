@@ -11,6 +11,7 @@ use oxc_span::{GetSpan, Span};
 use crate::types::{Fields, Ro, Shape, StructDef, Ty, UnionDef};
 
 use super::generic::GenKind;
+use super::records::sole_index;
 use super::resolve::Alias;
 use super::{C, Check, fail};
 
@@ -105,7 +106,7 @@ fn ref_name<'s>(r: &TSTypeReference<'s>) -> Option<&'s str> {
 impl<'s> Check<'s> {
     fn is_object(&self, t: &'s TSType<'s>, deep: usize) -> bool {
         match bare(t) {
-            TSType::TSTypeLiteral(_) => true,
+            TSType::TSTypeLiteral(l) => sole_index(&l.members).is_none(),
             TSType::TSUnionType(_) => {
                 let (all, null) = parts_of(t);
                 !null && all.iter().all(|m| self.is_object(m, deep))
@@ -147,7 +148,9 @@ impl<'s> Check<'s> {
     pub(crate) fn object_type(&mut self, name: &str, t: &'s TSType<'s>) -> Option<Ty> {
         let (all, null) = parts_of(t);
         let ty = match &all[..] {
-            [TSType::TSTypeLiteral(_)] => Ty::Struct(self.new_struct(name, None), Ro::Mut),
+            [TSType::TSTypeLiteral(l)] if sole_index(&l.members).is_none() => {
+                Ty::Struct(self.new_struct(name, None), Ro::Mut)
+            }
             [_, _, ..] if self.all_objects(&all) => Ty::Union(self.new_union(name), Ro::Mut),
             _ => return None,
         };

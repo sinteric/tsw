@@ -1,6 +1,8 @@
 use std::f64::consts;
 
-use oxc_ast::ast::{BinaryExpression, CallExpression, Expression, StaticMemberExpression};
+use oxc_ast::ast::{
+    BinaryExpression, CallExpression, Expression, IdentifierReference, StaticMemberExpression,
+};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, MathOp, Piece, Target};
@@ -16,7 +18,15 @@ use super::rest::Args;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
-const SPACES: [&str; 5] = ["Math", "Number", "String", "Array", "Map"];
+const OBJECT: [&str; 6] = [
+    "entries",
+    "fromEntries",
+    "groupBy",
+    "hasOwn",
+    "keys",
+    "values",
+];
+const SPACES: [&str; 6] = ["Math", "Number", "String", "Array", "Map", "Object"];
 const MAX_SAFE: i128 = (1 << 53) - 1;
 
 enum Constant {
@@ -94,16 +104,25 @@ impl<'s> Check<'s> {
             return Ok(None);
         };
         let name = id.name.as_str();
-        if !SPACES.contains(&name) || self.named_here(name) || self.lookup(id)?.is_some() {
+        if !SPACES.contains(&name) {
             return Ok(None);
         }
-        Ok(Some(name))
+        let own = self.in_library(id.span) || !(self.named_here(name) || self.hidden(id)?);
+        Ok(own.then_some(name))
     }
 
     fn named_here(&self, name: &str) -> bool {
-        self.class_named(name).is_some()
+        self.class_named(name).is_some() || self.value_here(name)
+    }
+
+    fn value_here(&self, name: &str) -> bool {
+        self.later_consts.contains(&name)
             || self.const_names.contains_key(name)
             || self.named_target(name).is_some()
+    }
+
+    pub(crate) fn hidden(&mut self, id: &'s IdentifierReference<'s>) -> C<bool> {
+        Ok(self.value_here(&id.name) || self.lookup(id)?.is_some())
     }
 
     pub(crate) fn own_constant(&self, e: &Expression<'_>) -> bool {
@@ -156,6 +175,7 @@ impl<'s> Check<'s> {
                 .any(|f| self.library_fn(space, &format!("{name}${f}")).is_some())
             || space == "Math" && self.library_fn(space, name).is_some()
             || space == "Map" && name == "groupBy"
+            || space == "Object" && OBJECT.contains(&name)
     }
 
     pub(crate) fn no_static<T>(&self, space: &str, name: &str, span: Span) -> C<T> {
@@ -168,6 +188,7 @@ impl<'s> Check<'s> {
             }
             "String" => "fromCharCode and fromCodePoint",
             "Map" => "groupBy",
+            "Object" => "entries, fromEntries, groupBy, hasOwn, keys and values",
             _ => "from",
         };
         fail(
@@ -211,8 +232,12 @@ impl<'s> Check<'s> {
         let name = m.property.name.as_str();
         let found = match space {
             "Array" => return self.array_static(c, m, args, exp),
+            "Object" => return self.object_static(c, m, args, exp),
             "Math" => match self.library_fn(space, name) {
-                Some(f) => Some(f),
+                Some(f) => {
+                    self.takes_numbers(name, args)?;
+                    Some(f)
+                }
                 None => return self.math_call(c, name, m.span, args, exp),
             },
             "Map" => self.library_fn(space, name).filter(|_| name == "groupBy"),
@@ -230,6 +255,16 @@ impl<'s> Check<'s> {
             span: c.span,
         };
         self.library_function(called, exp)
+    }
+
+    fn takes_numbers(&mut self, name: &str, args: &Args<'s>) -> C<()> {
+        for a in args.counted()? {
+            let x = self.tried(|s| s.expr(a, None));
+            if let Some(x) = x.filter(|x| x.ty.num().is_none()) {
+                self.maybe_number(&x.ty, a.span(), name)?;
+            }
+        }
+        Ok(())
     }
 
     fn number_static(&mut self, name: &str, args: Counted<'_, 's>) -> Option<&'s str> {
@@ -257,7 +292,7 @@ impl<'s> Check<'s> {
 
     fn spread_in(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
-        self.listed(x)
+        self.spread_list(x)
     }
 
     pub(crate) fn extreme_of(

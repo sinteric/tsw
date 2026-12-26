@@ -1,1 +1,1 @@
-1:17: only `name: Type` members are allowed [plain-fields]
+1:17: keys that come while the program runs make a type of their own: `type T = Record<string, i64>`, and other fields stand beside it, not in it [plain-fields]
