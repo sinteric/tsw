@@ -328,6 +328,7 @@ pub(crate) struct StructDef {
     pub(crate) ro: Vec<bool>,
     pub(crate) opt: Vec<bool>,
     pub(crate) known: Vec<Option<Known>>,
+    pub(crate) unread: &'static [&'static str],
 }
 
 #[derive(Clone, Default)]

@@ -190,9 +190,17 @@ impl Types {
         {
             return false;
         }
+        if self.unread(a.st, b.st).is_some() {
+            return false;
+        }
         by.given((a, b), |by| {
             (0..self.fields(b.st).len()).all(|j| self.field_fits(a, b, j, by))
         })
+    }
+
+    pub(crate) fn unread(&self, from: usize, to: usize) -> Option<&'static str> {
+        let mut names = self.structs[to].unread.iter();
+        names.find(|n| self.field_named(from, n).is_some()).copied()
     }
 
     fn owns_fit(&self, from: &Own, to: &Own, by: &mut Trust) -> bool {

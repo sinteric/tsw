@@ -29,6 +29,15 @@ const LIKES: [&str; 7] = [
     "RelativeLike",
 ];
 const NOW: &str = "Now";
+const UNREAD: [(&str, &[&str]); 7] = [
+    ("DateFields", &["calendar", "monthCode"]),
+    ("DateTimeFields", &["calendar", "monthCode"]),
+    ("ZonedFields", &["calendar", "monthCode"]),
+    ("RelativeFields", &["calendar", "monthCode", "timeZone"]),
+    ("DateParts", &["calendar", "monthCode", "timeZone"]),
+    ("DateTimeParts", &["calendar", "monthCode", "timeZone"]),
+    ("ZonedParts", &["calendar", "monthCode", "timeZone"]),
+];
 const RULE: &str = "dates-are-temporal";
 
 fn hidden_part(kind: &str, name: &str) -> bool {
@@ -60,7 +69,10 @@ impl<'s> Check<'s> {
                 (name.strip_prefix(PREFIX), alias)
                 && self.t.class_of(t).is_none()
             {
-                Rc::make_mut(&mut self.t.structs[*st]).name = format!("{TEMPORAL}.{shown}");
+                let def = Rc::make_mut(&mut self.t.structs[*st]);
+                def.name = format!("{TEMPORAL}.{shown}");
+                let unread = UNREAD.iter().find(|(name, _)| *name == shown);
+                def.unread = unread.map_or(&[], |(_, names)| names);
             }
         }
         for kind in DATES.into_iter().chain(LIKES) {

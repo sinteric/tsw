@@ -149,9 +149,10 @@ function __timed(f, name) {
   try {
     return __dated(f(), name);
   } catch (e) {
-    if (!(e instanceof RangeError)) throw e;
+    const empty = e instanceof TypeError && e.message.startsWith("No valid fields");
+    if (!empty && !(e instanceof RangeError)) throw e;
     const made = new __Error("\0");
-    made.name = "RangeError";
+    made.name = e.name;
     throw made;
   }
 }
@@ -256,7 +257,9 @@ function toF64(x) {
   return Number(x);
 }
 function __order(r) { return typeof r === "bigint" ? (r > 0n ? 1 : r < 0n ? -1 : 0) : r; }
-function __len(a) { return BigInt(a.length); }
+function __len(a) {
+  return typeof a === "string" || Array.isArray(a) ? BigInt(a.length) : a.length;
+}
 function __arr(o, m, args) {
   if (typeof o === "string") return __str(o, m, args);
   if (!Array.isArray(o)) return o[m](...args);

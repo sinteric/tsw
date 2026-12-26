@@ -592,6 +592,7 @@ call, so the budget covers the work between two awaits.
   - `samples/`, `tests/corpus/`: programs the differential test runs.
     `tests/ordinary/`: ordinary App programs, to count how many compile.
     `tests/rules/`: the expected message for each rejected rule example.
+    `tests/test262/`: functions made from test262, JavaScript's own test suite.
   - `fuzz/`: cargo-fuzz targets, a workspace of its own.
 - **Rust style** — the Google Rust Style Guide is the base. The workspace
   lints in `Cargo.toml` and the limits in `clippy.toml` hold the parts that a
@@ -667,6 +668,17 @@ that `crates/harness/package-lock.json` pins.
   `tests/ordinary/runs/<name>.ts` calls them; the test prints the first error
   of each of the others. `UNUSED_GENERIC_CLASS` names those that compile only
   because nothing uses their generic class, whose body is checked per use.
+- `crates/harness/tests/test262.rs`: every function in `tests/test262/` in wasm
+  and in Node, and `tsc --strict` over them. `differs.ts` holds those that
+  must differ, since tsw keeps the counts of a duration exact where JavaScript
+  rounds them; one that no longer differs fails the test. The files are made
+  from a clone of test262: `npm ci --prefix scripts/test262`, `node
+  scripts/test262/convert.mjs <clone> <out.json>` cuts each of its tests into
+  checks as TypeScript, and `cargo run --release -p harness --bin test262 --
+  <out.json>` applies the compiler's fixes, keeps what then compiles, compares
+  it with Node and writes the folder again. A check that tsw refuses is left
+  out, so a part added to the language brings in its checks by running this
+  again; a function that lands in `differs.ts` is a fault to look at first.
 - `crates/tsw/tests/library.rs`: the library's text cannot close what a
   program left open, every method of it is in `tsw.d.ts`, a module holds only
   the parts it uses, the errors of its methods, of `new Array` and of `fill`,

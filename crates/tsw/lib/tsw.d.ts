@@ -531,6 +531,7 @@ declare namespace Temporal {
     readonly month: i64;
     readonly day: i64;
   }
+  interface RelativeFields extends DateFields {}
   interface DateParts {
     readonly year?: i64;
     readonly month?: i64;
@@ -576,7 +577,7 @@ declare namespace Temporal {
     readonly plainTime?: PlainTimeInput;
   }
   interface RelativeOptions {
-    readonly relativeTo?: PlainDateInput;
+    readonly relativeTo?: PlainDate | PlainDateTime | ZonedDateTime | RelativeFields | string;
   }
   interface DurationRound extends RelativeOptions {
     readonly largestUnit?: "auto" | Unit;

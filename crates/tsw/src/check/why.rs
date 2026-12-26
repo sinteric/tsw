@@ -2,6 +2,15 @@ use crate::types::{Ro, Seal, Shape, Ty};
 
 use super::Check;
 
+pub(crate) fn unread(name: &str) -> String {
+    let why = match name {
+        "calendar" => "every date here is in the ISO calendar",
+        "monthCode" => "a month is its number, `month`",
+        _ => "a date with a time zone is a `Temporal.ZonedDateTime`",
+    };
+    format!("its `{name}` would not be read: {why}")
+}
+
 impl Check<'_> {
     pub(crate) fn why_not(&self, from: &Ty, to: &Ty) -> Option<String> {
         match (from, to) {
@@ -28,6 +37,10 @@ impl Check<'_> {
                 if [a, b].iter().any(|st| self.t.structs[**st].own.is_some()) =>
             {
                 None
+            }
+            (Ty::Struct(a, _), Ty::Struct(b, _)) if self.t.unread(*a, *b).is_some() => {
+                let name = self.t.unread(*a, *b)?;
+                Some(format!(" ({})", unread(name)))
             }
             (Ty::Struct(a, f), Ty::Struct(b, t)) if self.t.structs[*b].cls.is_none() => {
                 (0..self.t.fields(*b).len()).find_map(|j| self.field_apart((*a, *f), (*b, *t), j))

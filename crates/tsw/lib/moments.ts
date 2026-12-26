@@ -166,7 +166,7 @@ function tsw$isZoneText(text: string): boolean {
   return offset != null && !offset.exact && r.at === r.size;
 }
 
-function tsw$tail(r: tsw$Reader): string | null {
+function tsw$tail(r: tsw$Reader, any: boolean): string | null {
   let zone: string | null = null;
   let first = true;
   let calendars = 0;
@@ -187,7 +187,7 @@ function tsw$tail(r: tsw$Reader): string | null {
       const known = tsw$holds(text, "u-ca=", 0);
       calendars += known ? 1 : 0;
       strict = strict || (known && must);
-      const iso = text.toLowerCase() === "u-ca=iso8601";
+      const iso = any || text.toLowerCase() === "u-ca=iso8601";
       if ((must && !known) || (known && calendars === 1 && !iso) || (strict && calendars > 1)) {
         tsw$unread(r.text);
       }
@@ -204,7 +204,7 @@ function tsw$unread(text: string): never {
   tsw$wrong("cannot read " + text + " as a date or time");
 }
 
-function tsw$read(text: string): tsw$Read {
+function tsw$read(text: string, any: boolean): tsw$Read {
   const r = tsw$reader(text);
   const date = tsw$dateIn(r);
   if (date == null) {
@@ -212,7 +212,7 @@ function tsw$read(text: string): tsw$Read {
   }
   const timed = tsw$takes(r, 84) || tsw$takes(r, 116) || tsw$takes(r, 32);
   if (!timed) {
-    return { date, ns: null, utc: false, offset: null, zone: tsw$tail(r) };
+    return { date, ns: null, utc: false, offset: null, zone: tsw$tail(r, any) };
   }
   const clock = tsw$clockIn(r);
   if (clock == null) {
@@ -220,11 +220,11 @@ function tsw$read(text: string): tsw$Read {
   }
   const utc = tsw$takes(r, 90) || tsw$takes(r, 122);
   const offset = utc ? null : tsw$offsetIn(r);
-  return { date, ns: clock.ns, utc, offset, zone: tsw$tail(r) };
+  return { date, ns: clock.ns, utc, offset, zone: tsw$tail(r, any) };
 }
 
 function tsw$readPlain(text: string): tsw$Read {
-  const read = tsw$read(text);
+  const read = tsw$read(text, false);
   if (read.utc) {
     tsw$wrong(text + " is an instant: read it with Temporal.Instant.from");
   }
@@ -264,7 +264,7 @@ function tsw$readClock(text: string): i64 {
     }
     const after = tsw$seen(r);
     if (after < 0 || after === 91) {
-      tsw$tail(r);
+      tsw$tail(r, false);
       return clock.ns;
     }
   }
@@ -506,7 +506,7 @@ function tsw$zoneGiven(name: string): string {
   if (signed ? name.length < 11 : code < 48 || code > 57) {
     return tsw$zoneNamed(name);
   }
-  const read = tsw$read(name);
+  const read = tsw$read(name, false);
   if (read.zone != null) {
     return tsw$zoneNamed(read.zone);
   }
@@ -641,6 +641,9 @@ function tsw$atOffset(
   }
   const all = tsw$possible(zone, at);
   if (use !== "ignore") {
+    if (flat.days < -tsw$LAST) {
+      tsw$wrong("a date with an offset starts at -271821-04-20");
+    }
     for (const one of all) {
       const gap = tsw$minus(flat, one);
       const own = gap.days * tsw$DAY + gap.ns;

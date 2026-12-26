@@ -24,6 +24,7 @@ function tsw$PlainTimeLike$_text(text: string): tsw$PlainTimeLike {
 }
 
 function tsw$PlainTimeLike$_fields(f: tsw$TimeParts): tsw$PlainTimeLike {
+  tsw$given(tsw$clockGiven(f), "{ hour: 9 }");
   return { is: { ns: tsw$clockWith(0, f, true) } };
 }
 
@@ -61,7 +62,7 @@ function tsw$PlainDateTimeLike$_ZonedDateTime(at: tsw$ZonedDateTime): tsw$PlainD
 }
 
 function tsw$InstantLike$_text(text: string): tsw$InstantLike {
-  const { date, ns, utc, offset } = tsw$read(text);
+  const { date, ns, utc, offset } = tsw$read(text, true);
   if (ns == null || (offset == null && !utc)) {
     tsw$wrong(text + " is not an instant: end it with Z or an offset such as +09:00");
   }
@@ -78,7 +79,7 @@ function tsw$InstantLike$_ZonedDateTime(at: tsw$ZonedDateTime): tsw$InstantLike 
 }
 
 function tsw$zonedText(text: string, o: tsw$ZonedOptions | null): tsw$ZonedDateTime {
-  const { date, ns, utc, offset, zone } = tsw$read(text);
+  const { date, ns, utc, offset, zone } = tsw$read(text, false);
   if (zone == null) {
     tsw$wrong(text + " names no time zone: end it with one such as [Asia/Seoul]");
   }
@@ -135,11 +136,27 @@ function tsw$DurationLike$_text(text: string): tsw$DurationLike {
 }
 
 function tsw$DurationLike$_fields(f: tsw$DurationParts): tsw$DurationLike {
+  tsw$given(tsw$partsGiven(f), "{ days: 1 }");
   return { is: tsw$lastingWith(tsw$STILL, f) };
 }
 
 function tsw$DurationLike$_Duration(is: tsw$Duration): tsw$DurationLike {
   return { is };
+}
+
+function tsw$partsGiven(f: tsw$DurationParts): boolean {
+  return (
+    f.years != null ||
+    f.months != null ||
+    f.weeks != null ||
+    f.days != null ||
+    f.hours != null ||
+    f.minutes != null ||
+    f.seconds != null ||
+    f.milliseconds != null ||
+    f.microseconds != null ||
+    f.nanoseconds != null
+  );
 }
 
 function tsw$lastingWith(d: tsw$Duration, f: tsw$DurationParts): tsw$Duration {
@@ -159,15 +176,15 @@ function tsw$lastingWith(d: tsw$Duration, f: tsw$DurationParts): tsw$Duration {
 
 function tsw$RelativeLike$_text(text: string): tsw$RelativeLike {
   if (tsw$find(text, "[", 0) >= 0) {
-    const { date, zone } = tsw$read(text);
+    const { date, zone } = tsw$read(text, false);
     if (zone != null) {
       return { date, zoned: tsw$zonedText(text, null) };
     }
   }
-  return { date: tsw$readPlain(text).date, zoned: null };
+  return { date: tsw$PlainDateLike$_text(text).is, zoned: null };
 }
 
-function tsw$RelativeLike$_fields(f: tsw$DateFields): tsw$RelativeLike {
+function tsw$RelativeLike$_fields(f: tsw$RelativeFields): tsw$RelativeLike {
   return { date: tsw$dateFrom(f.year, f.month, f.day, true), zoned: null };
 }
 
@@ -439,6 +456,7 @@ function tsw$PlainDate$from$fields(f: tsw$DateFields, options?: tsw$OverflowOpti
 }
 
 function tsw$PlainTime$from$fields(f: tsw$TimeParts, options?: tsw$OverflowOptions): tsw$PlainTime {
+  tsw$given(tsw$clockGiven(f), "{ hour: 9 }");
   return { ns: tsw$clockWith(0, f, options?.overflow !== "reject") };
 }
 
@@ -451,7 +469,7 @@ function tsw$ZonedDateTime$from$fields(f: tsw$ZonedFields, options?: tsw$ZonedOp
   return tsw$zonedFields(f, options ?? null);
 }
 
-function tsw$ZonedDateTime$from$text(text: string, options?: tsw$ZonedOptions): tsw$ZonedDateTime {
+function tsw$ZonedDateTime$from$word(text: string, options?: tsw$ZonedOptions): tsw$ZonedDateTime {
   return tsw$zonedText(text, options ?? null);
 }
 
@@ -500,12 +518,18 @@ function tsw$ZonedDateTime$equals(at: tsw$ZonedDateTime, other: tsw$ZonedDateTim
 }
 
 function tsw$PlainDate$with(at: tsw$PlainDate, f: tsw$DateParts, options?: tsw$OverflowOptions): tsw$PlainDate {
+  tsw$given(f.year != null || f.month != null || f.day != null, "{ day: 1 }");
   const keep = options?.overflow !== "reject";
   return tsw$dateFrom(f.year ?? at.year, f.month ?? at.month, f.day ?? at.day, keep);
 }
 
 function tsw$PlainTime$with(at: tsw$PlainTime, f: tsw$TimeParts, options?: tsw$OverflowOptions): tsw$PlainTime {
+  tsw$given(tsw$clockGiven(f), "{ hour: 9 }");
   return { ns: tsw$clockWith(at.ns, f, options?.overflow !== "reject") };
+}
+
+function tsw$timesGiven(f: tsw$DateTimeParts): boolean {
+  return f.year != null || f.month != null || f.day != null || tsw$clockGiven(f);
 }
 
 function tsw$timesWith(at: tsw$PlainDateTime, f: tsw$DateTimeParts, keep: boolean): tsw$PlainDateTime {
@@ -515,10 +539,12 @@ function tsw$timesWith(at: tsw$PlainDateTime, f: tsw$DateTimeParts, keep: boolea
 }
 
 function tsw$PlainDateTime$with(at: tsw$PlainDateTime, f: tsw$DateTimeParts, options?: tsw$OverflowOptions): tsw$PlainDateTime {
+  tsw$given(tsw$timesGiven(f), "{ hour: 9 }");
   return tsw$timesWith(at, f, options?.overflow !== "reject");
 }
 
 function tsw$ZonedDateTime$with(at: tsw$ZonedDateTime, f: tsw$ZonedParts, options?: tsw$ZonedOptions): tsw$ZonedDateTime {
+  tsw$given(f.offset != null || tsw$timesGiven(f), "{ hour: 9 }");
   const there = tsw$timesWith(at.there, f, options?.overflow !== "reject");
   const offset = f.offset == null ? { ns: at.offset * 1000000000, exact: true } : tsw$offsetNamed(f.offset);
   const how = options?.disambiguation ?? "compatible";
@@ -526,6 +552,7 @@ function tsw$ZonedDateTime$with(at: tsw$ZonedDateTime, f: tsw$ZonedParts, option
 }
 
 function tsw$Duration$with(d: tsw$Duration, f: tsw$DurationParts): tsw$Duration {
+  tsw$given(tsw$partsGiven(f), "{ days: 1 }");
   return tsw$lastingWith(d, f);
 }
 
@@ -1197,7 +1224,7 @@ function tsw$inDays(d: tsw$Duration, from: tsw$RelativeLike | null): tsw$Instant
     }
     days += tsw$dayOf(tsw$dateSum(from.date, d.years, d.months, d.weeks, 0, true)) - tsw$dayOf(from.date);
   }
-  return tsw$sum(tsw$timeIn(d), { days, ns: 0 });
+  return tsw$spanOk(tsw$sum(tsw$timeIn(d), { days, ns: 0 }));
 }
 
 function tsw$Duration$compare$static(a: tsw$DurationLike, b: tsw$DurationLike, options?: tsw$RelativeOptions): i64 {
@@ -1225,7 +1252,16 @@ type tsw$DurationRound = {
 function tsw$plainEnd(d: tsw$Duration, date: tsw$PlainDate): tsw$PlainDateTime {
   const time = tsw$timeIn(d);
   const to = tsw$dateSum(date, d.years, d.months, d.weeks, d.days + time.days, true);
-  return tsw$datedTime(to, time.ns);
+  return { date: to, ns: time.ns };
+}
+
+function tsw$differ(a: tsw$PlainDateTime, b: tsw$PlainDateTime): boolean {
+  if (a.ns === b.ns && tsw$datesOrder(a.date, b.date) === 0) {
+    return false;
+  }
+  tsw$datedTime(a.date, a.ns);
+  tsw$datedTime(b.date, b.ns);
+  return true;
 }
 
 function tsw$roundLasting(d: tsw$Duration, o: tsw$DurationRound): tsw$Duration {
@@ -1246,8 +1282,10 @@ function tsw$roundLasting(d: tsw$Duration, o: tsw$DurationRound): tsw$Duration {
     return tsw$lasting(tsw$zonedGap(zoned, to.at, how), how.largest < 4 ? 4 : how.largest);
   }
   if (from != null) {
-    const start = tsw$datedTime(from.date, 0);
-    return tsw$lasting(tsw$plainGap(start, tsw$plainEnd(d, from.date), how), how.largest);
+    const start: tsw$PlainDateTime = { date: from.date, ns: 0 };
+    const end = tsw$plainEnd(d, from.date);
+    const gap = tsw$differ(start, end) ? tsw$plainGap(start, end, how) : { ...tsw$NONE };
+    return tsw$lasting(gap, how.largest);
   }
   if (main < 3 || how.largest < 3) {
     tsw$unfixed();
@@ -1278,16 +1316,17 @@ function tsw$allOf(d: tsw$Duration, unit: i64, from: tsw$RelativeLike | null): n
   const zoned = from?.zoned;
   if (zoned != null) {
     const to = tsw$addedZoned(zoned, tsw$gapOf(d), true).at;
-    if (unit > 3 || tsw$orderOf(zoned.at, to) === 0) {
+    if (unit > 3) {
       return tsw$totalOf(tsw$minus(to, zoned.at), unit);
     }
     const gap = tsw$zonesGap(zoned, to, unit);
     return tsw$nudged(gap, to, { start: zoned.there, zone: zoned.timeZoneId }, how).total;
   }
   if (from != null) {
-    const [start, end] = [tsw$datedTime(from.date, 0), tsw$plainEnd(d, from.date)];
+    const start: tsw$PlainDateTime = { date: from.date, ns: 0 };
+    const end = tsw$plainEnd(d, from.date);
     const to = tsw$epoch(end);
-    if (unit > 2 || tsw$orderOf(tsw$epoch(start), to) === 0) {
+    if (!tsw$differ(start, end) || unit > 2) {
       return tsw$totalOf(tsw$minus(to, tsw$epoch(start)), unit);
     }
     return tsw$nudged(tsw$timesGap(start, end, unit), to, { start, zone: null }, how).total;
