@@ -417,6 +417,23 @@ impl<'c> Out<'c> {
         self.e(I::Call(self.fb + F_ALLOC));
         let blk = self.tmp(ValType::I32);
         self.e(I::LocalSet(blk));
+        self.lower_elements(el, (arr, n), (blk, size));
+        self.get(addr);
+        self.get(blk);
+        self.e(I::I32Store(ma(off, 2)));
+        self.get(addr);
+        self.get(n);
+        self.e(I::I32Store(ma(off + 4, 2)));
+    }
+
+    fn lower_elements(&mut self, el: &Ty, (arr, n): (u32, u32), (blk, size): (u32, u32)) {
+        if matches!(el, Ty::Num(_)) {
+            self.get(blk);
+            self.get(arr);
+            self.e(I::I32Load(ma(8, 2)));
+            self.copy_bytes(n, size);
+            return;
+        }
         let (i, data, dst) = self.list_loop_head(arr, n);
         let x = self.new_local(el);
         self.get(data);
@@ -434,12 +451,16 @@ impl<'c> Out<'c> {
         self.e(I::LocalSet(dst));
         self.lower_mem(el, x, dst, 0);
         self.list_loop_tail(i);
-        self.get(addr);
-        self.get(blk);
-        self.e(I::I32Store(ma(off, 2)));
-        self.get(addr);
+    }
+
+    fn copy_bytes(&mut self, n: u32, size: u32) {
         self.get(n);
-        self.e(I::I32Store(ma(off + 4, 2)));
+        self.e(I::I32Const(size as i32));
+        self.e(I::I32Mul);
+        self.e(I::MemoryCopy {
+            src_mem: 0,
+            dst_mem: 0,
+        });
     }
 
     fn list_loop_head(&mut self, arr: u32, n: u32) -> (u32, u32, u32) {
@@ -578,6 +599,13 @@ impl<'c> Out<'c> {
         self.guard_count(n, size.max(1));
         self.list_block_check(p, n, size, align);
         let arr = self.new_array(el, n, n);
+        if matches!(el, Ty::Num(_)) {
+            self.get(arr);
+            self.e(I::I32Load(ma(8, 2)));
+            self.get(p);
+            self.copy_bytes(n, size);
+            return arr;
+        }
         let (i, data, src) = self.list_loop_head(arr, n);
         self.get(p);
         self.get(i);

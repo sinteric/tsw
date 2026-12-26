@@ -42,6 +42,7 @@ too_many_lines = "warn"
 excessive_nesting = "warn"
 
 [workspace.dependencies]
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }

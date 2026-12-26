@@ -695,9 +695,11 @@ fn utf8_ascii_run() -> Vec<I<'static>> {
     ]
 }
 
+const NO_TEXT: i32 = -1;
+
 fn utf8_fn() -> WFunction {
     let mut b = utf8_ascii_run();
-    b.extend(trap_if(vec![
+    b.extend(no_text_if(vec![
         I::LocalGet(4),
         I::I32Const(0xc2),
         I::I32LtU,
@@ -735,7 +737,7 @@ fn utf8_fn() -> WFunction {
         I::I32Add,
         I::LocalSet(8),
     ]);
-    b.extend(trap_if(vec![
+    b.extend(no_text_if(vec![
         I::LocalGet(3),
         I::LocalGet(2),
         I::I32Sub,
@@ -758,6 +760,30 @@ fn trap_if(mut cond: Vec<I<'static>>) -> Vec<I<'static>> {
     cond
 }
 
+fn no_text_if(mut cond: Vec<I<'static>>) -> Vec<I<'static>> {
+    cond.extend([
+        I::If(BlockType::Empty),
+        I::I32Const(NO_TEXT),
+        I::Return,
+        I::End,
+    ]);
+    cond
+}
+
+fn units_of(fb: u32, text: u32) -> Vec<I<'static>> {
+    vec![
+        I::Call(fb + F_UTF8),
+        I::I32Store(ma(4, 2)),
+        I::LocalGet(text),
+        I::I32Load(ma(4, 2)),
+        I::I32Const(NO_TEXT),
+        I::I32Eq,
+        I::If(BlockType::Empty),
+        I::Unreachable,
+        I::End,
+    ]
+}
+
 fn utf8_tail() -> Vec<I<'static>> {
     let mut b = vec![
         I::Loop(BlockType::Empty),
@@ -772,7 +798,8 @@ fn utf8_tail() -> Vec<I<'static>> {
         I::I32Const(0x80),
         I::I32Ne,
         I::If(BlockType::Empty),
-        I::Unreachable,
+        I::I32Const(NO_TEXT),
+        I::Return,
         I::End,
         I::LocalGet(6),
         I::I32Const(6),
@@ -793,7 +820,7 @@ fn utf8_tail() -> Vec<I<'static>> {
         I::I32Add,
         I::LocalSet(2),
     ];
-    b.extend(trap_if(vec![
+    b.extend(no_text_if(vec![
         I::LocalGet(6),
         I::LocalGet(7),
         I::I32LtU,
@@ -812,7 +839,7 @@ fn utf8_tail() -> Vec<I<'static>> {
 }
 
 fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
-    vec![
+    let mut out = vec![
         I::LocalGet(len),
         I::I32Const(STR_HEAD),
         I::I32Add,
@@ -835,10 +862,10 @@ fn copy_in(fb: u32, from: u32, len: u32, q: u32) -> Vec<I<'static>> {
         I::I32Const(STR_HEAD),
         I::I32Add,
         I::LocalGet(len),
-        I::Call(fb + F_UTF8),
-        I::I32Store(ma(4, 2)),
-        I::LocalGet(q),
-    ]
+    ];
+    out.extend(units_of(fb, q));
+    out.push(I::LocalGet(q));
+    out
 }
 
 fn in_inbox(p: u32) -> Vec<I<'static>> {
@@ -897,12 +924,9 @@ fn lift_str_fn(fb: u32) -> WFunction {
         I::LocalGet(2),
         I::LocalGet(0),
         I::LocalGet(1),
-        I::Call(fb + F_UTF8),
-        I::I32Store(ma(4, 2)),
-        I::LocalGet(2),
-        I::End,
-        I::End,
     ]);
+    b.extend(units_of(fb, 2));
+    b.extend([I::LocalGet(2), I::End, I::End]);
     build(1, b)
 }
 

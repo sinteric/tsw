@@ -1,0 +1,2 @@
+2:10: `btoa` takes only a few letters: `toBase64(toUtf8(text))` writes any text as base64 [bytes-are-lists]
+fix 2:10: `btoa(`${name}:${password}`)` -> `toBase64(toUtf8(`${name}:${password}`))`

@@ -133,6 +133,14 @@ pub trait Value: Sized {
     fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error>;
 
     fn named(_out: &mut Vec<(String, Wit)>) {}
+
+    fn lift_list(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Vec<Self>, Error> {
+        r.list(w, |r, w| Self::lift(r, w))
+    }
+
+    fn lower_list(list: &[Self], w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.list(w, list.iter(), Self::lower)
+    }
 }
 
 #[diagnostic::on_unimplemented(
@@ -555,7 +563,6 @@ macro_rules! scalar {
 scalar!(i8, S8, s8);
 scalar!(i16, S16, s16);
 scalar!(i32, S32, s32);
-scalar!(u8, U8, u8);
 scalar!(u16, U16, u16);
 scalar!(u32, U32, u32);
 scalar!(u64, U64, u64);
@@ -565,6 +572,28 @@ scalar!(f64, F64, f64);
 scalar!(bool, Bool, bool);
 scalar!(Decimal, Decimal, decimal);
 scalar!(Places, Places, places);
+
+impl Value for u8 {
+    fn wit() -> Wit {
+        Wit::U8
+    }
+
+    fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
+        r.u8(w)
+    }
+
+    fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.u8(w, *self)
+    }
+
+    fn lift_list(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Vec<Self>, Error> {
+        r.bytes(w)
+    }
+
+    fn lower_list(list: &[Self], w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        wr.bytes(w, list)
+    }
+}
 
 impl Value for String {
     fn wit() -> Wit {
@@ -590,11 +619,11 @@ impl<T: Value> Value for Vec<T> {
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
-        r.list(w, |r, w| T::lift(r, w))
+        T::lift_list(r, w)
     }
 
     fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
-        wr.list(w, self.iter(), T::lower)
+        T::lower_list(self, w, wr)
     }
 }
 
