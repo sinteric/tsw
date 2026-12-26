@@ -440,7 +440,7 @@ function tsw$durationText(d: tsw$Duration, o: Readonly<tsw$TextOptions> | null):
   times += at(4) === 0 ? "" : String(at(4)) + "H";
   times += at(5) === 0 ? "" : String(at(5)) + "M";
   const small = tsw$timeIn({
-    ...tsw$still(),
+    ...tsw$STILL,
     seconds: at(6),
     milliseconds: at(7),
     microseconds: at(8),
@@ -453,10 +453,6 @@ function tsw$durationText(d: tsw$Duration, o: Readonly<tsw$TextOptions> | null):
   }
   const all = tsw$signIn(tsw$shortened(d, shown));
   return (all < 0 ? "-P" : "P") + dates + (times === "" ? "" : "T" + times);
-}
-
-function tsw$still(): tsw$Duration {
-  return tsw$lasted([], 1);
 }
 
 function tsw$shortened(d: tsw$Duration, shown: tsw$Shown): tsw$Duration {
@@ -541,13 +537,16 @@ function tsw$sides(zone: string, at: tsw$PlainDateTime): [i64, i64] {
 function tsw$possible(zone: string, at: tsw$PlainDateTime): tsw$Instant[] {
   const flat = tsw$epoch(at);
   const [before, after] = tsw$sides(zone, at);
-  const out: tsw$Instant[] = [];
   const first = tsw$later(flat, -before);
+  if (before === after) {
+    return [first];
+  }
+  const out: tsw$Instant[] = [];
   if (tsw$offsetAt(zone, first) === before) {
     out.push(first);
   }
   const second = tsw$later(flat, -after);
-  if (before !== after && tsw$offsetAt(zone, second) === after) {
+  if (tsw$offsetAt(zone, second) === after) {
     out.push(second);
   }
   return out;
@@ -607,6 +606,15 @@ function tsw$local(at: tsw$Instant, offset: i64): tsw$PlainDateTime {
 function tsw$zoned(at: tsw$Instant, zone: string): tsw$ZonedDateTime {
   const offset = tsw$offsetAt(zone, at);
   return { timeZoneId: zone, at, there: tsw$local(at, offset), offset };
+}
+
+function tsw$zonedAt(zone: string, there: tsw$PlainDateTime, how: tsw$Disambiguation): tsw$ZonedDateTime {
+  const [offset, after] = tsw$sides(zone, there);
+  if (offset !== after) {
+    return tsw$zoned(tsw$placeOf(zone, there, how), zone);
+  }
+  const made = tsw$later(tsw$epoch(there), -offset);
+  return { timeZoneId: zone, at: tsw$instantAt(made.days, made.ns), there, offset };
 }
 
 function tsw$atOffset(

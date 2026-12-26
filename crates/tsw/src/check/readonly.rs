@@ -288,6 +288,15 @@ impl<'s> Check<'s> {
             own && p.is_some_and(|p| self.t.field_kept(*st, p))
         };
         match self.t.members(ot).into_iter().find(kept) {
+            Some(st) if self.dated(ot).is_some() => fail(
+                span,
+                "readonly-field-set-once",
+                format!(
+                    "{} never changes: make another one, `{}.with({{ {name}: ... }})`",
+                    self.t.structs[st].name,
+                    self.text(obj)
+                ),
+            ),
             Some(st) => fail(
                 span,
                 "readonly-field-set-once",

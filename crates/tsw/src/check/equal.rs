@@ -219,6 +219,9 @@ impl<'s> Check<'s> {
                 );
             }
         };
+        if let Some(kind) = self.dated(&ty) {
+            return self.dates_equal(kind, b, &l.ty, &r.ty);
+        }
         if !matches!(ty, Ty::Str | Ty::Num(_) | Ty::Bool | Ty::Lits(_)) {
             return fail(
                 b.span,

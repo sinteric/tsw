@@ -274,6 +274,9 @@ impl<'s> Check<'s> {
         if self.is_old_date(&m.object)? {
             return self.old_date(self.text(c.span), c.span);
         }
+        if self.is_temporal(&m.object)? {
+            return self.date_kind_called(c, method);
+        }
         if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
             if !matches!(space, "Array" | "Map" | "Object") {

@@ -124,6 +124,14 @@ impl<'s> Check<'s> {
                     ),
                 )
             }
+            _ if self.dated(&x.ty).is_some() => fail(
+                e.span(),
+                SPREAD_RULE,
+                format!(
+                    "a spread does not copy {}: change parts of it with `x.with({{ ... }})`",
+                    self.name(&x.ty)
+                ),
+            ),
             _ => fail(
                 e.span(),
                 SPREAD_RULE,

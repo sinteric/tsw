@@ -95,10 +95,11 @@ impl<'s> Check<'s> {
         match nil {
             Some(Ty::NullLit) => Ok(Bit::Text("null".to_owned())),
             Some(Ty::Null(t, _))
-                if matches!(
-                    *t,
-                    Ty::Num(_) | Ty::Str | Ty::Lits(_) | Ty::Bool | Ty::Dec | Ty::Places
-                ) =>
+                if self.dated(&t).is_some()
+                    || matches!(
+                        *t,
+                        Ty::Num(_) | Ty::Str | Ty::Lits(_) | Ty::Bool | Ty::Dec | Ty::Places
+                    ) =>
             {
                 let x = self.expr(a, None)?;
                 let name = self

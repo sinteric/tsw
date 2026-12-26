@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use oxc_ast::ast::{CallExpression, Expression, NewExpression, StaticMemberExpression, TSTypeName};
+use oxc_ast::ast::{BinaryExpression, BinaryOperator as B, CallExpression, Expression, NewExpression, StaticMemberExpression, TSTypeName};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, HostId, Kind, Target};
@@ -8,6 +8,7 @@ use crate::library::{DATES, PREFIX};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Num, Own, Seal, Ty};
 
+use super::equal::Pair;
 use super::library::Called;
 use super::resolve::Alias;
 use super::rest::Args;
@@ -120,7 +121,7 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn is_temporal(&mut self, e: &'s Expression<'s>) -> C<bool> {
+    pub(crate) fn is_temporal(&mut self, e: &'s Expression<'s>) -> C<bool> {
         let Expression::Identifier(id) = unparen(e) else {
             return Ok(false);
         };
@@ -139,6 +140,91 @@ impl<'s> Check<'s> {
             Some(kind) => Ok(Some(kind)),
             None => self.no_date(name, m.span),
         }
+    }
+
+    pub(crate) fn date_kind_called<T>(&self, c: &'s CallExpression<'s>, name: &str) -> C<T> {
+        if name == NOW {
+            return fail(
+                c.span,
+                "callable-values",
+                format!("`{TEMPORAL}.{NOW}` is not a function: call `{TEMPORAL}.{NOW}.instant()`"),
+            );
+        }
+        if !DATES.contains(&name) {
+            return self.no_date(name, c.span);
+        }
+        let text = format!("new {}", self.text(c.span));
+        fail_fix(
+            c.span,
+            "callable-values",
+            format!("`{TEMPORAL}.{name}` is a class: make one with `{text}`"),
+            Some((c.span, text.clone())),
+        )
+    }
+
+    pub(crate) fn dates_ordered<T>(
+        &self,
+        n: &'s BinaryExpression<'s>,
+        l: &Ty,
+        r: &Ty,
+    ) -> C<T> {
+        let kind = self.name(l);
+        if self.dated(l) != self.dated(r) {
+            return fail(
+                n.span,
+                "comparable-values",
+                format!("cannot order {kind} and {}", self.name(r)),
+            );
+        }
+        let (a, b) = (self.text(n.left.span()), self.text(n.right.span()));
+        let text = format!("{kind}.compare({a}, {b}) {} 0", n.operator.as_str());
+        fail_fix(
+            n.span,
+            "comparable-values",
+            format!("`{}` does not order {kind}: write `{text}`", n.operator.as_str()),
+            Some((n.span, text)),
+        )
+    }
+
+    pub(crate) fn dates_equal<T>(&self, kind: &str, b: &Pair<'s>, l: &Ty, r: &Ty) -> C<T> {
+        let same = !matches!(b.op, B::StrictInequality | B::Inequality);
+        let op = if same { "===" } else { "!==" };
+        let (x, y) = (self.text(b.left.span()), self.text(b.right.span()));
+        let text = match (kind, same) {
+            ("Duration", _) => format!("{TEMPORAL}.{kind}.compare({x}, {y}) {op} 0"),
+            (_, true) => format!("{x}.equals({y})"),
+            (_, false) => format!("!{x}.equals({y})"),
+        };
+        let there = self.dated(l).is_some() && self.dated(r).is_some();
+        let simple = matches!(
+            unparen(b.left),
+            Expression::Identifier(_)
+                | Expression::StaticMemberExpression(_)
+                | Expression::CallExpression(_)
+        );
+        let first = if there { "" } else { "test for `null` first, then " };
+        fail_fix(
+            b.span,
+            "comparable-values",
+            format!(
+                "`{op}` would ask whether two dates are the same object, not the same time: {first}write `{text}`"
+            ),
+            (there && simple).then_some((b.span, text)),
+        )
+    }
+
+    pub(crate) fn no_date_name<T>(&self, kind: &str, t: &Ty, name: &str, span: Span) -> C<T> {
+        if self.date_part(kind, name).is_some() {
+            return fail(
+                span,
+                "destructure-names",
+                format!(
+                    "`{name}` of {} is worked out when it is read: write `x.{name}`",
+                    self.name(t)
+                ),
+            );
+        }
+        self.no_date_part("field", t, name, span)
     }
 
     pub(crate) fn date_value(&mut self, m: &'s StaticMemberExpression<'s>) -> C<()> {
@@ -244,7 +330,8 @@ impl<'s> Check<'s> {
         let shape = self.first_shape(args);
         let formed = self.library_fn(kind, &format!("{method}${shape}"));
         let Some(name) = formed.or_else(|| self.library_fn(kind, method)) else {
-            if self.date_part(kind, method).is_some() {
+            let part = self.date_part(kind, method).is_some();
+            if part || self.date_field(&on.ty, method) {
                 return fail_fix(
                     c.span,
                     "known-method",

@@ -234,22 +234,22 @@ function tsw$monthDays(year: i64, month: i64): i64 {
 
 function tsw$dayNumber(year: i64, month: i64, day: i64): i64 {
   const y = month > 2 ? year : year - 1;
-  const ages = tsw$floor(y, 400);
-  const rest = y - ages * 400;
+  const ages = idiv(y + 400000, 400);
+  const rest = y + 400000 - ages * 400;
   const past = idiv(153 * (month > 2 ? month - 3 : month + 9) + 2, 5) + day - 1;
-  return ages * 146097 + rest * 365 + idiv(rest, 4) - idiv(rest, 100) + past - 719468;
+  return ages * 146097 + rest * 365 + idiv(rest, 4) - idiv(rest, 100) + past - 146816468;
 }
 
 function tsw$numbered(days: i64): tsw$PlainDate {
-  const n = days + 719468;
-  const ages = tsw$floor(n, 146097);
+  const n = days + 146816468;
+  const ages = idiv(n, 146097);
   const rest = n - ages * 146097;
   const y = idiv(rest - idiv(rest, 1460) + idiv(rest, 36524) - idiv(rest, 146096), 365);
   const past = rest - (365 * y + idiv(y, 4) - idiv(y, 100));
   const m = idiv(5 * past + 2, 153);
   const month = m < 10 ? m + 3 : m - 9;
   return {
-    year: ages * 400 + y + (month <= 2 ? 1 : 0),
+    year: ages * 400 + y - 400000 + (month <= 2 ? 1 : 0),
     month,
     day: past - idiv(153 * m + 2, 5) + 1,
   };
@@ -608,19 +608,16 @@ function tsw$moved(date: tsw$PlainDate, by: tsw$Gap): tsw$PlainDate {
   return tsw$dateSum(date, by.years, by.months, by.weeks, by.days, true);
 }
 
-function tsw$none(): tsw$Gap {
-  return { years: 0, months: 0, weeks: 0, days: 0, time: { days: 0, ns: 0 } };
-}
+const tsw$NONE: tsw$Gap = { years: 0, months: 0, weeks: 0, days: 0, time: { days: 0, ns: 0 } };
 
 function tsw$datesGap(a: tsw$PlainDate, b: tsw$PlainDate, largest: i64): tsw$Gap {
-  const none = tsw$none();
   const sign = tsw$datesOrder(b, a);
   if (sign === 0) {
-    return none;
+    return { ...tsw$NONE };
   }
   if (largest > 1) {
     const days = tsw$dayOf(b) - tsw$dayOf(a);
-    return largest === 2 ? { ...none, weeks: idiv(days, 7), days: days % 7 } : { ...none, days };
+    return largest === 2 ? { ...tsw$NONE, weeks: idiv(days, 7), days: days % 7 } : { ...tsw$NONE, days };
   }
   let months = (b.year - a.year) * 12 + b.month - a.month;
   if (sign * (a.day - b.day) > 0) {
@@ -629,8 +626,8 @@ function tsw$datesGap(a: tsw$PlainDate, b: tsw$PlainDate, largest: i64): tsw$Gap
   const from = tsw$dateSum(a, 0, months, 0, 0, true);
   const days = tsw$dayOf(b) - tsw$dayOf(from);
   return largest === 0
-    ? { ...none, years: idiv(months, 12), months: months % 12, days }
-    : { ...none, months, days };
+    ? { ...tsw$NONE, years: idiv(months, 12), months: months % 12, days }
+    : { ...tsw$NONE, months, days };
 }
 
 function tsw$gapSign(a: tsw$Gap): i64 {
@@ -649,7 +646,7 @@ function tsw$timesGap(a: tsw$PlainDateTime, b: tsw$PlainDateTime, largest: i64):
   }
   const gap = tsw$datesGap(a.date, to, largest < 3 ? largest : 3);
   if (largest > 3) {
-    return { ...tsw$none(), time: tsw$sum(time, { days: gap.days, ns: 0 }) };
+    return { ...tsw$NONE, time: tsw$sum(time, { days: gap.days, ns: 0 }) };
   }
   return { ...gap, time };
 }
@@ -674,16 +671,15 @@ function tsw$multiple(value: i64, by: i64): i64 {
 
 function tsw$window(gap: tsw$Gap, unit: i64, value: i64): tsw$Gap {
   const { years, months, weeks } = gap;
-  const none = tsw$none();
   if (unit === 0) {
-    return { ...none, years: value };
+    return { ...tsw$NONE, years: value };
   }
   if (unit === 1) {
-    return { ...none, years, months: value };
+    return { ...tsw$NONE, years, months: value };
   }
   return unit === 2
-    ? { ...none, years, months, weeks: value }
-    : { ...none, years, months, weeks, days: value };
+    ? { ...tsw$NONE, years, months, weeks: value }
+    : { ...tsw$NONE, years, months, weeks, days: value };
 }
 
 function tsw$unitCount(gap: tsw$Gap, start: tsw$PlainDate, unit: i64): i64 {
@@ -817,7 +813,7 @@ function tsw$settled(gap: tsw$Gap, to: tsw$Instant, from: tsw$Place, how: tsw$Ho
 
 function tsw$plainGap(a: tsw$PlainDateTime, b: tsw$PlainDateTime, how: tsw$How): tsw$Gap {
   if (a.ns === b.ns && tsw$datesOrder(a.date, b.date) === 0) {
-    return tsw$none();
+    return { ...tsw$NONE };
   }
   const gap = tsw$timesGap(a, b, how.largest);
   return tsw$settled(gap, tsw$epoch(b), { start: a, zone: null }, how);
@@ -890,42 +886,74 @@ function tsw$listed(d: tsw$Duration): i64[] {
 }
 
 function tsw$signIn(d: tsw$Duration): i64 {
-  return tsw$order(tsw$listed(d).find((x) => x !== 0) ?? 0, 0);
+  const up =
+    d.years > 0 || d.months > 0 || d.weeks > 0 || d.days > 0 || d.hours > 0 ||
+    d.minutes > 0 || d.seconds > 0 || d.milliseconds > 0 || d.microseconds > 0 || d.nanoseconds > 0;
+  return up ? 1 : tsw$below(d) ? -1 : 0;
 }
+
+function tsw$below(d: tsw$Duration): boolean {
+  return (
+    d.years < 0 || d.months < 0 || d.weeks < 0 || d.days < 0 || d.hours < 0 ||
+    d.minutes < 0 || d.seconds < 0 || d.milliseconds < 0 || d.microseconds < 0 || d.nanoseconds < 0
+  );
+}
+
+const tsw$STILL: tsw$Duration = {
+  years: 0,
+  months: 0,
+  weeks: 0,
+  days: 0,
+  hours: 0,
+  minutes: 0,
+  seconds: 0,
+  milliseconds: 0,
+  microseconds: 0,
+  nanoseconds: 0,
+};
 
 function tsw$timeIn(d: tsw$Duration): tsw$Instant {
-  const small = tsw$span(0, d.nanoseconds);
-  const micro = tsw$span(idiv(d.microseconds, 86400000000), (d.microseconds % 86400000000) * 1000);
-  const milli = tsw$span(idiv(d.milliseconds, 86400000), (d.milliseconds % 86400000) * 1000000);
-  const rest = (d.hours % 24) * 3600 + (d.minutes % 1440) * 60 + (d.seconds % 86400);
-  const days = idiv(d.hours, 24) + idiv(d.minutes, 1440) + idiv(d.seconds, 86400);
-  const large = tsw$span(days + idiv(rest, 86400), (rest % 86400) * 1000000000);
-  return tsw$sum(tsw$sum(small, micro), tsw$sum(milli, large));
+  const small = d.milliseconds !== 0 || d.microseconds !== 0 || d.nanoseconds !== 0;
+  if (!small && d.hours === 0 && d.minutes === 0 && d.seconds === 0) {
+    return tsw$NONE.time;
+  }
+  const seconds = (d.hours % 24) * 3600 + (d.minutes % 1440) * 60 + (d.seconds % 86400);
+  const ns =
+    (seconds % 86400) * 1000000000 +
+    (d.milliseconds % 86400000) * 1000000 +
+    (d.microseconds % 86400000000) * 1000 +
+    (d.nanoseconds % tsw$DAY);
+  const days =
+    idiv(d.hours, 24) +
+    idiv(d.minutes, 1440) +
+    idiv(d.seconds, 86400) +
+    idiv(seconds, 86400) +
+    idiv(d.milliseconds, 86400000) +
+    idiv(d.microseconds, 86400000000) +
+    idiv(d.nanoseconds, tsw$DAY);
+  return tsw$span(days, ns);
 }
 
-const tsw$LIMITS: readonly i64[] = [
-  4294967295,
-  4294967295,
-  4294967295,
-  104249991374,
-  2501999792983,
-  150119987579016,
-  9007199254740991,
-  9007199254740991999,
-];
+function tsw$most(count: i64, most: i64, unit: i64): void {
+  if (count > most || count < -most) {
+    tsw$wrong(String(count) + " " + tsw$unitName(unit) + "s is out of range");
+  }
+}
 
 function tsw$lengthOk(d: tsw$Duration): tsw$Duration {
-  const sign = tsw$signIn(d);
-  tsw$listed(d).forEach((x, unit) => {
-    if (tsw$order(x, 0) === -sign && x !== 0) {
-      tsw$wrong("the parts of a duration all go the same way, forward or back");
-    }
-    const most = tsw$LIMITS[unit];
-    if (most != null && (x > most || x < -most)) {
-      tsw$wrong(String(x) + " " + tsw$unitName(unit) + "s is out of range");
-    }
-  });
-  const all = tsw$length(tsw$sum(tsw$timeIn(d), { days: d.days, ns: 0 }));
+  if (tsw$signIn(d) > 0 && tsw$below(d)) {
+    tsw$wrong("the parts of a duration all go the same way, forward or back");
+  }
+  tsw$most(d.years, 4294967295, 0);
+  tsw$most(d.months, 4294967295, 1);
+  tsw$most(d.weeks, 4294967295, 2);
+  tsw$most(d.days, 104249991374, 3);
+  tsw$most(d.hours, 2501999792983, 4);
+  tsw$most(d.minutes, 150119987579016, 5);
+  tsw$most(d.seconds, 9007199254740991, 6);
+  tsw$most(d.milliseconds, 9007199254740991999, 7);
+  const time = tsw$timeIn(d);
+  const all = tsw$length(tsw$span(time.days + d.days, time.ns));
   if (all.days > 104249991374 || (all.days === 104249991374 && all.ns >= 27392000000000)) {
     tsw$wrong("the duration is out of range");
   }

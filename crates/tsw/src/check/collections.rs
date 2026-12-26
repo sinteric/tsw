@@ -152,11 +152,17 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        let way = match self.dated(key) {
+            Some(_) => "use its text, `${x}`",
+            None => {
+                "use what tells one from another, `x.id`, and keep the whole value in the `Map`"
+            }
+        };
         fail(
             span,
             KEY_RULE,
             format!(
-                "a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not {shown}: use what tells one from another, `x.id`, and keep the whole value in the `Map`"
+                "a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not {shown}: {way}"
             ),
         )
     }
@@ -218,12 +224,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn hidden_field<T>(&self, t: &Ty, name: &str, span: Span) -> C<T> {
-        if self.dated(t).is_some() {
-            return fail(
-                span,
-                "destructure-names",
-                format!("`{name}` of {} is worked out when it is read: write `x.{name}`", self.name(t)),
-            );
+        if let Some(kind) = self.dated(t) {
+            return self.no_date_name(kind, t, name, span);
         }
         let own = self.t.own(t).expect("a collection hides its fields");
         if self.library_fn(own.family(), name).is_some() {

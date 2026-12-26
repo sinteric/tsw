@@ -16,6 +16,7 @@ const FILES: [&str; 10] = [
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
 pub(crate) const PREFIX: &str = "tsw$";
+const READER: &str = "$of";
 const POWER: &str = "tsw$Math$pow";
 pub(crate) const SHOWN: &str = "tsw$console$shown";
 const BEFORE: &str = "\n;\n";
@@ -200,11 +201,20 @@ impl Library {
             return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         let parts = self.by_word.get(w.text).into_iter().flatten();
-        let one = |part: &usize| Use {
-            part: *part,
-            named: false,
-        };
         parts.map(one).collect()
+    }
+
+    fn taken_apart(&self, w: Word<'_>) -> impl Iterator<Item = Use> {
+        let parts = self.by_word.get(w.text).into_iter().flatten();
+        let read = |p: &&usize| declared(self.parts[**p].text).ends_with(READER);
+        parts.filter(read).map(one)
+    }
+}
+
+fn one(part: &usize) -> Use {
+    Use {
+        part: *part,
+        named: false,
     }
 }
 
@@ -220,7 +230,9 @@ fn library() -> &'static Library {
 pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
-    let mut todo: Vec<Use> = words(src).flat_map(|w| lib.named(w)).collect();
+    let mut todo: Vec<Use> = words(src)
+        .flat_map(|w| lib.named(w).into_iter().chain(lib.taken_apart(w)))
+        .collect();
     if src.contains("**") {
         todo.push(whole(lib.by_name[POWER]));
     }

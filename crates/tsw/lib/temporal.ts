@@ -135,7 +135,7 @@ function tsw$DurationLike$_text(text: string): tsw$DurationLike {
 }
 
 function tsw$DurationLike$_fields(f: tsw$DurationParts): tsw$DurationLike {
-  return { is: tsw$lastingWith(tsw$still(), f) };
+  return { is: tsw$lastingWith(tsw$STILL, f) };
 }
 
 function tsw$DurationLike$_Duration(is: tsw$Duration): tsw$DurationLike {
@@ -557,8 +557,9 @@ function tsw$addedZoned(at: tsw$ZonedDateTime, d: tsw$Gap, keep: boolean): tsw$Z
     return tsw$zoned(tsw$addedInstant(at.at, d.time), at.timeZoneId);
   }
   const date = tsw$dateSum(at.there.date, d.years, d.months, d.weeks, d.days, keep);
-  const from = tsw$placeOf(at.timeZoneId, tsw$datedTime(date, at.there.ns), "compatible");
-  return tsw$zoned(tsw$addedInstant(from, d.time), at.timeZoneId);
+  const from = tsw$zonedAt(at.timeZoneId, tsw$datedTime(date, at.there.ns), "compatible");
+  const still = d.time.days === 0 && d.time.ns === 0;
+  return still ? from : tsw$zoned(tsw$addedInstant(from.at, d.time), at.timeZoneId);
 }
 
 function tsw$PlainDate$add(at: tsw$PlainDate, by: tsw$DurationLike, options?: tsw$OverflowOptions): tsw$PlainDate {
@@ -617,7 +618,7 @@ function tsw$lengthened(a: tsw$Duration, b: tsw$Duration): tsw$Duration {
   }
   const days: tsw$Instant = { days: a.days + b.days, ns: 0 };
   const time = tsw$sum(tsw$sum(tsw$timeIn(a), tsw$timeIn(b)), days);
-  return tsw$lasting({ ...tsw$none(), time }, largest);
+  return tsw$lasting({ ...tsw$NONE, time }, largest);
 }
 
 function tsw$PlainDate$until(at: tsw$PlainDate, other: tsw$PlainDateLike, options?: tsw$DateSteps): tsw$Duration {
@@ -702,7 +703,7 @@ function tsw$ZonedDateTime$since(at: tsw$ZonedDateTime, other: tsw$ZonedDateTime
 
 function tsw$datesApart(a: tsw$PlainDate, b: tsw$PlainDate, how: tsw$How): tsw$Duration {
   if (tsw$datesOrder(a, b) === 0) {
-    return tsw$still();
+    return tsw$STILL;
   }
   const gap = tsw$datesGap(a, b, how.largest);
   if (how.smallest === 3 && how.by === 1) {
@@ -714,7 +715,7 @@ function tsw$datesApart(a: tsw$PlainDate, b: tsw$PlainDate, how: tsw$How): tsw$D
 
 function tsw$timesApart(a: tsw$PlainTime, b: tsw$PlainTime, how: tsw$How): tsw$Duration {
   const time = tsw$roundedSpan(tsw$span(0, b.ns - a.ns), how.smallest, how.by, how.mode);
-  return tsw$lasting({ ...tsw$none(), time }, how.largest);
+  return tsw$lasting({ ...tsw$NONE, time }, how.largest);
 }
 
 function tsw$plainApart(a: tsw$PlainDateTime, b: tsw$PlainDateTime, how: tsw$How): tsw$Duration {
@@ -723,7 +724,7 @@ function tsw$plainApart(a: tsw$PlainDateTime, b: tsw$PlainDateTime, how: tsw$How
 
 function tsw$instantsApart(a: tsw$Instant, b: tsw$Instant, how: tsw$How): tsw$Duration {
   const time = tsw$roundedSpan(tsw$minus(b, a), how.smallest, how.by, how.mode);
-  return tsw$lasting({ ...tsw$none(), time }, how.largest);
+  return tsw$lasting({ ...tsw$NONE, time }, how.largest);
 }
 
 function tsw$zonesGap(a: tsw$ZonedDateTime, b: tsw$Instant, largest: i64): tsw$Gap {
@@ -732,7 +733,7 @@ function tsw$zonesGap(a: tsw$ZonedDateTime, b: tsw$Instant, largest: i64): tsw$G
   const from = a.there;
   const to = tsw$local(b, tsw$offsetAt(zone, b));
   if (tsw$datesOrder(from.date, to.date) === 0) {
-    return { ...tsw$none(), time: whole };
+    return { ...tsw$NONE, time: whole };
   }
   const sign = tsw$signOf(whole) < 0 ? -1 : 1;
   const end = tsw$dayOf(to.date);
@@ -750,10 +751,10 @@ function tsw$zonesGap(a: tsw$ZonedDateTime, b: tsw$Instant, largest: i64): tsw$G
 function tsw$zonedGap(a: tsw$ZonedDateTime, b: tsw$Instant, how: tsw$How): tsw$Gap {
   if (how.largest > 3) {
     const time = tsw$roundedSpan(tsw$minus(b, a.at), how.smallest, how.by, how.mode);
-    return { ...tsw$none(), time };
+    return { ...tsw$NONE, time };
   }
   if (tsw$orderOf(a.at, b) === 0) {
-    return tsw$none();
+    return { ...tsw$NONE };
   }
   const gap = tsw$zonesGap(a, b, how.largest);
   return tsw$settled(gap, b, { start: a.there, zone: a.timeZoneId }, how);
@@ -943,7 +944,7 @@ function tsw$PlainDate$toZonedDateTime(at: tsw$PlainDate, o: tsw$ZoneAndTime): t
   if (time == null) {
     return tsw$zoned(tsw$dayStart(zone, at), zone);
   }
-  return tsw$zoned(tsw$placeOf(zone, tsw$datedTime(at, time.is.ns), "compatible"), zone);
+  return tsw$zonedAt(zone, tsw$datedTime(at, time.is.ns), "compatible");
 }
 
 function tsw$PlainDate$toZonedDateTime$word(at: tsw$PlainDate, zone: string): tsw$ZonedDateTime {
@@ -991,7 +992,7 @@ function tsw$PlainDateTime$toPlainTime(at: tsw$PlainDateTime): tsw$PlainTime {
 
 function tsw$PlainDateTime$toZonedDateTime(at: tsw$PlainDateTime, zone: string, options?: tsw$ZoneOptions): tsw$ZonedDateTime {
   const named = tsw$zoneGiven(zone);
-  return tsw$zoned(tsw$placeOf(named, at, options?.disambiguation ?? "compatible"), named);
+  return tsw$zonedAt(named, at, options?.disambiguation ?? "compatible");
 }
 
 function tsw$atNs(ns: i64): tsw$Instant {
@@ -1070,7 +1071,7 @@ function tsw$ZonedDateTime$withPlainTime(at: tsw$ZonedDateTime, time?: tsw$Plain
   if (time == null) {
     return tsw$ZonedDateTime$startOfDay(at);
   }
-  return tsw$zoned(tsw$placeOf(zone, tsw$datedTime(at.there.date, time.is.ns), "compatible"), zone);
+  return tsw$zonedAt(zone, tsw$datedTime(at.there.date, time.is.ns), "compatible");
 }
 
 function tsw$ZonedDateTime$toInstant(at: tsw$ZonedDateTime): tsw$Instant {
@@ -1252,7 +1253,7 @@ function tsw$roundLasting(d: tsw$Duration, o: tsw$DurationRound): tsw$Duration {
     tsw$unfixed();
   }
   const time = tsw$roundedSpan(tsw$inDays(d, null), how.smallest, how.by, mode);
-  return tsw$lasting({ ...tsw$none(), time }, how.largest);
+  return tsw$lasting({ ...tsw$NONE, time }, how.largest);
 }
 
 function tsw$Duration$round(d: tsw$Duration, o: tsw$DurationRound): tsw$Duration {
