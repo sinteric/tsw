@@ -148,6 +148,7 @@ pub(crate) enum Place {
     Local(LocalId),
     Field(Expr, usize),
     Index(Expr, Expr),
+    Keyed(Expr, Expr, Vec<(usize, usize)>),
 }
 
 pub(crate) struct Loop {
@@ -229,6 +230,13 @@ pub(crate) struct Safe {
     pub(crate) rest: Expr,
 }
 
+pub(crate) struct Keyed {
+    pub(crate) on: Expr,
+    pub(crate) at: LocalId,
+    pub(crate) key: Expr,
+    pub(crate) arms: Vec<(usize, Expr)>,
+}
+
 pub(crate) struct Step {
     pub(crate) op: BinaryOperator,
     pub(crate) right: Expr,
@@ -272,6 +280,7 @@ pub(crate) enum Kind {
     Truthy(Box<Expr>),
     Short(Box<Short>),
     Safe(Box<Safe>),
+    Keyed(Box<Keyed>),
     All(Vec<Expr>),
     Any(Vec<Expr>),
     Pick(Box<[Expr; 3]>),

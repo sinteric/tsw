@@ -434,6 +434,7 @@ impl<'s> Check<'s> {
             path: self.path_of_index(c)?,
             of_this: None,
             element: false,
+            touches: vec![],
         })
     }
 }

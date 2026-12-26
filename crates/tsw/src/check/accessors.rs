@@ -12,8 +12,10 @@ use super::{C, Check, fail};
 
 pub(crate) const RULE: &str = "getters-and-setters";
 
+pub(crate) const GET: &str = "get ";
+
 pub(crate) fn getter(name: &str) -> String {
-    format!("get {name}")
+    format!("{GET}{name}")
 }
 
 pub(crate) fn setter(name: &str) -> String {
@@ -21,7 +23,7 @@ pub(crate) fn setter(name: &str) -> String {
 }
 
 pub(crate) fn plain(member: &str) -> &str {
-    let bare = member.strip_prefix("get ");
+    let bare = member.strip_prefix(GET);
     bare.or_else(|| member.strip_prefix("set "))
         .unwrap_or(member)
 }
@@ -136,6 +138,7 @@ impl<'s> Check<'s> {
             path: None,
             of_this: None,
             element: false,
+            touches: vec![],
         })
     }
 

@@ -138,7 +138,7 @@ fn walk_place<'a>(v: &mut impl Visit<'a>, p: &'a Place) {
     match p {
         Place::Local(_) => {}
         Place::Field(on, _) => v.expr(on),
-        Place::Index(on, at) => {
+        Place::Index(on, at) | Place::Keyed(on, at, _) => {
             v.expr(on);
             v.expr(at);
         }
@@ -211,6 +211,11 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         Kind::Safe(s) => {
             v.expr(&s.on);
             v.expr(&s.rest);
+        }
+        Kind::Keyed(k) => {
+            v.expr(&k.on);
+            v.expr(&k.key);
+            v.exprs(k.arms.iter().map(|(_, x)| x));
         }
         Kind::Object(parts) => {
             for p in parts {

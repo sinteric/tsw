@@ -231,6 +231,17 @@ impl<'s> Check<'s> {
         self.t.own(t).is_some_and(|own| table_kind(own.kind))
     }
 
+    pub(crate) fn by_key(&self, t: &Ty) -> &'static str {
+        match self.t.own(t).map(|own| own.kind) {
+            Some("Map") => ": `.get(key)` finds a value and `.set(key, value)` puts one in",
+            Some("ReadonlyMap") => ": `.get(key)` finds a value",
+            Some("Set" | "ReadonlySet") => {
+                ": `.has(value)` says whether it holds one, and `[...set]` is a list of them"
+            }
+            _ => "",
+        }
+    }
+
     pub(crate) fn hidden_field<T>(&self, t: &Ty, name: &str, span: Span) -> C<T> {
         if let Some(kind) = self.dated(t) {
             return self.no_date_name(kind, t, name, span);
@@ -254,7 +265,7 @@ impl<'s> Check<'s> {
             let fix = Some((at, "size".to_owned()));
             return fail_fix(span, "known-field", format!("{text}: it has `size`"), fix);
         }
-        fail(span, "known-field", text)
+        fail(span, "known-field", format!("{text}{}", self.by_key(t)))
     }
 
     pub(crate) fn no_own_literal<T>(&self, t: &Ty, span: Span) -> C<T> {

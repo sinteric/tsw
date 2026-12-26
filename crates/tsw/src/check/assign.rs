@@ -7,11 +7,12 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, FuncId, Kind, Place, Step, Stmt, StmtKind};
 use crate::syntax::unparen;
-use crate::types::{Num, Ro, Ty};
+use crate::types::{Num, Ty};
 
 use super::accessors::set_call;
 use super::assign_when::When;
 use super::flow::{Fact, Path};
+use super::keyed::{changing, written_key};
 use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
 
@@ -39,6 +40,7 @@ pub(crate) struct Spot<'s> {
     pub(crate) path: Option<Path<'s>>,
     pub(crate) of_this: Option<&'s str>,
     pub(crate) element: bool,
+    pub(crate) touches: Vec<Path<'s>>,
 }
 
 fn operator(op: AssignmentOperator) -> Option<Option<B>> {
@@ -435,7 +437,7 @@ impl<'s> Check<'s> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let spot = self.index_spot(c)?;
+        let spot = self.index_spot(c, by.0.is_some())?;
         self.change_spot(spot, by, span, out)
     }
 
@@ -496,6 +498,10 @@ impl<'s> Check<'s> {
             }
             self.changed(p.root);
         }
+        for p in &spot.touches {
+            self.f().flow.forget(p);
+            self.changed(p.root);
+        }
         Ok(())
     }
 
@@ -504,35 +510,39 @@ impl<'s> Check<'s> {
         m: &'s StaticMemberExpression<'s>,
         read: bool,
     ) -> C<Spot<'s>> {
-        self.change_ok(&m.object)?;
-        let name = m.property.name.as_str();
-        let on_this = match unparen(&m.object) {
+        let mut spot = self.named_spot((&m.object, &m.property.name), m.span, read)?;
+        spot.path = self.path_of_member(m)?;
+        Ok(spot)
+    }
+
+    fn named_spot(
+        &mut self,
+        (object, name): (&'s Expression<'s>, &'s str),
+        span: Span,
+        read: bool,
+    ) -> C<Spot<'s>> {
+        self.change_ok(object)?;
+        let on_this = match unparen(object) {
             Expression::ThisExpression(t) => Some(t.span),
             _ => None,
         };
         let mut on = match on_this {
             Some(at) => self.this_value(at)?,
             None => {
-                let on = self.expr(&m.object, None)?;
-                self.writable(&m.object, &on.ty)?;
+                let on = self.expr(object, None)?;
+                self.writable(object, &on.ty)?;
                 on
             }
         };
-        if let Some(own) = self.record_here(&on.ty, m.span) {
-            let key = self.record_name(&on.ty, &own, name, m.span)?;
-            let path = self.path_of_member(m)?;
-            let from = Origin::of(&m.object).field(name);
-            return Ok(self.record_spot(&own, (on, key), from, path));
+        if let Some(own) = self.record_here(&on.ty, span) {
+            let key = self.record_name(&on.ty, &own, name, span)?;
+            let from = Origin::of(object).field(name);
+            return Ok(self.record_spot(&own, (on, key), from, None));
         }
-        on.ty = match on.ty {
-            Ty::Struct(i, _) => Ty::Struct(i, Ro::Mut),
-            Ty::Union(u, _) => Ty::Union(u, Ro::Mut),
-            Ty::Cases(u, vs, _) => Ty::Cases(u, vs, Ro::Mut),
-            t => t,
-        };
+        on.ty = changing(on.ty);
         if read && on_this.is_some() && self.fr().flow.is_unset(name) {
             return fail(
-                m.span,
+                span,
                 "field-set-before-read",
                 format!(
                     "`this.{name}` is read before the constructor sets it: assign `this.{name} = ...` first, or give the field a value where it is declared"
@@ -543,27 +553,46 @@ impl<'s> Check<'s> {
             if let Some(at) = on_this {
                 self.this_ready(at)?;
             }
-            return self.setter_spot(on, name, m.span);
+            return self.setter_spot(on, name, span);
         }
-        self.field_writable(m.object.span(), &on.ty, name, m.span)?;
-        self.class_field_writable(&on.ty, name, m, on_this.is_some())?;
-        let (i, ft) = self.field(&on.ty, name, m.span)?;
-        self.one_field(&on.ty, name, &ft, m.span)?;
-        let to = Fact {
-            ty: ft,
-            known: self.known_field(&on.ty, name),
-        };
+        let (i, to) = self.field_to_set(object, &on.ty, name, span, on_this.is_some())?;
         Ok(Spot {
             place: To::Place(Place::Field(on, i)),
             to,
-            from: Some(Origin::of(&m.object).field(name)),
-            path: self.path_of_member(m)?,
+            from: Some(Origin::of(object).field(name)),
+            path: None,
             of_this: on_this.map(|_| name),
             element: false,
+            touches: vec![],
         })
     }
 
-    pub(crate) fn index_spot(&mut self, c: &'s ComputedMemberExpression<'s>) -> C<Spot<'s>> {
+    pub(crate) fn field_to_set(
+        &mut self,
+        object: &'s Expression<'s>,
+        on: &Ty,
+        name: &str,
+        span: Span,
+        on_this: bool,
+    ) -> C<(usize, Fact)> {
+        self.field_writable(object.span(), on, name, span)?;
+        self.class_field_writable(on, name, span, on_this)?;
+        let (i, ty) = self.field(on, name, span)?;
+        self.one_field(on, name, &ty, span)?;
+        let known = self.known_field(on, name);
+        Ok((i, Fact { ty, known }))
+    }
+
+    pub(crate) fn index_spot(
+        &mut self,
+        c: &'s ComputedMemberExpression<'s>,
+        read: bool,
+    ) -> C<Spot<'s>> {
+        if let Some(name) = written_key(&c.expression) {
+            let mut spot = self.named_spot((&c.object, name), c.span, read)?;
+            spot.path = self.path_of_index(c)?;
+            return Ok(spot);
+        }
         self.change_ok(&c.object)?;
         let on = self.expr(&c.object, None)?;
         let on = self.match_texts(on);
@@ -580,6 +609,9 @@ impl<'s> Check<'s> {
         if let Ty::Mix(..) = on.ty.there() {
             return self.one_part_first(&on.ty, c.object.span());
         }
+        if self.has_keys(&on.ty) {
+            return self.keyed_spot(on, c);
+        }
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         Ok(Spot {
@@ -589,6 +621,7 @@ impl<'s> Check<'s> {
             path: self.path_of_index(c)?,
             of_this: None,
             element: true,
+            touches: vec![],
         })
     }
 
@@ -603,13 +636,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn class_field_writable(
-        &self,
-        ot: &Ty,
-        name: &str,
-        m: &'s StaticMemberExpression<'s>,
-        on_this: bool,
-    ) -> C<()> {
+    fn class_field_writable(&self, ot: &Ty, name: &str, span: Span, on_this: bool) -> C<()> {
         let Some(ci) = self.t.class_of(ot) else {
             return Ok(());
         };
@@ -621,12 +648,12 @@ impl<'s> Check<'s> {
         let fr = self.fr();
         if class.readonly[p] && !(fr.ctor && on_this && fr.class == Some(class.owner[p])) {
             return fail(
-                m.span,
+                span,
                 "readonly-set-once",
                 format!("`{name}` is readonly: it is set only in the constructor"),
             );
         }
-        self.private_ok(ot, name, m.span)
+        self.private_ok(ot, name, span)
     }
 }
 

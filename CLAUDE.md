@@ -173,7 +173,10 @@ call, so the budget covers the work between two awaits.
     method, and otherwise the value in the field, so a call of it is a plain
     call for the rest of the compiler. The same file checks `implements`.
     A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
-    `check/tuples.rs` checks its literals and indexes. `Ty::Open` stands only
+    `check/tuples.rs` checks its literals and indexes. `check/keyed.rs` checks
+    `p[key]` on an object, whose key names one of its fields: it reads each
+    field that the key may name (`Kind::Keyed`), or sets one of a type that
+    they share (`Place::Keyed`), and `write/keyed.rs` writes the choice. `Ty::Open` stands only
     in an expected type, for the part that a generic call has yet to find
     (`[K, V][]` for the list given to `find`), so that a list is read as
     tuples there.
@@ -812,6 +815,13 @@ that `crates/harness/package-lock.json` pins.
   stop inside such a call with its call stack, the budget it spends and async
   ones that wait for the host. `tests/corpus/methods_in_types.ts` runs them
   against Node.
+- `crates/tsw/tests/object_keys.rs`: the keys that `p[key]` takes and refuses,
+  what may be set by one, and constants that read others by place and by key.
+  `crates/tsw-host/tests/object_keys.rs`: on wasmi and on wasmtime, keys that
+  the host gives, in a kept function and after an `await` and a compaction, a
+  getter that runs only when it is named, and a loop that leaves no memory
+  behind. `tests/corpus/object_keys.ts` runs them against Node, and so do the
+  generated object types (`crates/harness/src/generator/objects/keyed.rs`).
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as
   const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against

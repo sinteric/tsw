@@ -115,14 +115,15 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn no_field<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
+    pub(crate) fn no_field<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
         fail(
             span,
             "known-field",
             format!(
-                "{} has no field `{name}`{}",
+                "{} has no field `{name}`{}{}",
                 self.name(ot),
-                self.on_class(ot, name)
+                self.on_class(ot, name),
+                self.by_key(ot)
             ),
         )
     }
@@ -345,6 +346,10 @@ impl<'s> Check<'s> {
         if let Ty::Mix(..) = on.ty.there() {
             return self.one_part_first(&on.ty, c.object.span());
         }
+        if self.has_keys(&on.ty) {
+            let x = self.keyed_get(on, c)?;
+            return self.maybe_known(c, x);
+        }
         let el = self.indexed(&on.ty, c.span)?.or_null();
         let at = self.expr_as(&c.expression, &Ty::I64)?;
         if let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..]) {
@@ -386,7 +391,7 @@ impl<'s> Check<'s> {
             _ => fail(
                 span,
                 "index-arrays",
-                format!("cannot index {}", self.name(t)),
+                format!("cannot index {}{}", self.name(t), self.by_key(t)),
             ),
         }
     }

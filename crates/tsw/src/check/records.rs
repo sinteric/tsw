@@ -313,6 +313,7 @@ impl<'s> Check<'s> {
             path,
             of_this: None,
             element: true,
+            touches: vec![],
         }
     }
 

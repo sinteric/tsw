@@ -50,6 +50,7 @@ mod held;
 mod infer;
 mod inherit;
 mod json;
+mod keyed;
 mod left_out;
 mod library;
 mod literal;

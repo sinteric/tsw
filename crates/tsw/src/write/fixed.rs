@@ -172,6 +172,15 @@ impl<'c> Out<'c> {
             (_, Ty::Bool) => Fixed::Bits(u64::from(self.fixed_flag(x)?)),
             (Kind::Call(f, _), _) if self.fixed.contains_key(f) => Fixed::Held(*f),
             (Kind::Call(f, args), ty) => self.fixed_collection(*f, args, ty)?,
+            (Kind::Index(on, at), Ty::Null(t, _)) => {
+                let at = self.fixed_bits(at)?;
+                let all = self.fixed_items(on)?;
+                let there = usize::try_from(at).ok().and_then(|i| all.get(i));
+                there.map_or(Fixed::Nothing, |v| match v {
+                    Fixed::Nothing | Fixed::There(_) => v.clone(),
+                    v => present(v.clone(), t),
+                })
+            }
             (Kind::Lib(Lib::Rank, on), _) => Fixed::Bits(self.fixed_rank(&on[0])? as u64),
             (Kind::Lib(Lib::At, on), _) => {
                 let i = usize::try_from(self.fixed_bits(&on[1])?).ok()?;

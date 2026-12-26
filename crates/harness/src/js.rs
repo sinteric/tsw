@@ -807,7 +807,8 @@ impl Printer<'_> {
         let Some(w) = self.widened.get(&(at.start, at.end)).copied() else {
             return self.plain(e);
         };
-        self.w("__wide(");
+        let picked = matches!(e, Expression::ComputedMemberExpression(_));
+        self.w(if picked { "__real(" } else { "__wide(" });
         self.plain(e)?;
         for f in &w.fields {
             self.w(", ");
@@ -1141,6 +1142,7 @@ impl Printer<'_> {
                 self.w(&m.property.name);
             }
             Expression::PrivateFieldExpression(p) => self.private_member(p)?,
+            Expression::ComputedMemberExpression(m) => self.index(m)?,
             f @ (Expression::ParenthesizedExpression(_) | Expression::TSNonNullExpression(_)) => {
                 self.expr(f)?;
             }
