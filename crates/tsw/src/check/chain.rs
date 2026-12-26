@@ -7,7 +7,7 @@ use crate::types::{Num, Ty};
 
 use super::cond::Test;
 use super::equal::null_side;
-use super::members::{not_null, nothing};
+use super::members::nothing;
 use super::widen::{Origin, mixed};
 use super::{C, Check, fail, fail_fix};
 
@@ -294,10 +294,10 @@ impl<'s> Check<'s> {
                 span,
                 "index-is-nullable",
                 format!(
-                    "{} may be {}: check `{}` or use `??`",
+                    "{} may be {}: {}, or use `??`",
                     self.name(t),
                     nothing(t),
-                    not_null(t)
+                    self.how_to_check(t, span)
                 ),
             ),
             (B::Subtraction, _) if self.dated(t).is_some() => fail(

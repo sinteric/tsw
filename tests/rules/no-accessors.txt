@@ -1,1 +1,0 @@
-4:3: getters and setters are not supported: write a method [no-accessors]

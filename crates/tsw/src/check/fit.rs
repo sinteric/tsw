@@ -8,7 +8,6 @@ use crate::types::{Nil, Num, Ty};
 
 use super::equal::MISSING;
 use super::flow::Fact;
-use super::members::not_null;
 use super::widen::{Origin, number_of};
 use super::{C, Check, fail, fail_fix};
 
@@ -153,7 +152,7 @@ impl<'s> Check<'s> {
             }
             (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
                 "index-is-nullable",
-                format!(" (check `{}` first, or use `??`)", not_null(t)),
+                format!(" ({}, or use `??`)", self.how_to_check(t, span)),
             ),
             (Ty::Num(Num::I64), Ty::Num(k)) => (
                 "no-mixed-numbers",

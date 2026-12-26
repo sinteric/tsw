@@ -1,1 +1,1 @@
-3:19: i64 | null may be null, and only what is there can be written as text: check `!== null` or use `??` first [template-not-null]
+3:19: i64 | null may be null, and only what is there can be written as text: check `!== null` first, or use `??` [template-not-null]

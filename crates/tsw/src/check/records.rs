@@ -8,7 +8,7 @@ use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
 use crate::syntax::unparen;
 use crate::types::{Nil, Own, Ro, Ty};
 
-use super::assign::Spot;
+use super::assign::{Spot, To};
 use super::calls::plain_call;
 use super::consts::not_constant;
 use super::flow::{Fact, Path};
@@ -300,7 +300,7 @@ impl<'s> Check<'s> {
             Place::Index(on, key)
         };
         Spot {
-            place,
+            place: To::Place(place),
             to: Fact::bare(own.args[1].clone()),
             from: Some(from),
             path,
@@ -317,7 +317,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_bump<T>(&self, spot: &Spot<'s>, (op, by): (&str, &str), span: Span) -> C<T> {
-        let Place::Index(on, key) = &spot.place else {
+        let To::Place(Place::Index(on, key)) = &spot.place else {
             unreachable!("a record is changed by its key")
         };
         let place = if key.span.start == on.span.start {
@@ -714,7 +714,7 @@ impl<'s> Check<'s> {
         Ok(Expr { ty, ..made })
     }
 
-    pub(crate) fn is_entry(&self, place: &Place) -> bool {
-        matches!(place, Place::Index(on, _) if self.t.record(&on.ty).is_some())
+    pub(crate) fn is_entry(&self, place: &To<'s>) -> bool {
+        matches!(place, To::Place(Place::Index(on, _)) if self.t.record(&on.ty).is_some())
     }
 }

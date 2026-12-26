@@ -1,0 +1,22 @@
+use oxc_allocator::Allocator;
+use oxc_ast::ast::Program;
+
+use crate::compiler::R;
+
+mod privates;
+mod statics;
+
+pub(crate) use statics::Statics;
+
+pub(crate) fn needed(src: &str) -> bool {
+    src.contains('#') || src.contains("static")
+}
+
+pub(crate) fn lower<'a>(
+    program: &mut Program<'a>,
+    statics: &Statics,
+    alloc: &'a Allocator,
+) -> R<()> {
+    privates::as_named(program, alloc)?;
+    statics::moved_out(program, statics, alloc)
+}

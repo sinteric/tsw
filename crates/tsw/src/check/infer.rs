@@ -181,12 +181,14 @@ impl<'s> Check<'s> {
     }
 
     fn run_with_needs(&mut self, first: usize) {
-        let mut stack = vec![first];
-        while let Some(&at) = stack.last() {
+        let mut stack = vec![(first, false)];
+        while let Some((at, begun)) = stack.last_mut() {
+            let at = *at;
             if self.jobs[at].ran {
                 stack.pop();
                 continue;
             }
+            *begun = true;
             let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
             let func = self.jobs[at].func;
             let done = self.run_job(at);
@@ -208,11 +210,12 @@ impl<'s> Check<'s> {
                 let Some(&job) = self.open.get(&f) else {
                     continue;
                 };
-                if stack.contains(&job) {
+                if stack.contains(&(job, true)) {
                     self.goes_round(f);
-                } else {
-                    stack.push(job);
+                    continue;
                 }
+                stack.retain(|(waits, _)| *waits != job);
+                stack.push((job, false));
             }
         }
     }

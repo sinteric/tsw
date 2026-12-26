@@ -4,7 +4,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Lib, Place, Stmt, StmtKind};
 use crate::types::Ty;
 
-use super::assign::{Rhs, Spot, into_locals};
+use super::assign::{Rhs, Spot, To, into_locals};
 use super::cond::Test;
 use super::flow::{Fact, Path};
 use super::{C, Check, Var, fail};
@@ -141,7 +141,16 @@ impl<'s> Check<'s> {
         at: Span,
         out: &mut Vec<Stmt>,
     ) -> C<(Spot<'s>, Expr)> {
-        let (place, now) = match spot.place {
+        let place = match spot.place {
+            To::Place(place) => place,
+            To::Setter { on, func, name } => {
+                let [on, again] = self.kept(on, out);
+                let now = self.got(again, name, at)?;
+                let place = To::Setter { on, func, name };
+                return Ok((Spot { place, ..spot }, now));
+            }
+        };
+        let (place, now) = match place {
             Place::Index(on, key) if self.t.record(&on.ty).is_some() => {
                 let ([on, again], [key, k]) = (self.kept(on, out), self.kept(key, out));
                 let own = self.t.record(&on.ty).expect("matched above");
@@ -173,6 +182,7 @@ impl<'s> Check<'s> {
             Some(p) => self.narrowed(p, now, true),
             None => now,
         };
+        let place = To::Place(place);
         Ok((Spot { place, ..spot }, now))
     }
 

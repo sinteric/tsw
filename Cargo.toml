@@ -50,9 +50,11 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-b
 oxc_allocator = "=0.163.0"
 oxc_parser = "=0.163.0"
 oxc_ast = "=0.163.0"
+oxc_ast_visit = "=0.163.0"
 oxc_diagnostics = "=0.163.0"
 oxc_span = "=0.163.0"
 oxc_semantic = "=0.163.0"
+oxc_str = "=0.163.0"
 oxc_regular_expression = "=0.163.0"
 regex = "1.13"
 regex-syntax = { version = "0.8.12", default-features = false, features = ["std", "unicode"] }

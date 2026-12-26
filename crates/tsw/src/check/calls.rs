@@ -324,6 +324,7 @@ impl<'s> Check<'s> {
         match on.ty.clone() {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) if !self.has_method(&on.ty, method) => {
                 if self.record_here(&on.ty, m.span).is_none()
+                    && !self.has_accessor(&on.ty, method)
                     && self.field(&on.ty, method, m.span).is_err()
                 {
                     return self.no_method(&on.ty, method, m.span);
@@ -360,7 +361,11 @@ impl<'s> Check<'s> {
         fail(
             span,
             "known-method",
-            format!("{} has no method `{method}`", self.name(ot)),
+            format!(
+                "{} has no method `{method}`{}",
+                self.name(ot),
+                self.on_class(ot, method)
+            ),
         )
     }
 
@@ -388,9 +393,15 @@ impl<'s> Check<'s> {
             return self.no_method(ot, method, m.span);
         };
         self.private_ok(ot, method, m.span)?;
+        self.method_may_change(ot, m.span)?;
+        let target = Target::Func(md.func);
+        Ok((target, self.target_sig(target), self.fills_of(target)))
+    }
+
+    pub(crate) fn method_may_change(&self, ot: &Ty, span: Span) -> C<()> {
         if ot.readonly() {
             return fail(
-                m.span,
+                span,
                 "readonly-no-change",
                 format!(
                     "{} is readonly, and a method may change it: call methods on a value that is not readonly",
@@ -398,8 +409,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let target = Target::Func(md.func);
-        Ok((target, self.target_sig(target), self.fills_of(target)))
+        Ok(())
     }
 
     fn class_method(

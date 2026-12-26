@@ -30,8 +30,8 @@ impl<'s> Check<'s> {
             ChainElement::StaticMemberExpression(m) => self.static_member(m, exp),
             ChainElement::ComputedMemberExpression(c) => self.index_get(c),
             ChainElement::TSNonNullExpression(x) => self.expr(&x.expression, exp),
-            ChainElement::PrivateFieldExpression(p) => {
-                fail(p.span, "no-hash-private", "`#private` is not supported")
+            ChainElement::PrivateFieldExpression(_) => {
+                unreachable!("a private name is a named member by now")
             }
         };
         let cuts = self.f().cuts.split_off(from);

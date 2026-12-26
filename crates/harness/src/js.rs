@@ -8,9 +8,10 @@ use oxc_ast::ast::{
     ChainElement, ChainExpression, Class, ClassElement, ComputedMemberExpression, Declaration,
     Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
     LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
-    ObjectPropertyKind, PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-    SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral, TryStatement, UnaryExpression,
-    UnaryOperator, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    ObjectPropertyKind, PrivateFieldExpression, PropertyKey, SimpleAssignmentTarget, Statement,
+    StaticMemberExpression, SwitchStatement, TSNamespaceDeclarationBody, TemplateLiteral,
+    TryStatement, UnaryExpression, UnaryOperator, UpdateOperator, VariableDeclaration,
+    VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -114,6 +115,10 @@ fn scalar(w: &Wit) -> Option<Scalar> {
         Wit::String => Scalar::Str,
         _ => return None,
     })
+}
+
+fn private(p: &PrivateFieldExpression) -> String {
+    format!("#{}", p.field.name)
 }
 
 struct Printer<'s> {
@@ -273,10 +278,8 @@ impl Printer<'_> {
         for el in &c.body.body {
             match el {
                 ClassElement::PropertyDefinition(p) => {
-                    let PropertyKey::StaticIdentifier(k) = &p.key else {
-                        return Err("field name is not a plain name".into());
-                    };
-                    self.w(&k.name);
+                    self.w(if p.r#static { "static " } else { "" });
+                    self.member_key(&p.key)?;
                     if let Some(v) = &p.value {
                         self.w(" = ");
                         self.expr(v)?;
@@ -291,17 +294,30 @@ impl Printer<'_> {
         Ok(())
     }
 
+    fn member_key(&mut self, key: &PropertyKey) -> R {
+        match key {
+            PropertyKey::StaticIdentifier(k) => self.w(&k.name),
+            PropertyKey::PrivateIdentifier(k) => {
+                self.w("#");
+                self.w(&k.name);
+            }
+            _ => return Err("a member's name is not a plain name".into()),
+        }
+        Ok(())
+    }
+
     fn method(&mut self, m: &MethodDefinition) -> R {
-        let PropertyKey::StaticIdentifier(k) = &m.key else {
-            return Err("method name is not a plain name".into());
-        };
         if m.kind == MethodDefinitionKind::Constructor {
             self.w("constructor");
         } else {
-            if m.value.r#async {
-                self.w("async ");
-            }
-            self.w(&k.name);
+            self.w(if m.r#static { "static " } else { "" });
+            self.w(if m.value.r#async { "async " } else { "" });
+            self.w(match m.kind {
+                MethodDefinitionKind::Get => "get ",
+                MethodDefinitionKind::Set => "set ",
+                _ => "",
+            });
+            self.member_key(&m.key)?;
         }
         self.params(&m.value.params)?;
         let Some(body) = &m.value.body else {
@@ -654,17 +670,10 @@ impl Printer<'_> {
                 self.rhs(rhs, ty)
             }
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                let o = self.name();
-                let _ = write!(
-                    self.out,
-                    "(({o}) => {o}.{} = {helper}({o}.{}",
-                    m.property.name, m.property.name
-                );
-                self.rhs(rhs, ty)?;
-                self.w(")(");
-                self.expr(&m.object)?;
-                self.w(")");
-                Ok(())
+                self.update_field(&m.object, &m.property.name, helper, rhs, ty)
+            }
+            SimpleAssignmentTarget::PrivateFieldExpression(p) => {
+                self.update_field(&p.object, &private(p), helper, rhs, ty)
             }
             SimpleAssignmentTarget::ComputedMemberExpression(c) => {
                 let x = self.name();
@@ -682,6 +691,23 @@ impl Printer<'_> {
                 other.span()
             )),
         }
+    }
+
+    fn update_field(
+        &mut self,
+        object: &Expression,
+        name: &str,
+        helper: &str,
+        rhs: Option<&Expression>,
+        ty: &str,
+    ) -> R {
+        let o = self.name();
+        let _ = write!(self.out, "(({o}) => {o}.{name} = {helper}({o}.{name}");
+        self.rhs(rhs, ty)?;
+        self.w(")(");
+        self.expr(object)?;
+        self.w(")");
+        Ok(())
     }
 
     fn rhs(&mut self, rhs: Option<&Expression>, ty: &str) -> R {
@@ -704,6 +730,12 @@ impl Printer<'_> {
                 self.paren(&m.object)?;
                 self.w(".");
                 self.w(&m.property.name);
+                Ok(())
+            }
+            SimpleAssignmentTarget::PrivateFieldExpression(p) => {
+                self.paren(&p.object)?;
+                self.w(".");
+                self.w(&private(p));
                 Ok(())
             }
             other => Err(format!(
@@ -806,6 +838,7 @@ impl Printer<'_> {
             }
             Expression::ChainExpression(c) => self.chain(c)?,
             Expression::StaticMemberExpression(m) => self.member(m)?,
+            Expression::PrivateFieldExpression(p) => self.private_member(p)?,
             Expression::ComputedMemberExpression(c) => self.index(c)?,
             Expression::CallExpression(c) => self.call(c)?,
             Expression::NewExpression(n) if is_named(&n.callee, "Array") => {
@@ -916,7 +949,9 @@ impl Printer<'_> {
 
     fn side(&mut self, e: &Expression) -> R {
         match e.get_inner_expression() {
-            Expression::Identifier(_) | Expression::StaticMemberExpression(_) => {
+            Expression::Identifier(_)
+            | Expression::StaticMemberExpression(_)
+            | Expression::PrivateFieldExpression(_) => {
                 self.w("__none(");
                 self.expr(e)?;
                 self.w(")");
@@ -931,13 +966,13 @@ impl Printer<'_> {
         match &c.expression {
             ChainElement::CallExpression(c) => self.call(c)?,
             ChainElement::StaticMemberExpression(m) => self.member(m)?,
+            ChainElement::PrivateFieldExpression(p) => self.private_member(p)?,
             ChainElement::ComputedMemberExpression(c) => self.index(c)?,
             ChainElement::TSNonNullExpression(x) => {
                 self.expr(&x.expression)?;
                 self.w("), true)");
                 return Ok(());
             }
-            other => return Err(format!("cannot print a chain at {:?}", other.span())),
         }
         self.w("))");
         Ok(())
@@ -969,6 +1004,13 @@ impl Printer<'_> {
             self.w(".");
             self.w(&m.property.name);
         }
+        Ok(())
+    }
+
+    fn private_member(&mut self, p: &PrivateFieldExpression) -> R {
+        self.on(&p.object, p.optional)?;
+        self.w(".");
+        self.w(&private(p));
         Ok(())
     }
 
@@ -1073,6 +1115,7 @@ impl Printer<'_> {
                 self.w(".");
                 self.w(&m.property.name);
             }
+            Expression::PrivateFieldExpression(p) => self.private_member(p)?,
             other => return Err(format!("cannot print callee at {:?}", other.span())),
         }
         self.args(&c.arguments)

@@ -9,6 +9,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Func, Host, ParamName, Shape};
 use crate::types::{Fields, FnSig, Method, Ro, Ty};
 
+use super::accessors::{getter, plain, setter};
 use super::arrows::Given;
 use super::decl::{Job, Work};
 use super::infer::Code;
@@ -37,17 +38,10 @@ fn field_name<'s>(p: &'s PropertyDefinition<'s>) -> C<&'s str> {
     let PropertyKey::StaticIdentifier(k) = &p.key else {
         return fail(
             p.span,
-            "no-hash-private",
-            "field names must be plain identifiers (no `#private`, no computed names)",
+            "plain-members",
+            "a field's name is a plain name, not one that is computed",
         );
     };
-    if p.r#static {
-        return fail(
-            p.span,
-            "no-static",
-            "static fields are not supported: for a fixed value write a module constant, `const START: i64 = 0;`; anything that changes is not kept between calls",
-        );
-    }
     if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition {
         return fail(p.span, "no-abstract", "abstract fields are not supported");
     }
@@ -108,6 +102,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_fields(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
+        let made = constructor(c).and_then(|m| m.accessibility);
+        let closed = made == Some(TSAccessibility::Private);
+        Rc::make_mut(&mut self.t.classes[ci]).closed = closed;
         let mut own = match &c.heritage {
             Some(h) => {
                 let base = self.base_of(ci, h)?;
@@ -120,11 +117,15 @@ impl<'s> Check<'s> {
             match el {
                 ClassElement::PropertyDefinition(p) => self.class_field(ci, p, &mut own)?,
                 ClassElement::MethodDefinition(_) => {}
-                ClassElement::StaticBlock(b) => {
-                    return fail(b.span, "no-static", "static blocks are not supported");
+                ClassElement::StaticBlock(_) => {
+                    unreachable!("the static members were moved out of the class")
                 }
                 ClassElement::AccessorProperty(a) => {
-                    return fail(a.span, "no-accessors", "accessor fields are not supported");
+                    return fail(
+                        a.span,
+                        "plain-members",
+                        "`accessor` is not supported: write a field, or a getter and a setter",
+                    );
                 }
                 ClassElement::TSIndexSignature(s) => {
                     return fail(
@@ -211,17 +212,15 @@ impl<'s> Check<'s> {
             self.method_checks(m)?;
             match m.kind {
                 MethodDefinitionKind::Get | MethodDefinitionKind::Set => {
-                    return fail(
-                        m.span,
-                        "no-accessors",
-                        "getters and setters are not supported: write a method",
-                    );
+                    let made = self.accessor_sig(c, m)?;
+                    self.add_method(ci, &cname, k.name.as_str(), (m, made))?;
                 }
                 MethodDefinitionKind::Constructor => {
                     own = Some(self.ctor_params(m)?);
                 }
                 MethodDefinitionKind::Method => {
-                    self.add_method(ci, &cname, k.name.as_str(), m)?;
+                    let made = self.fn_sig(Code::Fn(&m.value))?;
+                    self.add_method(ci, &cname, k.name.as_str(), (m, made))?;
                 }
             }
         }
@@ -290,27 +289,33 @@ impl<'s> Check<'s> {
         &mut self,
         ci: usize,
         cname: &str,
-        mname: &str,
-        m: &'s MethodDefinition<'s>,
+        name: &str,
+        (m, (sig, open)): (&'s MethodDefinition<'s>, (FnSig, bool)),
     ) -> C<()> {
-        let code = Code::Fn(&m.value);
-        let (sig, open) = self.fn_sig(code)?;
+        let mname = match m.kind {
+            MethodDefinitionKind::Get => getter(name),
+            MethodDefinitionKind::Set => setter(name),
+            _ => name.to_owned(),
+        };
         let st = self.t.classes[ci].st;
-        if self.t.classes[ci].methods.iter().any(|x| x.name == mname)
-            || self.t.structs[st].fields.iter().any(|(n, _)| n == mname)
+        let taken = |x: &Method| {
+            x.name == mname || plain(&x.name) == name && (x.name == name || mname == name)
+        };
+        if self.t.classes[ci].methods.iter().any(taken)
+            || self.t.structs[st].fields.iter().any(|(n, _)| n == name)
         {
             return fail(
                 m.span,
                 "one-definition",
-                format!("`{mname}` is already a member of {cname}"),
+                format!("`{name}` is already a member of {cname}"),
             );
         }
-        self.not_overriding(ci, mname, m.span)?;
+        self.not_overriding(ci, name, m.span)?;
         let fname = format!("{cname}.{mname}");
-        let func = self.push_fn(code, &fname, sig, open, Some(ci));
+        let func = self.push_fn(Code::Fn(&m.value), &fname, sig, open, Some(ci));
         let private = matches!(m.accessibility, Some(TSAccessibility::Private));
         Rc::make_mut(&mut self.t.classes[ci]).methods.push(Method {
-            name: mname.to_owned(),
+            name: mname,
             func,
             private,
         });
@@ -318,13 +323,6 @@ impl<'s> Check<'s> {
     }
 
     fn method_checks(&self, m: &'s MethodDefinition<'s>) -> C<()> {
-        if m.r#static {
-            return fail(
-                m.span,
-                "no-static",
-                "static methods are not supported: write a top-level function",
-            );
-        }
         if m.r#override || m.r#type == MethodDefinitionType::TSAbstractMethodDefinition {
             return fail(
                 m.span,
@@ -372,6 +370,16 @@ impl<'s> Check<'s> {
             let PropertyKey::StaticIdentifier(k) = &m.key else {
                 return fail(m.span, "plain-members", "method names must be identifiers");
             };
+            if m.r#static {
+                return fail(
+                    m.span,
+                    "resource-methods-only",
+                    format!(
+                        "a resource has no static methods: declare a function, `declare function {}(...): T;`",
+                        k.name
+                    ),
+                );
+            }
             if m.value.type_parameters.is_some() {
                 return fail(
                     m.span,

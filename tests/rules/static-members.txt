@@ -1,0 +1,2 @@
+2:3: a static field is a constant, since nothing that changes is kept between calls: write `static readonly` [static-members]
+fix 2:10: `` -> `readonly `

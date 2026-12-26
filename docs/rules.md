@@ -990,7 +990,7 @@ export function run(n: i64): i64 {
 
 ### `plain-members`
 
-A class member has a plain name and is public or `private`.
+A class member has a plain name and is public, `private` or named with `#`.
 
 ```ts reject plain-members
 class Counter {
@@ -6059,6 +6059,15 @@ export function run(n: i64): i64 {
   defaults, `?` and `...rest` as a function's do.
 - Objects are made with `new Name(...)`, and methods are called as
   `x.m(...)`.
+- A name that starts with `#`, `#items: T[] = []` or `#grow(): void { ... }`,
+  is private: only the class's own code uses it, on `this` and on another
+  object of the class, and the class may have a public member of the same name
+  without the `#`. It is never after `?.`, as in TypeScript.
+- `get` and `set` members run code when a name is read or set, see
+  [`getters-and-setters`](#getters-and-setters). `static` members belong to
+  the class, see [`static-members`](#static-members).
+- With `private constructor(...)`, only the class makes its objects, in a
+  static method.
 - Functions are exported, classes are not.
 - A class can take type parameters, `class Stack<T> { ... }`; see
   [Generics](#generics).
@@ -6152,34 +6161,59 @@ export function f(): i64 {
 }
 ```
 
-### `no-static`
+### `static-members`
 
-A static field would be a module variable. A fixed value is a module
-constant; a static method is a top-level function.
+`static make(): Box { ... }` is a function that belongs to the class, and
+`static readonly LIMIT = 5` is a constant of it, made like a module constant.
+Both are used by the name of the class, `Box.make()`, and `this` in a static
+method is the class. They see the private parts of the class, and a private one
+is used only in the class. An object is made by the class's name, `new Box()`,
+not `new this()`. A class that extends an error class gives its static members
+names of their own. A static method of a generic class takes type parameters
+of its own. A static field that can change would be a module
+variable, which tsw does not have, and there are no static getters, setters or
+blocks.
 
-```ts reject no-static
+```ts reject static-members
 class Counter {
   static start: i64 = 0;
 }
 
 export function f(): i64 {
-  return 0;
+  return Counter.start;
 }
 ```
 
-```ts fix no-static
-const START: i64 = 0;
+```ts fix static-members
+class Counter {
+  static readonly start: i64 = 0;
+
+  static from(n: i64): Counter {
+    return new Counter(n < this.start ? this.start : n);
+  }
+
+  readonly n: i64;
+
+  private constructor(n: i64) {
+    this.n = n;
+  }
+}
 
 export function f(): i64 {
-  return START;
+  return Counter.from(3).n + Counter.start;
 }
 ```
 
-### `no-accessors`
+### `getters-and-setters`
 
-Getters and setters hide work behind a field read. Write a method.
+`get area(): i64 { ... }` runs each time `box.area` is read, and
+`set width(to: i64) { ... }` each time `box.width` is set. A name that is only
+read needs only a getter. A type written on one of the two serves for both. A
+getter may give another value at each read, so a test of `box.last` says
+nothing about the next read: keep the value first, `const last = box.last;`,
+and test that. A getter does not wait, and an object literal has none.
 
-```ts reject no-accessors
+```ts reject getters-and-setters
 class Box {
   w: i64 = 2;
 
@@ -6189,49 +6223,34 @@ class Box {
 }
 
 export function f(): i64 {
-  return 0;
+  const box = new Box();
+  box.area = 9;
+  return box.area;
 }
 ```
 
-```ts fix no-accessors
+```ts fix getters-and-setters
 class Box {
-  w: i64 = 2;
+  #w: i64 = 2;
 
-  area(): i64 {
-    return this.w * this.w;
+  get w(): i64 {
+    return this.#w;
+  }
+
+  set w(to) {
+    this.#w = to < 0 ? 0 : to;
+  }
+
+  get area(): i64 {
+    return this.#w * this.#w;
   }
 }
 
 export function f(): i64 {
-  return new Box().area();
-}
-```
-
-### `no-hash-private`
-
-Write `private`, not `#`.
-
-```ts reject no-hash-private
-class Box {
-  #n: i64 = 0;
-}
-
-export function f(): i64 {
-  return 0;
-}
-```
-
-```ts fix no-hash-private
-class Box {
-  private n: i64 = 0;
-
-  get(): i64 {
-    return this.n;
-  }
-}
-
-export function f(): i64 {
-  return new Box().get();
+  const box = new Box();
+  box.w = 3;
+  box.w += 1;
+  return box.area;
 }
 ```
 
