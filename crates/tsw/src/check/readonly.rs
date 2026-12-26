@@ -146,6 +146,7 @@ impl<'s> Check<'s> {
     fn copy1(&self, x: &str, t: &Ty) -> Option<String> {
         match t {
             Ty::Array(..) => Some(format!("[...{x}]")),
+            t if self.walkable(t) && !self.has_size(t) => None,
             Ty::Struct(..) if let Some(own) = self.t.own(t) => {
                 Some(format!("new {}({x})", own.family()))
             }

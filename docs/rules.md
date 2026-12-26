@@ -1126,30 +1126,6 @@ export function price(id: i64): i64 {
 }
 ```
 
-### `no-generators`
-
-A function returns once. A list of values is an array.
-
-```ts reject no-generators
-function* numbers(): i64 {
-  return 1;
-}
-
-export function run(): i64 {
-  return 1;
-}
-```
-
-```ts fix no-generators
-function numbers(): i64[] {
-  return [1, 2];
-}
-
-export function run(): i64 {
-  return numbers().length;
-}
-```
-
 ### `no-host-defaults`
 
 A `declare function` has no body and no default values. A parameter the
@@ -2912,6 +2888,193 @@ export function count(names: string[]): i64 {
     seen.set(name, { id: name, name });
   }
   return seen.size;
+}
+```
+
+## Generators
+
+- `function*` makes a generator, which gives its values one at a time: each
+  `yield x;` hands `x` to the loop that asked and waits there until the loop
+  asks again. A method of a class can be one too, `*items() { ... }`, and so
+  can a function inside another one.
+- Its type is `Generator<T>`, with the type of what it gives. It may be left
+  out when a `yield` says it.
+- `yield* xs;` gives everything that a list, a text, a map, a set or another
+  generator gives. A plain `return;` ends it. Each value then goes up through
+  every generator around the one that gave it, so over a deep tree with many
+  values a plain function that fills a list is faster.
+- `for (const x of g)`, `[...g]`, `Array.from(g)` and `new Set(g)` go over
+  one, and `g.next()` gives `{ done: false; value }` or `{ done: true }`.
+  Each goes on from where the last one stopped. For a method of a list, make
+  a list first, `[...g].map(...)`.
+- Nothing in a generator runs until the first value is asked for, and a
+  generator that never ends is fine while its loop does.
+- A loop that leaves early, with `break`, `return` or an error, ends the
+  generator, and its `finally` blocks run. One that is asked only with
+  `next()` and then dropped stays where it is.
+- A generator only gives: `yield` has no value, `return` takes none, and
+  there is no `async function*`.
+- A generator stays in the program: the host gets a list, `[...g]`.
+
+```ts example
+type Folder = { name: string; size: i64; inside: Folder[] };
+
+function* all(f: Folder): Generator<Folder> {
+  yield f;
+  for (const g of f.inside) {
+    yield* all(g);
+  }
+}
+
+function* pages(size: i64): Generator<i64> {
+  let from = 0;
+  while (true) {
+    yield from;
+    from += size;
+  }
+}
+
+export function run(n: i64): string {
+  const inner: Folder = { name: "b", size: n, inside: [] };
+  const top: Folder = { name: "a", size: 1, inside: [inner] };
+  let size = 0;
+  for (const f of all(top)) {
+    size += f.size;
+  }
+  const starts: i64[] = [];
+  for (const from of pages(10)) {
+    if (from > 30) {
+      break;
+    }
+    starts.push(from);
+  }
+  return `${size} ${[...all(top)].map((f) => f.name).join()} ${starts.join()}`;
+}
+```
+
+### `generator-type`
+
+Calling a `function*` gives a generator, so that is its type. What a
+generator in TypeScript may return and be given has no place here, so the
+type has one part.
+
+```ts reject generator-type
+function* evens(n: i64): i64[] {
+  for (let i = 0; i < n; i += 2) {
+    yield [i];
+  }
+}
+
+export function run(n: i64): i64 {
+  return [...evens(n)].length;
+}
+```
+
+```ts fix generator-type
+function* evens(n: i64): Generator<i64[]> {
+  for (let i = 0; i < n; i += 2) {
+    yield [i];
+  }
+}
+
+export function run(n: i64): i64 {
+  return [...evens(n)].length;
+}
+```
+
+### `yield-alone`
+
+`yield x;` is a statement: the loop that takes `x` gives nothing back, and
+it never sees a value after `return`. What a generator needs to know, it
+takes as a parameter.
+
+```ts reject yield-alone
+function* count(): Generator<i64> {
+  let n = 0;
+  while (true) {
+    const step = yield n;
+    n += step;
+  }
+}
+
+export function run(): i64 {
+  return count().next().done ? 0 : 1;
+}
+```
+
+```ts fix yield-alone
+function* count(step: i64): Generator<i64> {
+  let n = 0;
+  while (true) {
+    yield n;
+    n += step;
+  }
+}
+
+export function run(): i64 {
+  return count(2).next().done ? 0 : 1;
+}
+```
+
+### `generator-has-a-name`
+
+A generator is a function or a method of a class. It is not written in place
+as a value or in an object literal.
+
+```ts reject generator-has-a-name
+export function run(n: i64): i64 {
+  const twice = function* (): Generator<i64> {
+    yield n;
+    yield n;
+  };
+  return [...twice()].length;
+}
+```
+
+```ts fix generator-has-a-name
+export function run(n: i64): i64 {
+  function* twice(): Generator<i64> {
+    yield n;
+    yield n;
+  }
+  return [...twice()].length;
+}
+```
+
+### `no-async-generator`
+
+A generator does not wait. Let the caller ask for one part after another, or
+give the whole list.
+
+```ts reject no-async-generator
+declare function loadNum(k: i64): Promise<i64>;
+
+async function* loaded(n: i64) {
+  for (let i = 0; i < n; i++) {
+    yield await loadNum(i);
+  }
+}
+
+export async function run(n: i64): Promise<i64> {
+  return n;
+}
+```
+
+```ts fix no-async-generator
+declare function loadNum(k: i64): Promise<i64>;
+
+function* keys(n: i64): Generator<i64> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+export async function run(n: i64): Promise<i64> {
+  let sum = 0;
+  for (const k of keys(3)) {
+    sum += await loadNum(k);
+  }
+  return sum + n;
 }
 ```
 
@@ -6238,6 +6401,10 @@ export function check(n: i64): i64 {
 A `finally` runs to its end, and then the `return` or the error that led to it
 goes on. JavaScript drops the error when the `finally` returns or leaves a
 loop, and nobody hears of it.
+
+A generator does not `yield` in a `finally` either. A loop that leaves early
+runs the `finally` and takes no more values, so in JavaScript the `finally`
+stops at the `yield` and the rest of it never runs.
 
 ```ts reject finally-goes-on
 function price(id: i64): i64 {

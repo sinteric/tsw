@@ -78,7 +78,9 @@ pub(crate) fn walk_func<'a>(v: &mut impl Visit<'a>, f: &'a Func) {
 
 pub(crate) fn walk_stmt<'a>(v: &mut impl Visit<'a>, s: &'a Stmt) {
     match &s.kind {
-        StmtKind::Let(_, x) | StmtKind::Expr(x) | StmtKind::Throw(x) => v.expr(x),
+        StmtKind::Let(_, x) | StmtKind::Expr(x) | StmtKind::Throw(x) | StmtKind::Close(_, x) => {
+            v.expr(x)
+        }
         StmtKind::Wait(_, w) => walk_wait(v, w),
         StmtKind::Set(p, x) | StmtKind::Bump(p, _, x) => {
             walk_place(v, p);
@@ -136,6 +138,7 @@ fn walk_wait<'a>(v: &mut impl Visit<'a>, w: &'a Wait) {
             v.expr(x);
             v.exprs(xs);
         }
+        Wait::Yield(x) => v.expr(x),
     }
 }
 
@@ -169,7 +172,8 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Lit(_)
         | Kind::Regex(_)
         | Kind::Local(_)
-        | Kind::Closure(_) => {}
+        | Kind::Closure(_)
+        | Kind::Generator(..) => {}
         Kind::Fit(a)
         | Kind::Narrow(a, _)
         | Kind::Cast(a, _)

@@ -33,6 +33,7 @@ impl<'a> Visit<'a> for Look {
                 | Lib::Put
                 | Lib::Resize
                 | Lib::Copy
+                | Lib::Resume
                 | Lib::Forget,
                 _,
             ) => true,

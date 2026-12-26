@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     Source, generate, generate_dates, generate_json, generate_kinds, generate_maps,
-    generate_members, generate_objects, generate_patterns, generate_records, generate_texts, split,
+    generate_members, generate_objects, generate_patterns, generate_records, generate_steps,
+    generate_texts, split,
 };
 
 #[derive(Debug)]
@@ -132,6 +133,10 @@ pub fn generated(seed: u64) -> Vec<(String, String)> {
             generate_kinds
         };
         let src = made(&bytes(seed, 4096));
+        return vec![("main.ts".to_owned(), src)];
+    }
+    if seed % 16 == 6 {
+        let src = generate_steps(&bytes(seed, 4096));
         return vec![("main.ts".to_owned(), src)];
     }
     let src = generate(&bytes(seed, 4096));

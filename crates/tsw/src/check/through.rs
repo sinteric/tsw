@@ -179,6 +179,7 @@ impl<'s> Check<'s> {
             call if sig.asy => Kind::Await(Box::new(call)),
             Wait::Call(f, args) => Kind::Call(f, args),
             Wait::Value(f, args) => Kind::CallValue(Box::new(f), args),
+            Wait::Yield(_) => unreachable!("a call gives nothing over"),
             Wait::Host(..) => unreachable!("a method is of the program"),
         };
         let x = Expr::new(kind, ret.clone(), NOWHERE);

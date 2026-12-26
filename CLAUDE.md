@@ -339,6 +339,14 @@ call, so the budget covers the work between two awaits.
     into a local first, in the order of the text, and a `?:`, `&&`, `??` or `?.`
     around one becomes an `if`. `write/asyncs.rs` saves those locals with the
     others in the function's frame.
+    A generator is a function that gives a `Kind::Generator` and a second one,
+    of `Shape::Steps`, that holds its body: `check/generators.rs` splits them
+    and checks `yield`, which waits as an `await` does (`Wait::Yield`), and
+    `lower/yields.rs` makes `yield* xs` a loop. Its value is the
+    `tsw$Generator` of `lib/collections.ts`, whose block is also the frame of
+    the body, and `write/steps.rs` writes `tsw$resume`, which goes on in the
+    body that the block names. A loop over one ends it on every way out
+    (`StmtKind::Close`).
     `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
     out in the data section. `typenames.rs`
@@ -755,7 +763,9 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/kinds.rs`), and one in sixteen with classes of
   random fields, getters, setters and static members, private ones too, called
   through an interface next to objects written as literals
-  (`crates/harness/src/generator/members.rs`);
+  (`crates/harness/src/generator/members.rs`), and one in sixteen with
+  generators that go over each other, leave early, throw and wait
+  (`crates/harness/src/generator/steps.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -886,6 +896,13 @@ that `crates/harness/package-lock.json` pins.
   the budget of a walk, the memory of one that keys come to and leave, and a
   constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
   `tests/corpus/constant_maps.ts` run them against Node.
+- `crates/tsw/tests/generators.rs`: the errors and fixes of `function*` and
+  `yield`, where a generator goes, and what a function that runs later may not
+  do with one or with the walk of a map. `crates/tsw-host/tests/generators.rs`:
+  on wasmi and on wasmtime, generators that go on after an `await` and a
+  compaction, in a kept function, the budget and the memory of one without an
+  end, and the place of a stop and of an error in one.
+  `tests/corpus/generator*.ts` run them against Node.
 - `crates/tsw/tests/console.rs`: what `console` refuses, the imports it makes
   and a world with and without them. `crates/tsw-host/tests/console.rs`: on
   wasmi and on wasmtime, a host that keeps the lines, before and after an

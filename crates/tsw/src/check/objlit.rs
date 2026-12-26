@@ -10,6 +10,7 @@ use crate::syntax::unparen;
 use crate::types::{Fields, Ro, Shape, Ty};
 
 use super::flow::Fact;
+use super::generators::NAME_RULE;
 use super::objects::TAG_RULE;
 use super::why::unread;
 use super::{C, Check, fail};
@@ -82,8 +83,8 @@ impl<'s> Check<'s> {
                 ObjectPropertyKind::MethodProperty(p) if p.kind == ObjectMethodKind::Method => {
                     return fail(
                         p.span,
-                        "no-generators",
-                        "generator functions are not supported",
+                        NAME_RULE,
+                        "a generator is a function or a method of a class: write it as `function* items() { ... }` and give it here, `items: () => items()`",
                     );
                 }
                 p => {

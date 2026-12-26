@@ -45,7 +45,7 @@ impl OpenFinally {
 }
 
 const DONE: i32 = 0;
-const THROWN: i32 = 1;
+pub(crate) const THROWN: i32 = 1;
 const JUMPED: i32 = 2;
 pub(crate) const HEAD: i32 = 8;
 
@@ -181,7 +181,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn take_error(&mut self) {
+    pub(crate) fn take_error(&mut self) {
         for g in [G_ERROR, G_THROWN] {
             self.e(I::I32Const(0));
             self.e(I::GlobalSet(g));

@@ -122,14 +122,17 @@ impl<'c> Out<'c> {
     }
 
     fn place_fns(&mut self) {
-        for f in self.funcs {
+        for (k, f) in self.funcs.iter().enumerate() {
             let mut at = FnAt::default();
             let Some(f) = f else {
                 self.fn_at.push(at);
                 continue;
             };
             if f.asy && !matches!(f.shape, Shape::Named { .. }) {
-                at.frame = self.new_frame(&f.name, &f.ret);
+                at.frame = match f.shape {
+                    Shape::Steps(st) => self.steps_frame(k, st),
+                    _ => self.new_frame(&f.name, &f.ret),
+                };
             }
             if let Shape::Value { .. } | Shape::Named { .. } = f.shape {
                 at.slot = Some(self.n_lifts);

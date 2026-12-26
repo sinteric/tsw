@@ -329,14 +329,16 @@ impl<'s> Check<'s> {
             Ty::Array(..) => Ok(()),
             t if self.patterned(t) == Some(MATCH) => Ok(()),
             Ty::Null(..) => self.maybe_null(t, span),
-            t => fail(
-                span,
-                RULE,
-                format!(
+            t => {
+                let mut say = format!(
                     "`[ ... ]` takes elements from an array, not {}",
                     self.name(t)
-                ),
-            ),
+                );
+                if self.walkable(t) {
+                    say += ": take them from a list of it, `[...x]`";
+                }
+                fail(span, RULE, say)
+            }
         }
     }
 

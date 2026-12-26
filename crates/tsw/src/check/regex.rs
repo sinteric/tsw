@@ -92,7 +92,7 @@ impl<'s> Check<'s> {
         self.inst_type(name, vec![texts], span)
     }
 
-    fn library_alias(&self, kind: &str) -> &'s str {
+    pub(crate) fn library_alias(&self, kind: &str) -> &'s str {
         let name = format!("{PREFIX}{kind}");
         let found = self.gtypes.get_key_value(name.as_str());
         found.expect("a program with a pattern holds its types").0

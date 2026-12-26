@@ -12,6 +12,7 @@ mod mixed;
 mod objects;
 mod patterns;
 mod records;
+mod steps;
 mod texts;
 
 pub use dates::generate_dates;
@@ -22,6 +23,7 @@ pub use members::generate_members;
 pub use objects::generate_objects;
 pub use patterns::generate_patterns;
 pub use records::generate_records;
+pub use steps::generate_steps;
 pub use texts::generate_texts;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

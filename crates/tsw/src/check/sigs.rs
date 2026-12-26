@@ -30,6 +30,10 @@ impl<'s> Check<'s> {
             let ret = Ty::Void;
             return Ok((FnSig { params, ret, asy }, !code.gives_nothing()));
         };
+        if code.generator() {
+            let ret = self.generator_type(&rt.type_annotation)?;
+            return Ok((FnSig { params, ret, asy }, false));
+        }
         let p = self.promise_of(&rt.type_annotation)?;
         let ret = match (asy, p) {
             (true, Some(t)) => t,

@@ -6,7 +6,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, FuncId, Kind, Shape, Stmt, StmtKind, Target};
+use crate::ir::{Expr, FuncId, Kind, Shape, Stmt, StmtKind, Target, Wait};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
@@ -54,6 +54,10 @@ impl<'s> Code<'s> {
         }
     }
 
+    pub(crate) fn generator(self) -> bool {
+        matches!(self, Code::Fn(f) if f.generator)
+    }
+
     pub(crate) fn span(self) -> Span {
         match self {
             Code::Fn(f) => f.span,
@@ -86,7 +90,7 @@ impl<'s> Code<'s> {
         match self.body() {
             Body::Block(ss) => {
                 let throws = matches!(self, Code::Arrow(..)) && ss.iter().any(throws);
-                !throws && !ss.iter().any(returns_value)
+                !throws && !self.generator() && !ss.iter().any(returns_value)
             }
             Body::Value(_) => false,
         }
@@ -96,11 +100,11 @@ impl<'s> Code<'s> {
         let Code::Fn(f) = self else {
             return Ok(());
         };
-        if f.generator {
+        if f.generator && f.r#async {
             return fail(
                 f.span,
-                "no-generators",
-                "generator functions are not supported",
+                "no-async-generator",
+                "an `async function*` is not supported: give a list, `Promise<T[]>`, or let the caller ask for one part after another, `await load(page)`",
             );
         }
         if let Some(t) = &f.this_param {
@@ -239,7 +243,7 @@ impl<'s> Check<'s> {
     pub(crate) fn drop_values(&mut self, from: usize) {
         for f in &mut self.done[from..] {
             if f.as_ref()
-                .is_some_and(|f| matches!(f.shape, Shape::Value { .. }))
+                .is_some_and(|f| matches!(f.shape, Shape::Value { .. } | Shape::Steps(_)))
             {
                 *f = None;
             }
@@ -298,6 +302,9 @@ impl<'s> Check<'s> {
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
         match code.body() {
             Body::Block(ss) => {
+                if code.generator() {
+                    return self.steps_body(code, ss, want);
+                }
                 let returns = self.returns(want, matches!(code, Code::Arrow(..)));
                 self.body_of(ss, Returns { goal, ..returns }, code.span())
             }
@@ -356,11 +363,21 @@ impl<'s> Check<'s> {
         if self.diags.len() > told || !self.needs.is_empty() {
             return Err(Fail::Told);
         }
+        if r.steps && r.want.is_some() {
+            return Ok((body, Ty::Void, Fact::bare(Ty::Void)));
+        }
         if let Some(ret) = r.want {
             self.every_path(&ret, span)?;
             return Ok((body, ret.clone(), Fact::bare(ret)));
         }
         let ends = r.arrow && !self.live();
+        if r.steps && r.found.is_none() {
+            return fail(
+                span,
+                "write-types",
+                "nothing says what this generator gives: write its type, `function* f(): Generator<T>`",
+            );
+        }
         let ret = r.found.unwrap_or(if ends { Ty::Never } else { Ty::Void });
         if ret == Ty::NullLit {
             return only_null(span);
@@ -369,10 +386,16 @@ impl<'s> Check<'s> {
             return fail(
                 span,
                 "typed-empty-array",
-                "this function returns only `[]`: give it a return type, `(...): T[]`",
+                if r.steps {
+                    "this generator gives only `[]`: write its type, `Generator<T[]>`"
+                } else {
+                    "this function returns only `[]`: give it a return type, `(...): T[]`"
+                },
             );
         }
-        self.every_path(&ret, span)?;
+        if !r.steps {
+            self.every_path(&ret, span)?;
+        }
         self.fit_returns(&mut body, &ret)?;
         let gives = r.gives.map_or_else(|| Fact::bare(ret.clone()), Fact::given);
         Ok((body, ret, gives))
@@ -393,7 +416,7 @@ impl<'s> Check<'s> {
     fn fit_returns(&self, ss: &mut [Stmt], ret: &Ty) -> C<()> {
         for s in ss {
             match &mut s.kind {
-                StmtKind::Return(Some(x)) => {
+                StmtKind::Return(Some(x)) | StmtKind::Wait(_, Wait::Yield(x)) => {
                     let span = x.span;
                     let mut got = std::mem::replace(x, Expr::new(Kind::Null, Ty::NullLit, span));
                     if no_element(&got.ty) {
@@ -447,6 +470,10 @@ impl<'s> Check<'s> {
                 Some(_) => fail(r.span, "every-path-returns", "missing return value"),
             };
         };
+        self.found_value(a, found).map(Some)
+    }
+
+    pub(crate) fn found_value(&mut self, a: &'s Expression<'s>, found: Option<Ty>) -> C<Expr> {
         if found == Some(Ty::Void) {
             return fail(
                 a.span(),
@@ -487,7 +514,7 @@ impl<'s> Check<'s> {
             self.exact(&ty, &x)
         };
         self.found(ty, Some(fact));
-        Ok(Some(x))
+        Ok(x)
     }
 
     fn found(&mut self, ty: Ty, fact: Option<Fact>) {

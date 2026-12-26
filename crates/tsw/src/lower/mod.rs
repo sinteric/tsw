@@ -7,10 +7,12 @@ mod methods;
 mod names;
 mod privates;
 mod statics;
+mod yields;
 
 pub(crate) use methods::as_arrows;
 pub(crate) use names::spelled;
 pub(crate) use statics::Statics;
+pub(crate) use yields::one_by_one;
 
 pub(crate) fn needed(src: &str) -> bool {
     src.contains('#') || src.contains("static")

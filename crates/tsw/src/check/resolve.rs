@@ -10,6 +10,7 @@ use crate::known::Value;
 use crate::syntax::float_text;
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
+use super::generators::unknown_type;
 use super::objects::{bare, parts_of};
 use super::records::sole_index;
 use super::{C, Check, fail, fail_fix};
@@ -211,9 +212,9 @@ impl<'s> Check<'s> {
                     _ => match Num::of(n) {
                         Some(k) => Ok(Ty::Num(k)),
                         None if n == "Date" => self.old_date("Date", span),
-                        None => self.js_bytes_type(n, span).unwrap_or_else(|| {
-                            fail(span, "known-name", format!("unknown type `{n}`"))
-                        }),
+                        None => self
+                            .js_bytes_type(n, span)
+                            .unwrap_or_else(|| unknown_type(n, span)),
                     },
                 };
             }

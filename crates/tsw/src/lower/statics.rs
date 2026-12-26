@@ -14,6 +14,7 @@ use oxc_semantic::{ScopeFlags, Semantic};
 use oxc_span::{GetSpan, Span};
 use oxc_str::Ident;
 
+use crate::check::generators::method_name;
 use crate::compiler::{CompileError, R, err_rule, err_rule_fix};
 use crate::syntax::unparen;
 
@@ -242,11 +243,7 @@ fn method<'a>(
     }
     plain(m.span, m.accessibility, !m.decorators.is_empty())?;
     let Some(name) = key_name(&m.key) else {
-        return err_rule(
-            m.span,
-            "plain-members",
-            "method names must be plain identifiers",
-        );
+        return err_rule(m.span, "plain-members", method_name(&m));
     };
     let name = full_name(owner, &name, alloc);
     m.value.id = Some(BindingIdentifier::new(m.key.span(), name, build));

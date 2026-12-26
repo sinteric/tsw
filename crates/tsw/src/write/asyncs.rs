@@ -9,6 +9,7 @@ use crate::types::{Ro, Ty};
 
 use super::Out;
 use super::shape::Sig;
+use super::steps::RUNNING;
 use super::stmt::count;
 
 pub(crate) struct AsyncOut {
@@ -219,6 +220,9 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(0));
         self.e(I::I64Load(ma(0, 3)));
         self.e(I::LocalSet(rs));
+        if let Shape::Steps(_) = self.func(f).shape {
+            self.set_state(RUNNING);
+        }
         self.rs_zero();
         self.e(I::If(BlockType::Empty));
         for id in self.shown.clone() {
@@ -267,14 +271,13 @@ impl<'c> Out<'c> {
         self.e(I::I32Const(0));
         self.e(I::I32Const(size));
         self.e(I::MemoryFill(0));
-        let first = 1 + func.ret.slots();
+        let first = self.head_len(func);
         for (k, v) in (0..).zip(&pv) {
             self.e(I::LocalGet(fp));
             self.e(I::LocalGet(k));
             self.store_vt(*v, 8 * (first + k));
         }
-        self.e(I::LocalGet(fp));
-        self.e(I::Call(at.resume));
+        self.started(f, fp);
         self.e(I::LocalGet(fp));
         ((pv, vec![ValType::I32]), self.end_fn())
     }
@@ -306,6 +309,7 @@ impl<'c> Out<'c> {
             Wait::Call(f, args) => self.wait_call(*f, args, k),
             Wait::Host(h, args) => self.wait_host(*h, args, k),
             Wait::Value(f, args) => self.wait_value(f, args, k),
+            Wait::Yield(x) => self.hand_over(x, k),
         }
         if let Some(id) = id {
             self.start_local(id);

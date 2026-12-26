@@ -12,6 +12,7 @@ use crate::typetab::Types;
 use super::arrows::Given;
 use super::expr::root_ident;
 use super::flow::{Path, Root};
+use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::Code;
 use super::rest::takes_rest;
@@ -252,9 +253,8 @@ impl<'s> Check<'s> {
         match unparen(e) {
             Expression::ArrowFunctionExpression(f) => self.value_arrow(f, k).map(Some),
             Expression::Identifier(id) if id.name.as_str() != "undefined" => self.name_as_fn(id, k),
-            Expression::FunctionExpression(f) => fail(
-                f.span,
-                "arrow-functions",
+            Expression::FunctionExpression(f) => no_function_here(
+                f,
                 "write a function value as an arrow function: `(x) => ...`",
             ),
             _ => Ok(None),
@@ -335,6 +335,9 @@ impl<'s> Check<'s> {
         let Some(rt) = code.ret() else {
             return Ok(None);
         };
+        if code.generator() {
+            return self.generator_type(&rt.type_annotation).map(Some);
+        }
         if !code.asy() {
             return self.resolve(&rt.type_annotation).map(Some);
         }
@@ -650,6 +653,7 @@ impl<'s> Check<'s> {
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);
         let (body, ret, _) = body?;
+        let given = first.len();
         first.extend(body);
         let asy = sig.asy;
         let ty = self.t.fn_index(FnSig {
@@ -657,7 +661,7 @@ impl<'s> Check<'s> {
             ..sig
         });
         self.sigs[func] = Rc::clone(&self.t.fns[ty]);
-        self.done[func] = Some(Func {
+        let made = Func {
             name: "function value".to_owned(),
             span: code.span(),
             shape: Shape::Value { ty, caps },
@@ -667,6 +671,10 @@ impl<'s> Check<'s> {
             ret,
             asy,
             body: first,
+        };
+        self.done[func] = Some(match code.generator() {
+            true => self.in_steps(made, given),
+            false => made,
         });
         Ok(Expr::new(Kind::Closure(func), Ty::Fn(ty), at))
     }

@@ -1,1 +1,0 @@
-1:1: generator functions are not supported [no-generators]

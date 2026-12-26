@@ -1,7 +1,7 @@
 use crate::check::{PATTERN, mixed};
 use crate::ir::FuncId;
 use crate::known::Known;
-use crate::library::DATES;
+use crate::library::{DATES, GENERATOR};
 use crate::types::{Elems, Method, Nil, Num, Own, Rigid, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
@@ -295,7 +295,7 @@ impl Types {
         (from.family() == to.family() || to.kind == "Cursor" && from.steps())
             && by.sealed(from.seal, to.seal)
             && args.all(|(a, b)| {
-                if to.seal.readonly() {
+                if to.seal.readonly() || to.kind == GENERATOR {
                     self.fits(a, b, false, by)
                 } else {
                     self.same_in(a, b, by)

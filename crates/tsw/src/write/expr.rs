@@ -113,6 +113,7 @@ impl<'c> Out<'c> {
                 self.lam_body(lam);
             }
             Kind::Closure(f) => self.closure(*f),
+            Kind::Generator(f, kept) => self.generator(*f, kept),
             Kind::IsA(on, class) => self.is_a(on, *class),
             Kind::Is(on, to) => {
                 self.expr(on);
@@ -389,6 +390,7 @@ impl<'c> Out<'c> {
             Lib::Rank => self.rank(&args[0]),
             Lib::Found => self.found(args),
             Lib::Spend => self.spend(),
+            Lib::Resume => self.resume(&args[0]),
             Lib::ToBits => {
                 self.expr(&args[0]);
                 self.e(I::I64ReinterpretF64);

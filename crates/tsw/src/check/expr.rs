@@ -13,6 +13,7 @@ use crate::types::{Nil, Ty};
 
 use super::cond::Test;
 use super::flow::{Fact, Path, Root};
+use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::held::Held;
 use super::infer::Code;
@@ -121,6 +122,7 @@ impl<'s> Check<'s> {
                 self.untyped_value(Code::Arrow(x, None), None)
             }
             Expression::AwaitExpression(a) => self.awaited(a),
+            Expression::YieldExpression(y) => self.yields_alone(y),
             Expression::ChainExpression(ch) => self.optional_chain(ch, exp),
             Expression::TSNonNullExpression(x) => self.not_null(x, exp),
             Expression::TSAsExpression(a) => self.assertion(a, exp),
@@ -936,9 +938,8 @@ pub(crate) fn hole<T>(span: Span) -> C<T> {
 fn refused<T>(e: &Expression<'_>) -> C<T> {
     let span = e.span();
     match e {
-        Expression::FunctionExpression(_) => fail(
-            span,
-            "arrow-functions",
+        Expression::FunctionExpression(f) => no_function_here(
+            f,
             "function expressions are not supported: write an arrow function, `(x: T) => ...`",
         ),
         Expression::AssignmentExpression(_) => fail(

@@ -79,6 +79,7 @@ impl<'c> Out<'c> {
             StmtKind::Throw(x) => self.throw(x),
             StmtKind::Catch(c) => self.catch(c, waits(s)),
             StmtKind::Finally(f) => self.finally(f, waits(s)),
+            StmtKind::Close(how, x) => self.close(*how, x),
         }
     }
 

@@ -47,6 +47,7 @@ mod reach;
 mod regexes;
 mod shape;
 mod sort;
+mod steps;
 mod stmt;
 mod strings;
 mod tables;

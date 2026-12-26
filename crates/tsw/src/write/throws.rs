@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::check::Checked;
-use crate::ir::{Back, Expr, Func, FuncId, Kind, Shape, Stmt, StmtKind, Target, Wait};
+use crate::ir::{Back, Expr, Func, FuncId, Kind, Lib, Shape, Stmt, StmtKind, Target, Wait};
 use crate::types::Ty;
 use crate::typetab::Types;
 use crate::visit::{Visit, walk_expr, walk_stmt};
@@ -23,6 +23,7 @@ struct Calls {
 }
 
 struct Walk<'a> {
+    checked: &'a Checked,
     func: &'a Func,
     caught: usize,
     seen: HashSet<usize>,
@@ -82,6 +83,11 @@ impl<'a> Visit<'a> for Walk<'a> {
     fn expr(&mut self, x: &'a Expr) {
         match &x.kind {
             Kind::Call(f, _) => self.called(Target::Func(*f)),
+            Kind::Lib(Lib::Resume, on) => {
+                for f in super::steps::made_for(self.checked, &on[0].ty) {
+                    self.called(Target::Func(f));
+                }
+            }
             Kind::Host(..) => self.refused(),
             Kind::CallValue(f, _) => self.value(&f.ty),
             Kind::Each(e) => self.back(&e.back),
@@ -114,6 +120,7 @@ impl Throws {
         for (k, f) in checked.funcs.iter().enumerate() {
             let Some(func) = f else { continue };
             let mut w = Walk {
+                checked,
                 func,
                 caught: 0,
                 seen: HashSet::new(),
