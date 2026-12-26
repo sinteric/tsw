@@ -49,14 +49,10 @@ impl<'a> Visit<'a> for Walk<'a> {
 
     fn expr(&mut self, x: &'a Expr) {
         match &x.kind {
-            Kind::Call(f, _) | Kind::Closure(f) => self.uses.funcs.push(*f),
+            Kind::Call(f, _) | Kind::Closure(f) | Kind::Generator(f, _) => self.uses.funcs.push(*f),
             Kind::Host(h, _) => self.uses.hosts.push(*h),
             Kind::Each(e) => self.back(&e.back),
             Kind::Walk(w) => self.back(&w.back),
-            Kind::Lib(Lib::Resume, on) => {
-                let steps = super::steps::made_for(self.checked, &on[0].ty);
-                self.uses.funcs.extend(steps);
-            }
             Kind::Lib(Lib::Drop, on) => {
                 let resources = &self.checked.types.resources;
                 let dropped = on.iter().filter_map(|x| match x.ty.there() {

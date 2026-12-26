@@ -2900,7 +2900,9 @@ export function count(names: string[]): i64 {
 - Its type is `Generator<T>`, with the type of what it gives. It may be left
   out when a `yield` says it.
 - `yield* xs;` gives everything that a list, a text, a map, a set or another
-  generator gives. A plain `return;` ends it.
+  generator gives. A plain `return;` ends it. Each value then goes up through
+  every generator around the one that gave it, so over a deep tree with many
+  values a plain function that fills a list is faster.
 - `for (const x of g)`, `[...g]`, `Array.from(g)` and `new Set(g)` go over
   one, and `g.next()` gives `{ done: false; value }` or `{ done: true }`.
   Each goes on from where the last one stopped. For a method of a list, make

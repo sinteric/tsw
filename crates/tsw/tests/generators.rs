@@ -228,3 +228,32 @@ fn a_program_without_generators_holds_none_of_their_parts() {
     let size = |src: &str| tsw::compile(src).expect("compiles").wasm.len();
     assert_eq!(size(plain), size(named));
 }
+
+#[test]
+fn an_export_reaches_the_hosts_of_the_generators_it_makes() {
+    let src = "declare function say(n: i64): void;
+function* quiet(n: i64): Generator<i64> {
+  yield n;
+}
+function* loud(n: i64): Generator<i64> {
+  say(n);
+  yield* quiet(n);
+}
+function sum(g: Generator<i64>): i64 {
+  let all = 0;
+  for (const x of g) {
+    all += x;
+  }
+  return all;
+}
+export function a(n: i64): i64 {
+  return sum(quiet(n));
+}
+export function b(n: i64): i64 {
+  return sum(loud(n));
+}
+";
+    let out = tsw::compile(src).expect("compiles");
+    let hosts: Vec<_> = out.interface.exports.iter().map(|x| &x.hosts[..]).collect();
+    assert_eq!(hosts, [&[] as &[String], &["say".to_owned()]]);
+}
