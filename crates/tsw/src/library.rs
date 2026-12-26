@@ -237,8 +237,8 @@ fn has_pattern(src: &str) -> bool {
         match head.bytes().last() {
             Some(b')' | b']' | b'/' | b'*' | b'"' | b'\'') => false,
             Some(b) if name_byte(b) => {
-                let word = head.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
-                let word = &head[word.map_or(0, |i| i + 1)..];
+                let from = head.bytes().rposition(|b| !name_byte(b));
+                let word = &head[from.map_or(0, |i| i + 1)..];
                 BEFORE_PATTERN.contains(&word)
             }
             _ => true,

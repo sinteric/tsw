@@ -181,6 +181,33 @@ fn what_a_pattern_may_not_hold() {
 }
 
 #[test]
+fn a_pattern_with_too_many_groups_is_refused_quickly() {
+    let of = |pattern: &str| compile(&body(&format!("const x = /{pattern}/.test(s);")));
+    let deep = |n: usize| format!("{}a{}", "(?:".repeat(n), ")".repeat(n));
+    assert!(of(&deep(100)).is_ok());
+    let wide = "(a|b)*".repeat(100_000);
+    let classes = r"[(]\(".repeat(200);
+    assert!(of(&classes).is_ok());
+    for (pattern, says) in [(deep(101), "100"), (deep(200_000), "100"), (wide, "2000")] {
+        let start = std::time::Instant::now();
+        let Err(e) = of(&pattern) else {
+            panic!("compiled")
+        };
+        assert_eq!(e.rule, Some("regex-size"), "{e}");
+        assert!(e.msg.contains(says), "{e}");
+        assert!(start.elapsed().as_secs() < 2, "{e}");
+    }
+}
+
+#[test]
+fn a_slash_after_any_character_is_read() {
+    for before in ["\u{1F600}", "\u{10ffff}", "é", "가"] {
+        let e = first(&format!("export function f(): void {{ {before}/a/ }}"));
+        assert_eq!(e.rule, Some("valid-syntax"), "{e}");
+    }
+}
+
+#[test]
 fn letters_that_mean_themselves_need_no_flag() {
     for pattern in [
         r"/\-\_\@\#\ \%/",

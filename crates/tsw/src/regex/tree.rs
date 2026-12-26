@@ -13,6 +13,8 @@ use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, HirKind};
 
 use super::set::Set;
 
+const DEEPEST: usize = 100;
+const MOST_GROUPS: usize = 2000;
 const HALVES: std::ops::RangeInclusive<u32> = 0xd800..=0xdfff;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +120,7 @@ pub(super) fn read(lit: &RegExpLiteral<'_>) -> Read<Tree> {
     let from = lit.span.start + 1;
     let end = Span::empty(lit.span.end);
     check_flags(flags, lit.span)?;
+    check_groups(text, from)?;
     if !flags.contains(RegExpFlags::U)
         && let Some((at, part)) = needs_u(text)
     {
@@ -173,6 +176,37 @@ fn check_flags(flags: RegExpFlags, span: Span) -> Read<()> {
     ] {
         if flags.contains(flag) {
             return left_out(span, why);
+        }
+    }
+    Ok(())
+}
+
+fn check_groups(text: &str, from: u32) -> Read<()> {
+    let (mut open, mut count, mut in_class) = (0_usize, 0, false);
+    let mut bytes = text.bytes().enumerate();
+    while let Some((at, b)) = bytes.next() {
+        match b {
+            b'\\' => {
+                bytes.next();
+            }
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'(' if !in_class => {
+                open += 1;
+                count += 1;
+                let why = if open > DEEPEST {
+                    format!("a pattern nests at most {DEEPEST} groups")
+                } else if count > MOST_GROUPS {
+                    format!("a pattern has at most {MOST_GROUPS} groups")
+                } else {
+                    continue;
+                };
+                let more = "take it apart into several patterns";
+                let span = Span::sized(from + at as u32, 1);
+                return refuse(span, "regex-size", format!("{why}: {more}"));
+            }
+            b')' if !in_class => open = open.saturating_sub(1),
+            _ => {}
         }
     }
     Ok(())

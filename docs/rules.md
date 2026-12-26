@@ -2561,7 +2561,8 @@ export function command(line: string): string {
 
 A repeat of a part with a choice in it is written out as many times as it says,
 so one of a large count would make a large module. One character or class
-repeated, such as `\d{1,5000}`, is counted and costs nothing.
+repeated, such as `\d{1,5000}`, is counted and costs nothing. A pattern has at
+most 2,000 groups, of which 100 inside one another.
 
 ```ts reject regex-size
 export function hex(text: string): boolean {
