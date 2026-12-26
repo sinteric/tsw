@@ -1,4 +1,4 @@
-use crate::wit::{Field, FuncType, Tag, WIT_DEPTH, Wit};
+use crate::wit::{DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
 use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +113,7 @@ fn lex(text: &str) -> Result<Lexed, String> {
             toks.push((Tok::Arrow, line, i));
             continue;
         }
-        if "{}()<>[]|:;,=*?".contains(c) {
+        if "{}()<>[]|:;,=*?.".contains(c) {
             toks.push((Tok::Punct(c), line, i));
             continue;
         }
@@ -643,7 +643,7 @@ impl Reader<'_> {
                 return self.fail("`readonly` once");
             }
             return match self.postfix()? {
-                Arm::Ty(w @ Wit::List(_)) => Ok(Arm::Ty(w)),
+                Arm::Ty(w @ (Wit::List(_) | Wit::Tuple(_))) => Ok(Arm::Ty(w)),
                 _ => self.fail("a list, `readonly T[]`"),
             };
         }
@@ -682,6 +682,72 @@ impl Reader<'_> {
         Ok(w)
     }
 
+    fn tuple(&mut self) -> Result<Wit, String> {
+        self.punct('[')?;
+        let mut parts = vec![self.ty()?];
+        while self.is_punct(',') {
+            self.at += 1;
+            parts.push(self.ty()?);
+        }
+        self.punct(']')?;
+        Ok(Wit::Tuple(parts))
+    }
+
+    fn map(&mut self, kind: MapKind) -> Result<Wit, String> {
+        self.at += 2;
+        let k = self.ty()?;
+        self.punct(',')?;
+        let v = self.ty()?;
+        self.punct('>')?;
+        Ok(Wit::Map(kind, Box::new(k), Box::new(v)))
+    }
+
+    fn partial(&mut self) -> Result<Wit, String> {
+        let line = self.line();
+        self.at += 2;
+        let Wit::Map(MapKind::Record, k, v) = self.ty()? else {
+            return Err(format!(
+                "line {line}: `Partial` is for a `Record`, `Partial<Record<K, V>>`"
+            ));
+        };
+        self.punct('>')?;
+        Ok(Wit::Map(MapKind::Partial, k, v))
+    }
+
+    fn own(&mut self) -> Result<Option<Wit>, String> {
+        let Some(Tok::Word(w)) = self.peek() else {
+            return Ok(None);
+        };
+        let kept = w.starts_with("Readonly");
+        if matches!(w.as_str(), "ReadonlyMap" | "ReadonlySet") {
+            self.only_read()?;
+        }
+        match w.strip_prefix("Readonly").unwrap_or(w) {
+            "Map" => self.map(MapKind::Map),
+            "Set" => {
+                self.at += 2;
+                let t = self.ty()?;
+                self.punct('>')?;
+                Ok(Wit::Set(Box::new(t)))
+            }
+            "Record" if !kept => self.map(MapKind::Record),
+            "Partial" if !kept => self.partial(),
+            _ => return Ok(None),
+        }
+        .map(Some)
+    }
+
+    fn date(&mut self) -> Result<Wit, String> {
+        self.at += 2;
+        match self.peek() {
+            Some(Tok::Word(w)) if let Some(kind) = DateKind::named(w) => {
+                self.at += 1;
+                Ok(Wit::Date(kind))
+            }
+            _ => self.fail("a type of `Temporal`"),
+        }
+    }
+
     fn primary(&mut self) -> Result<Wit, String> {
         if self.is_punct('(') {
             self.at += 1;
@@ -691,6 +757,12 @@ impl Reader<'_> {
         }
         if self.is_punct('{') {
             return self.record();
+        }
+        if self.is_punct('[') {
+            return self.tuple();
+        }
+        if self.is_word("Temporal") && self.peek_at(1) == Some(&Tok::Punct('.')) {
+            return self.date();
         }
         if let Some(Tok::Text(s)) = self.peek() {
             let w = Wit::Enum(None, vec![s.clone()]);
@@ -704,6 +776,9 @@ impl Reader<'_> {
             }
             if self.is_word("ReadonlyArray") {
                 return Ok(Wit::List(Box::new(self.inside()?)));
+            }
+            if let Some(w) = self.own()? {
+                return Ok(w);
             }
         }
         let n = self.name()?;

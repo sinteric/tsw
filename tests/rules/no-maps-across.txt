@@ -1,1 +1,0 @@
-1:40: Map<string, i64> cannot cross to the host: pass a list of records with the key in a field [no-maps-across]

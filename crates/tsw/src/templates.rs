@@ -74,8 +74,18 @@ fn bind(
             names.push((h.clone(), n.clone()));
             true
         }
-        (Wit::List(a), Wit::List(b)) | (Wit::Option(a), Wit::Option(b)) => {
-            bind(a, b, params, binds, names)
+        (Wit::List(a), Wit::List(b))
+        | (Wit::Option(a), Wit::Option(b))
+        | (Wit::Set(a), Wit::Set(b)) => bind(a, b, params, binds, names),
+        (Wit::Tuple(xs), Wit::Tuple(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys)
+                    .all(|(a, b)| bind(a, b, params, binds, names))
+        }
+        (Wit::Map(m, j, a), Wit::Map(n, k, b)) => {
+            m == n && bind(j, k, params, binds, names) && bind(a, b, params, binds, names)
         }
         (Wit::Record(xs), Wit::Record(ys)) => bind_fields(xs, ys, params, binds, names),
         (Wit::Tagged(m, s, xs), Wit::Tagged(n, t, ys)) if s == t => {
@@ -132,6 +142,9 @@ fn fill(t: &Wit, params: &[String], args: &[Wit], shown: &[String]) -> Wit {
         },
         Wit::List(w) => Wit::List(Box::new(each(w))),
         Wit::Option(w) => Wit::Option(Box::new(each(w))),
+        Wit::Set(w) => Wit::Set(Box::new(each(w))),
+        Wit::Tuple(ws) => Wit::Tuple(ws.iter().map(each).collect()),
+        Wit::Map(kind, k, v) => Wit::Map(*kind, Box::new(each(k)), Box::new(each(v))),
         Wit::Record(fs) => Wit::Record(fields(fs)),
         Wit::Func(f) => Wit::Func(Box::new(FuncType {
             params: fields(&f.params),
@@ -187,7 +200,9 @@ fn uses(t: &Wit, p: &str) -> bool {
     let one = [p.to_owned()];
     match t {
         Wit::Handle(h) | Wit::Enum(Some(h), _) => mentions(h, &one),
-        Wit::List(w) | Wit::Option(w) => uses(w, p),
+        Wit::List(w) | Wit::Option(w) | Wit::Set(w) => uses(w, p),
+        Wit::Tuple(ws) => ws.iter().any(|w| uses(w, p)),
+        Wit::Map(_, k, v) => uses(k, p) || uses(v, p),
         Wit::Record(fs) => fs.iter().any(|f| uses(&f.ty, p)),
         Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).any(|f| uses(&f.ty, p)),
         Wit::Func(f) => {

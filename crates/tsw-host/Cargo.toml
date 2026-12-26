@@ -12,6 +12,8 @@ wasmi = ["dep:wasmi"]
 wasmtime = ["dep:wasmtime"]
 
 [dependencies]
+indexmap.workspace = true
+jiff.workspace = true
 rust_decimal.workspace = true
 tsw = { path = "../tsw", default-features = false }
 tsw-host-derive = { path = "../tsw-host-derive" }

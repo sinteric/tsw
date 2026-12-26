@@ -1,1 +1,0 @@
-1:30: [string, i64] cannot cross to the host, which knows a value by its name: use an object type with a name for each value [no-tuples-across]

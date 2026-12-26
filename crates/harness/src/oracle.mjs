@@ -870,8 +870,11 @@ function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k);
 async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
 function __copy(v) {
   if (Array.isArray(v)) return v.map(__copy);
-  if (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
-    const o = {};
+  if (v instanceof Map) return new Map([...v].map(__copy));
+  if (v instanceof Set) return new Set([...v].map(__copy));
+  const plain = v !== null && typeof v === "object" ? Object.getPrototypeOf(v) : undefined;
+  if (plain === Object.prototype || plain === null) {
+    const o = Object.create(plain);
     for (const k of Object.keys(v)) o[k] = __copy(v[k]);
     return o;
   }

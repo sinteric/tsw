@@ -1,10 +1,10 @@
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
-use crate::wit::{Field, FuncType, Interface, Item, Tag, WIT_DEPTH, Wit};
+use crate::wit::{DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, Wit};
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 5;
+pub const INTERFACE_FORMAT: u32 = 6;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -153,6 +153,30 @@ fn wit(w: &Wit, out: &mut Vec<u8>) {
         }
         Wit::Decimal => out.push(15),
         Wit::Places => out.push(16),
+        Wit::Tuple(parts) => {
+            out.push(22);
+            count(parts.len(), out);
+            for p in parts {
+                wit(p, out);
+            }
+        }
+        Wit::Map(kind, k, v) => {
+            out.push(match kind {
+                MapKind::Map => 23,
+                MapKind::Record => 24,
+                MapKind::Partial => 25,
+            });
+            wit(k, out);
+            wit(v, out);
+        }
+        Wit::Set(x) => {
+            out.push(26);
+            wit(x, out);
+        }
+        Wit::Date(kind) => {
+            out.push(27);
+            kind.name().encode(out);
+        }
         Wit::Tagged(n, tag, cs) => {
             out.push(14);
             type_name(n.as_ref(), out);
@@ -295,6 +319,18 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         }
         15 => Wit::Decimal,
         16 => Wit::Places,
+        22 => {
+            let mut parts = Vec::new();
+            for _ in 0..r.read_var_u32().ok()? {
+                parts.push(read_wit(r, depth + 1)?);
+            }
+            Wit::Tuple(parts)
+        }
+        23 => Wit::Map(MapKind::Map, inner(r)?, inner(r)?),
+        24 => Wit::Map(MapKind::Record, inner(r)?, inner(r)?),
+        25 => Wit::Map(MapKind::Partial, inner(r)?, inner(r)?),
+        26 => Wit::Set(inner(r)?),
+        27 => Wit::Date(DateKind::named(&text(r)?)?),
         _ => return None,
     })
 }

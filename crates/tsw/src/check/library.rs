@@ -572,3 +572,52 @@ impl<'s> Check<'s> {
         Ok(Some(made.with(gives.known)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
+    use oxc_span::{SourceType, Span};
+
+    use super::super::{Check, Input};
+    use crate::compiler::deep_stack;
+    use crate::{leaves, library};
+
+    #[test]
+    fn every_function_compiles() {
+        let src = library::whole_text();
+        let wrong: Vec<String> = deep_stack(false, &|| wrong_in(&src));
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    fn wrong_in(src: &str) -> Vec<String> {
+        let alloc = Allocator::default();
+        let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
+        let sem = SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(&ret.program);
+        let sharing = leaves::share(&sem.semantic);
+        let input = Input {
+            src,
+            alloc: &alloc,
+            scoping: sem.semantic.scoping(),
+            sharing: &sharing,
+            entry_from: 0,
+            library_from: 0,
+            world: None,
+        };
+        let mut cx = Check::new(&input, [].into());
+        cx.program(&ret.program);
+        let plain = cx.gfns.iter().filter(|(_, f)| f.params.is_empty());
+        let mut names: Vec<&str> = plain.map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        assert!(names.len() > 500, "only {} functions", names.len());
+        for name in names {
+            let made = cx.inst_fn(name, vec![], Span::default());
+            cx.told(made);
+        }
+        cx.run_jobs();
+        cx.diags.iter().map(ToString::to_string).collect()
+    }
+}

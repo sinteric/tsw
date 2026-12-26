@@ -7,7 +7,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, HostId, Kind, Target};
-use crate::library::{DATES, PREFIX};
+use crate::library::{DATES, PLAIN_TEXT, PREFIX};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Num, Own, Seal, Ty};
 
@@ -348,7 +348,11 @@ impl<'s> Check<'s> {
         args.counted()?;
         let shape = self.first_shape(args);
         let formed = self.library_fn(kind, &format!("{method}${shape}"));
-        let Some(name) = formed.or_else(|| self.library_fn(kind, method)) else {
+        let plain = match method {
+            "toString" if c.arguments.is_empty() => PLAIN_TEXT,
+            method => method,
+        };
+        let Some(name) = formed.or_else(|| self.library_fn(kind, plain)) else {
             let part = self.date_part(kind, method).is_some();
             if part || self.date_field(&on.ty, method) {
                 return fail_fix(
@@ -443,7 +447,8 @@ impl<'s> Check<'s> {
     pub(crate) fn own_text(&mut self, x: Expr) -> C<Expr> {
         let own = self.t.own(&x.ty).expect("a date or a pattern has a text");
         let name = self
-            .library_fn(own.kind, "toString")
+            .library_fn(own.kind, PLAIN_TEXT)
+            .or_else(|| self.library_fn(own.kind, "toString"))
             .expect("a date or a pattern has a text");
         let span = x.span;
         self.date_call(name, vec![x], span)

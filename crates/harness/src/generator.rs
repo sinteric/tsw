@@ -110,6 +110,14 @@ const WIDE_INTS: [(&str, u32, &str, &str); 7] = [
     ("u64", 64, "0", "18446744073709551615"),
 ];
 
+const CELL: &str = "declare class Cell<T> {
+  get(): T;
+  set(v: T): void;
+}
+declare function cell<T>(v: T): Cell<T>;
+
+";
+
 const SIZES: &str = "type Size = \"s\" | \"m\" | \"l\";
 
 function sizeOf(n: i64): Size {

@@ -34,6 +34,7 @@ impl Out<'_> {
             Ty::Num(n) => vec![n.val()],
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.cflat(&w.flat()),
             Ty::Struct(i, _) => self.t.structs[*i]
                 .fields
                 .iter()
@@ -134,6 +135,7 @@ impl Out<'_> {
                 (w, w)
             }
             Ty::Str | Ty::Array(..) => (8, 4),
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.size_align(&w.flat()),
             Ty::Struct(i, _) => {
                 let (s, a, _) = self.case_layout(self.t.fields(*i).iter().map(|(_, t)| t));
                 (s, a)

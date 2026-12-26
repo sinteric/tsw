@@ -3,6 +3,7 @@ use std::sync::Arc;
 use rust_decimal::Decimal;
 use tsw::{Field, HOST_FN, Wit};
 
+use crate::dates::date_parts;
 use crate::engine::{Block, HostCall};
 pub use crate::engine::{Raw, RawTy};
 use crate::error::Error;
@@ -68,7 +69,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I64);
             out(RawTy::I64);
         }
-        Wit::String | Wit::List(_) => {
+        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => {
             out(RawTy::I32);
             out(RawTy::I32);
         }
@@ -81,6 +82,8 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I32);
             flat_each(x, out);
         }
+        Wit::Tuple(ws) => ws.iter().for_each(|w| flat_each(w, out)),
+        Wit::Date(kind) => date_parts(*kind).iter().for_each(|w| flat_each(w, out)),
         Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) => out(RawTy::I32),
         Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
@@ -177,7 +180,9 @@ fn case_of(cs: &[Wit], i: u32) -> Result<&Wit, Error> {
 
 pub fn flat_len(w: &Wit) -> usize {
     match w {
-        Wit::String | Wit::List(_) | Wit::Decimal => 2,
+        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) | Wit::Decimal => 2,
+        Wit::Tuple(ws) => ws.iter().map(flat_len).sum(),
+        Wit::Date(kind) => date_parts(*kind).iter().map(flat_len).sum(),
         Wit::Record(fs) => fs.iter().map(|f| flat_len(&f.ty)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
         Wit::Tagged(_, _, cs) => {
@@ -216,14 +221,10 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             let n = tag_size(cs.len());
             (n, n)
         }
-        Wit::String | Wit::List(_) => (8, 4),
-        Wit::Record(fs) => {
-            let mut o = Offsets::default();
-            for f in fs {
-                o.next(&f.ty);
-            }
-            o.end()
-        }
+        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => (8, 4),
+        Wit::Record(fs) => layout(fs.iter().map(|f| &f.ty)),
+        Wit::Tuple(ws) => layout(ws),
+        Wit::Date(kind) => layout(date_parts(*kind)),
         Wit::Option(x) => {
             let (s, a) = size_align(x);
             (align_to(align_to(1, a).saturating_add(s), a), a)
@@ -261,7 +262,7 @@ impl Offsets {
     }
 }
 
-fn layout(ws: &[Wit]) -> (u32, u32) {
+pub(crate) fn layout<'w>(ws: impl IntoIterator<Item = &'w Wit>) -> (u32, u32) {
     let mut o = Offsets::default();
     for w in ws {
         o.next(w);
@@ -372,7 +373,7 @@ fn decimal_words(d: Decimal) -> (u64, u64) {
     )
 }
 
-fn not_wit(want: &str, w: &Wit) -> Error {
+pub(crate) fn not_wit(want: &str, w: &Wit) -> Error {
     Error::ty(format!("want {want}, the interface has {w:?}"))
 }
 
@@ -666,8 +667,15 @@ impl<'g, 's> Reader<'g, 's> {
         let Wit::List(el) = w else {
             return Err(not_wit("list", w));
         };
+        self.items(size_align(el).0, |r| f(r, el))
+    }
+
+    pub(crate) fn items<X>(
+        &mut self,
+        s: u32,
+        mut f: impl FnMut(&mut Reader<'_, '_>) -> Result<X, Error>,
+    ) -> Result<Vec<X>, Error> {
         let (p, n) = self.pair()?;
-        let (s, _) = size_align(el);
         let span = n
             .checked_mul(s.max(1))
             .ok_or_else(|| Error::ty("list over 4 GiB"))?;
@@ -676,7 +684,7 @@ impl<'g, 's> Reader<'g, 's> {
         }
         let mut out = Vec::new();
         for i in 0..n {
-            out.push(f(&mut self.at(add(p, i * s)?), el)?);
+            out.push(f(&mut self.at(add(p, i * s)?))?);
         }
         Ok(out)
     }
@@ -717,18 +725,24 @@ impl<'g, 's> Reader<'g, 's> {
         let Wit::Record(fs) = w else {
             return Err(not_wit("record", w));
         };
+        let mut names = fs.iter().map(|f| f.name.as_str());
+        self.parts(fs.iter().map(|f| &f.ty), |w, r| {
+            f(names.next().unwrap_or_default(), w, r)
+        })
+    }
+
+    pub(crate) fn parts<'w>(
+        &mut self,
+        ws: impl IntoIterator<Item = &'w Wit>,
+        mut f: impl FnMut(&Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         match self.src {
-            Src::Flat(_) => self.inner(|r| {
-                for fd in fs {
-                    f(&fd.name, &fd.ty, r)?;
-                }
-                Ok(())
-            }),
+            Src::Flat(_) => self.inner(|r| ws.into_iter().try_for_each(|w| f(w, r))),
             Src::Mem(p) => {
                 let mut o = Offsets::default();
-                for fd in fs {
-                    let at = add(p, o.next(&fd.ty))?;
-                    f(&fd.name, &fd.ty, &mut self.at(at))?;
+                for w in ws {
+                    let at = add(p, o.next(w))?;
+                    f(w, &mut self.at(at))?;
                 }
                 Ok(())
             }
@@ -1090,14 +1104,22 @@ impl<'a> Writer<'a> {
         let Wit::List(el) = w else {
             return Err(not_wit("list", w));
         };
-        let (size, align) = size_align(el);
+        self.items(size_align(el), xs, |x, wr| f(x, el, wr))
+    }
+
+    pub(crate) fn items<X>(
+        &mut self,
+        (size, align): (u32, u32),
+        xs: impl ExactSizeIterator<Item = X>,
+        mut f: impl FnMut(X, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let n = u32::try_from(xs.len()).map_err(|_| Error::ty("list too long"))?;
         let bytes = n
             .checked_mul(size)
             .ok_or_else(|| Error::ty("list over 4 GiB"))?;
         let p = realloc(self.g, align, bytes)?;
         for (i, x) in (0..n).zip(xs) {
-            f(x, el, &mut self.at(add(p, i * size)?))?;
+            f(x, &mut self.at(add(p, i * size)?))?;
         }
         self.pair(p, n)
     }
@@ -1140,21 +1162,28 @@ impl<'a> Writer<'a> {
         let Wit::Record(fs) = w else {
             return Err(not_wit("record", w));
         };
+        let mut names = fs.iter().map(|f| f.name.as_str());
+        self.parts(fs.iter().map(|f| &f.ty), |w, wr| {
+            f(names.next().unwrap_or_default(), w, wr)
+        })
+    }
+
+    pub(crate) fn parts<'w>(
+        &mut self,
+        ws: impl IntoIterator<Item = &'w Wit>,
+        mut f: impl FnMut(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         match self.dst {
-            Dst::Flat(_) => {
-                for fd in fs {
-                    f(&fd.name, &fd.ty, self)?;
-                }
-            }
+            Dst::Flat(_) => ws.into_iter().try_for_each(|w| f(w, self)),
             Dst::Mem(p) => {
                 let mut o = Offsets::default();
-                for fd in fs {
-                    let at = add(p, o.next(&fd.ty))?;
-                    f(&fd.name, &fd.ty, &mut self.at(at))?;
+                for w in ws {
+                    let at = add(p, o.next(w))?;
+                    f(w, &mut self.at(at))?;
                 }
+                Ok(())
             }
         }
-        Ok(())
     }
 
     pub fn tagged(

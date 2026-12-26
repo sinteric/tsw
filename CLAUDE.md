@@ -248,6 +248,11 @@ call, so the budget covers the work between two awaits.
     after each call of one, and the jumps through `finally`.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
+    `crossed.rs` walks every type that crosses. For a map, a set, a record and a
+    date among them, `check/wires.rs` makes the library functions that take one
+    apart and put it together again (`tsw$Map$_out`, `tsw$Map$_in`, which gives
+    `null` for a value that is none), and `write/wires.rs` writes what those give
+    in the layout of the host.
     `write/crossing.rs` lists the function types that cross, one for each
     shape the host sees. An array's `Seal` (`types.rs`) says whether it can
     change, is held readonly by tsw alone or is written `readonly`, which
@@ -480,7 +485,21 @@ call, so the budget covers the work between two awaits.
     `tsw_host::Decimal`, `rust_decimal`'s type, at the host; a `Places`
     crosses as `Wit::Places`, a count from 0 to 28, `tsw_host::Places` at the
     host. Either one that the program does not make stops the program where
-    it comes in, and the host refuses one from the program. The compiler writes `tsw::ABI_VERSION` into each
+    it comes in, and the host refuses one from the program.
+    A tuple crosses as `Wit::Tuple` and is a Rust tuple of up to 8 parts, a
+    `Map` as `Wit::Map(MapKind, key, value)` and is an `IndexMap` or a
+    `BTreeMap`, a `Record` the same with a `Dict` around it, a `Partial` of one
+    with a `PartialDict`, a `Set` as `Wit::Set` and is an `IndexSet` or a
+    `BTreeSet`, and a date as `Wit::Date(DateKind)` and is the type of the crate
+    `jiff` (`tsw_host::jiff` and `tsw_host::indexmap` are the versions it uses).
+    `Val` has a form of each. `HashMap` is left out, since its order is another
+    one in every run. `crates/tsw-host/src/collections.rs` and
+    `crates/tsw-host/src/dates.rs` hold them. `world()` refuses a key that is not
+    a number, a boolean, a string or an enum, or one of those or `null`, and a
+    `Record`'s key that is not a string or an enum. A key twice, a `Record`
+    without one of its named keys and a date that is none stop the program where
+    they come in, and the host refuses them from the program; a date or a
+    duration past what `jiff` holds is an `Error::Type`. The compiler writes `tsw::ABI_VERSION` into each
     module (custom section `tsw.abi`, read by `tsw::abi_version`), and
     `tsw-host` refuses a module without that version, and at instantiation
     it checks every import and export of the module against the types its
@@ -577,6 +596,9 @@ call, so the budget covers the work between two awaits.
     and of base64, UTF-8 and a `u8[]` crossing to and from the host against the
     crate `base64` and `std`, from `crates/bench/apps/bytes.ts`
     (`cargo run --release -p bench --bin bytes`),
+    and of maps, sets and dates crossing to and from the host against lists and
+    texts, from `crates/bench/apps/crossing.ts`
+    (`cargo run --release -p bench --bin crossing`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -682,7 +704,9 @@ that `crates/harness/package-lock.json` pins.
 - `crates/tsw/tests/library.rs`: the library's text cannot close what a
   program left open, every method of it is in `tsw.d.ts`, a module holds only
   the parts it uses, the errors of its methods, of `new Array` and of `fill`,
-  and the fixes of `substring`, `isNaN` and a `$` in new text.
+  and the fixes of `substring`, `isNaN` and a `$` in new text. A unit test in
+  `check/library.rs` compiles every function of the library that has no type
+  parameters, whether a program uses it or not.
   `tests/corpus/list_methods.ts`, `tests/corpus/list_changes.ts`,
   `tests/corpus/text_methods.ts` and `tests/corpus/number_helpers.ts` run them
   against Node, and generated programs use them too
@@ -979,6 +1003,15 @@ that `crates/harness/package-lock.json` pins.
   kept functions under the nesting limit, `switch` with a `default`,
   the statement forms of `await`, names that hide a function, and what a
   kept function captures.
+- `crates/tsw-host/tests/whole_types.rs`: on wasmi and on wasmtime, tuples,
+  maps, sets, records and dates both ways, typed and as `Val`, inside each
+  other and in records, as an async answer, in a world's declarations and
+  through a generic host function, and what `world()` and the host refuse.
+  `crates/tsw-host/tests/broken_values.rs`: a host that gives a key twice, a
+  record without a key, or a date, a zone or a duration that is none stops the
+  program, and a host refuses the same from a program.
+  `tests/corpus/crossing.ts` sends each kind through a `Cell` next to Node, and
+  so do the generated programs with maps, records, dates and JSON.
 - `crates/tsw-host/tests/function_values.rs`: on wasmi and on wasmtime,
   function values in records, lists, class fields and `T | null` fields, a
   host function's name used as a value, functions returned with the consts

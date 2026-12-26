@@ -1,7 +1,7 @@
 use oxc_span::Span;
 
 use crate::library::DATES;
-use crate::types::{Ro, Shape, Ty};
+use crate::types::{Own, Ro, Ty};
 
 use super::regex::{MATCH, PATTERN};
 use super::{C, Check, fail};
@@ -92,34 +92,7 @@ impl Check<'_> {
             );
         }
         if let Some(own) = &st.own {
-            return fail(
-                span,
-                "no-maps-across",
-                format!(
-                    "{} cannot cross to the host: pass {}",
-                    st.name,
-                    match own.family() {
-                        kind if DATES.contains(&kind) => "its text, `${x}`",
-                        PATTERN => "its text, `x.source`",
-                        MATCH => "a list of its texts, `[...m]`",
-                        "Map" => "a list of records with the key in a field",
-                        "Set" => "a list, `[...s]`",
-                        "Record" | "Partial" => "a list of records with the key in a field",
-                        "Keyed" => "an object type with a field for each key",
-                        _ => "a list of what it gives, `[...x]`",
-                    }
-                ),
-            );
-        }
-        if st.shape == Shape::Tuple {
-            return fail(
-                span,
-                "no-tuples-across",
-                format!(
-                    "{} cannot cross to the host, which knows a value by its name: use an object type with a name for each value",
-                    st.name
-                ),
-            );
+            return self.crossing_own(own, &st.name, span, seen);
         }
         let key = Ty::Struct(i, Ro::Mut);
         if seen.contains(&key) {
@@ -138,5 +111,25 @@ impl Check<'_> {
         }
         seen.pop();
         Ok(())
+    }
+
+    fn crossing_own(&self, own: &Own, name: &str, span: Span, seen: &mut Vec<Ty>) -> C<()> {
+        let instead = match own.family() {
+            "Map" | "Set" | "Record" | "Partial" | "Keyed" => {
+                return own
+                    .args
+                    .iter()
+                    .try_for_each(|t| self.crossing_in(t, span, seen));
+            }
+            kind if DATES.contains(&kind) => return Ok(()),
+            PATTERN => "its text, `x.source`",
+            MATCH => "a list of its texts, `[...m]`",
+            _ => "a list of what it gives, `[...x]`",
+        };
+        fail(
+            span,
+            "stays-in-program",
+            format!("{name} cannot cross to the host: pass {instead}"),
+        )
     }
 }

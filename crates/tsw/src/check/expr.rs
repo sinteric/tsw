@@ -573,7 +573,7 @@ impl<'s> Check<'s> {
             if let Some((st, ro)) = self.t.tuple(want) {
                 return self.tuple(a, (st, ro));
             }
-            if self.t.open(want) {
+            if matches!(want, Ty::Array(..)) && self.t.open(want) {
                 return self.open_list(a, want);
             }
         }

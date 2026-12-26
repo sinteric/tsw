@@ -1,3 +1,5 @@
+use tsw::{Wit, compile};
+
 fn errors(src: &str) -> Vec<String> {
     let Err(e) = tsw::compile(src) else {
         return vec![];
@@ -180,16 +182,24 @@ export function run(n: i64): i64 {
 }
 
 #[test]
-fn a_tuple_does_not_cross_to_the_host() {
-    let host = "declare function give(p: [i64, i64]): void;
-export function run(n: i64): void {
-  give([n, 1]);
+fn a_tuple_crosses_to_the_host() {
+    let src = "declare function give(p: [i64, string | null]): void;
+export function take(rows: [string, i64][]): [i64, boolean] {
+  give([rows.length, null]);
+  return [1, true];
 }
 ";
-    assert_eq!(errors(host), ["1:23 no-tuples-across"]);
-    let export = "export function take(rows: [string, i64][]): i64 {
-  return rows.length;
-}
+    let iface = compile(src).unwrap_or_else(|e| panic!("{e}")).interface;
+    let given = Wit::Tuple(vec![Wit::S64, Wit::Option(Box::new(Wit::String))]);
+    assert_eq!(iface.imports[0].func.params[0].ty, given);
+    let row = Wit::Tuple(vec![Wit::String, Wit::S64]);
+    assert_eq!(iface.exports[0].func.params[0].ty, Wit::List(Box::new(row)));
+    assert_eq!(
+        iface.exports[0].func.result,
+        Some(Wit::Tuple(vec![Wit::S64, Wit::Bool]))
+    );
+    let own = "class Row { id: i64 = 0; }
+export function take(row: [i64, Row]): void {}
 ";
-    assert_eq!(errors(export), ["1:22 no-tuples-across"]);
+    assert_eq!(errors(own), ["2:22 no-classes-across"]);
 }

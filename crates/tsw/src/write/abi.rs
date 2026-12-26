@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
@@ -289,7 +291,7 @@ impl<'c> Out<'c> {
         self.get(d);
     }
 
-    fn get(&mut self, l: u32) {
+    pub(crate) fn get(&mut self, l: u32) {
         self.e(I::LocalGet(l));
     }
 
@@ -298,7 +300,7 @@ impl<'c> Out<'c> {
         self.alloc_raw(size)
     }
 
-    fn alloc_raw(&mut self, size: u32) -> u32 {
+    pub(crate) fn alloc_raw(&mut self, size: u32) -> u32 {
         self.e(I::I32Const(size as i32));
         self.e(I::I32Const(TID_RAW));
         self.e(I::Call(self.fb + F_ALLOC));
@@ -313,7 +315,7 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    fn guard_count(&mut self, n: u32, size: u32) {
+    pub(crate) fn guard_count(&mut self, n: u32, size: u32) {
         if size > 1 {
             self.get(n);
             self.e(I::I32Const((MAX_BYTES as u32 / size) as i32));
@@ -322,7 +324,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn spill_to(&mut self, t: &Ty) -> u32 {
+    pub(crate) fn spill_to(&mut self, t: &Ty) -> u32 {
         let vals = t.vals();
         let l = self.n_params + self.locals.len() as u32;
         self.locals.extend(vals.iter().copied());
@@ -332,7 +334,7 @@ impl<'c> Out<'c> {
         l
     }
 
-    fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
+    pub(crate) fn lower_mem(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
         match t {
             Ty::Num(n) => {
                 self.get(addr);
@@ -370,6 +372,9 @@ impl<'c> Out<'c> {
                 }
             }
             Ty::Array(el, ..) => self.lower_list(el, v, addr, off),
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
+                self.lower_wire(&Rc::clone(w), v, addr, off);
+            }
             Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lower_tagged(*u, v, addr, off),
             Ty::Null(x, _) => self.lower_option(x, v, addr, off),
@@ -463,7 +468,7 @@ impl<'c> Out<'c> {
         });
     }
 
-    fn list_loop_head(&mut self, arr: u32, n: u32) -> (u32, u32, u32) {
+    pub(crate) fn list_loop_head(&mut self, arr: u32, n: u32) -> (u32, u32, u32) {
         let data = self.tmp(ValType::I32);
         self.get(arr);
         self.e(I::I32Load(ma(8, 2)));
@@ -481,7 +486,7 @@ impl<'c> Out<'c> {
         (i, data, at)
     }
 
-    fn list_loop_tail(&mut self, i: u32) {
+    pub(crate) fn list_loop_tail(&mut self, i: u32) {
         self.get(i);
         self.e(I::I32Const(1));
         self.e(I::I32Add);
@@ -491,7 +496,7 @@ impl<'c> Out<'c> {
         self.e(I::End);
     }
 
-    fn lift_mem(&mut self, t: &Ty, addr: u32, off: u32) {
+    pub(crate) fn lift_mem(&mut self, t: &Ty, addr: u32, off: u32) {
         match t {
             Ty::Num(n) => {
                 self.get(addr);
@@ -525,6 +530,9 @@ impl<'c> Out<'c> {
             Ty::Array(el, ..) => {
                 let a = self.lift_list(el, addr, off);
                 self.get(a);
+            }
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
+                self.lift_wire(&Rc::clone(w), addr, off);
             }
             Ty::Struct(i, _) => self.lift_record(*i, addr, off),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lift_tagged(*u, addr, off),
@@ -624,7 +632,7 @@ impl<'c> Out<'c> {
         arr
     }
 
-    fn list_block_check(&mut self, p: u32, n: u32, size: u32, align: u32) {
+    pub(crate) fn list_block_check(&mut self, p: u32, n: u32, size: u32, align: u32) {
         if size == 0 {
             return;
         }
@@ -676,6 +684,9 @@ impl<'c> Out<'c> {
                     self.e(I::I64Load(ma(off + o, 3)));
                 }
             }
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
+                self.flat_from_mem(&Rc::clone(w).flat(), addr, off);
+            }
             Ty::Struct(i, _) => {
                 let fields = self.t.structs[*i].fields.clone();
                 for ((_, ft), fo) in fields.iter().zip(self.field_offsets(*i)) {
@@ -699,6 +710,9 @@ impl<'c> Out<'c> {
 
     fn flat_to_mem(&mut self, t: &Ty, flat: &mut impl Iterator<Item = u32>, addr: u32, off: u32) {
         match t {
+            Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
+                self.flat_to_mem(&Rc::clone(w).flat(), flat, addr, off);
+            }
             Ty::Struct(i, _) => {
                 let fields = self.t.structs[*i].fields.clone();
                 for ((_, ft), fo) in fields.iter().zip(self.field_offsets(*i)) {

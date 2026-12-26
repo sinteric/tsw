@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use super::CELL;
+
 struct Gen<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -33,7 +35,7 @@ pub fn generate_records(bytes: &[u8]) -> String {
         bytes,
         at: 0,
         out: format!(
-            "type Name = {names};\n\nfunction named(n: i64): Name {{\n  const all: Name[] = [{}];\n  return all[n % 5] ?? \"low\";\n}}\n\n",
+            "type Name = {names};\n\n{CELL}function named(n: i64): Name {{\n  const all: Name[] = [{}];\n  return all[n % 5] ?? \"low\";\n}}\n\n",
             NAMES.map(|n| format!("\"{n}\"")).join(", ")
         ),
         fresh: 0,
@@ -213,8 +215,9 @@ impl Gen<'_> {
     fn made(&mut self, n: &str, d: usize) {
         let (v, on, over) = (self.name("r"), self.some(), self.some());
         let key = self.key(n);
-        let made = match self.pick(5) {
+        let made = match self.pick(6) {
             0 => format!("{{ ...{on} }}"),
+            5 => format!("{{ ...cell({on}).get() }}"),
             1 => format!("{{ ...{on}, ...{over} }}"),
             2 if self.form != Form::Whole || key.starts_with("named") => {
                 format!("{{ ...{on}, [{key}]: {n} % 7, ...{over} }}")

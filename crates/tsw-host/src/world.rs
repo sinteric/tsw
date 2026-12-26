@@ -1,5 +1,6 @@
-use tsw::{Field, Wit, World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
+use tsw::{Field, MapKind, Wit, World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 
+use crate::collections::key_ok;
 use crate::error::Error;
 use crate::host::{Answer, Cx, Host, IntoAsyncFunc, IntoFunc, Registered, Resource};
 use crate::val::{Args, Ret, Val, arity, is_type_param, type_args, type_param};
@@ -218,7 +219,15 @@ impl<T: 'static> Host<T> {
                     "`name_type` names `{n}` {t:?}, and only a record, or an enum or a tagged union of that name, takes a name"
                 )));
             }
+            keys_fit(t)?;
             add_type(&mut w.types, &mut uses, n, t)?;
+        }
+        for t in self
+            .exports
+            .iter()
+            .flat_map(|e| e.params.iter().chain(&e.result))
+        {
+            keys_fit(t)?;
         }
         let mut methods: Vec<(String, Vec<WorldFunc>)> = Vec::new();
         let mut handles = self.resources.clone();
@@ -234,9 +243,11 @@ impl<T: 'static> Host<T> {
                         p.name
                     )));
                 }
+                keys_fit(&p.ty)?;
                 handles_in(&p.ty, &mut handles);
             }
             if let Some(r) = &f.result {
+                keys_fit(r)?;
                 handles_in(r, &mut handles);
             }
             let func = WorldFunc {
@@ -382,26 +393,44 @@ fn type_uses(types: &[WorldType], uses: &[TypeUse]) -> Result<(), Error> {
 }
 
 fn handles_in(w: &Wit, out: &mut Vec<String>) {
-    match w {
-        Wit::Handle(n) => {
-            if !out.contains(n) {
-                out.push(n.clone());
-            }
-        }
-        Wit::List(t) | Wit::Option(t) => handles_in(t, out),
-        Wit::Record(fs) => fs.iter().for_each(|f| handles_in(&f.ty, out)),
-        Wit::Tagged(_, _, cs) => cs
-            .iter()
-            .flat_map(|(_, fs)| fs)
-            .for_each(|f| handles_in(&f.ty, out)),
-        Wit::Func(f) => f
-            .params
-            .iter()
-            .map(|p| &p.ty)
-            .chain(&f.result)
-            .for_each(|t| handles_in(t, out)),
-        _ => {}
+    if let Wit::Handle(n) = w
+        && !out.contains(n)
+    {
+        out.push(n.clone());
     }
+    for t in inside(w) {
+        handles_in(t, out);
+    }
+}
+
+fn inside(w: &Wit) -> Vec<&Wit> {
+    match w {
+        Wit::List(t) | Wit::Option(t) | Wit::Set(t) => vec![&**t],
+        Wit::Tuple(ts) => ts.iter().collect(),
+        Wit::Map(_, k, v) => vec![&**k, &**v],
+        Wit::Record(fs) => fs.iter().map(|f| &f.ty).collect(),
+        Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).map(|f| &f.ty).collect(),
+        Wit::Func(f) => f.params.iter().map(|p| &p.ty).chain(&f.result).collect(),
+        _ => vec![],
+    }
+}
+
+fn keys_fit(w: &Wit) -> Result<(), Error> {
+    let why = match w {
+        Wit::Map(MapKind::Record | MapKind::Partial, k, _)
+            if !matches!(**k, Wit::String | Wit::Enum(..)) =>
+        {
+            "a key of a `Record` is text or one of a string union"
+        }
+        Wit::Map(_, k, _) | Wit::Set(k) if !key_ok(k) => {
+            "a key of a `Map` and a value of a `Set` is a number, a boolean, text or one of a string union, or one of these or `null`"
+        }
+        _ => return inside(w).into_iter().try_for_each(keys_fit),
+    };
+    Err(Error::World(format!(
+        "the host gives `{}`: {why}",
+        World::default().ts_type(w)
+    )))
 }
 
 fn resources(

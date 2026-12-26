@@ -17,6 +17,8 @@ mod check;
 #[cfg(feature = "compile")]
 mod compiler;
 #[cfg(feature = "compile")]
+mod crossed;
+#[cfg(feature = "compile")]
 mod decops;
 #[cfg(feature = "compile")]
 mod files;
@@ -77,8 +79,8 @@ pub use sites::{
 };
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{
-    Field, FuncType, HOST_FN, Interface, Item, Tag, Wit, call_export_name, call_host_name,
-    param_name,
+    DateKind, Field, FuncType, HOST_FN, Interface, Item, MapKind, Tag, Wit, call_export_name,
+    call_host_name, param_name,
 };
 pub use world::{World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 

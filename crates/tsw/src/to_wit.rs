@@ -1,7 +1,7 @@
 use crate::known::Value;
-use crate::types::Ty;
+use crate::types::{Own, Ty};
 use crate::typetab::Types;
-use crate::wit::{Field, FuncType, Tag, Wit};
+use crate::wit::{DateKind, Field, FuncType, MapKind, Tag, Wit};
 
 impl Types {
     pub(crate) fn wit(&self, t: &Ty) -> Option<Wit> {
@@ -12,7 +12,11 @@ impl Types {
             Ty::Str => Wit::String,
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
             Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
-            Ty::Struct(..) if self.own(t).is_some() || self.tuple(t).is_some() => return None,
+            Ty::Struct(i, _) if let Some(own) = &self.structs[*i].own => self.wit_own(own)?,
+            Ty::Struct(i, _) if self.tuple(t).is_some() => {
+                let parts = self.fields(*i).iter().map(|(_, t)| self.wit(t));
+                Wit::Tuple(parts.collect::<Option<_>>()?)
+            }
             Ty::Struct(i, _) => Wit::Record(self.wit_fields(*i, None)?),
             Ty::Res(i) => Wit::Handle(self.resources[*i].host_name.clone()),
             Ty::Lits(i) => Wit::Enum(self.lits[*i].name.clone(), self.lits[*i].members.clone()),
@@ -31,6 +35,18 @@ impl Types {
                 )))
             }
         })
+    }
+
+    fn wit_own(&self, own: &Own) -> Option<Wit> {
+        let kind = match own.family() {
+            "Set" => return Some(Wit::Set(Box::new(self.wit(&own.args[0])?))),
+            "Map" => MapKind::Map,
+            "Record" | "Keyed" => MapKind::Record,
+            "Partial" => MapKind::Partial,
+            name => return DateKind::named(name).map(Wit::Date),
+        };
+        let [k, v] = [&own.args[0], &own.args[1]].map(|t| self.wit(t));
+        Some(Wit::Map(kind, Box::new(k?), Box::new(v?)))
     }
 
     pub(crate) fn wit_field(&self, name: &str, t: &Ty, optional: bool) -> Option<Field> {

@@ -318,7 +318,7 @@ fn a_pattern_stays_in_the_program() {
         ),
     ] {
         let e = first(src);
-        assert_eq!(e.rule, Some("no-maps-across"), "{e}");
+        assert_eq!(e.rule, Some("stays-in-program"), "{e}");
         assert!(e.msg.contains(says), "{e}");
     }
 }

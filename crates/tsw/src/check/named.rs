@@ -57,6 +57,7 @@ impl Naming<'_, '_> {
                 let f = &types.fns[*k];
                 self.all(f.params.iter().chain([&f.ret]));
             }
+            Ty::Struct(i, _) if let Some(own) = &types.structs[*i].own => self.all(&own.args),
             Ty::Struct(i, _) => {
                 let fields = types.fields(*i).iter().map(|(_, t)| t);
                 self.shape(Ty::Struct(*i, Ro::Mut), &types.structs[*i].name, fields);

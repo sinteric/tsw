@@ -83,6 +83,23 @@ function tsw$Record$entries<K, V>(m: tsw$ReadonlyMap<K, V>): [K, V][] {
   return tsw$pairs(tsw$Record$keys(m), tsw$Record$values(m));
 }
 
+function tsw$Record$_out<K, V>(m: tsw$ReadonlyMap<K, V>): [readonly K[], readonly V[]] {
+  return [tsw$Record$keys(m), tsw$Record$values(m)];
+}
+
+function tsw$Record$_in<K, V>(keys: readonly K[], held: readonly V[]): tsw$Map<K, V> | null {
+  return tsw$Map$_in(keys, held);
+}
+
+function tsw$Keyed$_out<K, V>(r: tsw$Keyed<K, V>): [readonly K[], readonly V[]] {
+  return [r.order, tsw$Keyed$values(r)];
+}
+
+function tsw$Keyed$_in<K, V>(keys: readonly K[], held: readonly V[]): tsw$Keyed<K, V> | null {
+  const seen = tsw$Set$_from(keys);
+  return tsw$Set$_size(seen) === keys.length ? tsw$Keyed$_from(keys.slice(), held) : null;
+}
+
 function tsw$Keyed$_from<K, V>(keys: K[], values: readonly V[]): tsw$Keyed<K, V> {
   const held: V[] = [];
   tsw$resize(held, values.length);

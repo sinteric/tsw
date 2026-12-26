@@ -172,6 +172,7 @@ impl<'s> Check<'s> {
         if self.diags.is_empty() {
             self.run_jobs();
             self.results_cross(&d.funcs);
+            self.wire_types(&exports);
             self.no_memory();
         }
         exports
