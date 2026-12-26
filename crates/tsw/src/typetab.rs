@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::ir::FuncId;
 use crate::known::Value;
 use crate::types::{
     ClassDef, FnSig, LitSet, Own, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
@@ -22,10 +23,28 @@ pub(crate) struct Types {
     pub(crate) resources: Vec<ResDef>,
     pub(crate) fns: Vec<Rc<FnSig>>,
     pub(crate) error: usize,
+    pub(crate) wires: HashMap<usize, Rc<Wire>>,
     held_by: HashMap<usize, Vec<usize>>,
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
     bare_fns: Vec<usize>,
+}
+
+pub(crate) struct Wire {
+    pub(crate) ty: Ty,
+    pub(crate) pairs: Option<(Ty, Ty)>,
+    pub(crate) count: Option<usize>,
+    pub(crate) out: FuncId,
+    pub(crate) into: FuncId,
+}
+
+impl Wire {
+    pub(crate) fn flat(&self) -> Ty {
+        match &self.pairs {
+            Some((k, _)) => Ty::arr(k.clone()),
+            None => self.ty.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

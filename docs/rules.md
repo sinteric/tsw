@@ -2369,7 +2369,7 @@ export function links(text: string): string[] {
   hold is a back-reference, `\1`: a pattern with one spends the budget of the
   run when it searches long, so a host that sets a budget can stop it.
 - A pattern and a match do not cross to the host; their texts do, see
-  [`no-maps-across`](#no-maps-across).
+  [`stays-in-program`](#stays-in-program).
 
 ### Patterns that come as text
 
@@ -5249,8 +5249,8 @@ export function late(due: string, today: string): i64 {
   person's language. `relativeTo` as an object with fields has no time zone.
   An object that holds a field which JavaScript would read there and tsw would
   not, such as `calendar`, is refused.
-- A date does not cross to the host; its text does, see
-  [`no-maps-across`](#no-maps-across).
+- A date crosses to the host as itself, both ways, see
+  [Values that cross to the host](#values-that-cross-to-the-host).
 
 The program has no clock and no table of time zones. It asks the host, by host
 functions in the namespace `Temporal` of the module's interface, and imports
@@ -5300,8 +5300,8 @@ export function minutesSince(start: i64): i64 {
 
 ## Values that cross to the host
 
-Records, lists and `T | null` cross between the program and the host the way
-strings do, as the WebAssembly component model's canonical ABI lays them out.
+Records, lists, tuples, maps, sets, dates and `T | null` cross between the
+program and the host the way strings do, as the WebAssembly component model's canonical ABI lays them out.
 That holds for the arguments and the result of an export, of a host function
 or resource method and of a function value, and for the value of a host
 Promise.
@@ -5368,6 +5368,35 @@ Promise.
 - A `Places` crosses as its count, an `i32` from 0 to 28: `Wit::Places`,
   declared `Places`, `tsw_host::Places` in a Rust host. A count past 28
   stops the program where it comes in.
+- A tuple crosses as `Wit::Tuple`, a WIT `tuple<..>`, laid out as a record of
+  its parts in order. A Rust host takes a Rust tuple of up to 8 parts, or
+  `Val::Tuple`.
+- A `Map`, a `Record` and a `Partial<Record<..>>` cross as `Wit::Map`, laid out
+  as a list of the tuples of a key and a value, and a `Set` as `Wit::Set`, a
+  list of its values. Both keep their order. A key that comes in twice stops the
+  program where it comes in, and so does a `Record` that names its keys and lacks
+  one of them. WIT text has `map<k, v>` for a `Map`; a world that uses the others
+  is written as tsw declarations. A Rust host takes `IndexMap<K, V>` or
+  `BTreeMap<K, V>` for a `Map`, `Dict<..>` of either for a `Record`,
+  `PartialDict<..>` for a `Partial` of one and `IndexSet<K>` or `BTreeSet<K>` for
+  a `Set`. Rust's `HashMap` is not among them, since its order is another one
+  in every run, and a program would see that.
+- A date crosses as `Wit::Date`, which names its type, as whole numbers, each an
+  `s64`: a `PlainDate` the days since 1970 began, a `PlainTime` the nanoseconds
+  since midnight, a `PlainDateTime` both, an `Instant` the days and nanoseconds
+  since 1970 began in UTC, a `ZonedDateTime` the zone's name as a string, those
+  two, and the seconds that the zone is ahead of UTC then, and a `Duration` its
+  ten counts from years to nanoseconds. One that the program could not have made
+  stops it where it comes in: a day past the range of dates, a time past the end
+  of the day, a zone that is no name or offset, a duration with mixed signs. A
+  Rust host takes the types of the crate `jiff`: `civil::Date`, `civil::Time`,
+  `civil::DateTime`, `Timestamp`, `ZonedDateTime` and `Span`. `jiff` holds the
+  years -9999 to 9999 and has limits on each count of a `Span`, and a date or a
+  duration past them that the program gives is an error of that call. A
+  `ZonedDateTime` goes to Rust as its moment and its zone, whose offset `jiff`
+  then takes from the table of time zones built into it, or from the system's
+  when the embedder turns on its feature `tzdb-zoneinfo`. One that comes from Rust needs a
+  zone with a name or with an offset of whole minutes.
 - A value crosses as a copy, both ways. A record or list the program passes
   to the host is the host's own copy: what the host changes stays with the
   host, and the program's value does not change. One the host passes in is a
@@ -5484,52 +5513,22 @@ export function f(n: i64): i64 {
 }
 ```
 
-### `no-tuples-across`
+### `stays-in-program`
 
-The host knows a value by its name, and the values of a tuple have none. Give
-the host an object type that names each one.
+A regular expression, a match and what goes through a `Map`, a `Set` or a text
+stay in the program. Give the host the pattern's text, `x.source`, or a list of
+what was found, `[...x]`.
 
-```ts reject no-tuples-across
-export function stock(n: i64): [string, i64] {
-  return ["apples", n];
+```ts reject stays-in-program
+export function words(text: string): RegExpExecArray | null {
+  return /(\w+) (\w+)/.exec(text);
 }
 ```
 
-```ts fix no-tuples-across
-type Stock = { name: string; count: i64 };
-
-export function stock(n: i64): Stock {
-  return { name: "apples", count: n };
-}
-```
-
-### `no-maps-across`
-
-A `Map`, a `Set`, what goes through one and a `Record` stay in the program.
-Give the host a list: `[...s]` for a set, and objects that hold the key for a
-map or a record. A record that has a value for every key is an object type with
-those fields at the host. A date stays in the program too, and the host gets
-its text, `day.toString()`.
-
-```ts reject no-maps-across
-export function counts(words: string[]): Map<string, i64> {
-  const out = new Map<string, i64>();
-  for (const w of words) {
-    out.set(w, (out.get(w) ?? 0) + 1);
-  }
-  return out;
-}
-```
-
-```ts fix no-maps-across
-type Count = { word: string; count: i64 };
-
-export function counts(words: string[]): Count[] {
-  const out = new Map<string, i64>();
-  for (const w of words) {
-    out.set(w, (out.get(w) ?? 0) + 1);
-  }
-  return [...out].map(([word, count]) => ({ word, count }));
+```ts fix stays-in-program
+export function words(text: string): (string | null)[] | null {
+  const m = /(\w+) (\w+)/.exec(text);
+  return m === null ? null : [...m];
 }
 ```
 

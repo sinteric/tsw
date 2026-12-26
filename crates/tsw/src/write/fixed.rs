@@ -100,6 +100,7 @@ impl<'c> Out<'c> {
                 add_calls(f, &mut calls);
             }
         }
+        calls.extend(self.t.wires.values().flat_map(|w| [w.out, w.into]));
         while let Some(k) = calls.pop() {
             let f = self.func(k);
             if own(f) && seen.insert(k) {

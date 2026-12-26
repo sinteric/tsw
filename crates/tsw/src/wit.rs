@@ -25,6 +25,53 @@ pub enum Wit {
     Tagged(Option<String>, Tag, Vec<(String, Vec<Field>)>),
     Decimal,
     Places,
+    Tuple(Vec<Wit>),
+    Map(MapKind, Box<Wit>, Box<Wit>),
+    Set(Box<Wit>),
+    Date(DateKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MapKind {
+    Map,
+    Record,
+    Partial,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DateKind {
+    PlainDate,
+    PlainTime,
+    PlainDateTime,
+    Instant,
+    ZonedDateTime,
+    Duration,
+}
+
+impl DateKind {
+    pub const ALL: [DateKind; 6] = [
+        DateKind::PlainDate,
+        DateKind::PlainTime,
+        DateKind::PlainDateTime,
+        DateKind::Instant,
+        DateKind::ZonedDateTime,
+        DateKind::Duration,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DateKind::PlainDate => "PlainDate",
+            DateKind::PlainTime => "PlainTime",
+            DateKind::PlainDateTime => "PlainDateTime",
+            DateKind::Instant => "Instant",
+            DateKind::ZonedDateTime => "ZonedDateTime",
+            DateKind::Duration => "Duration",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<DateKind> {
+        DateKind::ALL.into_iter().find(|k| k.name() == name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

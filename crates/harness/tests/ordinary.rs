@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use harness::{Checker, Source, root, tsc};
 
 const COMPILE: &[&str] = &[
+    "csv-import",
     "meeting-slots",
     "percent-done",
     "permission-check",

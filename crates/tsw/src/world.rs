@@ -1,4 +1,4 @@
-use crate::wit::{Field, FuncType, Tag, WIT_DEPTH, Wit, text_ts};
+use crate::wit::{Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit, text_ts};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct World {
@@ -248,9 +248,35 @@ fn moved_ts(w: &Wit, way: Way, named: &[WorldType]) -> String {
         (Wit::Record(_) | Wit::Tagged(..), Way::ToHost) => {
             format!("Readonly<{}>", wit_ts(w, named))
         }
+        (Wit::Tuple(ws), _) => {
+            let ws: Vec<String> = ws.iter().map(|w| moved_ts(w, way, named)).collect();
+            let kept = if way == Way::ToHost { "readonly " } else { "" };
+            format!("{kept}[{}]", ws.join(", "))
+        }
+        (Wit::Set(t), _) => {
+            let kept = if way == Way::ToHost { "Readonly" } else { "" };
+            format!("{kept}Set<{}>", moved_ts(t, way, named))
+        }
+        (Wit::Map(kind, k, v), _) => map_ts(*kind, k, v, way, named),
         (Wit::Func(f), _) => func_ts(f, way, named),
         _ => wit_ts(w, named),
     }
+}
+
+fn map_ts(kind: MapKind, k: &Wit, v: &Wit, way: Way, named: &[WorldType]) -> String {
+    if kind == MapKind::Map {
+        let kept = if way == Way::ToHost { "Readonly" } else { "" };
+        let (k, v) = (moved_ts(k, way, named), moved_ts(v, way, named));
+        return format!("{kept}Map<{k}, {v}>");
+    }
+    let mut out = format!("Record<{}, {}>", wit_ts(k, named), wit_ts(v, named));
+    if kind == MapKind::Partial {
+        out = format!("Partial<{out}>");
+    }
+    if way == Way::ToHost {
+        out = format!("Readonly<{out}>");
+    }
+    out
 }
 
 fn sig_ts(f: &WorldFunc, named: &[WorldType]) -> String {
@@ -660,6 +686,23 @@ impl WitText {
                     _ => inner,
                 }
             }
+            "tuple" => {
+                self.expect("<")?;
+                let mut parts = vec![];
+                while !self.eat(">") {
+                    parts.push(self.ty()?);
+                    self.eat(",");
+                }
+                Wit::Tuple(parts)
+            }
+            "map" => {
+                self.expect("<")?;
+                let k = self.ty()?;
+                self.expect(",")?;
+                let v = self.ty()?;
+                self.expect(">")?;
+                Wit::Map(MapKind::Map, Box::new(k), Box::new(v))
+            }
             n if self.locals.iter().any(|l| l == n) => Wit::Handle(n.to_owned()),
             n if self.generics.iter().any(|(g, _)| g == n) => {
                 let want = self
@@ -740,7 +783,10 @@ pub(crate) fn wit_ts(w: &Wit, named: &[WorldType]) -> String {
         Wit::Places => "Places".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
-        Wit::List(_) | Wit::Option(_) => moved_ts(w, Way::Neither, named),
+        Wit::Date(kind) => format!("Temporal.{}", kind.name()),
+        Wit::List(_) | Wit::Option(_) | Wit::Tuple(_) | Wit::Set(_) | Wit::Map(..) => {
+            moved_ts(w, Way::Neither, named)
+        }
         Wit::Record(fs) => named
             .iter()
             .find(|t| t.type_params.is_empty() && t.ty == *w)

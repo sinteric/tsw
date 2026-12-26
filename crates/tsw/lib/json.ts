@@ -824,7 +824,7 @@ function tsw$Instant$readJson(r: tsw$JsonIn): tsw$Instant {
 }
 
 function tsw$ZonedDateTime$readJson(r: tsw$JsonIn): tsw$ZonedDateTime {
-  return tsw$writtenDate(r, (text) => tsw$ZonedDateTime$from$text(text));
+  return tsw$writtenDate(r, (text) => tsw$ZonedDateTimeLike$_text(text).is);
 }
 
 function tsw$Duration$readJson(r: tsw$JsonIn): tsw$Duration {

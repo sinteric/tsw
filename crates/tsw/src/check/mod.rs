@@ -77,6 +77,7 @@ mod undo;
 mod values;
 mod why;
 mod widen;
+mod wires;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;

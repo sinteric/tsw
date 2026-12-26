@@ -1,3 +1,5 @@
+use tsw::{MapKind, Wit, compile};
+
 fn errors(src: &str) -> Vec<String> {
     let Err(e) = tsw::compile(src) else {
         return vec![];
@@ -205,22 +207,39 @@ fn it_is_made_with_new_and_not_taken_apart() {
 }
 
 #[test]
-fn none_crosses_to_the_host() {
-    let src = "declare function send(s: Set<string>): void;
-export function run(n: i64): i64 {
-  return n;
-}
-";
-    assert_eq!(errors(src), ["1:23 no-maps-across"]);
+fn both_cross_to_the_host_and_a_walk_does_not() {
     let src = "type Row = { tags: Set<string> };
-export function run(r: Row): i64 {
-  return r.tags.size;
-}
-export function all(n: i64): Map<string, i64> {
+declare function send(s: Set<i64>): void;
+export function run(r: Row): Map<string, i64> {
+  send(new Set([r.tags.size]));
   return new Map();
 }
 ";
-    assert_eq!(errors(src), ["2:21 no-maps-across", "5:28 no-maps-across"]);
+    let iface = compile(src).unwrap_or_else(|e| panic!("{e}")).interface;
+    assert_eq!(
+        iface.imports[0].func.params[0].ty,
+        Wit::Set(Box::new(Wit::S64))
+    );
+    assert_eq!(
+        iface.exports[0].func.result,
+        Some(Wit::Map(
+            MapKind::Map,
+            Box::new(Wit::String),
+            Box::new(Wit::S64)
+        ))
+    );
+    let src = "class Row { id: i64 = 0; }
+export function all(n: i64): Map<string, Row> {
+  return new Map();
+}
+";
+    assert_eq!(errors(src), ["2:28 no-classes-across"]);
+    let src = "export function all(m: Map<string, i64>) {
+  return m.keys();
+}
+";
+    let e = compile(src).err().expect("a walk stays in the program");
+    assert_eq!(e.rule, Some("stays-in-program"), "{e}");
 }
 
 #[test]

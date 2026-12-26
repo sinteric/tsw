@@ -1,3 +1,105 @@
+function tsw$PlainDate$_out(d: tsw$PlainDate): i64 {
+  return tsw$dayOf(d);
+}
+
+function tsw$PlainDate$_in(days: i64): tsw$PlainDate | null {
+  try {
+    return tsw$dateAt(days);
+  } catch {
+    return null;
+  }
+}
+
+function tsw$PlainTime$_out(t: tsw$PlainTime): i64 {
+  return t.ns;
+}
+
+function tsw$PlainTime$_in(ns: i64): tsw$PlainTime | null {
+  return ns >= 0 && ns < tsw$DAY ? { ns } : null;
+}
+
+function tsw$PlainDateTime$_out(t: tsw$PlainDateTime): [i64, i64] {
+  return [tsw$dayOf(t.date), t.ns];
+}
+
+function tsw$PlainDateTime$_in([days, ns]: [i64, i64]): tsw$PlainDateTime | null {
+  try {
+    return ns >= 0 && ns < tsw$DAY ? tsw$datedTime(tsw$dateAt(days), ns) : null;
+  } catch {
+    return null;
+  }
+}
+
+function tsw$Instant$_out(at: tsw$Instant): [i64, i64] {
+  return [at.days, at.ns];
+}
+
+function tsw$Instant$_in([days, ns]: [i64, i64]): tsw$Instant | null {
+  try {
+    return ns >= 0 && ns < tsw$DAY ? tsw$instantAt(days, ns) : null;
+  } catch {
+    return null;
+  }
+}
+
+function tsw$ZonedDateTime$_out(z: tsw$ZonedDateTime): [string, i64, i64, i64] {
+  return [z.timeZoneId, z.at.days, z.at.ns, z.offset];
+}
+
+function tsw$ZonedDateTime$_in([zone, days, ns, offset]: [string, i64, i64, i64]): tsw$ZonedDateTime | null {
+  const at = tsw$Instant$_in([days, ns]);
+  if (at === null || !tsw$isOffsetOf(zone, offset)) {
+    return null;
+  }
+  try {
+    return { timeZoneId: zone, at, there: tsw$local(at, offset), offset };
+  } catch {
+    return null;
+  }
+}
+
+function tsw$isOffsetOf(zone: string, offset: i64): boolean {
+  const code = tsw$code(zone, 0);
+  if (code === 43 || code === 45) {
+    return tsw$isZoneText(zone) && tsw$offsetText(offset * 1000000000, false) === zone;
+  }
+  return zone === "UTC" ? offset === 0 : tsw$isZone(zone) && offset > -86400 && offset < 86400;
+}
+
+function tsw$Duration$_out(d: tsw$Duration): [i64, i64, i64, i64, i64, i64, i64, i64, i64, i64] {
+  return [
+    d.years,
+    d.months,
+    d.weeks,
+    d.days,
+    d.hours,
+    d.minutes,
+    d.seconds,
+    d.milliseconds,
+    d.microseconds,
+    d.nanoseconds,
+  ];
+}
+
+function tsw$Duration$_in(d: [i64, i64, i64, i64, i64, i64, i64, i64, i64, i64]): tsw$Duration | null {
+  try {
+    return tsw$lengthOk({
+      years: d[0],
+      months: d[1],
+      weeks: d[2],
+      days: d[3],
+      hours: d[4],
+      minutes: d[5],
+      seconds: d[6],
+      milliseconds: d[7],
+      microseconds: d[8],
+      nanoseconds: d[9],
+    });
+  } catch {
+    return null;
+  }
+}
+
 function tsw$PlainDateLike$_text(text: string): tsw$PlainDateLike {
   const { date } = tsw$readPlain(text);
   return { is: tsw$dated(date.year, date.month, date.day) };
@@ -292,7 +394,7 @@ function tsw$PlainDateTime$monthsInYear$of(at: tsw$PlainDateTime): i64 {
 }
 
 function tsw$PlainDateTime$daysInMonth$of(at: tsw$PlainDateTime): i64 {
-  return tsw$monthat.dateays(at.date.year, at.date.month);
+  return tsw$monthDays(at.date.year, at.date.month);
 }
 
 function tsw$PlainDateTime$daysInYear$of(at: tsw$PlainDateTime): i64 {
@@ -344,7 +446,7 @@ function tsw$ZonedDateTime$monthsInYear$of(at: tsw$ZonedDateTime): i64 {
 }
 
 function tsw$ZonedDateTime$daysInMonth$of(at: tsw$ZonedDateTime): i64 {
-  return tsw$monthat.there.dateays(at.there.date.year, at.there.date.month);
+  return tsw$monthDays(at.there.date.year, at.there.date.month);
 }
 
 function tsw$ZonedDateTime$daysInYear$of(at: tsw$ZonedDateTime): i64 {
@@ -948,11 +1050,11 @@ function tsw$PlainDateTime$toJSON(at: tsw$PlainDateTime): string {
 }
 
 function tsw$Instant$toJSON(at: tsw$Instant): string {
-  return tsw$Instant$toString(at);
+  return tsw$timeText(tsw$local(at, 0), -1) + "Z";
 }
 
 function tsw$ZonedDateTime$toJSON(at: tsw$ZonedDateTime): string {
-  return tsw$ZonedDateTime$toString(at);
+  return `${tsw$timeText(at.there, -1)}${tsw$offsetText(at.offset * 1000000000, true)}[${at.timeZoneId}]`;
 }
 
 function tsw$Duration$toJSON(at: tsw$Duration): string {

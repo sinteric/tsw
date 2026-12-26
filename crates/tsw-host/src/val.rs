@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use jiff::civil::{Date, DateTime, Time};
+use jiff::{SpanFieldwise, Timestamp, ZonedDateTime};
 use rust_decimal::Decimal;
-use tsw::{Field, FuncType, Wit, World, param_name};
+use tsw::{DateKind, Field, FuncType, MapKind, Wit, World, param_name};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
+use crate::collections::{apart, each_once};
 use crate::engine::{Block, HostCall};
 use crate::error::Error;
 
@@ -32,6 +35,15 @@ pub enum Val {
     Tagged(String, Vec<(String, Val)>),
     Decimal(Decimal),
     Places(Places),
+    Tuple(Vec<Val>),
+    Map(Vec<(Val, Val)>),
+    Set(Vec<Val>),
+    PlainDate(Date),
+    PlainTime(Time),
+    PlainDateTime(DateTime),
+    Instant(Timestamp),
+    ZonedDateTime(ZonedDateTime),
+    Duration(SpanFieldwise),
 }
 
 pub const MAX_PLACES: u32 = 28;
@@ -480,7 +492,25 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
         | (Wit::String, Val::String(_))
         | (Wit::Handle(_), Val::Handle(_))
         | (Wit::Decimal, Val::Decimal(_))
-        | (Wit::Places, Val::Places(_)) => true,
+        | (Wit::Places, Val::Places(_))
+        | (Wit::Date(DateKind::PlainDate), Val::PlainDate(_))
+        | (Wit::Date(DateKind::PlainTime), Val::PlainTime(_))
+        | (Wit::Date(DateKind::PlainDateTime), Val::PlainDateTime(_))
+        | (Wit::Date(DateKind::Instant), Val::Instant(_))
+        | (Wit::Date(DateKind::ZonedDateTime), Val::ZonedDateTime(_))
+        | (Wit::Date(DateKind::Duration), Val::Duration(_)) => true,
+        (Wit::Tuple(ws), Val::Tuple(vs)) => {
+            ws.len() == vs.len() && vs.iter().zip(ws).all(|(v, w)| conforms(v, w))
+        }
+        (Wit::Set(t), Val::Set(vs)) => vs.iter().all(|v| conforms(v, t)) && apart(vs.iter()),
+        (Wit::Map(kind, k, v), Val::Map(es)) => {
+            es.iter().all(|(a, b)| conforms(a, k) && conforms(b, v))
+                && apart(es.iter().map(|(a, _)| a))
+                && match (kind, &**k) {
+                    (MapKind::Record, Wit::Enum(_, cs)) => cs.len() == es.len(),
+                    _ => true,
+                }
+        }
         (Wit::Func(ft), Val::Func(f)) => **ft == *f.ty,
         (Wit::Enum(_, cases), Val::Enum(c)) => cases.contains(c),
         (Wit::List(t), Val::List(xs)) => xs.iter().all(|x| conforms(x, t)),
@@ -690,6 +720,30 @@ impl Val {
                 Val::Record(out)
             }
             Wit::Option(_) => Val::Option(r.option(w, Val::lift)?.map(Box::new)),
+            Wit::Tuple(_) => {
+                let mut out = Vec::new();
+                r.tuple(w, |w, r| {
+                    out.push(Val::lift(r, w)?);
+                    Ok(())
+                })?;
+                Val::Tuple(out)
+            }
+            Wit::Set(_) => {
+                let keys = r.set(w, Val::lift)?;
+                each_once(keys.iter())?;
+                Val::Set(keys)
+            }
+            Wit::Map(..) => {
+                let entries = r.map(w, &mut Val::lift, &mut Val::lift)?;
+                each_once(entries.iter().map(|(k, _)| k))?;
+                Val::Map(entries)
+            }
+            Wit::Date(DateKind::PlainDate) => Val::PlainDate(r.plain_date(w)?),
+            Wit::Date(DateKind::PlainTime) => Val::PlainTime(r.plain_time(w)?),
+            Wit::Date(DateKind::PlainDateTime) => Val::PlainDateTime(r.plain_date_time(w)?),
+            Wit::Date(DateKind::Instant) => Val::Instant(r.instant(w)?),
+            Wit::Date(DateKind::ZonedDateTime) => Val::ZonedDateTime(r.zoned_date_time(w)?),
+            Wit::Date(DateKind::Duration) => Val::Duration(r.duration(w)?.fieldwise()),
             Wit::Handle(_) => Val::Handle(r.handle(w)?),
             Wit::Func(_) => Val::Func(r.func(w)?),
             Wit::Tagged(..) => r.tagged(w, |k, w, r| {
@@ -723,6 +777,23 @@ impl Val {
                 lower_fields(fs, vs, w, wr)
             }
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
+            (Wit::Tuple(ws), Val::Tuple(vs)) if ws.len() == vs.len() => {
+                let mut vs = vs.iter();
+                wr.tuple(w, |w, wr| vs.next().map_or(Ok(()), |v| v.lower(w, wr)))
+            }
+            (Wit::Set(_), Val::Set(vs)) if apart(vs.iter()) => wr.set(w, vs.iter(), Val::lower),
+            (Wit::Map(..), Val::Map(es)) if apart(es.iter().map(|(k, _)| k)) => wr.map(
+                w,
+                es.iter().map(|(k, v)| (k, v)),
+                &mut Val::lower,
+                &mut Val::lower,
+            ),
+            (Wit::Date(_), Val::PlainDate(d)) => wr.plain_date(w, *d),
+            (Wit::Date(_), Val::PlainTime(t)) => wr.plain_time(w, *t),
+            (Wit::Date(_), Val::PlainDateTime(t)) => wr.plain_date_time(w, *t),
+            (Wit::Date(_), Val::Instant(t)) => wr.instant(w, *t),
+            (Wit::Date(_), Val::ZonedDateTime(z)) => wr.zoned_date_time(w, z),
+            (Wit::Date(_), Val::Duration(s)) => wr.duration(w, &s.0),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
             (Wit::Func(_), Val::Func(f)) => wr.func(w, f),
             (Wit::Tagged(_, _, cs), Val::Tagged(k, vs))
@@ -747,7 +818,13 @@ fn names<'a>(xs: impl Iterator<Item = &'a String>) -> Option<HashSet<&'a str>> {
 
 pub(crate) fn same(a: &Wit, b: &Wit) -> bool {
     match (a, b) {
-        (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => same(x, y),
+        (Wit::List(x), Wit::List(y))
+        | (Wit::Option(x), Wit::Option(y))
+        | (Wit::Set(x), Wit::Set(y)) => same(x, y),
+        (Wit::Tuple(xs), Wit::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
+        }
+        (Wit::Map(m, j, x), Wit::Map(n, k, y)) => m == n && same(j, k) && same(x, y),
         (Wit::Record(xs), Wit::Record(ys)) => {
             let ys: HashMap<&str, &Wit> = ys.iter().map(|y| (y.name.as_str(), &y.ty)).collect();
             names(xs.iter().map(|x| &x.name)).is_some()
@@ -801,7 +878,15 @@ pub(crate) fn fit(host: &Wit, prog: &Wit, args: &[String], bound: &mut Vec<Optio
             }
         }
         (Wit::Handle(n), Wit::Handle(m)) => subst(n, args) == *m,
-        (Wit::List(x), Wit::List(y)) | (Wit::Option(x), Wit::Option(y)) => fit(x, y, args, bound),
+        (Wit::List(x), Wit::List(y))
+        | (Wit::Option(x), Wit::Option(y))
+        | (Wit::Set(x), Wit::Set(y)) => fit(x, y, args, bound),
+        (Wit::Tuple(xs), Wit::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fit(x, y, args, bound))
+        }
+        (Wit::Map(m, j, x), Wit::Map(n, k, y)) => {
+            m == n && fit(j, k, args, bound) && fit(x, y, args, bound)
+        }
         (Wit::Record(xs), Wit::Record(ys)) => {
             names(xs.iter().map(|x| &x.name)).is_some()
                 && xs.len() == ys.len()
@@ -872,7 +957,12 @@ pub(crate) fn arity(ws: &[&Wit]) -> usize {
                     }
                 }
             }
-            Wit::List(t) | Wit::Option(t) => walk(t, n),
+            Wit::List(t) | Wit::Option(t) | Wit::Set(t) => walk(t, n),
+            Wit::Tuple(ts) => ts.iter().for_each(|t| walk(t, n)),
+            Wit::Map(_, k, v) => {
+                walk(k, n);
+                walk(v, n);
+            }
             Wit::Record(fs) => fs.iter().for_each(|f| walk(&f.ty, n)),
             Wit::Tagged(_, _, cs) => cs
                 .iter()

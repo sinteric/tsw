@@ -1,6 +1,8 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+mod collections;
+mod dates;
 mod engine;
 mod engine_glue;
 mod error;
@@ -14,16 +16,19 @@ mod wasmi_engine;
 mod wasmtime_engine;
 mod world;
 
+pub use collections::{Dict, Entries, PartialDict};
 pub use engine::Engine;
 pub use error::{Error, HostError, Stop, Thrown, Trap};
 pub use host::{
     Answer, Async, Cx, DEFAULT_NESTED, FnRet, GuestFn, Host, HostFn, IntoAsyncFunc, IntoFunc, Kept,
     Res, Resource, Ticket,
 };
+pub use indexmap;
+pub use jiff;
 pub use program::{Export, Program, Run, Task};
 pub use rust_decimal::Decimal;
 pub use scope::Scope;
-pub use tsw::{ABI_VERSION, Field, FuncType, Tag, TrapKind, Wit, WorldFunc};
+pub use tsw::{ABI_VERSION, DateKind, Field, FuncType, MapKind, Tag, TrapKind, Wit, WorldFunc};
 pub use tsw_host_derive::{Enum, Record, Tagged};
 pub use val::{
     Args, FuncRef, Generic, MAX_PLACES, Places, Ret, Val, Value, name_type, optional_field, ts_name,

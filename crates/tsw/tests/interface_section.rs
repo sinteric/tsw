@@ -1,4 +1,4 @@
-use tsw::{Field, FuncType, Interface, Item, Wit, WorldType};
+use tsw::{DateKind, Field, FuncType, Interface, Item, MapKind, Wit, WorldType};
 use wasm_encoder::{CustomSection, Encode, Section};
 
 const SRC: &str = r#"
@@ -43,6 +43,7 @@ fn every_wit() -> Interface {
         Field::new("a", Wit::S32),
         Field::optional("b", Wit::List(Box::new(Wit::U32))),
     ]);
+    let map = |kind| Wit::Map(kind, Box::new(Wit::S64), Box::new(rec.clone()));
     Interface {
         imports: vec![Item {
             name: "[method]Counter.bump".to_owned(),
@@ -57,6 +58,11 @@ fn every_wit() -> Interface {
                         is_async: true,
                     })),
                     Wit::Func(Box::new(FuncType::new(vec![], None, false))),
+                    Wit::Tuple(vec![Wit::S64, Wit::Set(Box::new(Wit::String))]),
+                    map(MapKind::Map),
+                    map(MapKind::Record),
+                    map(MapKind::Partial),
+                    Wit::Tuple(DateKind::ALL.map(Wit::Date).to_vec()),
                 ]),
                 result: None,
                 is_async: true,

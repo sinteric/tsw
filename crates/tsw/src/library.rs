@@ -39,6 +39,7 @@ pub(crate) const DATES: [&str; 6] = [
     "ZonedDateTime",
     "Duration",
 ];
+pub(crate) const PLAIN_TEXT: &str = "toJSON";
 const RECORD: &str = "tsw$Record";
 const RECORDS: [&str; 7] = [
     "tsw$Partial",
@@ -188,7 +189,7 @@ impl Library {
         let text = whole(out.by_name["tsw$RegExp$toString"]);
         out.parts[regex].uses.push(text);
         for kind in DATES {
-            let text = whole(out.by_name[format!("{PREFIX}{kind}$toString").as_str()]);
+            let text = whole(out.by_name[format!("{PREFIX}{kind}${PLAIN_TEXT}").as_str()]);
             let of = out.by_name[format!("{PREFIX}{kind}").as_str()];
             out.parts[of].uses.push(text);
         }
@@ -262,6 +263,11 @@ impl Library {
         let read = |p: &usize| declared(self.parts[*p].text).ends_with(READER);
         parts.copied().filter(read).map(one)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn whole_text() -> String {
+    FILES.concat()
 }
 
 fn has_pattern(src: &str) -> bool {

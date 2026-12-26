@@ -1,3 +1,5 @@
+use tsw::{MapKind, Wit, compile};
+
 fn errors(src: &str) -> Vec<String> {
     let Err(e) = tsw::compile(src) else {
         return vec![];
@@ -195,14 +197,24 @@ export function run(r: i64): i64 {
 }
 
 #[test]
-fn a_record_stays_in_the_program() {
-    for text in [
-        "export function run(r: Record<string, i64>): void {}",
-        "export function run(): { [name: string]: i64 } { return {}; }",
-        "declare function put(r: Record<\"a\" | \"b\", i64>): void;\nexport function run(): void { put({ a: 1, b: 2 }); }",
+fn a_record_crosses_to_the_host() {
+    let sides = || Wit::Enum(None, vec!["a".into(), "b".into()]);
+    for (ty, kind, key) in [
+        ("Record<string, i64>", MapKind::Record, Wit::String),
+        ("{ [name: string]: i64 }", MapKind::Record, Wit::String),
+        ("Record<\"a\" | \"b\", i64>", MapKind::Record, sides()),
+        (
+            "Partial<Record<\"a\" | \"b\", i64>>",
+            MapKind::Partial,
+            sides(),
+        ),
     ] {
-        let e = errors(text);
-        assert!(e[0].ends_with("no-maps-across"), "{text}: {e:?}");
+        let src = format!("export function run(r: {ty}): {ty} {{ return r; }}");
+        let out = compile(&src).unwrap_or_else(|e| panic!("{ty}: {e}"));
+        let func = &out.interface.exports[0].func;
+        let wit = Wit::Map(kind, Box::new(key), Box::new(Wit::S64));
+        assert_eq!(func.params[0].ty, wit, "{ty}");
+        assert_eq!(func.result, Some(wit), "{ty}");
     }
 }
 

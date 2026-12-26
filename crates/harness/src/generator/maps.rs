@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use super::CELL;
+
 struct Gen<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -71,7 +73,7 @@ pub fn generate_maps(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: "type Size = \"small\" | \"large\" | \"huge\";\n\n".to_owned(),
+        out: format!("type Size = \"small\" | \"large\" | \"huge\";\n\n{CELL}"),
         fresh: 0,
         walks: 0,
         key: KEYS[0],
@@ -223,8 +225,10 @@ impl Gen<'_> {
         let ty = self.key.ty;
         if self.pick(2) == 0 {
             let (v, on) = (self.name("m"), self.some(true));
-            let line = match self.pick(3) {
+            let line = match self.pick(5) {
                 0 => format!("const {v} = new Map({on});"),
+                3 => format!("const {v} = cell({on}).get();"),
+                4 => format!("const {v} = new Map(cell<[{ty}, i64][]>([...{on}]).get());"),
                 1 => format!("const {v} = new Map([...{on}, ...{on}.entries()]);"),
                 _ => {
                     let k = self.key_of("x");
@@ -241,8 +245,9 @@ impl Gen<'_> {
             return;
         }
         let (v, on, by) = (self.name("s"), self.some(false), self.some(false));
-        let line = match self.pick(3) {
+        let line = match self.pick(4) {
             0 => format!("const {v} = new Set({on});"),
+            3 => format!("const {v} = new Set(cell({on}).get());"),
             1 => format!("const {v} = new Set({}.keys());", self.some(true)),
             _ => {
                 let all = ["union", "intersection", "difference", "symmetricDifference"];

@@ -49,7 +49,11 @@ fn funcs_alike(a: &FuncType, b: &FuncType) -> bool {
 
 fn one_shape(a: &Wit, b: &Wit) -> bool {
     match (a, b) {
-        (Wit::List(a), Wit::List(b)) | (Wit::Option(a), Wit::Option(b)) => one_shape(a, b),
+        (Wit::List(a), Wit::List(b))
+        | (Wit::Option(a), Wit::Option(b))
+        | (Wit::Set(a), Wit::Set(b)) => one_shape(a, b),
+        (Wit::Tuple(a), Wit::Tuple(b)) => alike(a, b),
+        (Wit::Map(m, j, a), Wit::Map(n, k, b)) => m == n && one_shape(j, k) && one_shape(a, b),
         (Wit::Record(a), Wit::Record(b)) => fields_alike(a, b),
         (Wit::Func(a), Wit::Func(b)) => funcs_alike(a, b),
         (Wit::Enum(_, a), Wit::Enum(_, b)) => a == b,

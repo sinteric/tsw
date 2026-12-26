@@ -271,3 +271,15 @@ export function keyed(): string {
   }
   return parts.join("\n");
 }
+
+type Meeting = { at: Temporal.ZonedDateTime; or: Temporal.Instant };
+
+export function zoned(n: i64): string {
+  const at = n % 2 === 0 ? "2026-12-26T09:00:00+09:00[Asia/Seoul]" : "2026-07-01T00:30:00-04:00[America/New_York]";
+  const read = parseJson<Meeting>(`{"at":"${at}","or":"2026-12-26T00:00:00Z"}`);
+  if (!read.ok) {
+    return "no";
+  }
+  const meeting: Meeting = read.value;
+  return `${JSON.stringify(meeting)} ${meeting.at.daysInMonth} ${meeting.at.toPlainDateTime().daysInMonth}`;
+}

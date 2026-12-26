@@ -49,6 +49,7 @@ mod strings;
 mod tables;
 mod throws;
 mod values;
+mod wires;
 
 use asyncs::AsyncOut;
 use budget::Made;

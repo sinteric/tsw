@@ -1,4 +1,4 @@
-use tsw::{CompileError, Field, Wit, World, compile, compile_for};
+use tsw::{CompileError, DateKind, Field, Wit, World, compile, compile_for};
 
 const HOST: [&str; 5] = [
     "Temporal.now",
@@ -206,15 +206,17 @@ fn fields_that_a_date_does_not_need_are_left_alone() {
 }
 
 #[test]
-fn a_date_does_not_cross_to_the_host() {
-    for src in [
-        "export function f(d: Temporal.PlainDate): i64 { return d.year; }",
-        "export function f(): Temporal.Instant { return Temporal.Now.instant(); }",
-        "declare function g(): Temporal.Duration[]; export function f(): i64 { return g().length; }",
-    ] {
-        let e = first(src);
-        assert_eq!(e.rule, Some("no-maps-across"), "{}", e.msg);
-        assert!(e.msg.contains("pass its text"), "{}", e.msg);
+fn a_date_crosses_to_the_host_and_asks_it_nothing() {
+    for kind in DateKind::ALL {
+        let ty = format!("Temporal.{}", kind.name());
+        let src = format!(
+            "export function f(d: {ty}): {ty} {{ return d; }}\nexport function g(d: {ty}): string {{ return `${{d}}`; }}"
+        );
+        let out = compile(&src).unwrap_or_else(|e| panic!("{ty}: {e}"));
+        let func = &out.interface.exports[0].func;
+        assert_eq!(func.params[0].ty, Wit::Date(kind));
+        assert_eq!(func.result, Some(Wit::Date(kind)));
+        assert_eq!(imports(&src), [""; 0], "{ty}");
     }
 }
 

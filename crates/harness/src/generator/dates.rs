@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use super::CELL;
+
 struct Gen<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -92,9 +94,15 @@ impl Kind {
                 "daysInMonth",
             ],
             Kind::Time => &["hour", "minute", "second", "millisecond"],
-            Kind::Both => &["year", "day", "hour", "minute", "daysInYear"],
+            Kind::Both => &["year", "day", "hour", "minute", "daysInMonth", "daysInYear"],
             Kind::Instant => &["epochMilliseconds"],
-            Kind::Zoned => &["month", "hour", "offsetNanoseconds", "epochMilliseconds"],
+            Kind::Zoned => &[
+                "month",
+                "hour",
+                "daysInMonth",
+                "offsetNanoseconds",
+                "epochMilliseconds",
+            ],
             Kind::Length => &["days", "hours", "minutes", "sign"],
         }
     }
@@ -104,7 +112,7 @@ pub fn generate_dates(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: HEAD.to_owned(),
+        out: format!("{HEAD}{CELL}"),
         fresh: 0,
     };
     for k in 0..=g.pick(2) {
@@ -184,7 +192,8 @@ impl Gen<'_> {
 
     fn made(&mut self, kind: Kind, n: &str) -> String {
         let on = kind.local();
-        match self.pick(6) {
+        match self.pick(7) {
+            6 => format!("cell({on}).get()"),
             0 => {
                 let text = self.one(&kind.texts());
                 format!("{}.from(\"{text}\")", kind.class())
@@ -338,7 +347,13 @@ impl Gen<'_> {
         let kind = self.one(&KINDS);
         let (b, on) = (self.name("b"), kind.local());
         let field = self.one(kind.numbers());
-        self.line(d, &format!("const {b} = boxed({on}, {n});"));
+        let made = format!("boxed({on}, {n})");
+        let made = if self.pick(3) == 0 {
+            format!("cell({made}).get()")
+        } else {
+            made
+        };
+        self.line(d, &format!("const {b} = {made};"));
         let made = self.made(kind, n);
         self.line(d, &format!("{on} = {made};"));
         self.line(

@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use super::CELL;
+
 struct Gen<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -156,7 +158,7 @@ pub fn generate_json(bytes: &[u8]) -> String {
     let count = 1 + g.pick(3);
     g.named = (0..count).map(|_| g.pick(4) > 0).collect();
     let types: Vec<Ty> = (0..count).map(|i| g.top(i)).collect();
-    let mut out = String::new();
+    let mut out = CELL.to_owned();
     for (i, ty) in types.iter().enumerate() {
         let _ = writeln!(out, "type T{i} = {};\n", shown(ty));
     }
@@ -167,6 +169,11 @@ pub fn generate_json(bytes: &[u8]) -> String {
             "const TEXTS{i}: readonly string[] = [\n  {},\n];",
             texts.join(",\n  ")
         );
+        let sent = if crosses(ty) {
+            "cell(read.value).get()"
+        } else {
+            "read.value"
+        };
         let _ = write!(
             out,
             r#"
@@ -178,7 +185,7 @@ export function json{i}(): string {{
       out.push(read.error.slice(0, 4));
       continue;
     }}
-    const v: T{i} = read.value;
+    const v: T{i} = {sent};
     const text = JSON.stringify(v);
     const again = parseJson<T{i}>(text);
     if (again.ok) {{
@@ -204,6 +211,18 @@ fn fields(all: &[Field]) -> String {
         format!("{}{mark}: {}", f.name, shown(&f.ty))
     });
     shown.collect::<Vec<_>>().join("; ")
+}
+
+fn crosses(ty: &Ty) -> bool {
+    let all = |fields: &[Field]| fields.iter().all(|f| crosses(&f.ty));
+    match ty {
+        Ty::Number(_) | Ty::Text | Ty::Flag | Ty::Union(_) | Ty::Date(_) => true,
+        Ty::Nullable(of) | Ty::List(of) | Ty::Record(of) | Ty::Keyed(_, _, of) => crosses(of),
+        Ty::Tuple(of) => of.iter().all(crosses),
+        Ty::Object(of) => all(of),
+        Ty::Tagged(_, cases) => cases.iter().all(|(_, of)| all(of)),
+        Ty::Named(_) => false,
+    }
 }
 
 fn union(names: &[&str]) -> String {

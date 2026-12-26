@@ -1683,6 +1683,8 @@ dependencies = [
 name = "tsw-host"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
+ "jiff",
  "rust_decimal",
  "tsw",
  "tsw-host-derive",

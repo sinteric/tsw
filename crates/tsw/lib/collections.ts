@@ -422,6 +422,19 @@ function tsw$copied<K>(from: tsw$Table<K>): tsw$Table<K> {
   return out;
 }
 
+function tsw$Map$_out<K, V>(m: tsw$ReadonlyMap<K, V>): [readonly K[], readonly V[]] {
+  const t = m.table;
+  return t.gone === 0 ? [t.keys, m.held] : [tsw$live(t.keys, t), tsw$live(m.held, t)];
+}
+
+function tsw$Map$_in<K, V>(keys: readonly K[], held: readonly V[]): tsw$Map<K, V> | null {
+  const out = tsw$Map$_new<K, V>();
+  for (let i = 0; i < keys.length; i++) {
+    tsw$Map$set(out, tsw$at(keys, i), tsw$at(held, i));
+  }
+  return tsw$Map$_size(out) === keys.length ? out : null;
+}
+
 function tsw$Map$_size<K, V>(m: tsw$ReadonlyMap<K, V>): i64 {
   return m.table.marks.length - m.table.gone;
 }
@@ -522,6 +535,15 @@ function tsw$Set$_from<K>(values: readonly K[]): tsw$Set<K> {
 
 function tsw$Set$_copy<K>(from: tsw$ReadonlySet<K>): tsw$Set<K> {
   return { table: tsw$copied(from.table) };
+}
+
+function tsw$Set$_out<K>(s: tsw$ReadonlySet<K>): readonly K[] {
+  return s.table.gone === 0 ? s.table.keys : tsw$live(s.table.keys, s.table);
+}
+
+function tsw$Set$_in<K>(keys: readonly K[]): tsw$Set<K> | null {
+  const out = tsw$Set$_from(keys);
+  return tsw$Set$_size(out) === keys.length ? out : null;
 }
 
 function tsw$Set$_size<K>(s: tsw$ReadonlySet<K>): i64 {

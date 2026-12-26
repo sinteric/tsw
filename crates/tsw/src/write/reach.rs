@@ -2,12 +2,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::check::Checked;
+use crate::crossed::fns_among;
 use crate::ir::{Back, Expr, FuncId, HostId, Kind, Lib, Shape, Stmt, StmtKind, Target, Wait};
 use crate::types::Ty;
 use crate::visit::{Visit, walk_expr, walk_func, walk_stmt};
 
 use super::Out;
-use super::crossing::fns_among;
 use super::groups::groups;
 use super::throws::value_sig;
 
