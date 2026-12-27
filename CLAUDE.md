@@ -26,7 +26,7 @@ every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number conversion, assertion, stopped
 inside a call, budget used up, memory used up, an error that nothing caught, a place or a
-count that is not a whole number). A site's value is its place
+count that is not a whole number, a value for the host nested too deep). A site's value is its place
 in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
 low four bits name the kind even in a module without the section, and a stop
 with no source place, like memory used up, has place 0 and its kind.
@@ -375,7 +375,14 @@ ready and throws in its `[result]` import.
     module constant.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
-    `crossed.rs` walks every type that crosses. For a map, a set, a record and a
+        `crossed.rs` walks every type that crosses. A union of kinds is a
+    `Wit::Union(Kinds)`, its kinds in the order of their `Class` (`kinds.rs`), and a type
+    that holds itself a `Wit::Tree` (`trees.rs`): a table of the types on the way back to
+    itself, each naming the others with `Wit::Node`, put into one form so
+    that the same type written in two ways is equal. `check/crossing.rs` refuses what
+    does not cross, `write/across.rs` writes one function each way for every such type of a
+    tree, which counts how deep it is and stops at `MAX_DEEP` (128) with
+    `TrapKind::Deep`, and `write/shape.rs` holds the layouts. For a map, a set, a record and a
     date among them, `check/wires.rs` makes the library functions that take one
     apart and put it together again (`tsw$Map$_out`, `tsw$Map$_in`, which gives
     `null` for a value that is none), and `write/wires.rs` writes what those give
@@ -501,7 +508,7 @@ ready and throws in its `[result]` import.
     A record's field that may be left out is an `Option` marked
     `#[tsw(optional)]`, or `Field::optional(name, inner)` in data, and a
     `Val::Record` may leave it out too.
-    `name_type(name, wit)` names a record (or an enum), so the world declares
+    `name_type(name, wit)` names a record (or an enum, a union), so the world declares
     `type Name = { ... }` and every signature with that record writes its name, since a
     script uses an object type only by its name. A generic record or tagged
     union is named once with `Generic<N>` where its type parameters go
@@ -544,7 +551,7 @@ ready and throws in its `[result]` import.
     handle, a `params` count that does not fit, a name in brackets, two
     types that share a name, an `export` of `Vec<Val>` or `Option<Val>`, a
     typed function taking a `GuestFn` of them, whose signature it cannot
-    write, and a `name_type` of anything but a record or an enum. The `Host<T>` instantiates a `Program<T>`
+    write, and a `name_type` of anything but a record, an enum or a union. The `Host<T>` instantiates a `Program<T>`
     from an `Output` (`instantiate`, with the `compile` feature) or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
     checked `Export`, starts async exports and resumes them with
@@ -634,8 +641,8 @@ ready and throws in its `[result]` import.
     512 KiB, so a host that raises the limit runs its calls on a thread with
     at least that much stack; on wasmi the thread's own stack is the only
     bound past the limit. Values are the WIT types of the boundary
-    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]` and
-    `#[derive(Tagged)]` from
+    (`Value`, with `#[derive(Record)]`, `#[derive(Enum)]`,
+    `#[derive(Tagged)]` and `#[derive(Union)]` from
     `crates/tsw-host-derive`). Every typed value
     reads and writes itself straight from the flat values or guest memory
     through `abi::Reader` and `abi::Writer` (`abi::Params` and
@@ -658,8 +665,16 @@ ready and throws in its `[result]` import.
     `#[tsw(name = true)]` and `#[tsw(name = false)]` on its two cases make it a
     boolean; `Val::Tagged(kind, fields)` is the run-time form, and
     `abi::Reader::tagged` and `abi::Writer::tagged` the layout. Two tagged
-    unions fit when their kinds and each case's fields fit, in any order. A
-    union that holds itself does not cross. A `decimal` crosses exactly, as
+    unions fit when their kinds and each case's fields fit, in any order. A union of kinds, `string | i64`, crosses as `Wit::Union` and is a
+    Rust enum with `#[derive(Union)]`, whose cases each hold one value, or the plain `Val` of
+    the kind it holds. A type that holds itself crosses as `Wit::Tree`
+    and is a Rust type that does so through a `Vec` or a `Box`; the
+    derives build its `Wit` with `own_wit` and its names with `own_name`, which
+    know the type they are already in (`crates/tsw-host/src/own_wit.rs`), so a hand-written `Value`
+    of such a type calls them too, and `Value` types are `'static`. Reading or writing one more than `MAX_DEEP`
+    deep is an `Error::Type`; the deepest takes less than 1 MiB of the calling thread's stack in a debug build.
+    `world()` refuses a union whose kinds a program cannot tell apart
+    and a type that holds itself with no named object type between. A `decimal` crosses exactly, as
     `Wit::Decimal` (two `i64` flat, 16 bytes in memory: the 96-bit whole
     number, then its digits after the point and its sign) and is
     `tsw_host::Decimal`, `rust_decimal`'s type, at the host; a `Places`
@@ -785,8 +800,8 @@ ready and throws in its `[result]` import.
     and of base64, UTF-8 and a `u8[]` crossing to and from the host against the
     crate `base64` and `std`, from `crates/bench/apps/bytes.ts`
     (`cargo run --release -p bench --bin bytes`),
-    and of maps, sets and dates crossing to and from the host against lists and
-    texts, from `crates/bench/apps/crossing.ts`
+    and of maps, sets, dates, unions of kinds and trees crossing to and from the
+    host against lists, texts and tagged unions, from `crates/bench/apps/crossing.ts`
     (`cargo run --release -p bench --bin crossing`),
     and of calls that wait for the host one after another against
     `Promise.all`, answered at once and later, from
@@ -1186,6 +1201,16 @@ that `crates/harness/package-lock.json` pins.
   again, where several files use the same top-level names; `generated.rs` and
   the differential fuzz target run a part of every kind of program that way,
   and a split program must compile to the same wasm as the program in one file.
+- `crates/tsw/tests/trees_across.rs`: a type that holds itself is one type
+  however it is written, a union of kinds in any order, what neither may hold, and the
+  size of a module that sends a tree. `crates/tsw-host/tests/kinds_and_trees.rs`:
+  on wasmi and on wasmtime, both kinds each way, typed and as `Val`, generic, inside
+  other types, after an `await`, in a kept function, in a world, too deep,
+  and with another type than the host's. `crates/harness/tests/kinds_abi.rs`: a host that gives a
+  kind past the last one, a pointer that is no such block or a tree that holds
+  itself stops the program. `tests/corpus/crossing_kinds.ts` and
+  `tests/corpus/crossing_trees.ts` run them against Node, and generated programs send
+  their unions of kinds and their JSON types through a `Cell`.
 - `crates/harness/tests/nullable_parts.rs`: `T | null` fields of object
   types, tagged-union variants and classes, and arrays of `T | null` for
   numbers, booleans, string unions, strings and records (indexing past the
@@ -1353,8 +1378,7 @@ that `crates/harness/package-lock.json` pins.
   tagged unions both ways
   (whole, in records, lists and options, as an async answer and past 16
   flat values, as `Val::Tagged`, their declarations read back, a case or
-  field that does not fit refused, a host union whose kinds differ not
-  linking and a union that holds itself refused), decimals and `Places`
+  field that does not fit refused, and a host union whose kinds differ not linking), decimals and `Places`
   both ways (every digit and scale kept, in records, lists and options, as
   `Val`, as an async answer, and a decimal the program does not make
   refused), and the run budget (per call,

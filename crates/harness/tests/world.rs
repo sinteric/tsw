@@ -419,16 +419,32 @@ fn reading_declarations_names_the_line() {
             "line 2: `a?:` may be left out, and its type takes `null` too: write `a?: T`, or `a: T | null`",
         ),
         (
-            "declare function f(a: \"x\" | i64): i64;\n",
-            "line 1: expected a tagged union with `kind` instead of a union of types, found `)`",
+            "declare function f(a: i64[] | string[]): i64;\n",
+            "line 1: nothing tells the kinds of `i64[] | string[]` apart: a union takes one kind of each, text, number, boolean, list, object, .., or cases that one field tells apart",
         ),
         (
             "declare function f(a: { kind: \"x\" } | { kind: \"x\"; n: i64 }): i64;\n",
             "line 1: a union has two cases with the kind \"x\"",
         ),
         (
-            "type T = { a: i64 } | \"x\";\n",
-            "line 1: `T` names a record, a set of texts in quotes, a set of numbers or a union of cases that one field tells apart",
+            "type T = string[];\n",
+            "line 1: `T` names a record, a set of texts in quotes, a set of numbers, a union of cases that one field tells apart or a union of kinds, `string | f64`",
+        ),
+        (
+            "type T = string | i64 | null;\n",
+            "line 1: `T` names a type without `null`: write `T | null` where it is used",
+        ),
+        (
+            "type T = string | T[];\n",
+            "line 1: `T` holds itself with no named object type between: write `type Item = { .. }` and use `Item` in `T`",
+        ),
+        (
+            "type T = i64 | { below: T };\n",
+            "line 1: `T` holds itself with no named object type between: write `type Item = { .. }` and use `Item` in `T`",
+        ),
+        (
+            "type T<A> = { value: A; below: T<A[]>[] };\ndeclare function f(a: T<i64>): i64;\n",
+            "line 1: `T` holds itself with other type arguments each time, so it has no end",
         ),
     ] {
         assert_eq!(
@@ -437,6 +453,46 @@ fn reading_declarations_names_the_line() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_world_with_unions_of_kinds_and_trees_reads_back() {
+    for text in [
+        "declare function f(a: \"x\" | i64 | null): string | boolean;\n",
+        "type Cell = string | f64 | boolean;\ndeclare function f(a: Cell): Cell | null;\nexport declare function g(a: (Cell | null)[]): Readonly<{ v: Cell }>;\n",
+        "type Node = { name: string; kids: Node[] };\ndeclare function f(a: Readonly<Node>): Node;\n",
+        "type A = { b: B[] };\ntype B = { a: A | null };\ndeclare function f(a: Readonly<A>): B;\n",
+        "type Tree<T> = { value: T; kids: Tree<T>[] };\ndeclare function f(a: Readonly<Tree<i64>>): Tree<string>;\n",
+        "type Block = string | Section;\ntype Section = { title: string; blocks: Block[] };\ndeclare function f(a: readonly (string | Readonly<Section>)[]): Block;\n",
+        "type Shape = { kind: \"leaf\"; n: i64 } | { kind: \"pair\"; left: Shape; right: Shape };\ndeclare function f(a: Readonly<Shape>): Shape;\n",
+    ] {
+        let w = World::from_declarations(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(w.declarations(), text);
+        let src = "export function g(): i64 { return 1; }";
+        let open = World::from_declarations(&format!("{text}export * from \"app\";\n"));
+        let open = open.expect("reads with open exports");
+        if !text.contains("export") {
+            tsw::compile_for(src, &open).unwrap_or_else(|e| panic!("{text}: {e}"));
+        }
+    }
+}
+
+#[test]
+fn a_program_uses_the_unions_and_trees_of_its_world() {
+    let w = World::from_declarations(
+        "type Section = { title: string; blocks: Block[] };\ntype Block = string | Section;\ndeclare function load(k: i64): Block;\nexport declare function run(from: Section): Readonly<Section>;\n",
+    )
+    .expect("reads");
+    let src = "export function run(from: Section): Section {\n  const b = load(1);\n  if (typeof b === \"string\") return { title: b, blocks: [from] };\n  b.blocks.push(\"end\");\n  return b;\n}\n";
+    let out = tsw::compile_for(src, &w).expect("compiles");
+    let run = &out.interface.export("run").expect("an export").func;
+    let result = run.result.as_ref().expect("a result");
+    assert_eq!(out.interface.ts_type(result), "Section");
+    let other = src.replace("[from]", "[1]");
+    let e = tsw::compile_for(&other, &w)
+        .err()
+        .expect("a number is no block");
+    assert_eq!(e.line, 3, "{e}");
 }
 
 #[test]

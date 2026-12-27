@@ -112,9 +112,7 @@ impl World {
         let named = self.names();
         match w {
             Wit::Tree(t) => {
-                let own = |t: &Tree| named.own(&Wit::Tree(t.clone())).is_some();
-                named.tree(t).is_none() && t.loops_past(&own)
-                    || t.defs().iter().any(|w| self.lacks_name(w))
+                t.loops_past(&|t| named.object(t)) || t.defs().iter().any(|w| self.lacks_name(w))
             }
             w => w.parts().into_iter().any(|w| self.lacks_name(w)),
         }
@@ -239,6 +237,10 @@ impl<'n> Names<'n> {
             let args: Vec<String> = args.iter().map(|a| wit_ts(a, self)).collect();
             Some(format!("{}<{}>", t.name, args.join(", ")))
         })
+    }
+
+    fn object(self, t: &Tree) -> bool {
+        matches!(t.def(), Wit::Record(_) | Wit::Tagged(..)) && self.tree(t).is_some()
     }
 
     fn tree(self, t: &Tree) -> Option<String> {
@@ -378,7 +380,7 @@ fn tree_ts(t: &Tree, way: Way, named: Names<'_>) -> String {
             Way::ToProgram | Way::Neither => name,
         };
     }
-    if t.loops_past(&|t| named.own(&Wit::Tree(t.clone())).is_some()) {
+    if t.loops_past(&|t| named.object(t)) {
         return Labels::default().text(t, named);
     }
     moved_ts(&t.body(), way, named)

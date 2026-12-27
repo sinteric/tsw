@@ -377,7 +377,7 @@ fn tagged_lift(ty: &syn::Ident, c: &Case) -> Tokens {
     quote! {
         #kind => {
             #(let mut #vars: ::std::option::Option<#tys> = ::std::option::Option::None;)*
-            __cr.record(__cw, |__name, __fw, __fr| {
+            __cr.fields(__cw, |__name, __fw, __fr| {
                 match __name {
                     #(#names => #vars = ::std::option::Option::Some(<#tys as ::tsw_host::Value>::lift(__fr, __fw)?),)*
                     _ => {
@@ -410,7 +410,7 @@ fn tagged_lower(ty: &syn::Ident, c: &Case) -> Tokens {
     };
     quote! {
         #pat => __wr.tagged(__w, #kind, |__cw, __cwr| {
-            __cwr.record(__cw, |__name, __fw, __fwr| match __name {
+            __cwr.fields(__cw, |__name, __fw, __fwr| match __name {
                 #(#names => <#tys as ::tsw_host::Value>::lower(#idents, __fw, __fwr),)*
                 _ => ::std::result::Result::Err(::tsw_host::Error::Type(
                     ::std::format!("no field `{}` in case `{}`", __name, #kind),

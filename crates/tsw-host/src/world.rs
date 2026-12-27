@@ -200,6 +200,12 @@ impl<T: 'static> Host<T> {
         }
     }
 
+    fn exported(&self) -> impl Iterator<Item = &Wit> {
+        self.exports
+            .iter()
+            .flat_map(|e| e.params.iter().chain(&e.result))
+    }
+
     pub fn world(&self) -> Result<World, Error> {
         if let Some(m) = self.misnamed.first() {
             return Err(Error::World(m.clone()));
@@ -224,16 +230,10 @@ impl<T: 'static> Host<T> {
             fits_world(t)?;
             add_type(&mut w.types, &mut uses, n, t)?;
         }
-        for t in self
-            .exports
-            .iter()
-            .flat_map(|e| e.params.iter().chain(&e.result))
-        {
-            fits_world(t)?;
-        }
+        self.exported().try_for_each(fits_world)?;
         let mut methods: Vec<(String, Vec<WorldFunc>)> = Vec::new();
         let mut handles = self.resources.clone();
-        for name in names {
+        for name in names.iter().copied() {
             let f = &self.fns[name];
             for (n, t) in &f.named {
                 add_type(&mut w.types, &mut uses, n, t)?;
@@ -286,18 +286,12 @@ impl<T: 'static> Host<T> {
             }
         }
         type_uses(&w.types, &uses)?;
-        for f in self.fns.values() {
-            for t in f.sig.iter().map(|p| &p.ty).chain(&f.result) {
-                names_fit(&w, t)?;
-            }
-        }
-        for t in self
-            .exports
+        names
             .iter()
-            .flat_map(|e| e.params.iter().chain(&e.result))
-        {
-            names_fit(&w, t)?;
-        }
+            .map(|n| &self.fns[*n])
+            .flat_map(|f| f.sig.iter().map(|p| &p.ty).chain(&f.result))
+            .chain(self.exported())
+            .try_for_each(|t| names_fit(&w, t))?;
         w.resources = resources(handles, &methods)?;
         w.exports.clone_from(&self.exports);
         w.open_exports = self.open_exports;
@@ -442,7 +436,7 @@ fn fits_world(w: &Wit) -> Result<(), Error> {
 fn names_fit(w: &World, t: &Wit) -> Result<(), Error> {
     if w.lacks_name(t) {
         return Err(Error::World(format!(
-            "the host gives `{}`, a type that holds itself and has no name: name it with `name_type`",
+            "the host gives `{}`, which holds itself: a program writes such a type only with a named object type between, so name the record with `name_type`, or put the union in a record that has a name",
             w.ts_type(t)
         )));
     }

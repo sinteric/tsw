@@ -30,6 +30,7 @@ const COMPILE_ONCE_FIXED: &[&str] = &[
     "stock-count",
     "survey-stats",
     "text-diff",
+    "tree-view",
 ];
 
 const MOST_FIXES: usize = 50;

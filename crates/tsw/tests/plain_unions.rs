@@ -192,16 +192,40 @@ later(() => show(t));";
 }
 
 #[test]
-fn a_union_of_kinds_stays_in_the_program() {
-    for src in [
-        "export function f(x: string | i64): i64 { return 1; }",
-        "export function f(n: i64): string | i64 { return n; }",
-        "export function f(n: i64): (string | null | i64)[] { return [n]; }",
-        "declare function g(x: { v: string | boolean }): void;\nexport function f(): void { g({ v: true }); }",
+fn a_union_crosses_when_each_kind_does() {
+    for (src, want) in [
+        (
+            "export function f(x: string | i64): i64 { return 1; }",
+            "string | i64",
+        ),
+        (
+            "export function f(x: i64 | \"auto\" | null): i64 { return 1; }",
+            "\"auto\" | i64 | null",
+        ),
+        (
+            "export function f(x: { v: boolean | string[] }): i64 { return 1; }",
+            "{ v: boolean | string[] }",
+        ),
+        (
+            "export function f(x: string | RegExp): i64 { return 1; }",
+            "stays-in-program",
+        ),
+        (
+            "class Box { n: i64 = 0; }\nexport function f(x: Box | i64): i64 { return 1; }",
+            "no-classes-across",
+        ),
+        (
+            "export function f(x: i64 | { v: unknown }): i64 { return 1; }",
+            "no-unknown-across",
+        ),
     ] {
-        let Err(e) = tsw::compile(src) else {
-            panic!("{src}: a union does not cross");
+        let got = match tsw::compile(src) {
+            Ok(out) => {
+                let f = &out.interface.export("f").expect("an export").func;
+                out.interface.ts_type(&f.param_types()[0])
+            }
+            Err(e) => e.rule.expect("a rule").to_owned(),
         };
-        assert_eq!(e.rule, Some("stays-in-program"), "{src}: {}", e.msg);
+        assert_eq!(got, want, "{src}");
     }
 }

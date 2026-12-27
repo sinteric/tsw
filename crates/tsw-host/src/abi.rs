@@ -92,7 +92,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
         Wit::Choice(c) => flat_each(&c.base(), out),
         Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
-            joined(&payloads(cs)).into_iter().for_each(out);
+            joined(cs).into_iter().for_each(out);
         }
         Wit::Union(kinds) => {
             out(RawTy::I32);
@@ -101,24 +101,46 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
     }
 }
 
-fn payloads(cs: &[(String, Vec<Field>)]) -> Vec<Wit> {
-    cs.iter().map(|(_, fs)| Wit::Record(fs.clone())).collect()
+trait Payload {
+    fn size_align(&self) -> (u32, u32);
+    fn flat_each(&self, out: &mut dyn FnMut(RawTy));
+    fn flat_len(&self) -> usize;
 }
 
-fn kind_of(cs: &[(String, Vec<Field>)], i: u32) -> Result<&str, Error> {
-    usize::try_from(i)
-        .ok()
-        .and_then(|i| cs.get(i))
-        .map(|(k, _)| k.as_str())
-        .ok_or_else(|| Error::ty(format!("tagged union case {i} past its last case")))
+impl Payload for Wit {
+    fn size_align(&self) -> (u32, u32) {
+        size_align(self)
+    }
+
+    fn flat_each(&self, mut out: &mut dyn FnMut(RawTy)) {
+        flat_each(self, &mut out);
+    }
+
+    fn flat_len(&self) -> usize {
+        flat_len(self)
+    }
 }
 
-fn joined(cs: &[Wit]) -> Vec<RawTy> {
+impl Payload for (String, Vec<Field>) {
+    fn size_align(&self) -> (u32, u32) {
+        layout(self.1.iter().map(|f| &f.ty))
+    }
+
+    fn flat_each(&self, mut out: &mut dyn FnMut(RawTy)) {
+        self.1.iter().for_each(|f| flat_each(&f.ty, &mut out));
+    }
+
+    fn flat_len(&self) -> usize {
+        self.1.iter().map(|f| flat_len(&f.ty)).sum()
+    }
+}
+
+fn joined<P: Payload>(cs: &[P]) -> Vec<RawTy> {
     let mut out: Vec<RawTy> = Vec::new();
     let mut one = Vec::new();
     for c in cs {
         one.clear();
-        flat(c, &mut one);
+        c.flat_each(&mut |t| one.push(t));
         for (j, t) in one.iter().enumerate() {
             match out.get(j) {
                 None => out.push(*t),
@@ -145,11 +167,11 @@ fn tag_size(n: usize) -> u32 {
     }
 }
 
-fn cases_layout(cs: &[Wit]) -> (u32, u32, u32, u32) {
+fn cases_layout<P: Payload>(cs: &[P]) -> (u32, u32, u32, u32) {
     let tag = tag_size(cs.len());
     let (mut ps, mut pa) = (0, 1);
     for c in cs {
-        let (s, a) = size_align(c);
+        let (s, a) = c.size_align();
         ps = ps.max(s);
         pa = pa.max(a);
     }
@@ -178,7 +200,7 @@ fn from_joined(r: Raw, want: RawTy) -> Raw {
     }
 }
 
-fn case_of(cs: &[Wit], i: u32) -> Result<&Wit, Error> {
+fn case_of<P>(cs: &[P], i: u32) -> Result<&P, Error> {
     usize::try_from(i)
         .ok()
         .and_then(|i| cs.get(i))
@@ -192,13 +214,7 @@ pub fn flat_len(w: &Wit) -> usize {
         Wit::Date(kind) => date_parts(*kind).iter().map(flat_len).sum(),
         Wit::Record(fs) => fs.iter().map(|f| flat_len(&f.ty)).sum(),
         Wit::Option(x) => 1 + flat_len(x),
-        Wit::Tagged(_, _, cs) => {
-            1 + cs
-                .iter()
-                .map(|(_, fs)| fs.iter().map(|f| flat_len(&f.ty)).sum::<usize>())
-                .max()
-                .unwrap_or(0)
-        }
+        Wit::Tagged(_, _, cs) => 1 + cs.iter().map(Payload::flat_len).max().unwrap_or(0),
         Wit::Union(kinds) => 1 + kinds.members().iter().map(flat_len).max().unwrap_or(0),
         Wit::S8
         | Wit::S16
@@ -242,7 +258,7 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
         }
         Wit::Handle(_) | Wit::Func(_) | Wit::Tree(_) | Wit::Node(_) => (4, 4),
         Wit::Tagged(_, _, cs) => {
-            let (_, _, s, a) = cases_layout(&payloads(cs));
+            let (_, _, s, a) = cases_layout(cs);
             (s, a)
         }
         Wit::Union(kinds) => {
@@ -836,13 +852,21 @@ impl<'g, 's> Reader<'g, 's> {
     pub fn record(
         &mut self,
         w: &Wit,
-        mut f: impl FnMut(&str, &Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
+        f: impl FnMut(&str, &Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let fs = match w {
             Wit::Record(fs) => fs,
             Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |r, w| r.record(w, f)),
             w => return Err(not_wit("record", w)),
         };
+        self.fields(fs, f)
+    }
+
+    pub fn fields(
+        &mut self,
+        fs: &[Field],
+        mut f: impl FnMut(&str, &Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut names = fs.iter().map(|f| f.name.as_str());
         self.parts(fs.iter().map(|f| &f.ty), |w, r| {
             f(names.next().unwrap_or_default(), w, r)
@@ -870,14 +894,14 @@ impl<'g, 's> Reader<'g, 's> {
     pub fn tagged<X>(
         &mut self,
         w: &Wit,
-        f: impl FnOnce(&str, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+        f: impl FnOnce(&str, &[Field], &mut Reader<'_, '_>) -> Result<X, Error>,
     ) -> Result<X, Error> {
         let cs = match w {
             Wit::Tagged(_, _, cs) => cs,
             Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |r, w| r.tagged(w, f)),
             w => return Err(not_wit("tagged union", w)),
         };
-        self.case_in(&payloads(cs), |i, c, r| f(kind_of(cs, i)?, c, r))
+        self.case_in(cs, |(kind, fs), r| f(kind, fs, r))
     }
 
     pub fn union<X>(
@@ -891,7 +915,7 @@ impl<'g, 's> Reader<'g, 's> {
         }
         match w {
             Wit::Tree(_) | Wit::Node(_) => self.tree(w, |r, w| r.union(w, f)),
-            Wit::Union(kinds) => self.case_in(kinds.members(), |_, c, r| {
+            Wit::Union(kinds) => self.case_in(kinds.members(), |c, r| {
                 let class = class_in(tree, c).ok_or_else(|| not_wit("one kind", c))?;
                 f(class, c, r)
             }),
@@ -899,16 +923,16 @@ impl<'g, 's> Reader<'g, 's> {
         }
     }
 
-    fn case_in<X>(
+    fn case_in<P: Payload, X>(
         &mut self,
-        cs: &[Wit],
-        f: impl FnOnce(u32, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+        cs: &[P],
+        f: impl FnOnce(&P, &mut Reader<'_, '_>) -> Result<X, Error>,
     ) -> Result<X, Error> {
         match self.src {
             Src::Flat(_) => {
                 let i = self.i32_raw()?;
                 let c = case_of(cs, i)?;
-                let width = cs.iter().map(flat_len).max().unwrap_or(0);
+                let width = cs.iter().map(Payload::flat_len).max().unwrap_or(0);
                 let mut got = [Raw::I32(0); MAX_FLAT_PARAMS];
                 let Some(got) = got.get_mut(..width) else {
                     return Err(Error::ty("a union too wide to pass flat"));
@@ -917,7 +941,7 @@ impl<'g, 's> Reader<'g, 's> {
                     *r = self.raw()?;
                 }
                 let mut n = 0;
-                flat_each(c, &mut |t| {
+                c.flat_each(&mut |t| {
                     if let Some(r) = got.get_mut(n) {
                         *r = from_joined(*r, t);
                     }
@@ -928,13 +952,13 @@ impl<'g, 's> Reader<'g, 's> {
                     src: Src::Flat(&got[..n.min(width)]),
                     on: self.on,
                 };
-                f(i, c, &mut own)
+                f(c, &mut own)
             }
             Src::Mem(p) => {
                 let (tn, off, _, _) = cases_layout(cs);
                 let i = tag(self.g, p, tn)?;
                 let c = case_of(cs, i)?;
-                f(i, c, &mut self.at(add(p, off)?))
+                f(c, &mut self.at(add(p, off)?))
             }
         }
     }
@@ -1347,13 +1371,21 @@ impl<'a> Writer<'a> {
     pub fn record(
         &mut self,
         w: &Wit,
-        mut f: impl FnMut(&str, &Wit, &mut Writer<'_>) -> Result<(), Error>,
+        f: impl FnMut(&str, &Wit, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let fs = match w {
             Wit::Record(fs) => fs,
             Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |w, wr| wr.record(w, f)),
             w => return Err(not_wit("record", w)),
         };
+        self.fields(fs, f)
+    }
+
+    pub fn fields(
+        &mut self,
+        fs: &[Field],
+        mut f: impl FnMut(&str, &Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut names = fs.iter().map(|f| f.name.as_str());
         self.parts(fs.iter().map(|f| &f.ty), |w, wr| {
             f(names.next().unwrap_or_default(), w, wr)
@@ -1382,7 +1414,7 @@ impl<'a> Writer<'a> {
         &mut self,
         w: &Wit,
         kind: &str,
-        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+        f: impl FnOnce(&[Field], &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let cs = match w {
             Wit::Tagged(_, _, cs) => cs,
@@ -1394,7 +1426,7 @@ impl<'a> Writer<'a> {
             .position(|(k, _)| k == kind)
             .ok_or_else(|| Error::ty(format!("\"{kind}\" is not a kind of {w:?}")))?;
         let i = u32::try_from(i).map_err(|_| Error::ty("too many cases"))?;
-        self.case_in(&payloads(cs), i, f)
+        self.case_in(cs, i, |(_, fs), wr| f(fs, wr))
     }
 
     pub fn union(
@@ -1423,11 +1455,11 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn case_in(
+    fn case_in<P: Payload>(
         &mut self,
-        cs: &[Wit],
+        cs: &[P],
         i: u32,
-        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+        f: impl FnOnce(&P, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let c = case_of(cs, i)?;
         match self.dst {

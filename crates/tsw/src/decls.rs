@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::kinds::Kinds;
+use crate::trees::loops_bare;
 use crate::typenames::fill_name;
 use crate::wit::{Choices, DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
 use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType, wit_ts};
@@ -442,6 +443,11 @@ impl Reader<'_> {
         let own = type_params.iter().map(|p| Wit::Handle(p.clone())).collect();
         let made = self.instance(&n, own, line)?;
         self.make_all()?;
+        if loops_bare(&self.defs, made) {
+            return Err(format!(
+                "line {line}: `{n}` holds itself with no named object type between: write `type Item = {{ .. }}` and use `Item` in `{n}`"
+            ));
+        }
         self.at = self.made[made].end;
         self.punct(';')?;
         let t = WorldType {

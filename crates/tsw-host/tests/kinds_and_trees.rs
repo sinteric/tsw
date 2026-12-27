@@ -1,4 +1,4 @@
-use tsw_host::jiff::civil::{Date, date};
+use tsw_host::jiff::civil::Date;
 use tsw_host::{
     Answer, Cx, Engine, Enum, Error, Field, Generic, GuestFn, Host, Kept, Kinds, MAX_DEEP, Program,
     Record, Run, Stop, Tagged, Ticket, TrapKind, Union, Val, Value, Wit, ts_name,
@@ -603,6 +603,12 @@ export function run(): i64 {
     }
 }
 
+#[derive(Union)]
+enum Nested {
+    Text(String),
+    List(Vec<Nested>),
+}
+
 #[test]
 fn the_world_refuses_what_a_program_cannot_say() {
     fn refused(params: Vec<Field>, want: &str) {
@@ -626,7 +632,9 @@ fn the_world_refuses_what_a_program_cannot_say() {
         ),
         unclear,
     );
-    refused(vec![Field::new("n", tree_of("text"))], "has no name");
+    let bare = "only with a named object type between";
+    refused(vec![Field::new("n", tree_of("text"))], bare);
+    refused(vec![Field::new("n", Nested::wit())], bare);
 }
 
 #[test]

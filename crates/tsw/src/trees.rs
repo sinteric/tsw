@@ -89,7 +89,7 @@ impl Tree {
         self.at == other.at && self.same_table(other)
     }
 
-    fn from_here(&self) -> Vec<Wit> {
+    fn defs_in_order(&self) -> Vec<Wit> {
         let order = reached(&self.defs, self.at);
         let place: HashMap<usize, u32> = order.iter().copied().zip(0..).collect();
         let mut moved = |i: u32| Wit::Node(place[&(i as usize)]);
@@ -101,7 +101,7 @@ impl Tree {
 impl PartialEq for Tree {
     fn eq(&self, other: &Tree) -> bool {
         self.same_place(other)
-            || self.defs.len() == other.defs.len() && self.from_here() == other.from_here()
+            || self.defs.len() == other.defs.len() && self.defs_in_order() == other.defs_in_order()
     }
 }
 
@@ -118,6 +118,17 @@ fn is_compound(w: &Wit) -> bool {
         w,
         Wit::Record(_) | Wit::Tagged(..) | Wit::Tuple(_) | Wit::Union(_)
     )
+}
+
+pub(crate) fn loops_bare(defs: &[Wit], at: usize) -> bool {
+    let after = defs.iter().map(|w| {
+        let mut to = vec![];
+        if !matches!(w, Wit::Record(_) | Wit::Tagged(..)) {
+            nodes(w, &mut to);
+        }
+        to
+    });
+    walk(&after.collect::<Vec<_>>(), at)[at]
 }
 
 fn within(w: &Wit, n: usize) -> bool {

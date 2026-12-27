@@ -171,11 +171,6 @@ pub fn generate_json(bytes: &[u8]) -> String {
             "const TEXTS{i}: readonly string[] = [\n  {},\n];",
             texts.join(",\n  ")
         );
-        let sent = if crosses(ty) {
-            "cell(read.value).get()"
-        } else {
-            "read.value"
-        };
         let _ = write!(
             out,
             r#"
@@ -187,7 +182,7 @@ export function json{i}(): string {{
       out.push(read.error.slice(0, 4));
       continue;
     }}
-    const v: T{i} = {sent};
+    const v: T{i} = cell(read.value).get();
     const text = JSON.stringify(v);
     const again = parseJson<T{i}>(text);
     if (again.ok) {{
@@ -213,18 +208,6 @@ fn fields(all: &[Field]) -> String {
         format!("{}{mark}: {}", f.name, shown(&f.ty))
     });
     shown.collect::<Vec<_>>().join("; ")
-}
-
-fn crosses(ty: &Ty) -> bool {
-    let all = |fields: &[Field]| fields.iter().all(|f| crosses(&f.ty));
-    match ty {
-        Ty::Number(_) | Ty::Text | Ty::Flag | Ty::Union(_) | Ty::Ranks(_) | Ty::Date(_) => true,
-        Ty::Nullable(of) | Ty::List(of) | Ty::Record(of) | Ty::Keyed(_, _, of) => crosses(of),
-        Ty::Tuple(of) => of.iter().all(crosses),
-        Ty::Object(of) => all(of),
-        Ty::Tagged(_, cases) => cases.iter().all(|(_, of)| all(of)),
-        Ty::Named(_) => false,
-    }
 }
 
 fn union(names: &[&str]) -> String {

@@ -746,13 +746,8 @@ impl<T: Value> Value for Box<T> {
     }
 }
 
-fn lower_fields(
-    fs: &[Field],
-    vs: &[(String, Val)],
-    w: &Wit,
-    wr: &mut Writer<'_>,
-) -> Result<(), Error> {
-    wr.record(w, |name, fw, wr| {
+fn lower_fields(fs: &[Field], vs: &[(String, Val)], wr: &mut Writer<'_>) -> Result<(), Error> {
+    wr.fields(fs, |name, fw, wr| {
         if let Some((_, v)) = vs.iter().find(|(n, _)| n == name) {
             return v.lower(fw, wr);
         }
@@ -771,9 +766,9 @@ impl Val {
                 let v = r.option(w, Val::lift)?;
                 Ok(Val::Option(v.map(Box::new)))
             }
-            Wit::Record(_) => Val::lift_fields(r, w).map(Val::Record),
-            Wit::Tagged(..) => r.tagged(w, |k, w, r| {
-                let fs = Val::lift_fields(r, w)?;
+            Wit::Record(fs) => Val::lift_fields(r, fs).map(Val::Record),
+            Wit::Tagged(..) => r.tagged(w, |k, fs, r| {
+                let fs = Val::lift_fields(r, fs)?;
                 Ok(Val::Tagged(k.to_owned(), fs))
             }),
             Wit::Tuple(_) => Val::lift_tuple(r, w),
@@ -786,9 +781,9 @@ impl Val {
         }
     }
 
-    fn lift_fields(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Vec<(String, Val)>, Error> {
+    fn lift_fields(r: &mut Reader<'_, '_>, fs: &[Field]) -> Result<Vec<(String, Val)>, Error> {
         let mut out = Vec::new();
-        r.record(w, |name, w, r| {
+        r.fields(fs, |name, w, r| {
             let v = Val::lift(r, w)?;
             out.push((name.to_owned(), v));
             Ok(())
@@ -856,11 +851,9 @@ impl Val {
         match (w, self) {
             (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),
             (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
-            (Wit::Record(fs), Val::Record(vs)) if known_fields(fs, vs) => {
-                lower_fields(fs, vs, w, wr)
-            }
-            (Wit::Tagged(_, _, cs), Val::Tagged(k, vs)) if let Some(fs) = case_for(cs, k, vs) => {
-                wr.tagged(w, k, |w, wr| lower_fields(fs, vs, w, wr))
+            (Wit::Record(fs), Val::Record(vs)) if known_fields(fs, vs) => lower_fields(fs, vs, wr),
+            (Wit::Tagged(_, _, cs), Val::Tagged(k, vs)) if has_case(cs, k, vs) => {
+                wr.tagged(w, k, |fs, wr| lower_fields(fs, vs, wr))
             }
             (Wit::Tuple(ws), Val::Tuple(vs)) if ws.len() == vs.len() => {
                 let mut vs = vs.iter();
@@ -912,14 +905,8 @@ impl Val {
     }
 }
 
-fn case_for<'c>(
-    cs: &'c [(String, Vec<Field>)],
-    kind: &str,
-    vs: &[(String, Val)],
-) -> Option<&'c [Field]> {
-    let mut all = cs.iter();
-    all.find(|(k, fs)| k == kind && known_fields(fs, vs))
-        .map(|(_, fs)| &fs[..])
+fn has_case(cs: &[(String, Vec<Field>)], kind: &str, vs: &[(String, Val)]) -> bool {
+    cs.iter().any(|(k, fs)| k == kind && known_fields(fs, vs))
 }
 
 fn names<'a>(xs: impl Iterator<Item = &'a String>) -> Option<HashSet<&'a str>> {
