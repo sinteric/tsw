@@ -3,8 +3,9 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Finally, Func, Kind, LocalId, Shape, Stmt, StmtKind, Wait};
+use crate::ir::{Expr, Finally, Func, Kind, LocalId, Shape, Stmt, StmtKind, Target, Wait};
 use crate::library::GENERATOR;
+use crate::lower::{WALK, is_walk};
 use crate::types::{FnSig, Num, Own, Ty};
 
 use super::chosen::RULE;
@@ -14,7 +15,7 @@ use super::{C, Check, Returns, fail, fail_fix};
 
 const TYPE_RULE: &str = "generator-type";
 pub(crate) const NAME_RULE: &str = "generator-has-a-name";
-const LIKE: [&str; 5] = [
+pub(crate) const LIKE: [&str; 5] = [
     GENERATOR,
     "Iterator",
     "IterableIterator",
@@ -42,7 +43,9 @@ pub(crate) fn unknown_type<T>(name: &str, span: Span) -> C<T> {
 }
 
 pub(crate) fn method_name(m: &MethodDefinition<'_>) -> &'static str {
-    if m.value.generator {
+    if is_walk(&m.key) {
+        "what a loop over the object goes through is a generator without parameters: write `*[Symbol.iterator]() { ... }`, with a `yield` for each value"
+    } else if m.value.generator {
         "method names must be plain identifiers: write a generator with a name, `*items()`, and loop over `x.items()`"
     } else {
         "method names must be plain identifiers"
@@ -86,6 +89,24 @@ impl<'s> Check<'s> {
             ),
             Some((t.span(), say)),
         )
+    }
+
+    pub(crate) fn has_walk(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Struct(..)) && self.has_method(t, WALK)
+    }
+
+    pub(crate) fn own_walk(&mut self, x: Expr) -> C<Expr> {
+        let x = self.match_texts(x);
+        if !self.has_walk(&x.ty) {
+            return Ok(x);
+        }
+        let class = self.t.class_of(&x.ty);
+        let found = class.and_then(|ci| self.method_of(ci, WALK));
+        let func = found.expect("the class has the method").1.func;
+        self.method_may_change(&x.ty, x.span)?;
+        let gives = self.result_of(Target::Func(func))?;
+        let span = x.span;
+        Ok(Expr::new(Kind::Call(func, vec![x]), gives.ty, span))
     }
 
     fn given_by(&self, t: &Ty) -> Option<Ty> {

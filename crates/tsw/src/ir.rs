@@ -510,6 +510,17 @@ pub(crate) enum ByteOp {
 }
 
 impl Expr {
+    pub(crate) fn for_key(self, keys: &Ty) -> Expr {
+        let Ty::Nums(..) = keys else {
+            return self;
+        };
+        let span = self.span;
+        Expr {
+            ty: keys.clone(),
+            ..Expr::new(Kind::Fit(Box::new(self)), keys.clone(), span)
+        }
+    }
+
     pub(crate) fn new(kind: Kind, ty: Ty, span: Span) -> Expr {
         let (ty, known) = ty.opened();
         Expr {

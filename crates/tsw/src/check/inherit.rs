@@ -22,12 +22,11 @@ use super::rest::Args;
 use super::{C, Check, Defaults, Fail, Fill, Frame, fail};
 
 pub(crate) const ERROR: &str = "Error";
-pub(crate) const JS_ERRORS: [&str; 5] = [
+pub(crate) const JS_ERRORS: [&str; 4] = [
     "AggregateError",
     "EvalError",
     "ReferenceError",
     "SyntaxError",
-    "URIError",
 ];
 const EXTENDS: &str = "no-extends";
 const SUPER: &str = "super-once";

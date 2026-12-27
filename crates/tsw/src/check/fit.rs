@@ -5,7 +5,7 @@ use crate::ir::{Expr, Kind, Lib};
 use crate::known::{Known, Value};
 use crate::mixes::unfolded;
 use crate::syntax::{float_lit, unparen};
-use crate::types::{Nil, Num, Ty};
+use crate::types::{Nil, Num, Seal, Ty};
 
 use super::echoes::MAY_BE_NULL;
 use super::equal::MISSING;
@@ -227,6 +227,9 @@ impl<'s> Check<'s> {
                     self.first_test(mix, Some(span), Some(want)),
                 )
             }
+            (Ty::Array(a, ..), w) if self.takes_a_copy(a, w) => {
+                return self.kept_in_another_form(t, want, span, fixable);
+            }
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
         fail_fix(
@@ -236,6 +239,28 @@ impl<'s> Check<'s> {
             (rule == MAY_BE_NULL)
                 .then(|| self.say_there(span))
                 .flatten(),
+        )
+    }
+
+    fn takes_a_copy(&self, from: &Ty, want: &Ty) -> bool {
+        match want.there() {
+            Ty::Array(_, Seal::Open, _) => false,
+            Ty::Array(to, ..) => self.t.assignable(from, to),
+            _ => false,
+        }
+    }
+
+    fn kept_in_another_form<T>(&self, t: &Ty, want: &Ty, span: Span, fixable: bool) -> C<T> {
+        let copy = format!("[...{}]", self.text(span));
+        fail_fix(
+            span,
+            "type-mismatch",
+            format!(
+                "expected {}, got {} (its elements are kept in another form there: copy it, `{copy}`)",
+                self.name(want),
+                self.name(t)
+            ),
+            fixable.then_some((span, copy)),
         )
     }
 

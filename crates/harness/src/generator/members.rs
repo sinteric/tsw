@@ -13,6 +13,7 @@ struct Gen<'a> {
 struct Class {
     name: String,
     closed: bool,
+    walks: bool,
     fields: Vec<String>,
     gets: Vec<String>,
     sets: Vec<String>,
@@ -127,6 +128,7 @@ impl Gen<'_> {
         self.class = Class {
             name: format!("C{k}"),
             closed: self.pick(3) == 0,
+            walks: self.pick(2) == 0,
             ..Class::default()
         };
         self.set.clear();
@@ -181,6 +183,9 @@ impl Gen<'_> {
             self.method(i);
         }
         self.asked();
+        if self.class.walks {
+            self.walk();
+        }
         self.out.push_str("}\n\n");
     }
 
@@ -241,6 +246,47 @@ impl Gen<'_> {
             self.out,
             "\n  plain(n: i64) {{\n{changed}{block}    return {gives};\n  }}\n"
         );
+    }
+
+    fn walk(&mut self) {
+        let reads = self.inside();
+        let to = [self.class.fields.clone(), self.class.sets.clone()].concat();
+        let ty = [": Generator<i64>", ""][self.pick(2)];
+        let first = self.number(&reads, 1);
+        let _ = write!(
+            self.out,
+            "\n  *[Symbol.iterator](){ty} {{\n    yield {first};\n"
+        );
+        for _ in 0..self.pick(3) {
+            let block = self.block("this", &to, &reads);
+            let (next, test) = (self.number(&reads, 2), self.number(&reads, 1));
+            let _ = match self.pick(3) {
+                0 => writeln!(self.out, "{block}    yield* [{next}, {test}];"),
+                1 => write!(
+                    self.out,
+                    "{block}    if (({test}) % 3 === 0) return;\n    yield {next};\n"
+                ),
+                _ => writeln!(self.out, "{block}    yield {next};"),
+            };
+        }
+        self.out.push_str("  }\n");
+    }
+
+    fn walked(&mut self, on: &str, to: &[String], reads: &[String]) {
+        let line = match self.pick(5) {
+            0 => format!("out += `${{[...{on}].join()}} `;"),
+            1 => format!("out += `${{Math.max(-9, ...{on})}} `;"),
+            2 => format!("out += `${{new Set({on}).size}} `;"),
+            3 => format!("out += `${{Array.from({on}, (x) => x % 9).join()}} `;"),
+            _ => {
+                let block = self.block(on, to, reads);
+                let test = self.number(reads, 1);
+                format!(
+                    "for (const x of {on}) {{\n{block}    if (x % 5 === 0) break;\n    out += `${{x}}:${{{test}}} `;\n  }}"
+                )
+            }
+        };
+        let _ = writeln!(self.out, "  {line}");
     }
 
     fn through(&mut self) {
@@ -385,6 +431,9 @@ impl Gen<'_> {
             let block = self.block(on, &to, &reads);
             let shown = self.number(&reads, 2);
             let _ = writeln!(self.out, "{block}  out += `${{{shown}}} `;");
+            if self.class.walks && self.pick(2) == 0 {
+                self.walked(on, &to, &reads);
+            }
         }
         self.out.push_str("  return out;\n}\n\n");
     }

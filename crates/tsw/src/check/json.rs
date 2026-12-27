@@ -186,7 +186,7 @@ fn same(a: Expr, b: Expr) -> Expr {
     Expr::new(kind, Ty::Bool, span)
 }
 
-fn number_made(n: Num, v: &Value, span: Span) -> Expr {
+pub(super) fn number_made(n: Num, v: &Value, span: Span) -> Expr {
     let kind = if n.is_float() {
         Kind::Float(v.number())
     } else {
@@ -519,15 +519,24 @@ impl<'s> Check<'s> {
         let span = r.span;
         let name = format!("{PREFIX}{}$readJson", own.kind);
         let [key, value] = [0, 1].map(|i| own.args[i].plain());
-        match (own.kind, &key) {
-            ("Keyed", Ty::Lits(set)) => {
-                let all = (0..self.t.lits[*set].members.len())
-                    .map(|k| Piece::One(Expr::new(Kind::Lit(k), key.clone(), span)));
+        match own.kind {
+            "Keyed" => {
+                let all = self.key_consts(&key, span).into_iter().map(Piece::One);
                 let all = Expr::new(Kind::Array(all.collect()), Ty::arr(key.clone()), span);
                 self.library_made(&name, vec![key, value], vec![r, all], span)
             }
-            ("Partial", _) => self.library_made(&name, vec![key, value], vec![r], span),
+            "Partial" => self.library_made(&name, vec![key, value], vec![r], span),
             _ => self.library_made(&name, vec![value], vec![r], span),
+        }
+    }
+
+    fn key_consts(&self, key: &Ty, span: Span) -> Vec<Expr> {
+        match key {
+            Ty::Lits(set) => (0..self.t.lits[*set].members.len())
+                .map(|k| Expr::new(Kind::Lit(k), key.clone(), span))
+                .collect(),
+            Ty::Nums(n, vals) => vals.iter().map(|v| number_made(*n, v, span)).collect(),
+            _ => unreachable!("the keys are a union"),
         }
     }
 
@@ -669,13 +678,10 @@ impl<'s> Check<'s> {
     }
 
     fn name_reader(&mut self, ty: &Ty, r: &Expr) -> C<Vec<Stmt>> {
-        let Ty::Lits(set) = ty else {
-            unreachable!("a name is one of a string union")
-        };
         let mut b = Body::new(r.span);
-        for (k, m) in self.t.lits[*set].members.clone().into_iter().enumerate() {
+        let names = self.t.key_names(ty).expect("a name is one of a union");
+        for (m, one) in names.into_iter().zip(self.key_consts(ty, r.span)) {
             let test = self.json_part("tsw$readIs", vec![again(r), b.text(m)])?;
-            let one = Expr::new(Kind::Lit(k), ty.clone(), r.span);
             b.when_return(test, self.convert(one, &ty.clone().or_null()));
         }
         let none = Expr::new(Kind::Null, ty.clone().or_null(), r.span);

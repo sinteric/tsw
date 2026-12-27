@@ -225,6 +225,7 @@ impl<'s> Check<'s> {
         let index = bare(&x.index_type);
         if let TSType::TSLiteralType(l) = index
             && let TSLiteral::NumericLiteral(n) = &l.literal
+            && self.t.record(&on).is_none()
         {
             return self.place_type(&on, n.value, x.span);
         }

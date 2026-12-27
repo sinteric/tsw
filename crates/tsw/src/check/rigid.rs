@@ -8,7 +8,7 @@ use crate::CompileError;
 use crate::ir::{Expr, Kind};
 use crate::mixes::unfolded;
 use crate::syntax::unparen;
-use crate::types::{Rigid, Ty};
+use crate::types::{Nil, Rigid, Ty};
 
 use super::equal::Pair;
 use super::generic::{GenCx, GenKind};
@@ -338,6 +338,17 @@ impl<'s> Check<'s> {
         if let Some(value) = self.rigid_value(on, &key.ty) {
             return Ok(Some(value));
         }
+        if key.num().is_some() && self.t.numbered_record(on) {
+            return fail(
+                key.span,
+                super::operators::KEYS_RULE,
+                format!(
+                    "`{}` may not be a key of {}: read it with a key of the type that the record names",
+                    self.text(key.span),
+                    self.name(on)
+                ),
+            );
+        }
         if !matches!(key.ty, Ty::Param(_)) {
             return Ok(None);
         }
@@ -365,6 +376,13 @@ impl<'s> Check<'s> {
         match self.t.param(*p).rigid {
             Rigid::Made(name, args) if name == "Record" => {
                 self.t.assignable(key, &args[0]).then(|| args[1].clone())
+            }
+            Rigid::Made(name, args) if name == "Readonly" => {
+                Some(self.rigid_value(&args[0], key)?.deep())
+            }
+            Rigid::Made(name, args) if name == "Partial" => {
+                let value = self.rigid_value(&args[0], key)?;
+                Some(value.or(Some(Nil::Missing)))
             }
             _ => None,
         }

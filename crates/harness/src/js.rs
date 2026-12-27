@@ -397,6 +397,7 @@ impl Printer<'_> {
                 self.w("#");
                 self.w(&k.name);
             }
+            PropertyKey::StaticMemberExpression(_) => self.w("[Symbol.iterator]"),
             _ => return Err("a member's name is not a plain name".into()),
         }
         Ok(())
@@ -1432,6 +1433,9 @@ impl Printer<'_> {
                     let lit = json_string(s.value.as_str().unwrap_or(""));
                     self.w(&lit);
                 }
+                other if let Some(n) = number_key(other) => {
+                    let _ = write!(self.out, "[{n}]");
+                }
                 other => {
                     let Some(e) = other.as_expression() else {
                         return Err(format!("cannot print key at {:?}", other.span()));
@@ -1569,6 +1573,17 @@ fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
         BinaryOperator::BitwiseAnd => Some("__and"),
         BinaryOperator::BitwiseOR => Some("__or"),
         BinaryOperator::BitwiseXOR => Some("__xor"),
+        _ => None,
+    }
+}
+
+fn number_key(key: &PropertyKey) -> Option<f64> {
+    match key {
+        PropertyKey::StaticNumericLiteral(n) => Some(n.value),
+        PropertyKey::UnaryExpression(u) => match u.argument.get_inner_expression() {
+            Expression::NumericLiteral(n) => Some(-n.value),
+            _ => None,
+        },
         _ => None,
     }
 }

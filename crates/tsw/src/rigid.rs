@@ -49,6 +49,28 @@ impl Types {
         matches!(self.param(p).rigid, Rigid::Made(name, _) if name == kind)
     }
 
+    pub(crate) fn keys_of_records(&self, key: &Ty) -> bool {
+        match self.bound(key) {
+            Ty::Str | Ty::Lits(_) => true,
+            Ty::Nums(n, _) => !n.is_float(),
+            Ty::Param(p) => !matches!(self.param(p).rigid, Rigid::Named(..)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn numbered_record(&self, on: &Ty) -> bool {
+        let Ty::Param(p) = on else { return false };
+        match self.param(*p).rigid {
+            Rigid::Made(name, args) if name == "Record" => {
+                matches!(self.bound(&args[0]), Ty::Nums(..))
+            }
+            Rigid::Made(name, args) if name == "Partial" || name == "Readonly" => {
+                self.numbered_record(&args[0])
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn there(&self, t: &Ty) -> Ty {
         self.rigid(Rigid::Made("NonNullable".to_owned(), vec![t.clone()]), None)
     }

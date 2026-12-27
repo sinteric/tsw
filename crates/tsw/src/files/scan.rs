@@ -414,12 +414,13 @@ fn outer_names(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Outer, CompileError> 
 }
 
 pub(super) fn scan(path: &str, src: String) -> Result<File, CompileError> {
-    let peak = crate::limits::check(&src).map_err(|e| {
+    let scanned = crate::limits::check(&src).map_err(|e| {
         let mut e = crate::locate(&src, e);
         e.file = Some(path.to_owned());
         e
     })?;
-    let small = peak <= crate::limits::INLINE_OPEN && src.len() <= crate::limits::INLINE_BYTES;
+    let small =
+        scanned.peak <= crate::limits::INLINE_OPEN && src.len() <= crate::limits::INLINE_BYTES;
     crate::deep_stack(small, &|| scan_here(path, src.clone()))
 }
 

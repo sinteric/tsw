@@ -150,3 +150,27 @@ function tsw$Keyed$values<K, V>(r: tsw$Keyed<K, V>): V[] {
 function tsw$Keyed$entries<K, V>(r: tsw$Keyed<K, V>): [K, V][] {
   return tsw$pairs(r.order, tsw$Keyed$values(r));
 }
+
+function tsw$texts<K>(keys: readonly K[]): string[] {
+  const out: string[] = [];
+  for (const k of keys) {
+    out.push(`${k}`);
+  }
+  return out;
+}
+
+function tsw$Record$keys$text<K, V>(m: tsw$ReadonlyMap<K, V>): string[] {
+  return tsw$texts(tsw$Record$keys(m));
+}
+
+function tsw$Record$entries$text<K, V>(m: tsw$ReadonlyMap<K, V>): [string, V][] {
+  return tsw$pairs(tsw$Record$keys$text(m), tsw$Record$values(m));
+}
+
+function tsw$Keyed$keys$text<K, V>(r: tsw$Keyed<K, V>): string[] {
+  return tsw$texts(r.order);
+}
+
+function tsw$Keyed$entries$text<K, V>(r: tsw$Keyed<K, V>): [string, V][] {
+  return tsw$pairs(tsw$texts(r.order), tsw$Keyed$values(r));
+}

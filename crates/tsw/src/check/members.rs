@@ -511,7 +511,7 @@ impl<'s> Check<'s> {
                     id.span,
                     "known-name",
                     format!(
-                        "the classes of errors are `Error`, `RangeError` and `TypeError`: write one of them instead of `{name}`, or make a class of your own from one"
+                        "the classes of errors are `Error`, `RangeError`, `TypeError` and `URIError`: write one of them instead of `{name}`, or make a class of your own from one"
                     ),
                     Some((id.span, ERROR.to_owned())),
                 );

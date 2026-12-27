@@ -402,3 +402,29 @@ fn every_part_of_the_library_has_a_name_of_its_own() {
     }
     assert!(names.len() > 300);
 }
+
+#[test]
+fn a_part_is_found_beside_dots_comments_and_every_blank() {
+    let bytes = [
+        "[...toUtf8(s)]",
+        "[... /* a. */ toUtf8(s)]",
+        "(\n    // Reads it.\n    toUtf8(s)\n  )",
+        "( // it's `one.\n toUtf8(s))",
+        "( // a.\r toUtf8(s))",
+        "( // a.\u{2028} toUtf8(s))",
+        "(\u{a0}toUtf8(s))",
+        "(\u{feff}toUtf8(s\u{3000}))",
+        "\"/*\" + s === `//` ? [] : toUtf8(\"http://a\" + s)",
+        "/[/*]/.test(s) ? [] : toUtf8(s)",
+        "s.split( /* by */ /a/).map(() => 0)",
+        "s.split(\n    // (by a)\n    /a/).map(() => 0)",
+        "s. /* cut */ trim() === \"\" ? [] : [1..toFixed(2).length].map((n) => toU8(n))",
+        "s\n    // cut.\n    .trim() === \"\" ? [] : [1]",
+    ];
+    for code in bytes {
+        let src = format!("export function f(s: string): u8[] {{\n  return {code};\n}}\n");
+        tsw::compile(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+    let src = "declare function a(): Promise<i64>;\nexport async function f(): Promise<i64> {\n  const [x] = await Promise /* both. */ // at once\n    .all([a()]);\n  return x;\n}\n";
+    tsw::compile(src).unwrap_or_else(|e| panic!("{e}"));
+}

@@ -98,6 +98,7 @@ impl<'s> Check<'s> {
             };
             let name = key_name(&p.key).filter(|_| !p.key.is_computed());
             let Some(name) = name else {
+                self.not_number_keys(o)?;
                 return fail(
                     p.span,
                     "known-syntax",
@@ -280,6 +281,9 @@ impl<'s> Check<'s> {
         o: &'s ObjectExpression<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
+        if let Some(want) = exp.filter(|t| self.numbered(t)) {
+            return self.record_literal(o, &want.there().deep());
+        }
         let items = self.items(o, None)?;
         let like = match exp {
             Some(Ty::Struct(st, _)) => Some(*st),
@@ -413,6 +417,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn shown_object(&mut self, o: &'s ObjectExpression<'s>, want: &Ty) -> C<Expr> {
+        if self.numbered(want) {
+            return self.record_literal(o, want.there());
+        }
         let items = self.items(o, Some(want))?;
         let picked;
         let want = match want.there() {

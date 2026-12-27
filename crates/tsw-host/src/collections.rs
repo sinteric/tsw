@@ -3,7 +3,7 @@ use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
 use indexmap::{IndexMap, IndexSet};
-use tsw::{MapKind, Wit};
+use tsw::{MapKind, Wit, World};
 
 use crate::abi::{Reader, Writer, layout, not_wit};
 use crate::error::Error;
@@ -62,11 +62,19 @@ impl Reader<'_, '_> {
     }
 }
 
-fn counted(kind: MapKind, key: &Wit, got: usize) -> Result<(), Error> {
+pub(crate) fn key_count(kind: MapKind, key: &Wit) -> Option<usize> {
     match (kind, key) {
-        (MapKind::Record, Wit::Enum(_, cs)) if cs.len() != got => Err(Error::ty(format!(
-            "a `Record` of {} keys was given {got}: it has a value for every one of {cs:?}",
-            cs.len()
+        (MapKind::Record, Wit::Enum(_, cs)) => Some(cs.len()),
+        (MapKind::Record, Wit::Choice(c)) => Some(c.values().len()),
+        _ => None,
+    }
+}
+
+fn counted(kind: MapKind, key: &Wit, got: usize) -> Result<(), Error> {
+    match key_count(kind, key) {
+        Some(all) if all != got => Err(Error::ty(format!(
+            "a `Record` of {all} keys was given {got}: it has a value for every one of `{}`",
+            World::default().ts_type(key)
         ))),
         _ => Ok(()),
     }

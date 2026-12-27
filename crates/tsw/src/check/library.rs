@@ -271,7 +271,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
-        let x = self.match_texts(x);
+        let x = self.own_walk(x)?;
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
             _ if self.walkable(&x.ty) => self.walked_list(x),
@@ -609,6 +609,11 @@ impl<'s> Check<'s> {
                 continue;
             }
             let x = self.expr(a, None)?;
+            if lib == Lib::Rank {
+                let keys = x.ty.clone().held_to(x.known.as_ref());
+                out.push(x.for_key(&keys));
+                continue;
+            }
             let key = matches!(lib, Lib::Hash | Lib::Same);
             if x.ty == Ty::NullLit {
                 out.push(self.convert(x, &Ty::arr(Ty::I64).or_null()));

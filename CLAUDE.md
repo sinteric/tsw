@@ -173,8 +173,8 @@ ready and throws in its `[result]` import.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`, and gives the names
-    `RangeError` and `TypeError` to the classes of `lib/errors.ts`, which the
-    dates throw too. `check/guards.rs` checks functions whose result is
+    `RangeError`, `TypeError` and `URIError` to the classes of `lib/errors.ts`, which the
+    dates and `decodeURIComponent` throw too. `check/guards.rs` checks functions whose result is
     `x is T`: a `return` that may be wrong is checked while the program runs
     (`Kind::Sure`), and a value that a guard said no to is checked where it is
     read (`Flow::told`). It also finds what `filter` and `find` keep from the
@@ -198,7 +198,10 @@ ready and throws in its `[result]` import.
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
     each static member after its class as a function or a constant named
-    `Box.make`. `lower/methods.rs` makes a method written in an object literal
+    `Box.make`. `lower/walks.rs` gives a class's
+    `*[Symbol.iterator]()` that text as its plain name, and
+    `check/generators.rs` calls it where a loop, a spread or a list made from
+    values goes over the object (`own_walk`). `lower/methods.rs` makes a method written in an object literal
     an arrow function, for every program. `lower/properties.rs` makes a
     constructor's parameter with `readonly`, `private` or `public` a field of the
     class and a statement that sets it. `check/field_types.rs` finds the type of
@@ -227,7 +230,8 @@ ready and throws in its `[result]` import.
     (`[K, V][]` for the list given to `find`), so that a list is read as
     tuples there.
     A part of the language's library is written in tsw, in `crates/tsw/lib/*.ts`:
-    `library.rs` adds the parts a program's words may use after its text,
+    `library.rs` adds the parts a program's words may use after its text (it
+    reads the text without its comments, which `limits.rs` finds),
     under names that start with `tsw$` (`tsw$Array$pop<T>(xs: T[])` is the
     method `pop` of a list, `tsw$Array$from$map` one form of `Array.from`), so
     a program's lines and sites do not move, and a function that nothing calls
@@ -237,6 +241,7 @@ ready and throws in its `[result]` import.
     others, which work on a string by the place of its bytes: `Lib::Bytes`,
     `write/strings.rs`). `check/strings.rs` picks the method of a string and
     refuses the ones that `slice` and a plain `$` replace,
+    `lib/address.ts` holds `encodeURIComponent` and `decodeURIComponent`,
     `check/powers.rs` checks `**` and the functions of `lib/math.ts`, which
     are the methods of `libm` written in tsw (`THIRD_PARTY_NOTICES.md`),
     `check/formats.rs` the ways to write a number as text
@@ -252,8 +257,8 @@ ready and throws in its `[result]` import.
     Rust too, for `write/tables.rs`, which lays out a constant one as data.
     `Record`, `Partial` of one and the functions of `Object` are
     `lib/records.ts`: one with string keys is a `Map` inside, with string keys,
-    and one whose keys are a string union is a list with a value for each
-    member, found by the member's place (`Lib::Rank`), beside the order its
+    and one whose keys are a string union or a union of whole numbers is a list
+    with a value for each member, found by the member's place (`Lib::Rank`), beside the order its
     literal named them in. `check/records.rs` checks their types, literals,
     reads, changes and `delete`, and `write/tables.rs` lays out constant ones.
     `check/given.rs` checks `console` and the host functions that the
@@ -678,7 +683,7 @@ ready and throws in its `[result]` import.
     one in every run. `crates/tsw-host/src/collections.rs` and
     `crates/tsw-host/src/dates.rs` hold them. `world()` refuses a key that is not
     a number, a boolean, a string or an enum, or one of those or `null`, and a
-    `Record`'s key that is not a string or an enum. A key twice, a `Record`
+    `Record`'s key that is not a string, an enum or a union of whole numbers. A key twice, a `Record`
     without one of its named keys and a date that is none stop the program where
     they come in, and the host refuses them from the program; a date or a
     duration past what `jiff` holds is an `Error::Type`. The compiler writes `tsw::ABI_VERSION` into each
@@ -1023,6 +1028,17 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/passed_calls.ts`, `tests/corpus/as_const_parts.ts`,
   `tests/corpus/spread_when.ts` and `tests/corpus/this_type.ts` run them against
   Node.
+- `crates/tsw/tests/four_forms.rs`: what `parseI64` with a base,
+  `encodeURIComponent`, a `Record` with number keys and `*[Symbol.iterator]()`
+  take and refuse, generic ones too, functions whose result is a union of
+  numbers, and the copy of a list kept in another form.
+  `crates/tsw-host/tests/four_forms.rs`: on wasmi and on wasmtime, a `URIError`
+  that reaches the host with its place, every base against Rust, records with
+  number keys both ways, typed and as `Val`, in a world too, an object that a
+  kept function and an async export loop over, and the memory of a loop.
+  `tests/corpus/address.ts`, `tests/corpus/number_bases.ts`,
+  `tests/corpus/numbered_records.ts` and `tests/corpus/own_walks.ts` run them
+  against Node, and generated programs use them too.
 - `crates/tsw/tests/object_keys.rs`: the keys that `p[key]` takes and refuses,
   what may be set by one, and constants that read others by place and by key.
   `crates/tsw-host/tests/object_keys.rs`: on wasmi and on wasmtime, keys that

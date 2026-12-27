@@ -21,7 +21,7 @@ declare function toF32(x: number): f32;
 declare function toF64(x: number): f64;
 
 declare function idiv(a: number, b: number): number;
-declare function parseI64(s: string): i64 | null;
+declare function parseI64(s: string, radix?: number): i64 | null;
 declare function parseF64(s: string): f64 | null;
 
 declare function assert(condition: boolean): asserts condition;
@@ -63,6 +63,15 @@ interface TypeErrorConstructor extends ErrorConstructor {
 }
 
 declare const TypeError: TypeErrorConstructor;
+
+interface URIError extends Error {}
+
+interface URIErrorConstructor extends ErrorConstructor {
+  new (message?: string): URIError;
+  readonly prototype: URIError;
+}
+
+declare const URIError: URIErrorConstructor;
 
 declare function drop(resource: object): void;
 
@@ -295,6 +304,9 @@ declare function toBase64(
 ): string;
 declare function parseBase64(text: string): u8[] | null;
 
+declare function encodeURIComponent(text: string): string;
+declare function decodeURIComponent(text: string): string;
+
 interface ArrayConstructor {
   new (length: i64): { fill<T>(value: T): T[] };
   new <T>(length: i64): { fill(value: T): T[] };
@@ -369,17 +381,17 @@ type Omit<T, K extends keyof T> = Pick<T, Exclude<keyof T, K>>;
 type Exclude<T, U> = T extends U ? never : T;
 type Extract<T, U> = T extends U ? T : never;
 type NonNullable<T> = T & {};
-type Record<K extends string, V> = { [P in K]: V };
+type Record<K extends string | number, V> = { [P in K]: V };
 
 interface ObjectConstructor {
   keys<K extends string>(record: Readonly<Partial<Record<K, unknown>>>): K[];
   values<V>(record: Readonly<Partial<Record<string, V>>>): V[];
   entries<K extends string, V>(record: Readonly<Partial<Record<K, V>>>): [K, V][];
-  hasOwn(record: object, key: string): boolean;
-  fromEntries<K extends string, V>(
+  hasOwn(record: object, key: string | number): boolean;
+  fromEntries<K extends string | number, V>(
     entries: Iterable<readonly [K, V]>,
   ): string extends K ? Record<string, V> : Partial<Record<K, V>>;
-  groupBy<K extends string, T>(
+  groupBy<K extends string | number, T>(
     values: readonly T[],
     key: (value: T, index: i64) => K,
   ): Partial<Record<K, T[]>>;

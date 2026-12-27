@@ -417,12 +417,17 @@ fn inside(w: &Wit) -> Vec<&Wit> {
     }
 }
 
+fn record_key(k: &Wit) -> bool {
+    match k {
+        Wit::Choice(c) => c.base() == Wit::S64,
+        k => matches!(k, Wit::String | Wit::Enum(..)),
+    }
+}
+
 fn keys_fit(w: &Wit) -> Result<(), Error> {
     let why = match w {
-        Wit::Map(MapKind::Record | MapKind::Partial, k, _)
-            if !matches!(**k, Wit::String | Wit::Enum(..)) =>
-        {
-            "a key of a `Record` is text or one of a string union"
+        Wit::Map(MapKind::Record | MapKind::Partial, k, _) if !record_key(k) => {
+            "a key of a `Record` is text, one of a string union or one of a union of whole numbers"
         }
         Wit::Map(_, k, _) | Wit::Set(k) if !key_ok(k) => {
             "a key of a `Map` and a value of a `Set` is a number, a boolean, text or one of a string union, or one of these or `null`"

@@ -2,8 +2,8 @@ use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
 
 use crate::decops::MAX_SCALE;
-use crate::ir::{DecOp, Expr, Kind, Lib, MathOp, Target};
-use crate::library::{PARSE_F64, READ_F64};
+use crate::ir::{DecOp, Expr, FuncId, Kind, Lib, MathOp, Target};
+use crate::library::{PARSE_F64, READ_F64, READ_I64};
 use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Num, Ty};
 
@@ -35,8 +35,10 @@ impl<'s> Check<'s> {
         name: &str,
         args: Counted<'_, 's>,
     ) -> C<Expr> {
-        let [a] = args else {
-            return takes(c.span, &format!("`{name}`"), 1);
+        let (a, radix) = match args {
+            [a] => (a, None),
+            [a, radix] if name != PARSE_F64 => (a, Some(radix)),
+            _ => return takes(c.span, &format!("`{name}`"), 1),
         };
         let x = self.expr(a, None)?;
         if x.ty != Ty::Str && !matches!(x.ty, Ty::Lits(_)) {
@@ -61,13 +63,27 @@ impl<'s> Check<'s> {
             if self.in_const {
                 return not_constant(c.span);
             }
-            let Target::Func(func) = self.inst_fn(READ_F64, vec![], c.span)? else {
-                unreachable!("the library is part of the program")
-            };
+            let func = self.reader(READ_F64, c.span)?;
             return Ok(Expr::new(Kind::Call(func, vec![x]), ty, c.span));
+        }
+        if let Some(radix) = radix {
+            let radix = self.count_given(name, radix)?;
+            if self.in_const {
+                return not_constant(c.span);
+            }
+            let func = self.reader(READ_I64, c.span)?;
+            let kind = Kind::Call(func, vec![x, radix]);
+            return Ok(Expr::new(kind, Ty::I64.or_null(), c.span));
         }
         let kind = Kind::Lib(Lib::ParseInt, vec![x]);
         Ok(Expr::new(kind, Ty::I64.or_null(), c.span))
+    }
+
+    fn reader(&mut self, name: &'s str, span: Span) -> C<FuncId> {
+        match self.inst_fn(name, vec![], span)? {
+            Target::Func(func) => Ok(func),
+            Target::Host(_) => unreachable!("the library is part of the program"),
+        }
     }
 
     pub(crate) fn loose_parse<T>(
@@ -97,9 +113,15 @@ impl<'s> Check<'s> {
                 Some((c.span, format!("{conv}({text})"))),
             );
         }
-        let ten = args.get(1).and_then(|r| int_literal(r));
-        let plain = args.len() == 1 || name == "parseInt" && args.len() == 2 && ten == Some(10.0);
-        let fix = plain.then(|| (c.span, format!("{to}({})", self.text(args[0].span()))));
+        let given = match args {
+            [a, radix] if name == "parseInt" && int_literal(radix) != Some(10.0) => {
+                Some(Span::new(a.span().start, radix.span().end))
+            }
+            [a, _] if name == "parseInt" => Some(a.span()),
+            [a] => Some(a.span()),
+            _ => None,
+        };
+        let fix = given.map(|x| (c.span, format!("{to}({})", self.text(x))));
         fail_fix(
             c.span,
             "strict-parse",
