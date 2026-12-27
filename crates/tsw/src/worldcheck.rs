@@ -1,11 +1,9 @@
-use std::collections::HashSet;
-
 use oxc_ast::ast::{
     BindingIdentifier, Declaration, Function, Program, Statement, TSNamespaceDeclarationBody,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::files::unsealed;
+use crate::files::{self, decl_names, unsealed};
 use crate::wit::{Field, FuncType, Interface, Wit};
 use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
@@ -75,25 +73,42 @@ fn one_shape(a: &Wit, b: &Wit) -> bool {
 
 pub(crate) struct Given<'g> {
     pub(crate) from: u32,
-    pub(crate) also: &'g HashSet<String>,
+    pub(crate) also: &'g files::Given,
 }
 
-fn exported<'a, 's>(program: &'a Program<'s>, given: &Given<'_>) -> Vec<(Span, &'a Function<'s>)> {
-    program
-        .body
-        .iter()
-        .filter_map(|s| match s {
-            Statement::ExportDeclaration(e) => match &e.declaration {
-                Declaration::FunctionDeclaration(f) if !f.declare && f.body.is_some() => {
-                    let also = |id: &BindingIdentifier| given.also.contains(id.name.as_str());
-                    let own = e.span.start >= given.from;
-                    (own || f.id.as_ref().is_some_and(also)).then_some((e.span, &**f))
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
+struct Exported<'a, 's> {
+    at: Span,
+    id: &'a BindingIdentifier<'s>,
+    name: String,
+    func: &'a Function<'s>,
+}
+
+fn exported<'a, 's>(program: &'a Program<'s>, given: &Given<'_>) -> Vec<Exported<'a, 's>> {
+    let mut out = vec![];
+    for s in &program.body {
+        let Statement::ExportDeclaration(e) = s else {
+            continue;
+        };
+        let Declaration::FunctionDeclaration(func) = &e.declaration else {
+            continue;
+        };
+        let (Some(id), false, true) = (&func.id, func.declare, func.body.is_some()) else {
+            continue;
+        };
+        let names = if e.span.start >= given.from {
+            vec![unsealed(id.name.as_str())]
+        } else {
+            let also = given.also.get(id.name.as_str());
+            also.cloned().unwrap_or_default()
+        };
+        out.extend(names.into_iter().map(|name| Exported {
+            at: e.span,
+            id,
+            name,
+            func,
+        }));
+    }
+    out
 }
 
 fn distance(a: &str, b: &str) -> usize {
@@ -192,6 +207,22 @@ fn redeclared(st: &Statement<'_>, at: Span, what: &str) -> R<()> {
     )
 }
 
+fn not_the_worlds(st: &Statement<'_>, world: &World) -> R<()> {
+    let d = match st {
+        Statement::ExportDeclaration(e) => Some(&e.declaration),
+        _ => st.as_declaration(),
+    };
+    let names = d.map_or_default(decl_names);
+    let clash = names.into_iter().find(|(name, _)| world.declares(name));
+    clash.map_or(Ok(()), |(name, at)| {
+        err_rule(
+            at,
+            HOST_RULE,
+            format!("the host's world already declares `{name}`: give this another name"),
+        )
+    })
+}
+
 pub(crate) fn hosts_fit(program: &Program<'_>, prelude: u32, world: &World) -> R<()> {
     for st in &program.body {
         if st.span().start < prelude {
@@ -231,6 +262,7 @@ pub(crate) fn hosts_fit(program: &Program<'_>, prelude: u32, world: &World) -> R
                 Host::Type(..) => {}
             }
         }
+        not_the_worlds(st, world)?;
     }
     Ok(())
 }
@@ -242,9 +274,13 @@ pub(crate) fn check(
     world: &World,
 ) -> R<()> {
     let decls = exported(program, given);
-    for (at, f) in &decls {
-        let Some(id) = &f.id else { continue };
-        let name = &unsealed(id.name.as_str());
+    for Exported {
+        at,
+        id,
+        name,
+        func: f,
+    } in &decls
+    {
         let Some(want) = world.exports.iter().find(|w| w.name == *name) else {
             if world.open_exports {
                 continue;
@@ -301,10 +337,7 @@ pub(crate) fn check(
         }
     }
     for want in &world.exports {
-        let found = decls.iter().any(|(_, f)| {
-            f.id.as_ref()
-                .is_some_and(|id| unsealed(id.name.as_str()) == want.name)
-        });
+        let found = decls.iter().any(|d| d.name == want.name);
         if !found {
             let wanted = shape(&want.params, want.result.as_ref(), want.is_async, world);
             let head = if want.is_async {

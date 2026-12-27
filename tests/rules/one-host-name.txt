@@ -1,0 +1,1 @@
+main.ts:3:6: the host knows a type by its name, and this `Row` and the one in sales.ts both reach it: give one of them another name [one-host-name]

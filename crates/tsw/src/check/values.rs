@@ -180,8 +180,10 @@ impl<'s> Check<'s> {
         let c = self.frames[at].closure.as_ref();
         let c = c.expect("only a closure captures");
         let note = c.why.map_or(String::new(), |s| {
-            let (line, _) = crate::line_col(self.src, s);
-            format!(" (the function leaves its call on line {line})")
+            format!(
+                " (the function leaves its call on {})",
+                self.line(s, span.start)
+            )
         });
         let Some(named) = c.named else {
             return fail(span, rule, format!("{msg}{note}"));

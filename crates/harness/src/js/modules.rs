@@ -41,12 +41,16 @@ impl Links<'_> {
             };
             let from = self.of(&d.source)?;
             for s in d.specifiers.iter().flatten() {
-                let name = &s.local().name;
+                let here = &s.local().name;
                 let _ = match s {
-                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {
-                        writeln!(out, "const {name} = {from};")
+                    ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                        let name = s.imported.name();
+                        writeln!(
+                            out,
+                            "const {{ {name}: {here}, __j_{name}: __j_{here} }} = {from};"
+                        )
                     }
-                    _ => writeln!(out, "const {{ {name}, __j_{name} }} = {from};"),
+                    _ => writeln!(out, "const {here} = {from};"),
                 };
             }
         }
@@ -64,10 +68,10 @@ impl Links<'_> {
                 Statement::ExportFromDeclaration(d) => {
                     let from = self.of(&d.source)?;
                     for s in &d.specifiers {
-                        let name = s.exported.name();
+                        let (name, given) = (s.local.name(), s.exported.name());
                         let _ = write!(
                             named,
-                            "{name}: {from}.{name}, __j_{name}: {from}.__j_{name}, "
+                            "{given}: {from}.{name}, __j_{given}: {from}.__j_{name}, "
                         );
                     }
                 }
@@ -89,7 +93,11 @@ fn given(d: &Declaration, out: &mut String) {
             )
         }
         Declaration::ClassDeclaration(c) => {
-            write!(out, "{}, ", c.id.as_ref().map_or("", |id| id.name.as_str()))
+            let name = c.id.as_ref().map_or("", |id| id.name.as_str());
+            write!(
+                out,
+                "{name}, __j_{name}: typeof __j_{name} === \"undefined\" ? undefined : __j_{name}, "
+            )
         }
         Declaration::VariableDeclaration(v) => {
             let names = v.declarations.iter();

@@ -9,6 +9,7 @@ use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
 use crate::CompileError;
+use crate::files::{Spelling, unsealed};
 use crate::ir::{self, FuncId, HostId, Lam, LocalId};
 use crate::known::{Known, Value};
 use crate::leaves::Sharing;
@@ -335,7 +336,7 @@ pub(crate) struct Check<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
-    pub(crate) also: &'s HashSet<String>,
+    pub(crate) spelling: &'s Spelling,
     pub(crate) library_from: u32,
     pub(crate) world: Option<&'s World>,
     pub(crate) t: Types,
@@ -432,7 +433,7 @@ pub(crate) struct Input<'s> {
     pub(crate) scoping: &'s Scoping,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
-    pub(crate) also: &'s HashSet<String>,
+    pub(crate) spelling: &'s Spelling,
     pub(crate) library_from: u32,
     pub(crate) world: Option<&'s World>,
 }
@@ -462,7 +463,7 @@ impl<'s> Check<'s> {
             scoping: input.scoping,
             sharing: input.sharing,
             entry_from: input.entry_from,
-            also: input.also,
+            spelling: input.spelling,
             library_from: input.library_from,
             world: input.world,
             t: Types::start(),
@@ -556,7 +557,7 @@ impl<'s> Check<'s> {
                 .iter()
                 .copied()
                 .chain(GIVEN)
-                .map(str::to_owned)
+                .map(unsealed)
                 .collect(),
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
             widenings: std::mem::take(&mut self.widenings),
@@ -564,7 +565,7 @@ impl<'s> Check<'s> {
             together: self.together,
             passes: std::mem::take(&mut self.passes),
         };
-        out.named = named::name_types(self, &out);
+        out.named = named::name_types(self, &out).map_err(|e| vec![e])?;
         Ok(out)
     }
 
@@ -622,9 +623,31 @@ impl<'s> Check<'s> {
         self.alloc.alloc_str(&format!("{space}.{name}"))
     }
 
-    pub(crate) fn at(&self, span: Span) -> String {
-        let (l, c) = crate::line_col(self.src, span);
-        format!("{l}:{c}")
+    fn place(&self, at: Span, from: u32) -> (Option<&'s str>, usize, usize) {
+        let file = self.spelling.file_at(at.start);
+        let own = if at.start < self.entry_from {
+            0
+        } else {
+            self.entry_from
+        };
+        let start = file.map_or(own, |(start, _)| *start);
+        let (l, c) = crate::line_col(&self.src[start as usize..], at.move_left(start));
+        let path = file.filter(|_| self.spelling.file_at(from) != file);
+        (path.map(|(_, p)| p.as_str()), l, c)
+    }
+
+    pub(crate) fn at(&self, at: Span, from: u32) -> String {
+        match self.place(at, from) {
+            (Some(file), l, c) => format!("{file}:{l}:{c}"),
+            (None, l, c) => format!("{l}:{c}"),
+        }
+    }
+
+    pub(crate) fn line(&self, at: Span, from: u32) -> String {
+        match self.place(at, from) {
+            (Some(file), l, _) => format!("line {l} of {file}"),
+            (None, l, _) => format!("line {l}"),
+        }
     }
 
     pub(crate) fn note_num(&mut self, span: Span, t: &Ty) {

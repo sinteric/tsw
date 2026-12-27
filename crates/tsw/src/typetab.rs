@@ -107,7 +107,7 @@ impl Types {
     }
 
     pub(crate) fn host_name(&self, t: &Ty) -> String {
-        self.shown(&t.plain(), Reader::Host)
+        unsealed(&self.shown(&t.plain(), Reader::Host))
     }
 
     fn shown(&self, t: &Ty, to: Reader) -> String {
@@ -419,7 +419,7 @@ impl Types {
         if let Ty::Lits(i) = t
             && self.lits[*i].name.is_none()
         {
-            self.lits[*i].name = Some(unsealed(name));
+            self.lits[*i].name = Some(name.to_owned());
         }
     }
 

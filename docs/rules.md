@@ -4085,9 +4085,13 @@ export function clamp(n: i64, hi: i64): i64 {
   that holds a function and a function exported again included. The host does
   not see its exported classes and other constants. An exported function of
   another file is for the files that import it, so it may be generic.
-- Every top-level name in a program is different, in every file, and an
-  imported name keeps its name. So a name means one thing everywhere. The `m`
-  of `import * as m` belongs to its file alone.
+- A name belongs to its file. Two files may each have their own `scale`,
+  exported or not. A file that needs two things of one name imports one of
+  them under another, `import { area as circleArea } from "./circle.ts"`, and
+  `export { area as circleArea } from "./circle.ts"` gives it on so. When an
+  error speaks of a name that its file does not see, it says where the name
+  is from, `Row (in a.ts)`. Only what the host sees by name is one for the
+  whole program, see [`one-host-name`](#one-host-name).
 - Files have no variables outside functions either, see
   [`no-module-variables`](#no-module-variables), and nothing runs when a file
   is imported: its constants are values and its functions wait to be called.
@@ -4095,9 +4099,23 @@ export function clamp(n: i64, hi: i64): i64 {
 
 ### `named-imports`
 
-A file is imported for its names, each by its own name.
+A file is imported for its names, or as one name for all of them, and has no
+default export.
 
 ```ts reject named-imports
+// file: main.ts
+import double from "./math.ts";
+
+export function f(n: i64): i64 {
+  return double(n);
+}
+// file: math.ts
+export function double(n: i64): i64 {
+  return n * 2;
+}
+```
+
+```ts fix named-imports
 // file: main.ts
 import { double as twice } from "./math.ts";
 
@@ -4110,21 +4128,9 @@ export function double(n: i64): i64 {
 }
 ```
 
-```ts fix named-imports
-// file: main.ts
-import { double } from "./math.ts";
-
-export function f(n: i64): i64 {
-  return double(n);
-}
-// file: math.ts
-export function double(n: i64): i64 {
-  return n * 2;
-}
-```
-
-Default imports, `import "./file.ts"` and `import()` are rejected the same
-way.
+`import { default as f }`, `import "./file.ts"` and `import()` are rejected
+the same way, and so is a name that is a string or a word of the language,
+`export { f as if }`.
 
 ### `file-is-no-value`
 
@@ -4343,50 +4349,99 @@ export function b(n: i64): i64 {
 export const BASE: i64 = 1;
 ```
 
-### `one-name-per-program`
+### `one-export-per-name`
 
-Two files do not declare the same top-level name, even when neither exports
-it.
+A file gives one thing by a name. When two `export *` bring different things
+of one name, the file says which one it gives.
 
-```ts reject one-name-per-program
+```ts reject one-export-per-name
 // file: main.ts
-import { area } from "./shape.ts";
-
-function scale(n: i64): i64 {
-  return n * 10;
-}
+import { area } from "./shapes.ts";
 
 export function f(n: i64): i64 {
-  return scale(area(n));
+  return area(n);
 }
-// file: shape.ts
-function scale(n: i64): i64 {
-  return n * 2;
-}
-
+// file: shapes.ts
+export * from "./square.ts";
+export * from "./circle.ts";
+// file: square.ts
 export function area(n: i64): i64 {
-  return scale(n) * n;
+  return n * n;
+}
+// file: circle.ts
+export function area(n: i64): i64 {
+  return n * n * 3;
 }
 ```
 
-```ts fix one-name-per-program
+```ts fix one-export-per-name
 // file: main.ts
-import { area } from "./shape.ts";
-
-function toTenths(n: i64): i64 {
-  return n * 10;
-}
+import { area, circleArea } from "./shapes.ts";
 
 export function f(n: i64): i64 {
-  return toTenths(area(n));
+  return area(n) + circleArea(n);
 }
-// file: shape.ts
-function scale(n: i64): i64 {
-  return n * 2;
+// file: shapes.ts
+export * from "./square.ts";
+export { area } from "./square.ts";
+export * from "./circle.ts";
+export { area as circleArea } from "./circle.ts";
+// file: square.ts
+export function area(n: i64): i64 {
+  return n * n;
+}
+// file: circle.ts
+export function area(n: i64): i64 {
+  return n * n * 3;
+}
+```
+
+### `one-host-name`
+
+The host knows a type, a class and a function by its name alone. Two different
+types that reach the host have different names, even in two files, and a host
+class is declared in one file, which the others import it from. A host function
+may be declared in every file that calls it, each time with the same types.
+
+```ts reject one-host-name
+// file: main.ts
+import { type Row as Sale, total } from "./sales.ts";
+
+type Row = { id: i64; name: string };
+
+export function label(r: Row): string {
+  return `${r.id} ${r.name}`;
 }
 
-export function area(n: i64): i64 {
-  return scale(n) * n;
+export function sum(all: Sale[]): i64 {
+  return total(all);
+}
+// file: sales.ts
+export type Row = { price: i64; count: i64 };
+
+export function total(all: readonly Row[]): i64 {
+  return all.reduce((sum, r) => sum + r.price * r.count, 0);
+}
+```
+
+```ts fix one-host-name
+// file: main.ts
+import { type Sale, total } from "./sales.ts";
+
+type Row = { id: i64; name: string };
+
+export function label(r: Row): string {
+  return `${r.id} ${r.name}`;
+}
+
+export function sum(all: Sale[]): i64 {
+  return total(all);
+}
+// file: sales.ts
+export type Sale = { price: i64; count: i64 };
+
+export function total(all: readonly Sale[]): i64 {
+  return all.reduce((sum, r) => sum + r.price * r.count, 0);
 }
 ```
 
@@ -7587,9 +7642,8 @@ export function f(): i64 {
   namespaces can hold functions of the same name. A namespace's name is not
   also the name of a function, type, interface or class. A namespace written
   twice in one file is one namespace. A namespace exported from a file is
-  imported by name, `import { app } from "./app.ts";`, and is not declared again
-  in the file that imports it
-  (see [`one-name-per-program`](#one-name-per-program)). In error messages and in the world a
+  imported by name, `import { app } from "./app.ts";`, or another file declares
+  the ones it calls itself (see [`one-host-name`](#one-host-name)). In error messages and in the world a
   namespaced function is named `app.scale`.
 
 ### `export-matches-world`

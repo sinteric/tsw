@@ -94,56 +94,29 @@ fn bytes(seed: u64, n: usize) -> Vec<u8> {
         .collect()
 }
 
+fn generator(seed: u64) -> fn(&[u8]) -> String {
+    match seed % 16 {
+        1 | 5 | 9 | 13 => generate_objects,
+        2 => generate_json,
+        3 => generate_texts,
+        4 => generate_kinds,
+        6 => generate_steps,
+        7 => generate_maps,
+        10 => generate_patterns,
+        11 => generate_dates,
+        12 => generate_members,
+        14 => generate_together,
+        15 => generate_records,
+        _ => generate,
+    }
+}
+
+pub fn generated_text(seed: u64) -> String {
+    generator(seed)(&bytes(seed, 4096))
+}
+
 pub fn generated(seed: u64) -> Vec<(String, String)> {
-    if seed % 4 == 1 {
-        let src = generate_objects(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 8 == 3 {
-        let made = if seed % 16 == 3 {
-            generate_texts
-        } else {
-            generate_dates
-        };
-        let src = made(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 8 == 7 {
-        let made = if seed % 16 == 7 {
-            generate_maps
-        } else {
-            generate_records
-        };
-        let src = made(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 8 == 2 {
-        let made = if seed % 16 == 10 {
-            generate_patterns
-        } else {
-            generate_json
-        };
-        let src = made(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 8 == 4 {
-        let made = if seed % 16 == 12 {
-            generate_members
-        } else {
-            generate_kinds
-        };
-        let src = made(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 16 == 14 {
-        let src = generate_together(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    if seed % 16 == 6 {
-        let src = generate_steps(&bytes(seed, 4096));
-        return vec![("main.ts".to_owned(), src)];
-    }
-    let src = generate(&bytes(seed, 4096));
+    let src = generated_text(seed);
     if seed.is_multiple_of(3) {
         split(&src, 1 + (seed as usize / 3) % 3)
     } else {

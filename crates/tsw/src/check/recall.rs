@@ -83,13 +83,12 @@ impl Check<'_> {
     }
 
     fn remembered_there(&self, span: Span, at: Span, method: &str) -> C<()> {
-        let (line, _) = crate::compiler::line_col(self.src, at);
-        let line = line - self.src[..self.entry_from as usize].matches('\n').count();
+        let line = self.line(at, span.start);
         fail_fix(
             span,
             MEMORY_RULE,
             format!(
-                "this pattern has the flag `g` and goes where line {line} calls `{method}` on it, and with `g` JavaScript's `{method}` goes on from where the last call stopped: leave `g` out"
+                "this pattern has the flag `g` and goes where {line} calls `{method}` on it, and with `g` JavaScript's `{method}` goes on from where the last call stopped: leave `g` out"
             ),
             without_g(self.text(span)).map(|t| (span, t)),
         )

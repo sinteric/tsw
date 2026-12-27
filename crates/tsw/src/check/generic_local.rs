@@ -99,7 +99,7 @@ impl<'s> Check<'s> {
         if form == Form::Lifted {
             self.gfns.insert(key, GenFn::plain(code, params));
         }
-        if self.rigid && self.gcx.label.is_none() {
+        if self.rigid && self.gcx.from.is_empty() {
             return self.local_for_every_type(k);
         }
         Ok(())

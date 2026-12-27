@@ -11,29 +11,30 @@ thread_local! {
 
 fuzz_target!(|data: &[u8]| {
     let first = data.first().map_or(0, |b| usize::from(*b));
-    let (src, parts) = if first >= 240 {
-        (generate_maps(data), 0)
+    let src = if first >= 240 {
+        generate_maps(data)
     } else if first >= 224 {
-        (generate_records(data), 0)
+        generate_records(data)
     } else if first >= 212 {
-        (generate_dates(data), 0)
+        generate_dates(data)
     } else if first >= 200 {
-        (generate_texts(data), 0)
+        generate_texts(data)
     } else if first >= 188 {
-        (generate_patterns(data), 0)
+        generate_patterns(data)
     } else if first >= 176 {
-        (generate_json(data), 0)
+        generate_json(data)
     } else if first >= 164 {
-        (generate_members(data), 0)
+        generate_members(data)
     } else if first >= 152 {
-        (generate_steps(data), 0)
+        generate_steps(data)
     } else if first >= 142 {
-        (generate_together(data), 0)
+        generate_together(data)
     } else if first >= 132 {
-        (generate_objects(data), 0)
+        generate_objects(data)
     } else {
-        (generate(data), first % 4)
+        generate(data)
     };
+    let parts = first % 4;
     CHECKER.with_borrow_mut(|c| {
         let got = if parts == 0 {
             c.check(&src)

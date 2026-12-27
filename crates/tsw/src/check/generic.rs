@@ -6,7 +6,6 @@ use oxc_span::Span;
 use std::rc::Rc;
 
 use crate::CompileError;
-use crate::files::unsealed;
 use crate::ir::Target;
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
@@ -29,7 +28,7 @@ pub(crate) const MAX_DEPTH: usize = 64;
 #[derive(Clone, Default)]
 pub(crate) struct GenCx<'s> {
     pub(crate) subst: Vec<(&'s str, Ty)>,
-    pub(crate) label: Option<String>,
+    pub(crate) from: Vec<(String, Span)>,
     pub(crate) depth: usize,
     pub(crate) at: Option<Span>,
 }
@@ -89,12 +88,14 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn labelled(&self, mut e: CompileError) -> CompileError {
-        if self.rigid && self.gcx.label.is_some() {
+        if self.rigid && !self.gcx.from.is_empty() {
             e.rule = Some(ELSEWHERE);
-        } else if let Some(l) = &self.gcx.label
-            && e.rule != Some("generic-depth")
-        {
-            e.msg = format!("in {l}: {}", e.msg);
+        } else if !self.gcx.from.is_empty() && e.rule != Some("generic-depth") {
+            let here = (e.col as u32).saturating_sub(1);
+            let from = self.gcx.from.iter().rev();
+            let from = from.map(|(what, at)| format!("{what} at {}", self.at(*at, here)));
+            let from: Vec<String> = from.collect();
+            e.msg = format!("in {}: {}", from.join(", from "), e.msg);
         }
         e
     }
@@ -154,14 +155,11 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let here = format!("`{iname}` {how} at {}", self.at(span));
-        let label = match &self.gcx.label {
-            Some(outer) => format!("{here}, from {outer}"),
-            None => here,
-        };
+        let mut from = self.gcx.from.clone();
+        from.push((format!("`{iname}` {how}"), span));
         Ok(GenCx {
             subst,
-            label: Some(label),
+            from,
             depth,
             at: self.gcx.at.or(Some(span)),
         })
@@ -244,8 +242,8 @@ impl<'s> Check<'s> {
 
     pub(crate) fn new_resource(&mut self, name: &str, host_name: String) -> usize {
         self.t.resources.push(ResDef {
-            name: unsealed(name),
-            host_name: unsealed(&host_name),
+            name: name.to_owned(),
+            host_name,
             methods: vec![],
             drop: 0,
         });

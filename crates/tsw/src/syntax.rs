@@ -107,3 +107,107 @@ pub(crate) fn builtin(n: &str) -> bool {
             | "String"
     )
 }
+
+pub(crate) fn named_by_language(name: &str) -> bool {
+    builtin(name) || LANGUAGE.contains(&name)
+}
+
+const LANGUAGE: &[&str] = &[
+    "Array",
+    "Error",
+    "Exclude",
+    "Extract",
+    "Generator",
+    "Infinity",
+    "JSON",
+    "Map",
+    "Math",
+    "NaN",
+    "NonNullable",
+    "Object",
+    "Omit",
+    "Partial",
+    "Pick",
+    "Places",
+    "Promise",
+    "Readonly",
+    "ReadonlyArray",
+    "ReadonlyMap",
+    "ReadonlySet",
+    "Record",
+    "RegExp",
+    "RegExpExecArray",
+    "Required",
+    "Set",
+    "Temporal",
+    "console",
+    "f32",
+    "f64",
+    "i16",
+    "i32",
+    "i64",
+    "i8",
+    "u16",
+    "u32",
+    "u64",
+    "u8",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::named_by_language;
+
+    const FOR_TSC: &[&str] = &[
+        "ArrayConstructor",
+        "Awaited",
+        "Boolean",
+        "CallableFunction",
+        "ErrorConstructor",
+        "Function",
+        "IArguments",
+        "Iterable",
+        "IterableIterator",
+        "Iterator",
+        "IteratorResult",
+        "IteratorReturnResult",
+        "IteratorYieldResult",
+        "MapConstructor",
+        "NewableFunction",
+        "NumberConstructor",
+        "ObjectConstructor",
+        "PromiseConstructor",
+        "PromiseLike",
+        "RegExpMatchArray",
+        "SetConstructor",
+        "StringConstructor",
+        "Symbol",
+        "SymbolConstructor",
+        "TemplateStringsArray",
+        "placesBrand",
+    ];
+
+    #[test]
+    fn every_name_of_the_library_is_the_languages() {
+        let text = include_str!("../lib/tsw.d.ts");
+        let mut count = 0;
+        for line in text.lines() {
+            let line = line.strip_prefix("declare ").unwrap_or(line);
+            let mut words = line.split(|c: char| !c.is_alphanumeric());
+            let kinds = [
+                "function",
+                "class",
+                "interface",
+                "type",
+                "const",
+                "namespace",
+            ];
+            let Some(name) = words.next().filter(|w| kinds.contains(w)).and(words.next()) else {
+                continue;
+            };
+            count += 1;
+            let one = named_by_language(name) != FOR_TSC.contains(&name);
+            assert!(one, "`{name}` is in both lists or in none");
+        }
+        assert!(count > 50, "only {count} names found");
+    }
+}

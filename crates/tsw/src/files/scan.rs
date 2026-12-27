@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -9,7 +7,7 @@ use oxc_ast::ast::{
 use oxc_parser::Parser;
 use oxc_semantic::{NodeId, Semantic, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
-use oxc_str::Ident;
+use oxc_syntax::keyword::is_reserved_keyword;
 
 use crate::CompileError;
 
@@ -17,13 +15,25 @@ use super::{fail, with_fix};
 
 pub(super) struct Use {
     pub(super) name: String,
+    pub(super) here: String,
     pub(super) span: Span,
     pub(super) as_type: Option<Span>,
 }
 
+impl Use {
+    fn plain(name: &str, span: Span) -> Use {
+        Use {
+            name: name.to_owned(),
+            here: name.to_owned(),
+            span,
+            as_type: None,
+        }
+    }
+}
+
 pub(super) enum What {
     Names(Vec<Use>),
-    File,
+    File(String),
     Again(Vec<Use>),
     All,
 }
@@ -38,7 +48,6 @@ pub(super) struct Through {
     pub(super) link: usize,
     pub(super) name: Use,
     pub(super) at: Span,
-    pub(super) hidden: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +63,7 @@ pub(super) struct Top {
     pub(super) span: Span,
     pub(super) stmt: u32,
     pub(super) exported: bool,
+    pub(super) host_class: bool,
 }
 
 pub(super) struct File {
@@ -61,12 +71,15 @@ pub(super) struct File {
     pub(super) src: String,
     pub(super) links: Vec<Link>,
     pub(super) tops: Vec<Top>,
+    pub(super) places: Vec<(Span, String)>,
     pub(super) free: Vec<Use>,
     pub(super) through: Vec<Through>,
     pub(super) blanks: Vec<Span>,
 }
 
 pub(crate) const EXPORT_FORM: &str = "write `export` on the declaration itself, as in `export function f() {}`: export lists and `export default` are not supported";
+
+const NO_DEFAULT: &str = "a file has no default export here: import its names, as in `import { f } from \"./f.ts\"`, or all of them, `import * as f from \"./f.ts\"`";
 
 pub(super) fn dir(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = path.split('/').collect();
@@ -108,7 +121,7 @@ fn sort_of(d: &Declaration<'_>) -> Sort {
     }
 }
 
-fn decl_names(d: &Declaration<'_>) -> Vec<(String, Span)> {
+pub(crate) fn decl_names(d: &Declaration<'_>) -> Vec<(String, Span)> {
     match d {
         Declaration::FunctionDeclaration(f) => {
             f.id.iter().map(|i| (i.name.to_string(), i.span)).collect()
@@ -132,12 +145,14 @@ fn decl_names(d: &Declaration<'_>) -> Vec<(String, Span)> {
 
 fn tops_of(d: &Declaration<'_>, stmt: u32, exported: bool) -> impl Iterator<Item = Top> {
     let sort = sort_of(d);
+    let host_class = matches!(d, Declaration::ClassDeclaration(c) if c.declare);
     decl_names(d).into_iter().map(move |(name, span)| Top {
         name,
         sort,
         span,
         stmt,
         exported,
+        host_class,
     })
 }
 
@@ -173,31 +188,25 @@ impl Reader<'_> {
         Err(with_fix(e, self.src, source.span, format!("\"{spec}.ts\"")))
     }
 
-    fn one(
-        &self,
-        name: &ModuleExportName<'_>,
-        kept: &str,
-        whole: Span,
-    ) -> Result<Use, CompileError> {
-        let Some(own) = plain_name(name) else {
+    fn name(&self, name: &ModuleExportName<'_>) -> Result<String, CompileError> {
+        let bad = |msg: String| Err((self.bad)(name.span(), "named-imports", msg));
+        match plain_name(name) {
+            None => bad("write a plain name here, not a string".into()),
+            Some("default") => bad(NO_DEFAULT.into()),
+            Some(n) => Ok(n.to_owned()),
+        }
+    }
+
+    fn given(&self, name: &ModuleExportName<'_>) -> Result<String, CompileError> {
+        let given = self.name(name)?;
+        if is_reserved_keyword(&given) {
             return Err((self.bad)(
                 name.span(),
                 "named-imports",
-                "import a name, not a string".into(),
-            ));
-        };
-        if own != kept {
-            return Err((self.bad)(
-                whole,
-                "named-imports",
-                format!("`{own}` keeps its name in every file: write it as `{own}`"),
+                format!("`{given}` is a word of the language: export it under another name"),
             ));
         }
-        Ok(Use {
-            name: own.to_owned(),
-            span: name.span(),
-            as_type: None,
-        })
+        Ok(given)
     }
 
     fn type_word(&self, within: Span) -> Span {
@@ -240,30 +249,29 @@ impl Reader<'_> {
             ));
         }
         let mut names = vec![];
-        let mut whole = false;
+        let mut whole = None;
         for s in specs {
             match s {
                 ImportDeclarationSpecifier::ImportSpecifier(s) => {
-                    names.push(self.one(&s.imported, s.local.name.as_str(), s.span)?);
+                    names.push(Use {
+                        name: self.name(&s.imported)?,
+                        here: s.local.name.to_string(),
+                        span: s.imported.span(),
+                        as_type: None,
+                    });
                 }
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => whole = true,
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                    whole = Some(s.local.name.to_string());
+                }
                 ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                    return Err((self.bad)(
-                        s.span,
-                        "named-imports",
-                        "a file has no default export here: import its names, as in `import { f } from \"./f.ts\"`, or all of them, `import * as f from \"./f.ts\"`".into(),
-                    ));
+                    return Err((self.bad)(s.span, "named-imports", NO_DEFAULT.into()));
                 }
             }
         }
         Ok(Link {
             from: self.file(&d.source)?,
             spec: d.source.span,
-            what: if whole {
-                What::File
-            } else {
-                What::Names(names)
-            },
+            what: whole.map_or(What::Names(names), What::File),
         })
     }
 
@@ -271,11 +279,13 @@ impl Reader<'_> {
         let whole = d.export_kind.is_type().then(|| self.type_word(d.span));
         let mut names: Vec<Use> = vec![];
         for s in &d.specifiers {
-            let kept = plain_name(&s.exported).unwrap_or_default();
-            let mut u = self.one(&s.local, kept, s.span)?;
             let own = s.export_kind.is_type().then(|| self.type_word(s.span));
-            u.as_type = whole.or(own);
-            names.push(u);
+            names.push(Use {
+                name: self.name(&s.local)?,
+                here: self.given(&s.exported)?,
+                span: s.local.span(),
+                as_type: whole.or(own),
+            });
         }
         Ok(Link {
             what: What::Again(names),
@@ -316,12 +326,7 @@ fn through_at(sem: &Semantic<'_>, node: NodeId, file: Span) -> Option<(Use, Span
         AstKind::TSQualifiedName(q) if q.left.span() == file => (&q.right, q.span),
         _ => return None,
     };
-    let name = Use {
-        name: name.name.to_string(),
-        span: name.span,
-        as_type: None,
-    };
-    Some((name, at))
+    Some((Use::plain(name.name.as_str(), name.span), at))
 }
 
 fn through_uses(
@@ -354,25 +359,21 @@ fn through_uses(
                         ),
                     ));
                 };
-                let found = scoping.find_binding(r.scope_id(), Ident::from(name.name.as_str()));
-                let hidden =
-                    found.is_some_and(|s| scoping.symbol_scope_id(s) != scoping.root_scope_id());
-                out.push(Through {
-                    link,
-                    name,
-                    at,
-                    hidden,
-                });
+                out.push(Through { link, name, at });
             }
         }
     }
     Ok(out)
 }
 
-fn free_uses(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Vec<Use>, CompileError> {
+type Outer = (Vec<(Span, String)>, Vec<Use>);
+
+fn outer_names(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Outer, CompileError> {
+    let scoping = sem.scoping();
+    let mut places = vec![];
     let mut free = vec![];
     for n in sem.nodes().iter() {
-        match n.kind() {
+        let (name, span, symbol) = match n.kind() {
             AstKind::ImportExpression(e) => {
                 return Err(bad(
                     e.span,
@@ -381,19 +382,20 @@ fn free_uses(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Vec<Use>, CompileError>
                 ));
             }
             AstKind::IdentifierReference(id) => {
-                let r = sem.scoping().get_reference(id.reference_id());
+                let r = scoping.get_reference(id.reference_id());
                 if r.symbol_id().is_none() {
-                    free.push(Use {
-                        name: id.name.to_string(),
-                        span: id.span,
-                        as_type: None,
-                    });
+                    free.push(Use::plain(id.name.as_str(), id.span));
                 }
+                (id.name.as_str(), id.span, r.symbol_id())
             }
-            _ => {}
+            AstKind::BindingIdentifier(id) => (id.name.as_str(), id.span, id.symbol_id.get()),
+            _ => continue,
+        };
+        if symbol.is_some_and(|s| scoping.symbol_scope_id(s) == scoping.root_scope_id()) {
+            places.push((span, name.to_owned()));
         }
     }
-    Ok(free)
+    Ok((places, free))
 }
 
 pub(super) fn scan(path: &str, src: String) -> Result<File, CompileError> {
@@ -468,7 +470,7 @@ fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
             }
         }
     }
-    let free = free_uses(&sem.semantic, &bad)?;
+    let (places, free) = outer_names(&sem.semantic, &bad)?;
     if let Some((u, word)) = free.iter().find_map(|u| {
         let (_, word) = types_only.iter().find(|(name, _)| *name == u.name)?;
         Some((u, *word))
@@ -491,34 +493,9 @@ fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
         src,
         links,
         tops,
+        places,
         free,
         through,
         blanks,
     })
-}
-
-pub(super) fn places_of(src: &str, names: &HashSet<String>) -> Vec<(Span, String)> {
-    let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, SourceType::ts().with_module(true)).parse();
-    let sem = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(&ret.program)
-        .semantic;
-    let scoping = sem.scoping();
-    let mut out = vec![];
-    for n in sem.nodes().iter() {
-        let (name, span, outer) = match n.kind() {
-            AstKind::IdentifierReference(id) => {
-                let r = scoping.get_reference(id.reference_id());
-                (id.name.as_str(), id.span, r.symbol_id())
-            }
-            AstKind::BindingIdentifier(id) => (id.name.as_str(), id.span, id.symbol_id.get()),
-            _ => continue,
-        };
-        let outer = outer.is_none_or(|s| scoping.symbol_scope_id(s) == scoping.root_scope_id());
-        if outer && names.contains(name) {
-            out.push((span, name.to_owned()));
-        }
-    }
-    out
 }

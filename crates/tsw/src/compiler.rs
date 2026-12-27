@@ -250,7 +250,7 @@ pub fn compile_files_with(
     opts: &Options<'_>,
 ) -> Result<Output, CompileError> {
     let pre = Prelude::of(opts);
-    let b = files::bundle(entry, read, &pre.text)?;
+    let b = files::bundle(entry, read, &pre.text, opts.world)?;
     let from = b.units.last().map_or(0, |u| u.start);
     let mut out = compile_text(&b.text, &[pre.text.len(), from], &b.spelling, opts)
         .map_err(|e| e.each(|e| b.relocate(e)))?;
@@ -318,11 +318,7 @@ struct Text<'n> {
 }
 
 impl Text<'_> {
-    fn at(&self, mut e: CompileError) -> CompileError {
-        e.msg = files::unsealed(&e.msg);
-        if let Some(f) = &mut e.fix {
-            f.text = files::unsealed(&f.text);
-        }
+    fn at(&self, e: CompileError) -> CompileError {
         let placed = e.line == 0 && e.col > 0;
         if placed && e.col > self.own {
             return CompileError {
@@ -442,7 +438,7 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         scoping: sem.semantic.scoping(),
         sharing: &sharing,
         entry_from: text.from as u32,
-        also: &text.spelling.main,
+        spelling: text.spelling,
         library_from: text.own as u32,
         world: opts.world,
     };

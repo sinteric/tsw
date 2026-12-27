@@ -207,17 +207,6 @@ const ERRORS: &[(&str, Files, &str)] = &[
         "main.ts:1:8: a file has no default export here: import its names, as in `import { f } from \"./f.ts\"`, or all of them, `import * as f from \"./f.ts\"` [named-imports]",
     ),
     (
-        "renamed import",
-        &[
-            (
-                "main.ts",
-                "import { a as b } from \"./a.ts\";\nexport function f(): i64 {\n  return b();\n}\n",
-            ),
-            ("a.ts", "export function a(): i64 {\n  return 1;\n}\n"),
-        ],
-        "main.ts:1:10: `a` keeps its name in every file: write it as `a` [named-imports]",
-    ),
-    (
         "side effect import",
         &[
             (
@@ -271,20 +260,6 @@ const ERRORS: &[(&str, Files, &str)] = &[
             ("a.ts", "export function a(): i64 {\n  return 1;\n}\n"),
         ],
         "main.ts:1:10: a.ts has no `z` [known-export]",
-    ),
-    (
-        "same name in two files",
-        &[
-            (
-                "main.ts",
-                "import { a } from \"./a.ts\";\nfunction help(): i64 {\n  return 2;\n}\nexport function f(): i64 {\n  return a() + help();\n}\n",
-            ),
-            (
-                "a.ts",
-                "function help(): i64 {\n  return 1;\n}\nexport function a(): i64 {\n  return help();\n}\n",
-            ),
-        ],
-        "main.ts:2:10: `help` is declared in a.ts too: every top-level name in a program is different, so give one of them another name [one-name-per-program]",
     ),
     (
         "used without import",
@@ -379,7 +354,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
                 "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
             ),
         ],
-        "main.ts:3:31: Row has no field `x` [known-field]",
+        "main.ts:3:31: m.Row has no field `x` [known-field]",
     ),
     (
         "a type import used as a value",
@@ -407,7 +382,7 @@ const ERRORS: &[(&str, Files, &str)] = &[
                 "export function a(n: i64): i64 {\n  return n;\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport type Row = { id: i64 };\n",
             ),
         ],
-        "main.ts:2:10: `a` is exported again twice: keep one of the two [one-name-per-program]",
+        "main.ts:2:10: `a` is exported twice: keep one of the two, or give this one another name, `a as other` [one-export-per-name]",
     ),
     (
         "a value exported again as a type",
@@ -563,27 +538,247 @@ fn only_the_main_file_exports_to_the_host() {
 
 #[test]
 fn a_program_split_into_files_compiles_to_the_same_wasm() {
-    for seed in 0..40u64 {
-        let bytes: Vec<u8> = (0..4096u64)
-            .map(|i| {
-                (seed
-                    .wrapping_mul(31)
-                    .wrapping_add(i)
-                    .wrapping_mul(2_654_435_761)
-                    >> 7) as u8
-            })
-            .collect();
-        let src = harness::generate(&bytes);
-        let one = tsw::compile(&src).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-        for parts in 1..4 {
+    let mut alone = 0;
+    for seed in 0..64u64 {
+        let src = harness::generated_text(seed);
+        let split = |parts: usize| {
             let files = harness::split(&src, parts);
-            let read = |p: &str| files.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone());
-            let many = tsw::compile_files("main.ts", &read)
+            let out = tsw::compile_files("main.ts", &reader(&files))
                 .unwrap_or_else(|e| panic!("seed {seed}, {parts} parts: {e}"));
-            assert!(
-                tsw::strip_sites(&one.wasm) == tsw::strip_sites(&many.wasm),
-                "seed {seed}, {parts} parts"
-            );
+            tsw::strip_sites(&out.wasm)
+        };
+        let two = split(1);
+        for parts in 2..5 {
+            assert!(split(parts) == two, "seed {seed}, {parts} parts");
+        }
+        let exports = src.find("\nexport ").unwrap_or(0);
+        let mut rest = src[exports + 1..].lines();
+        if rest.all(|l| l.starts_with([' ', '}']) || l.is_empty() || l.starts_with("export ")) {
+            alone += 1;
+            let one = tsw::compile(&src).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            assert!(tsw::strip_sites(&one.wasm) == two, "seed {seed}, one file");
         }
     }
+    assert!(alone > 30, "only {alone} programs end with their exports");
+}
+
+fn reader(files: &[(String, String)]) -> impl Fn(&str) -> Option<String> {
+    |p| files.iter().find(|(n, _)| n == p).map(|(_, s)| s.clone())
+}
+
+fn files(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |(p, s): &(&str, &str)| ((*p).to_owned(), (*s).to_owned());
+    all.iter().map(own).collect()
+}
+
+const ROWS: &[(&str, &str)] = &[
+    (
+        "a.ts",
+        "export type Row = { a: i64 };\nexport function row(): Row {\n  return { a: 1 };\n}\nexport function same<T>(x: T): T {\n  return x;\n}\nexport declare class Item {\n  size(): i64;\n}\nexport declare function save(n: i64): void;\ndeclare function hold<T>(x: T): T;\nexport function keep(): boolean {\n  return hold<boolean>(true);\n}\n",
+    ),
+    (
+        "b.ts",
+        "export type Row = { b: i64 };\nexport function row(): Row {\n  return { b: 1 };\n}\nfunction hidden(): i64 {\n  return 1;\n}\n",
+    ),
+];
+
+const NAMES: &[(&str, &str, &str)] = &[
+    (
+        "two files give one name",
+        "export * from \"./a.ts\";\nexport * from \"./b.ts\";\n",
+        "main.ts:2:15: `Row` comes from a.ts and from b.ts, and a file gives one thing by a name: say which one with `export { Row } from \"./a.ts\"` [one-export-per-name]",
+    ),
+    (
+        "an own function and one exported again",
+        "export { row as f } from \"./a.ts\";\nexport function f(): void {}\n",
+        "main.ts:1:10: `f` is exported twice: keep one of the two, or give this one another name, `row as other` [one-export-per-name]",
+    ),
+    (
+        "a default import by name",
+        "import { default as x } from \"./a.ts\";\n",
+        "main.ts:1:10: a file has no default export here: import its names, as in `import { f } from \"./f.ts\"`, or all of them, `import * as f from \"./f.ts\"` [named-imports]",
+    ),
+    (
+        "a word of the language as a name",
+        "export { row as if } from \"./a.ts\";\n",
+        "main.ts:1:17: `if` is a word of the language: export it under another name [named-imports]",
+    ),
+    (
+        "a string as a name",
+        "export { row as \"a b\" } from \"./a.ts\";\n",
+        "main.ts:1:17: write a plain name here, not a string [named-imports]",
+    ),
+    (
+        "two types of one name at the host",
+        "import type { Row } from \"./a.ts\";\nimport { row, type Row as Other } from \"./b.ts\";\nexport function f(x: Row): Other {\n  return { b: x.a };\n}\n",
+        "b.ts:1:13: the host knows a type by its name, and this `Row` and the one in a.ts both reach it: give one of them another name [one-host-name]",
+    ),
+    (
+        "a host function declared in two ways",
+        "import { save as keep } from \"./a.ts\";\ndeclare function save(n: string): void;\nexport function f(): void {\n  save(\"a\");\n  keep(1);\n}\n",
+        "main.ts:2:18: the host's `save` is declared in a.ts with other types, and the host has one function by that name: declare it once, export it there and import it here [one-host-name]",
+    ),
+    (
+        "a host function that waits in one file only",
+        "import { save as keep } from \"./a.ts\";\ndeclare function save(n: i64): Promise<void>;\nexport async function f(): Promise<void> {\n  await save(1);\n  keep(1);\n}\n",
+        "main.ts:2:18: the host's `save` is declared in a.ts with other types, and the host has one function by that name: declare it once, export it there and import it here [one-host-name]",
+    ),
+    (
+        "a generic host function declared in two ways",
+        "import { keep } from \"./a.ts\";\ndeclare function hold<T>(x: T): i64;\nexport function f(): i64 {\n  return hold<boolean>(true) + (keep() ? 1 : 0);\n}\n",
+        "main.ts:2:18: in `hold<boolean>` called at 4:10: the host's `hold` is declared in a.ts with other types, and the host has one function by that name: declare it once, export it there and import it here [one-host-name]",
+    ),
+    (
+        "a host class declared in two files",
+        "import { row } from \"./a.ts\";\ndeclare class Item {\n  size(): i64;\n}\nexport function f(x: Item): i64 {\n  return x.size() + row().a;\n}\n",
+        "main.ts:2:15: the host's class `Item` is declared in a.ts too, and the host has one class by that name: export it there and import it here, `import { Item } from \"./a.ts\"` [one-host-name]",
+    ),
+    (
+        "a type under another name and through a file",
+        "import type { Row as Mine } from \"./a.ts\";\nimport * as b from \"./b.ts\";\nexport function f(): void {\n  const x: Mine = b.row();\n}\n",
+        "main.ts:4:19: expected Mine, got b.Row (it has no field `a`) [type-mismatch]",
+    ),
+    (
+        "a type beside the file's own one",
+        "import { row, same } from \"./a.ts\";\ntype Row = { c: i64 };\nexport function f(): void {\n  const x: Row[] = same([row()]);\n}\n",
+        "main.ts:4:20: expected Row[], got Row (in a.ts)[] (it has no field `c`) [type-mismatch]",
+    ),
+    (
+        "two types of one name that are not imported",
+        "import { row } from \"./a.ts\";\nimport { row as other } from \"./b.ts\";\nexport function f(): void {\n  let x = row();\n  x = other();\n}\n",
+        "main.ts:5:7: expected Row (in a.ts), got Row (in b.ts) (it has no field `a`) [type-mismatch]",
+    ),
+    (
+        "the first name of one imported under another",
+        "import { row as made } from \"./b.ts\";\nexport function f(): i64 {\n  return made().b + hidden() + row();\n}\n",
+        "main.ts:3:21: `hidden` is declared in b.ts: import it with `import { hidden } from \"./b.ts\"` [import-what-you-use]",
+    ),
+];
+
+#[test]
+fn a_name_belongs_to_its_file() {
+    for (name, main, want) in NAMES {
+        let mut all = vec![("main.ts", *main)];
+        all.extend(ROWS);
+        assert_eq!(reject(&all).to_string(), *want, "{name}");
+    }
+}
+
+#[test]
+fn a_fix_writes_a_name_as_its_file_does() {
+    let main = "import { type Size as Wide } from \"./a.ts\";\nimport * as a from \"./a.ts\";\nexport function f(x: Wide): i64 {\n  switch (x) {\n    case \"s\":\n      return 1;\n  }\n}\nexport function g(): void {\n  const n: a.Size = \"s\";\n  const m: Wide = new a.Box;\n}\n";
+    let e = reject(&[
+        ("main.ts", main),
+        (
+            "a.ts",
+            "export type Size = \"s\" | \"m\";\nexport class Box {}\n",
+        ),
+    ]);
+    for e in e.all() {
+        let text = format!("{e} {:?}", e.fix);
+        assert!(text.is_ascii(), "{text}");
+    }
+}
+
+#[test]
+fn the_host_sees_the_names_that_the_main_file_gives() {
+    let all = files(&[
+        (
+            "main.ts",
+            "export { load as first, load as second } from \"./a.ts\";\nexport * from \"./b.ts\";\nexport function load(n: i64): i64 {\n  return n;\n}\n",
+        ),
+        (
+            "a.ts",
+            "type Row = { a: i64 };\ndeclare function save(n: i64): void;\nexport function load(n: i64): i64 {\n  const r: Row = { a: n };\n  save(r.a);\n  return n + 1;\n}\n",
+        ),
+        (
+            "b.ts",
+            "export type Row = { b: i64; size: Size };\ntype Size = \"s\" | \"m\";\ndeclare function save(n: i64): void;\nexport function third(r: Row): Size {\n  save(r.b);\n  return r.size;\n}\n",
+        ),
+    ]);
+    let out = tsw::compile_files("main.ts", &reader(&all)).expect("compiles");
+    let names =
+        |items: &[tsw::Item]| -> Vec<String> { items.iter().map(|i| i.name.clone()).collect() };
+    assert_eq!(
+        names(&out.interface.exports),
+        ["first", "load", "second", "third"]
+    );
+    assert_eq!(names(&out.interface.imports), ["save"]);
+    let types: Vec<&str> = out
+        .interface
+        .types
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(types, ["Size", "Row"]);
+}
+
+#[test]
+fn a_world_names_what_a_file_gives_under_another_name() {
+    let world = tsw::World::parse(
+        "world app {\n  import note: func(n: s64);\n  record doc { n: s64 }\n  export start: func(n: s64) -> s64;\n}\n",
+    )
+    .expect("the world reads");
+    let with = |main: &str, a: &str| {
+        let all = files(&[("main.ts", main), ("a.ts", a)]);
+        match tsw::compile_files_for("main.ts", &reader(&all), &world) {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => e.to_string(),
+        }
+    };
+    let go = "export function go(n: i64): i64 {\n  note(n);\n  return n;\n}\n";
+    assert_eq!(with("export { go as start } from \"./a.ts\";\n", go), "ok");
+    assert_eq!(
+        with("export { go } from \"./a.ts\";\n", go),
+        "a.ts:1:17: the host does not call `go`: its world has no export by that name, so the main file does not export it again [export-matches-world]"
+    );
+    let own = "export { go as start } from \"./a.ts\";\n";
+    for (taken, at) in [
+        ("function note(n: i64): void {}\n", "1:10"),
+        ("const note: i64 = 1;\n", "1:7"),
+    ] {
+        assert_eq!(
+            with(own, &format!("{taken}{go}")),
+            format!(
+                "a.ts:{at}: the host's world already declares `note`: give this another name [host-from-world]"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_place_in_a_message_counts_from_its_own_file() {
+    let rows = "export function sum<T>(a: T): string {\n  return show<T>(a);\n}\nexport function show<T>(a: T): string {\n  return `${a}`;\n}\n";
+    let main = "import { sum } from \"./a.ts\";\n\nexport function f(xs: i64[]): string {\n  return sum(xs);\n}\n";
+    let e = reject(&[("main.ts", main), ("a.ts", rows)]);
+    let all: Vec<String> = e.all().map(ToString::to_string).collect();
+    let want =
+        "a.ts:5:13: in `show<i64[]>` called at 2:10, from `sum<i64[]>` called at main.ts:4:10: ";
+    assert!(all.iter().any(|e| e.starts_with(want)), "{all:?}");
+    let world = tsw::World::parse(
+        "world app {\n  import note: func(n: s64);\n  export f: func(xs: list<s64>) -> string;\n}\n",
+    )
+    .expect("the world reads");
+    let rows = rows.replace("export ", "");
+    let one = format!("{}{}", rows, main.split_once("\n\n").expect("two parts").1);
+    let e = tsw::compile_for(&one, &world).err().expect("refused");
+    let want = "5:13: in `show<i64[]>` called at 2:10, from `sum<i64[]>` called at 8:10: ";
+    assert!(e.to_string().starts_with(want), "{e}");
+}
+
+#[test]
+fn a_line_in_a_message_names_the_file_it_is_in() {
+    let has = "export function has(p: RegExp, s: string): boolean {\n  return p.test(s);\n}\n";
+    let main = "import { has } from \"./b.ts\";\n\n\nexport function f(s: string): boolean {\n  return has(/a/g, s);\n}\n";
+    let e = reject(&[("main.ts", main), ("b.ts", has)]).to_string();
+    let want = "main.ts:5:14: this pattern has the flag `g` and goes where line 2 of b.ts calls";
+    assert!(e.starts_with(want), "{e}");
+    let go = "declare function later(f: () => void): void;\n\nexport function go(): i64 {\n  let n = 1;\n  later(() => {\n    console.log(`${n}`);\n  });\n  n = 2;\n  return n;\n}\n";
+    let main = "import { go } from \"./a.ts\";\nexport function f(): i64 {\n  return go();\n}\n";
+    let e = reject(&[("main.ts", main), ("a.ts", go)]).to_string();
+    assert!(e.starts_with("a.ts:6:20: `n` changes"), "{e}");
+    assert!(
+        e.contains("(the function leaves its call on line 5)"),
+        "{e}"
+    );
 }
