@@ -3656,8 +3656,8 @@ export function shown(n: i64): string {
 - `parseJson` reads a union by what the text holds, when JSON writes each kind
   in its own way: a `string` and a date are both a text there, so that union
   has no form in JSON.
-- A union of kinds stays in the program, see
-  [`stays-in-program`](#stays-in-program).
+- A union of kinds crosses to the host, which gets the kind and its value, see
+  [Values that cross to the host](#values-that-cross-to-the-host).
 
 ```ts example
 type Size = "auto" | number;
@@ -6307,6 +6307,28 @@ Promise.
   memory it is the case position in one byte (two past 256 cases, four past
   65,536) and the case's fields after it as a record, aligned to the largest
   case. A position past the last case stops the program where it comes in.
+- A union of kinds, `string | i64 | null`, crosses both ways as `Wit::Union`, or as
+  an `option` of one when it has `null`. The kinds stand in one fixed order,
+  whatever order the program writes them in: text, number, boolean, `decimal`,
+  function, list or tuple, object, `Map` or `Record`, `Set`, the dates, and an
+  object of the host. It is
+  laid out as a union of object types whose cases each hold one value: the place
+  of the kind in that order, and then the value. A place past the last kind stops
+  the program where it comes in. The host has one value of each kind to tell
+  apart, so a Rust host takes an enum with `#[derive(Union)]`, whose cases each
+  hold one value, or `Val`.
+- A type that holds itself, such as `type Node = { id: i64; kids: Node[] }`,
+  crosses both ways as `Wit::Tree`, which holds the type once, with a
+  `Wit::Node` where it comes again. Every object type, tuple and union on
+  the way back to itself is one `i32`, flat and in memory: the
+  address of a block of its own, laid out as always. The host makes such a block
+  with `cabi_realloc`, and one that it did not make stops the program. A value
+  may be 128 of these blocks deep, `tsw::MAX_DEEP`. A deeper one, or an object that
+  holds itself, stops the program with a trap of kind `TrapKind::Deep` when the
+  program gives it, and is an error of the call when the host does. A Rust host
+  takes a `struct` or an `enum` that holds itself, through a `Vec` or a `Box`.
+  WIT text has no such types, so a world that uses one, or a union of kinds, is
+  written as tsw declarations.
 - A `decimal` crosses as itself, exactly, both ways and wherever a number
   can: `Wit::Decimal`, declared `decimal`. Flat, it is two `i64`: the low 64
   bits of its 96-bit whole number, then the high 32 bits with the flags
@@ -6442,41 +6464,11 @@ export function f(n: i64): i64 {
 }
 ```
 
-### `no-trees-across`
-
-WIT has no type that holds itself, so a tree does not cross. Send a flat list
-whose rows name their parent.
-
-```ts reject no-trees-across
-type Node = { id: i64; name: string; done: boolean; kids: Node[] };
-
-declare function total(rs: Node[]): i64;
-
-export function f(n: i64): i64 {
-  return total([{ id: n, name: "root", done: false, kids: [] }]);
-}
-```
-
-```ts fix no-trees-across
-type Row = { id: i64; parent: i64; name: string; done: boolean };
-
-declare function total(rs: Row[]): i64;
-
-export function f(n: i64): i64 {
-  return total([
-    { id: n, parent: 0, name: "root", done: false },
-    { id: n + 1, parent: n, name: "kid", done: true },
-  ]);
-}
-```
-
 ### `stays-in-program`
 
 A regular expression, a match and what goes through a `Map`, a `Set` or a text
 stay in the program. Give the host the pattern's text, `x.source`, or a list of
-what was found, `[...x]`. A union of kinds, `string | i64`, stays there too:
-give the host an object type for each, `{ kind: "text"; text: string } |
-{ kind: "count"; count: i64 }`. An object type with a method stays there too: give
+what was found, `[...x]`. An object type with a method stays there too: give
 the host one with a function in a field, `area: () => f64`.
 
 ```ts reject stays-in-program

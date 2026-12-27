@@ -366,15 +366,6 @@ fn a_host_union_must_match_the_script_by_kind() {
 }
 
 #[test]
-fn a_union_that_holds_itself_does_not_cross() {
-    let src = "type Tree = { kind: \"leaf\" } | { kind: \"node\"; kids: Tree[] };\ndeclare function count(t: Tree): i64;\nexport function run(): i64 { return count({ kind: \"leaf\" }); }\n";
-    match tsw::compile(src) {
-        Err(e) => assert_eq!(e.rule, Some("no-trees-across"), "{e:?}"),
-        Ok(_) => panic!("a tree crossed"),
-    }
-}
-
-#[test]
 fn tagged_unions_past_sixteen_flat_values_go_through_memory() {
     fn gap(a: &Anchor) -> i64 {
         match a {

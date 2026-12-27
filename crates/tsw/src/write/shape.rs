@@ -8,6 +8,14 @@ pub(crate) const MAX_FLAT_PARAMS: usize = 16;
 
 pub(crate) type Sig = (Vec<ValType>, Vec<ValType>);
 
+#[derive(Clone, Copy)]
+pub(crate) struct CasesAt {
+    pub(crate) tag: u32,
+    pub(crate) first: u32,
+    size: u32,
+    align: u32,
+}
+
 pub(crate) fn align_to(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
@@ -15,7 +23,13 @@ pub(crate) fn align_to(n: u32, a: u32) -> u32 {
 pub(crate) fn is_compound(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Struct(..) | Ty::Array(..) | Ty::Null(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Dec
+        Ty::Struct(..)
+            | Ty::Array(..)
+            | Ty::Null(..)
+            | Ty::Union(..)
+            | Ty::Cases(..)
+            | Ty::Mix(_)
+            | Ty::Dec
     )
 }
 
@@ -35,6 +49,7 @@ impl Out<'_> {
             Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.cflat(&w.flat()),
+            t if self.t.is_tree(t) => vec![ValType::I32],
             Ty::Struct(i, _) => self.t.structs[*i]
                 .fields
                 .iter()
@@ -45,9 +60,9 @@ impl Out<'_> {
                 v.extend(self.cflat(x));
                 v
             }
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
+            t if let Some(cases) = self.cases_of(t) => {
                 let mut v = vec![ValType::I32];
-                v.extend(self.tagged_join(*u));
+                v.extend(self.join_of(&cases));
                 v
             }
             _ => vec![ValType::I32],
@@ -66,15 +81,16 @@ impl Out<'_> {
             .collect()
     }
 
-    pub(crate) fn all_cases(&self, u: usize) -> Vec<Vec<Ty>> {
-        let all = self.t.unions[u].variants.iter();
-        all.map(|st| {
-            self.case_fields(u, *st)
-                .into_iter()
-                .map(|(_, t)| t)
-                .collect()
-        })
-        .collect()
+    pub(crate) fn cases_of(&self, t: &Ty) -> Option<Vec<Vec<Ty>>> {
+        if let Some(arms) = self.t.arms_across(t) {
+            return Some(arms.into_iter().map(|t| vec![t]).collect());
+        }
+        let (Ty::Union(u, _) | Ty::Cases(u, ..)) = t else {
+            return None;
+        };
+        let all = self.t.unions[*u].variants.iter();
+        let types = |st: &usize| self.case_fields(*u, *st).into_iter().map(|(_, t)| t);
+        Some(all.map(|st| types(st).collect()).collect())
     }
 
     pub(crate) fn case_parts(&self, u: usize, st: usize) -> Vec<(usize, u32)> {
@@ -82,10 +98,10 @@ impl Out<'_> {
         at.into_iter().zip(self.case_layout(&types).2).collect()
     }
 
-    pub(crate) fn tagged_join(&self, u: usize) -> Vec<ValType> {
+    pub(crate) fn join_of(&self, cases: &[Vec<Ty>]) -> Vec<ValType> {
         let mut out: Vec<ValType> = vec![];
-        for case in self.all_cases(u) {
-            for (j, t) in self.case_flat(&case).into_iter().enumerate() {
+        for case in cases {
+            for (j, t) in self.case_flat(case).into_iter().enumerate() {
                 match out.get(j) {
                     None => out.push(t),
                     Some(w) => out[j] = join_flat(*w, t),
@@ -110,18 +126,34 @@ impl Out<'_> {
         (align_to(s, a), a, offs)
     }
 
-    pub(crate) fn tagged_layout(&self, u: usize) -> (u32, u32, u32, u32) {
-        let all = self.all_cases(u);
+    pub(crate) fn cases_layout(&self, all: &[Vec<Ty>]) -> CasesAt {
         let tag = tag_width(all.len());
         let (mut ps, mut pa) = (0, 1);
-        for case in &all {
+        for case in all {
             let (s, a, _) = self.case_layout(case);
             ps = ps.max(s);
             pa = pa.max(a);
         }
         let align = pa.max(tag);
-        let off = align_to(tag, pa);
-        (tag, off, align_to(off + ps, align), align)
+        let first = align_to(tag, pa);
+        CasesAt {
+            tag,
+            first,
+            size: align_to(first + ps, align),
+            align,
+        }
+    }
+
+    pub(crate) fn block_layout(&self, t: &Ty) -> (u32, u32) {
+        if let Some(cases) = self.cases_of(t) {
+            let at = self.cases_layout(&cases);
+            return (at.size, at.align);
+        }
+        let Ty::Struct(i, _) = t else {
+            unreachable!("only an object or a union has a block of its own")
+        };
+        let (s, a, _) = self.case_layout(self.t.fields(*i).iter().map(|(_, t)| t));
+        (s, a)
     }
 
     pub(crate) fn size_align(&self, t: &Ty) -> (u32, u32) {
@@ -136,14 +168,8 @@ impl Out<'_> {
             }
             Ty::Str | Ty::Array(..) => (8, 4),
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.size_align(&w.flat()),
-            Ty::Struct(i, _) => {
-                let (s, a, _) = self.case_layout(self.t.fields(*i).iter().map(|(_, t)| t));
-                (s, a)
-            }
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => {
-                let (_, _, s, a) = self.tagged_layout(*u);
-                (s, a)
-            }
+            t if self.t.is_tree(t) => (4, 4),
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Mix(_) => self.block_layout(t),
             Ty::Null(x, _) => {
                 let (s, a) = self.size_align(x);
                 (align_to(align_to(1, a) + s, a), a)

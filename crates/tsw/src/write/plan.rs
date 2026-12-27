@@ -4,11 +4,13 @@ use std::rc::Rc;
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::check::kept_in_env;
+use crate::crossed::Crossed;
 use crate::ir::{Capture, Export, Func, FuncId, Host, Shape, Src};
 use crate::layout::N_HELPERS;
 use crate::types::{Ro, StructDef, Ty};
 
 use super::Out;
+use super::across::Trees;
 use super::shape::{MAX_FLAT_PARAMS, Sig, is_compound};
 
 #[derive(Clone)]
@@ -106,6 +108,8 @@ impl<'c> Out<'c> {
             let steps = |f: &FuncId| matches!(self.func(*f).shape, Shape::Steps(_));
             self.woken = waits.filter(|f| !steps(f)).collect();
         }
+        let first = self.fb + N_HELPERS + jobs.len() as u32 + self.n_lifts;
+        self.trees = Trees::new(self.trees_across(exports), first);
         for (next, job) in (self.fb + N_HELPERS..).zip(jobs) {
             match job {
                 Job::Body(f) | Job::AsyncStart(f) => self.fn_at[f].idx = next,
@@ -126,6 +130,12 @@ impl<'c> Out<'c> {
             }
         }
         out
+    }
+
+    fn trees_across(&self, exports: &[Export]) -> Vec<Ty> {
+        let mut all = Crossed::of(&self.t, &self.wit_imports, exports, self.funcs).seen;
+        all.retain(|t| self.t.is_tree(t));
+        all
     }
 
     fn place_fns(&mut self) {

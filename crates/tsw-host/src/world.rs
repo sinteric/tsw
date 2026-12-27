@@ -200,6 +200,12 @@ impl<T: 'static> Host<T> {
         }
     }
 
+    fn exported(&self) -> impl Iterator<Item = &Wit> {
+        self.exports
+            .iter()
+            .flat_map(|e| e.params.iter().chain(&e.result))
+    }
+
     pub fn world(&self) -> Result<World, Error> {
         if let Some(m) = self.misnamed.first() {
             return Err(Error::World(m.clone()));
@@ -209,8 +215,8 @@ impl<T: 'static> Host<T> {
         let mut w = World::default();
         let mut uses = Vec::new();
         for (n, t) in &self.types {
-            let fits = match t {
-                Wit::Record(_) | Wit::Choice(_) => true,
+            let fits = match &*t.opened() {
+                Wit::Record(_) | Wit::Choice(_) | Wit::Union(_) => true,
                 Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => {
                     e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
@@ -218,22 +224,16 @@ impl<T: 'static> Host<T> {
             };
             if !fits {
                 return Err(Error::World(format!(
-                    "`name_type` names `{n}` {t:?}, and only a record or a choice of numbers, or an enum or a tagged union of that name, takes a name"
+                    "`name_type` names `{n}` {t:?}, and only a record, a choice of numbers or a union of kinds, or an enum or a tagged union of that name, takes a name"
                 )));
             }
-            keys_fit(t)?;
+            fits_world(t)?;
             add_type(&mut w.types, &mut uses, n, t)?;
         }
-        for t in self
-            .exports
-            .iter()
-            .flat_map(|e| e.params.iter().chain(&e.result))
-        {
-            keys_fit(t)?;
-        }
+        self.exported().try_for_each(fits_world)?;
         let mut methods: Vec<(String, Vec<WorldFunc>)> = Vec::new();
         let mut handles = self.resources.clone();
-        for name in names {
+        for name in names.iter().copied() {
             let f = &self.fns[name];
             for (n, t) in &f.named {
                 add_type(&mut w.types, &mut uses, n, t)?;
@@ -245,11 +245,11 @@ impl<T: 'static> Host<T> {
                         p.name
                     )));
                 }
-                keys_fit(&p.ty)?;
+                fits_world(&p.ty)?;
                 handles_in(&p.ty, &mut handles);
             }
             if let Some(r) = &f.result {
-                keys_fit(r)?;
+                fits_world(r)?;
                 handles_in(r, &mut handles);
             }
             let func = WorldFunc {
@@ -286,6 +286,12 @@ impl<T: 'static> Host<T> {
             }
         }
         type_uses(&w.types, &uses)?;
+        names
+            .iter()
+            .map(|n| &self.fns[*n])
+            .flat_map(|f| f.sig.iter().map(|p| &p.ty).chain(&f.result))
+            .chain(self.exported())
+            .try_for_each(|t| names_fit(&w, t))?;
         w.resources = resources(handles, &methods)?;
         w.exports.clone_from(&self.exports);
         w.open_exports = self.open_exports;
@@ -327,7 +333,7 @@ pub(crate) fn add_type(
     name: &str,
     t: &Wit,
 ) -> Result<(), Error> {
-    let (name, type_params) = match t {
+    let (name, type_params) = match &*t.opened() {
         Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => match type_args(e) {
             Some((base, args)) if base == name || e == name => {
                 if !args.iter().all(|a| is_type_param(a)) {
@@ -338,31 +344,36 @@ pub(crate) fn add_type(
                     });
                     return Ok(());
                 }
-                (base, args)
+                (base.to_owned(), args)
             }
-            None if e == name => (name, vec![]),
+            None if e == name => (name.to_owned(), vec![]),
             _ => {
                 return Err(Error::World(format!(
                     "`{name}` names a type that calls itself `{e}`: give both one name"
                 )));
             }
         },
-        _ => (name, (0..arity(&[t])).map(type_param).collect()),
+        _ => {
+            let params = (0..arity(&[t])).map(type_param).collect();
+            (name.to_owned(), params)
+        }
     };
     let wt = WorldType {
-        name: name.to_owned(),
+        name,
         type_params,
         ty: t.clone(),
     };
     if let Some(p) = wt.unused_param() {
         return Err(Error::World(format!(
-            "`{name}` does not use its type parameter `{p}`: a generic type uses every `Generic<N>` from 0 up"
+            "`{}` does not use its type parameter `{p}`: a generic type uses every `Generic<N>` from 0 up",
+            wt.name
         )));
     }
     match types.iter().find(|have| have.name == wt.name) {
         Some(have) if *have == wt => Ok(()),
         Some(_) => Err(Error::World(format!(
-            "two different types are both named `{name}`: rename one with `#[tsw(name = \"...\")]`"
+            "two different types are both named `{}`: rename one with `#[tsw(name = \"...\")]`",
+            wt.name
         ))),
         None => {
             types.push(wt);
@@ -400,20 +411,8 @@ fn handles_in(w: &Wit, out: &mut Vec<String>) {
     {
         out.push(n.clone());
     }
-    for t in inside(w) {
+    for t in w.parts() {
         handles_in(t, out);
-    }
-}
-
-fn inside(w: &Wit) -> Vec<&Wit> {
-    match w {
-        Wit::List(t) | Wit::Option(t) | Wit::Set(t) => vec![&**t],
-        Wit::Tuple(ts) => ts.iter().collect(),
-        Wit::Map(_, k, v) => vec![&**k, &**v],
-        Wit::Record(fs) => fs.iter().map(|f| &f.ty).collect(),
-        Wit::Tagged(_, _, cs) => cs.iter().flat_map(|(_, fs)| fs).map(|f| &f.ty).collect(),
-        Wit::Func(f) => f.params.iter().map(|p| &p.ty).chain(&f.result).collect(),
-        _ => vec![],
     }
 }
 
@@ -424,6 +423,26 @@ fn record_key(k: &Wit) -> bool {
     }
 }
 
+fn fits_world(w: &Wit) -> Result<(), Error> {
+    match w.unclear_union() {
+        Some(kinds) => Err(Error::World(format!(
+            "the host gives `{}`, and a program tells the kinds of a union apart only when each is another kind: text, a number, a boolean, a list, an object",
+            World::default().ts_type(&Wit::Union(kinds.clone()))
+        ))),
+        None => keys_fit(w),
+    }
+}
+
+fn names_fit(w: &World, t: &Wit) -> Result<(), Error> {
+    if w.lacks_name(t) {
+        return Err(Error::World(format!(
+            "the host gives `{}`, which holds itself: a program writes such a type only with a named object type between, so name the record with `name_type`, or put the union in a record that has a name",
+            w.ts_type(t)
+        )));
+    }
+    Ok(())
+}
+
 fn keys_fit(w: &Wit) -> Result<(), Error> {
     let why = match w {
         Wit::Map(MapKind::Record | MapKind::Partial, k, _) if !record_key(k) => {
@@ -432,7 +451,7 @@ fn keys_fit(w: &Wit) -> Result<(), Error> {
         Wit::Map(_, k, _) | Wit::Set(k) if !key_ok(k) => {
             "a key of a `Map` and a value of a `Set` is a number, a boolean, text or one of a string union, or one of these or `null`"
         }
-        _ => return inside(w).into_iter().try_for_each(keys_fit),
+        _ => return w.parts().into_iter().try_for_each(keys_fit),
     };
     Err(Error::World(format!(
         "the host gives `{}`: {why}",

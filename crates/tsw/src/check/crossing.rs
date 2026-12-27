@@ -33,14 +33,7 @@ impl Check<'_> {
                 }
                 Ok(())
             }
-            Ty::Mix(..) => fail(
-                span,
-                "stays-in-program",
-                format!(
-                    "{} stays in the program: give the host an object type with a field that tells the values apart, `{{ kind: \"text\"; text: string }} | {{ kind: \"count\"; count: number }}`",
-                    self.name(t)
-                ),
-            ),
+            Ty::Mix(all) => all.iter().try_for_each(|t| self.crossing_in(t, span, seen)),
             Ty::Method(_) => fail(
                 span,
                 "stays-in-program",
@@ -74,39 +67,20 @@ impl Check<'_> {
     fn crossing_union(&self, u: usize, span: Span, seen: &mut Vec<Ty>) -> C<()> {
         let key = Ty::Union(u, Ro::Mut);
         if seen.contains(&key) {
-            return fail(
-                span,
-                "no-trees-across",
-                format!(
-                    "{} holds itself, and a value that crosses to the host cannot: send a flat list with parent ids",
-                    self.t.unions[u].name
-                ),
-            );
+            return Ok(());
         }
-        let def = &self.t.unions[u];
         seen.push(key);
+        let def = &self.t.unions[u];
         for v in &def.variants {
             if def.tag.is_empty() || self.t.structs[*v].cls.is_some() {
                 self.crossing_struct(*v, span, seen)?;
-                return self.told_by_make_across(u, span);
+                continue;
             }
             for (_, f) in self.t.fields(*v).iter().filter(|(n, _)| *n != def.tag) {
                 self.crossing_in(f, span, seen)?;
             }
         }
-        seen.pop();
         Ok(())
-    }
-
-    fn told_by_make_across(&self, u: usize, span: Span) -> C<()> {
-        fail(
-            span,
-            "stays-in-program",
-            format!(
-                "{} stays in the program: give each member a field that tells them apart, `{{ kind: \"a\"; ... }}`",
-                self.t.unions[u].name
-            ),
-        )
     }
 
     fn crossing_struct(&self, i: usize, span: Span, seen: &mut Vec<Ty>) -> C<()> {
@@ -126,21 +100,11 @@ impl Check<'_> {
         }
         let key = Ty::Struct(i, Ro::Mut);
         if seen.contains(&key) {
-            return fail(
-                span,
-                "no-trees-across",
-                format!(
-                    "{} holds itself, and a value that crosses to the host cannot: send a flat list with parent ids",
-                    st.name
-                ),
-            );
+            return Ok(());
         }
         seen.push(key);
-        for (_, f) in &st.fields {
-            self.crossing_in(f, span, seen)?;
-        }
-        seen.pop();
-        Ok(())
+        let mut fields = st.fields.iter();
+        fields.try_for_each(|(_, f)| self.crossing_in(f, span, seen))
     }
 
     fn crossing_own(&self, own: &Own, name: &str, span: Span, seen: &mut Vec<Ty>) -> C<()> {

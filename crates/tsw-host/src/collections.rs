@@ -3,7 +3,7 @@ use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
 use indexmap::{IndexMap, IndexSet};
-use tsw::{MapKind, Wit, World};
+use tsw::{Class, MapKind, Wit, World};
 
 use crate::abi::{Reader, Writer, layout, not_wit};
 use crate::error::Error;
@@ -20,6 +20,7 @@ impl Reader<'_, '_> {
     ) -> Result<(), Error> {
         match w {
             Wit::Tuple(ws) => self.parts(ws, f),
+            Wit::Tree(_) | Wit::Node(_) => self.tree(w, |r, w| r.tuple(w, f)),
             w => Err(not_wit("tuple", w)),
         }
     }
@@ -92,6 +93,7 @@ impl Writer<'_> {
     ) -> Result<(), Error> {
         match w {
             Wit::Tuple(ws) => self.parts(ws, f),
+            Wit::Tree(_) | Wit::Node(_) => self.tree(w, |w, wr| wr.tuple(w, f)),
             w => Err(not_wit("tuple", w)),
         }
     }
@@ -262,6 +264,10 @@ macro_rules! map {
                 map_wit::<Self>(MapKind::Map)
             }
 
+            fn takes(class: Class) -> bool {
+                class == Class::Map
+            }
+
             fn named(out: &mut Vec<(String, Wit)>) {
                 map_named::<Self>(out);
             }
@@ -299,9 +305,13 @@ macro_rules! record {
             }
         }
 
-        impl<M: Entries> Value for $name<M> {
+        impl<M: Entries + 'static> Value for $name<M> {
             fn wit() -> Wit {
                 map_wit::<M>(MapKind::$kind)
+            }
+
+            fn takes(class: Class) -> bool {
+                class == Class::Map
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {
@@ -327,6 +337,10 @@ macro_rules! set {
         impl<$($g)*> Value for $t {
             fn wit() -> Wit {
                 Wit::Set(Box::new(K::wit()))
+            }
+
+            fn takes(class: Class) -> bool {
+                class == Class::Set
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {
@@ -355,6 +369,10 @@ macro_rules! tuple {
         impl<$($t: Value),*> Value for ($($t,)*) {
             fn wit() -> Wit {
                 Wit::Tuple(vec![$($t::wit()),*])
+            }
+
+            fn takes(class: Class) -> bool {
+                class == Class::List
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {

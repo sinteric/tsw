@@ -4,7 +4,8 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::files::{self, decl_names, unsealed};
-use crate::wit::{Field, FuncType, Interface, Wit};
+use crate::trees::Pairs;
+use crate::wit::{Field, Interface, Wit};
 use crate::world::{World, wit_ts};
 use crate::{R, err_rule, err_rule_fix};
 
@@ -15,9 +16,9 @@ fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool, world: &World) ->
     let ps: Vec<String> = params
         .iter()
         .enumerate()
-        .map(|(i, t)| format!("a{i}: {}", wit_ts(t, &world.types)))
+        .map(|(i, t)| format!("a{i}: {}", wit_ts(t, world.names())))
         .collect();
-    let r = result.map_or_else(|| "void".to_owned(), |w| wit_ts(w, &world.types));
+    let r = result.map_or_else(|| "void".to_owned(), |w| wit_ts(w, world.names()));
     if is_async {
         format!("({}) => Promise<{r}>", ps.join(", "))
     } else {
@@ -25,49 +26,57 @@ fn shape(params: &[Wit], result: Option<&Wit>, is_async: bool, world: &World) ->
     }
 }
 
-fn alike<'w>(a: impl IntoIterator<Item = &'w Wit>, b: impl IntoIterator<Item = &'w Wit>) -> bool {
-    let (mut a, mut b) = (a.into_iter(), b.into_iter());
-    loop {
-        match (a.next(), b.next()) {
-            (None, None) => return true,
-            (Some(x), Some(y)) if one_shape(x, y) => {}
-            _ => return false,
+#[derive(Default)]
+struct Alike(Pairs);
+
+impl Alike {
+    fn all<'w>(
+        &mut self,
+        a: impl IntoIterator<Item = &'w Wit>,
+        b: impl IntoIterator<Item = &'w Wit>,
+    ) -> bool {
+        let (mut a, mut b) = (a.into_iter(), b.into_iter());
+        loop {
+            match (a.next(), b.next()) {
+                (None, None) => return true,
+                (Some(x), Some(y)) if self.two(x, y) => {}
+                _ => return false,
+            }
         }
     }
-}
 
-fn fields_alike(a: &[Field], b: &[Field]) -> bool {
-    a.iter().map(|f| &f.name).eq(b.iter().map(|f| &f.name))
-        && alike(a.iter().map(|f| &f.ty), b.iter().map(|f| &f.ty))
-}
+    fn fields(&mut self, a: &[Field], b: &[Field]) -> bool {
+        a.iter().map(|f| &f.name).eq(b.iter().map(|f| &f.name))
+            && self.all(a.iter().map(|f| &f.ty), b.iter().map(|f| &f.ty))
+    }
 
-fn funcs_alike(a: &FuncType, b: &FuncType) -> bool {
-    a.is_async == b.is_async
-        && alike(
-            a.params.iter().map(|p| &p.ty),
-            b.params.iter().map(|p| &p.ty),
-        )
-        && alike(&a.result, &b.result)
-}
-
-fn one_shape(a: &Wit, b: &Wit) -> bool {
-    match (a, b) {
-        (Wit::List(a), Wit::List(b))
-        | (Wit::Option(a), Wit::Option(b))
-        | (Wit::Set(a), Wit::Set(b)) => one_shape(a, b),
-        (Wit::Tuple(a), Wit::Tuple(b)) => alike(a, b),
-        (Wit::Map(m, j, a), Wit::Map(n, k, b)) => m == n && one_shape(j, k) && one_shape(a, b),
-        (Wit::Record(a), Wit::Record(b)) => fields_alike(a, b),
-        (Wit::Func(a), Wit::Func(b)) => funcs_alike(a, b),
-        (Wit::Enum(_, a), Wit::Enum(_, b)) => a == b,
-        (Wit::Tagged(_, s, a), Wit::Tagged(_, t, b)) => {
-            s == t
-                && a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|((j, x), (k, y))| j == k && fields_alike(x, y))
+    fn two(&mut self, a: &Wit, b: &Wit) -> bool {
+        match (a, b) {
+            (Wit::Tree(_), _) | (_, Wit::Tree(_)) => {
+                self.0.met(a, b) || self.two(&a.opened(), &b.opened())
+            }
+            (Wit::List(a), Wit::List(b))
+            | (Wit::Option(a), Wit::Option(b))
+            | (Wit::Set(a), Wit::Set(b)) => self.two(a, b),
+            (Wit::Tuple(a), Wit::Tuple(b)) => self.all(a, b),
+            (Wit::Union(a), Wit::Union(b)) => self.all(a.members(), b.members()),
+            (Wit::Map(m, j, a), Wit::Map(n, k, b)) => m == n && self.two(j, k) && self.two(a, b),
+            (Wit::Record(a), Wit::Record(b)) => self.fields(a, b),
+            (Wit::Func(a), Wit::Func(b)) => {
+                let (p, q) = (a.params.iter(), b.params.iter());
+                a.is_async == b.is_async
+                    && self.all(p.map(|p| &p.ty), q.map(|p| &p.ty))
+                    && self.all(&a.result, &b.result)
+            }
+            (Wit::Enum(_, a), Wit::Enum(_, b)) => a == b,
+            (Wit::Tagged(_, s, a), Wit::Tagged(_, t, b)) => {
+                let mut cases = a.iter().zip(b);
+                s == t
+                    && a.len() == b.len()
+                    && cases.all(|((j, x), (k, y))| j == k && self.fields(x, y))
+            }
+            _ => a == b,
         }
-        _ => a == b,
     }
 }
 
@@ -327,7 +336,8 @@ pub(crate) fn check(
         };
         let params = item.func.param_types();
         let result = item.func.result.as_ref();
-        if !alike(&params, &want.params) || !alike(result, &want.result) {
+        let mut alike = Alike::default();
+        if !alike.all(&params, &want.params) || !alike.all(result, &want.result) {
             let got = shape(&params, result, f.r#async, world);
             return err_rule(
                 id.span,

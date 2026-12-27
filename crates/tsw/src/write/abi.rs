@@ -5,10 +5,11 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::known::Value;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
-use crate::types::{Num, Ty};
+use crate::types::{Num, Ro, Ty};
 
 use super::Out;
-use super::shape::{MAX_FLAT_PARAMS, Sig, align_to, is_compound, tag_width};
+use super::across::Way;
+use super::shape::{CasesAt, MAX_FLAT_PARAMS, Sig, align_to, is_compound, tag_width};
 
 pub(crate) type Emit<'a, 'c> = &'a dyn Fn(&mut Out<'c>);
 
@@ -25,7 +26,7 @@ impl<'c> Out<'c> {
         self.load_width(self.enum_width(i), off);
     }
 
-    fn store_width(&mut self, w: u32, off: u32) {
+    pub(crate) fn store_width(&mut self, w: u32, off: u32) {
         match w {
             1 => self.e(I::I32Store8(ma(off, 0))),
             2 => self.e(I::I32Store16(ma(off, 1))),
@@ -33,7 +34,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn load_width(&mut self, w: u32, off: u32) {
+    pub(crate) fn load_width(&mut self, w: u32, off: u32) {
         match w {
             1 => self.e(I::I32Load8U(ma(off, 0))),
             2 => self.e(I::I32Load16U(ma(off, 1))),
@@ -41,15 +42,20 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn check_tag(&mut self, l: u32, n: usize) {
+    pub(crate) fn check_tag(&mut self, l: u32, n: usize) {
         self.get(l);
         self.e(I::I32Const(n as i32));
         self.e(I::I32GeU);
         self.trap_if();
     }
 
+    fn union_layout(&self, u: usize) -> CasesAt {
+        let cases = self.cases_of(&Ty::Union(u, Ro::Mut));
+        self.cases_layout(&cases.unwrap_or_default())
+    }
+
     fn lower_tagged(&mut self, u: usize, v: u32, addr: u32, off: u32) {
-        let (tn, po, _, _) = self.tagged_layout(u);
+        let CasesAt { tag: tn, first, .. } = self.union_layout(u);
         let tag = self.tmp(ValType::I32);
         self.get(v);
         self.e(I::I32Load(ma(self.tag_off(u), 2)));
@@ -69,7 +75,7 @@ impl<'c> Out<'c> {
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
             for (at, fo) in parts {
-                self.lower_field((st, at), v, addr, off + po + fo);
+                self.lower_field((st, at), v, addr, off + first + fo);
             }
             self.e(I::End);
         }
@@ -92,7 +98,7 @@ impl<'c> Out<'c> {
     }
 
     fn lift_tagged(&mut self, u: usize, addr: u32, off: u32) {
-        let (tn, po, _, _) = self.tagged_layout(u);
+        let CasesAt { tag: tn, first, .. } = self.union_layout(u);
         let vars = self.t.unions[u].variants.clone();
         let tag = self.tmp(ValType::I32);
         self.get(addr);
@@ -112,16 +118,16 @@ impl<'c> Out<'c> {
             self.e(I::I32Const(id));
             self.e(I::I32Store(ma(self.tag_off(u), 2)));
             for (at, fo) in self.case_parts(u, st) {
-                self.lift_field((st, at), obj, addr, off + po + fo);
+                self.lift_field((st, at), obj, addr, off + first + fo);
             }
             self.e(I::End);
         }
         self.get(out);
     }
 
-    fn tagged_from_mem(&mut self, u: usize, addr: u32, off: u32) {
-        let (tn, po, _, _) = self.tagged_layout(u);
-        let join = self.tagged_join(u);
+    fn cases_from_mem(&mut self, cases: &[Vec<Ty>], addr: u32, off: u32) {
+        let CasesAt { tag: tn, first, .. } = self.cases_layout(cases);
+        let join = self.join_of(cases);
         let tag = self.tmp(ValType::I32);
         self.get(addr);
         self.load_width(tn, off);
@@ -131,18 +137,18 @@ impl<'c> Out<'c> {
             self.zero(*vt);
             self.e(I::LocalSet(*o));
         }
-        for (vi, fields) in self.all_cases(u).into_iter().enumerate() {
+        for (vi, fields) in cases.iter().enumerate() {
             if fields.is_empty() {
                 continue;
             }
-            let (_, _, offs) = self.case_layout(&fields);
-            let case = self.case_flat(&fields);
+            let (_, _, offs) = self.case_layout(fields);
+            let case = self.case_flat(fields);
             self.get(tag);
             self.e(I::I32Const(vi as i32));
             self.e(I::I32Eq);
             self.e(I::If(BlockType::Empty));
             for (ft, fo) in fields.iter().zip(offs) {
-                self.flat_from_mem(ft, addr, off + po + fo);
+                self.flat_from_mem(ft, addr, off + first + fo);
             }
             let ls: Vec<u32> = case.iter().map(|vt| self.tmp(*vt)).collect();
             for l in ls.iter().rev() {
@@ -161,26 +167,25 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn tagged_to_mem(
+    fn cases_to_mem(
         &mut self,
-        u: usize,
+        cases: &[Vec<Ty>],
         flat: &mut impl Iterator<Item = u32>,
         addr: u32,
         off: u32,
     ) {
-        let (tn, po, _, _) = self.tagged_layout(u);
-        let join = self.tagged_join(u);
-        let all = self.all_cases(u);
+        let CasesAt { tag: tn, first, .. } = self.cases_layout(cases);
+        let join = self.join_of(cases);
         let tag = flat.next().expect("one flat value per word");
         let joined: Vec<u32> = join
             .iter()
             .map(|_| flat.next().expect("one flat value per word"))
             .collect();
-        self.check_tag(tag, all.len());
+        self.check_tag(tag, cases.len());
         self.get(addr);
         self.get(tag);
         self.store_width(tn, off);
-        for (vi, fields) in all.iter().enumerate() {
+        for (vi, fields) in cases.iter().enumerate() {
             if fields.is_empty() {
                 continue;
             }
@@ -198,7 +203,7 @@ impl<'c> Out<'c> {
             }
             let mut it = ls.into_iter();
             for (ft, fo) in fields.iter().zip(offs) {
-                self.flat_to_mem(ft, &mut it, addr, off + po + fo);
+                self.flat_to_mem(ft, &mut it, addr, off + first + fo);
             }
             self.e(I::End);
         }
@@ -383,14 +388,43 @@ impl<'c> Out<'c> {
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
                 self.lower_wire(&Rc::clone(w), v, addr, off);
             }
-            Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lower_tagged(*u, v, addr, off),
+            t if self.t.is_tree(t) => {
+                self.get(addr);
+                self.get(v);
+                self.across_tree(t, Way::Lower);
+                self.e(I::I32Store(ma(off, 2)));
+            }
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Mix(_) => {
+                self.lower_block(t, v, addr, off);
+            }
             Ty::Null(x, _) => self.lower_option(x, v, addr, off),
             _ => {
                 self.get(addr);
                 self.get(v);
                 self.e(I::I32Store(ma(off, 2)));
             }
+        }
+    }
+
+    pub(crate) fn lower_block(&mut self, t: &Ty, v: u32, addr: u32, off: u32) {
+        if let Some(arms) = self.t.arms_across(t) {
+            return self.lower_kinds((t, &arms), v, addr, off);
+        }
+        match t {
+            Ty::Struct(i, _) => self.lower_record(*i, v, addr, off),
+            Ty::Union(u, _) | Ty::Cases(u, ..) => self.lower_tagged(*u, v, addr, off),
+            _ => unreachable!("only an object or a union has a block of its own"),
+        }
+    }
+
+    pub(crate) fn lift_block(&mut self, t: &Ty, addr: u32, off: u32) {
+        if let Some(arms) = self.t.arms_across(t) {
+            return self.lift_kinds((t, &arms), addr, off);
+        }
+        match t {
+            Ty::Struct(i, _) => self.lift_record(*i, addr, off),
+            Ty::Union(u, _) | Ty::Cases(u, ..) => self.lift_tagged(*u, addr, off),
+            _ => unreachable!("only an object or a union has a block of its own"),
         }
     }
 
@@ -547,8 +581,14 @@ impl<'c> Out<'c> {
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
                 self.lift_wire(&Rc::clone(w), addr, off);
             }
-            Ty::Struct(i, _) => self.lift_record(*i, addr, off),
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.lift_tagged(*u, addr, off),
+            t if self.t.is_tree(t) => {
+                self.get(addr);
+                self.e(I::I32Load(ma(off, 2)));
+                self.across_tree(t, Way::Lift);
+            }
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Mix(_) => {
+                self.lift_block(t, addr, off);
+            }
             Ty::Null(x, _) => self.lift_option(t, x, addr, off),
             Ty::Fn(_) => {
                 self.get(addr);
@@ -700,13 +740,17 @@ impl<'c> Out<'c> {
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
                 self.flat_from_mem(&Rc::clone(w).flat(), addr, off);
             }
+            t if self.t.is_tree(t) => {
+                self.get(addr);
+                self.e(I::I32Load(ma(off, 2)));
+            }
             Ty::Struct(i, _) => {
                 let fields = self.t.structs[*i].fields.clone();
                 for ((_, ft), fo) in fields.iter().zip(self.field_offsets(*i)) {
                     self.flat_from_mem(ft, addr, off + fo);
                 }
             }
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_from_mem(*u, addr, off),
+            t if let Some(cases) = self.cases_of(t) => self.cases_from_mem(&cases, addr, off),
             Ty::Null(x, _) => {
                 self.get(addr);
                 self.e(I::I32Load8U(ma(off, 0)));
@@ -726,13 +770,16 @@ impl<'c> Out<'c> {
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => {
                 self.flat_to_mem(&Rc::clone(w).flat(), flat, addr, off);
             }
+            t if self.t.is_tree(t) => self.flat_word(t, flat, addr, off),
             Ty::Struct(i, _) => {
                 let fields = self.t.structs[*i].fields.clone();
                 for ((_, ft), fo) in fields.iter().zip(self.field_offsets(*i)) {
                     self.flat_to_mem(ft, flat, addr, off + fo);
                 }
             }
-            Ty::Union(u, _) | Ty::Cases(u, _, _) => self.tagged_to_mem(*u, flat, addr, off),
+            t if let Some(cases) = self.cases_of(t) => {
+                self.cases_to_mem(&cases, flat, addr, off);
+            }
             Ty::Null(x, _) => {
                 let l = flat.next().expect("one flat value per word");
                 self.get(addr);

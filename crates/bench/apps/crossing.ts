@@ -1,6 +1,13 @@
 type Count = { name: string; count: i64 };
 type Line = { id: i64; day: Temporal.PlainDate };
 type Plain = { id: i64; day: string };
+type Cell = string | f64 | boolean;
+type Told =
+  | { kind: "text"; text: string }
+  | { kind: "number"; number: f64 }
+  | { kind: "flag"; flag: boolean };
+type Node = { id: i64; name: string; kids: Node[] };
+type Row = { id: i64; name: string; parent: i64 };
 
 declare function counts(n: i64): Map<string, i64>;
 declare function countRows(n: i64): Count[];
@@ -10,6 +17,14 @@ declare function ids(n: i64): Set<i64>;
 declare function idList(n: i64): i64[];
 declare function lines(n: i64): Line[];
 declare function plainLines(n: i64): Plain[];
+declare function cells(n: i64): Cell[];
+declare function takeCells(cells: Cell[]): i64;
+declare function told(n: i64): Told[];
+declare function takeTold(cells: Told[]): i64;
+declare function tree(n: i64): Node;
+declare function takeTree(n: Node): i64;
+declare function flat(n: i64): Row[];
+declare function takeFlat(rows: Row[]): i64;
 
 export function mapIn(n: i64): i64 {
   return counts(n).size;
@@ -45,4 +60,20 @@ export function datesIn(n: i64): i64 {
 
 export function datesFromText(n: i64): i64 {
   return plainLines(n).map((p): Line => ({ id: p.id, day: Temporal.PlainDate.from(p.day) })).length;
+}
+
+export function cellsBoth(n: i64): i64 {
+  return takeCells(cells(n));
+}
+
+export function toldBoth(n: i64): i64 {
+  return takeTold(told(n));
+}
+
+export function treeBoth(n: i64): i64 {
+  return takeTree(tree(n));
+}
+
+export function flatBoth(n: i64): i64 {
+  return takeFlat(flat(n));
 }

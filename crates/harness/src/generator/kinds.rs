@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use super::CELL;
+
 const HEAD: &str = "declare function loadNum(id: i64): Promise<i64>;
 declare function laterText(f: () => string): void;
 
@@ -44,6 +46,10 @@ struct Kind {
 impl Kind {
     fn told(&self) -> bool {
         !matches!(self.sort, Sort::Plain | Sort::Money)
+    }
+
+    fn crosses(&self) -> bool {
+        self.sort != Sort::Call && !["Box", "Tag"].contains(&self.ty)
     }
 }
 
@@ -243,7 +249,7 @@ pub fn generate_kinds(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: format!("{HEAD}function called(n: i64): string {{\n  return `c${{n}}`;\n}}\n\n"),
+        out: format!("{CELL}{HEAD}function called(n: i64): string {{\n  return `c${{n}}`;\n}}\n\n"),
         fresh: 0,
         kinds: vec![],
         constant: false,
@@ -475,7 +481,7 @@ impl Gen<'_> {
     }
 
     fn stmt(&mut self, k: usize, n: &str, d: usize) {
-        match self.pick(if d < 3 { 11 } else { 6 }) {
+        match self.pick(if d < 3 { 13 } else { 7 }) {
             0 | 1 => {
                 let v = self.either(n);
                 self.line(d, &format!("v = {v};"));
@@ -487,9 +493,10 @@ impl Gen<'_> {
             3 => self.line(d, &format!("out += `|${{show{k}(v)}}`;")),
             4 => self.line(d, "out += typeof v;"),
             5 => self.same(n, d),
-            6 => self.inside(k, n, d),
-            7 => self.gathered(k, d),
-            8 => self.said(k, n, d),
+            6 => self.sent(k, d),
+            7 => self.inside(k, n, d),
+            8 => self.gathered(k, d),
+            9 => self.said(k, n, d),
             _ => {
                 let i = self.name("i");
                 self.line(d, &format!("for (let {i} = 0; {i} < 4; {i}++) {{"));
@@ -498,6 +505,22 @@ impl Gen<'_> {
                 }
                 self.line(d, "}");
             }
+        }
+    }
+
+    fn sent(&mut self, k: usize, d: usize) {
+        if !self.kinds.iter().all(Kind::crosses) {
+            return;
+        }
+        let c = self.name("c");
+        if self.pick(2) == 0 {
+            self.line(d, &format!("const {c} = cell<V{k}>(v);"));
+            self.line(d, &format!("{c}.set(all[{}] ?? {c}.get());", self.at % 3));
+            self.line(d, &format!("v = {c}.get();"));
+        } else {
+            self.line(d, &format!("const {c} = cell<V{k}[]>(all);"));
+            self.line(d, &format!("all.push(v, ...{c}.get());"));
+            self.line(d, "all.splice(4);");
         }
     }
 

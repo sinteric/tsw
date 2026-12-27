@@ -1,8 +1,13 @@
-use crate::world::WorldType;
+use std::hash::{Hash, Hasher};
+
+use crate::kinds::Kinds;
+use crate::trees::Tree;
+use crate::world::{Names, WorldType};
 
 pub(crate) const WIT_DEPTH: usize = 64;
+pub(crate) const WIT_SIZE: usize = 1 << 22;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Wit {
     S8,
     S16,
@@ -30,6 +35,9 @@ pub enum Wit {
     Map(MapKind, Box<Wit>, Box<Wit>),
     Set(Box<Wit>),
     Date(DateKind),
+    Union(Kinds),
+    Tree(Tree),
+    Node(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -96,7 +104,7 @@ pub enum MapKind {
     Partial,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DateKind {
     PlainDate,
     PlainTime,
@@ -132,7 +140,7 @@ impl DateKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Field {
     pub name: String,
     pub ty: Wit,
@@ -169,7 +177,7 @@ impl Field {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tag {
     pub field: String,
     pub bools: bool,
@@ -213,6 +221,15 @@ impl PartialEq for FuncType {
     }
 }
 
+impl Hash for FuncType {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.is_async.hash(state);
+        self.result.hash(state);
+        self.params.len().hash(state);
+        self.params.iter().for_each(|p| p.ty.hash(state));
+    }
+}
+
 impl FuncType {
     pub fn new(params: Vec<Wit>, result: Option<Wit>, is_async: bool) -> FuncType {
         FuncType {
@@ -241,7 +258,7 @@ pub fn call_host_name(f: &FuncType) -> String {
 
 fn plain(f: &FuncType) -> String {
     let f = FuncType::new(f.param_types(), f.result.clone(), f.is_async);
-    crate::world::func_type_ts(&f, &[])
+    crate::world::func_type_ts(&f, Names::of(&[]))
 }
 
 pub(crate) fn text_ts(text: &str) -> String {
@@ -283,7 +300,7 @@ pub struct Interface {
 
 impl Interface {
     pub fn ts_type(&self, w: &Wit) -> String {
-        crate::world::wit_ts(w, &self.types)
+        crate::world::wit_ts(w, Names::of(&self.types))
     }
 
     pub fn import(&self, name: &str) -> Option<&Item> {

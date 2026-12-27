@@ -107,7 +107,7 @@ impl<'a> Visit<'a> for Called {
 }
 
 pub(crate) fn func_type(t: &Types, k: usize) -> FuncType {
-    match t.wit(&Ty::Fn(k)) {
+    match t.final_wit(&Ty::Fn(k)) {
         Some(Wit::Func(f)) => *f,
         _ => unreachable!("a function that crosses has a type there"),
     }

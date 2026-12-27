@@ -30,6 +30,18 @@ impl<'c> Out<'c> {
         p
     }
 
+    pub(crate) fn held_tid(&mut self) -> u32 {
+        let p = self.held_ptr();
+        self.own_tid(p)
+    }
+
+    pub(crate) fn ids_made_as(&mut self, t: &Ty) -> Option<Vec<i32>> {
+        let Ty::Struct(st, _) = t else {
+            unreachable!("only objects are told apart by how they are made")
+        };
+        self.made_ids(*st)
+    }
+
     fn own_tid(&mut self, p: u32) -> u32 {
         for i in [
             I::LocalGet(p),
