@@ -8092,6 +8092,9 @@ export async function names(ids: i64[]): Promise<string[]> {
   the host, methods and function values too, or another `Promise.all`. In
   `map` stands one call, `(id) => load(id)`, an `async` function, or the name
   of one, `ids.map(load)`. An empty list is over at once.
+- For each answer the host puts back all that the waiting calls hold, so an
+  answer costs more the more calls wait beside it. For thousands of items, go
+  through them in parts of a few hundred, one `Promise.all` after another.
 - There is no other function of `Promise`. To go on when a call fails, catch the
   error in that call: `async (id) => { try { ... } catch (e) { ... } }`.
 

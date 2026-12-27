@@ -6,7 +6,7 @@ use oxc_span::GetSpan;
 use crate::ir::Stmt;
 
 use super::infer::Code;
-use super::{C, Check, Name, fail};
+use super::{C, Check, fail};
 
 pub(crate) struct Order<'s> {
     at: Vec<(usize, &'s Function<'s>)>,
@@ -151,13 +151,8 @@ impl<'s> Check<'s> {
         f: &'s Function<'s>,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let fr = self.f();
-        let set = fr.names.values().filter_map(|n| match n {
-            Name::Var(v) if v.last > 0 => Some(v.id),
-            _ => None,
-        });
-        let anywhere = fr.flow.with_values(set);
-        let flow = std::mem::replace(&mut fr.flow, anywhere);
+        let anywhere = self.flow_if_reached().only_values();
+        let flow = std::mem::replace(&mut self.f().flow, anywhere);
         let made = self.define_local(id, Code::Fn(f), None, out);
         self.f().flow = flow;
         made

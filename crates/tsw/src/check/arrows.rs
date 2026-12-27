@@ -107,7 +107,8 @@ impl<'s> Check<'s> {
         let from = self.fr().sets.len();
         let arrow = matches!(code, Code::Arrow(..));
         let closed = if arrow {
-            self.fr().flow.closed(&self.fr().lets, code.span().start)
+            let flow = self.flow_if_reached();
+            flow.closed(&self.fr().lets, code.span().start)
         } else {
             self.fr().flow.clone()
         };

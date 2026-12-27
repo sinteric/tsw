@@ -338,3 +338,29 @@ fn a_parameter_of_a_constructor_makes_a_field() {
         ["1:21 valid-syntax"]
     );
 }
+
+#[test]
+fn a_function_in_code_that_never_runs_reads_what_was_set() {
+    let set = "let v: boolean;\nif (n > 3) v = false; else v = n > 2;";
+    let read = "[1].every((x) => v)";
+    let within = "[1].every((x) => { if (true) return v; return [2].every((y) => v); })";
+    refused(&[
+        ("", &format!("{set}\nreturn 1;\nassert({read});"), &[]),
+        ("", &format!("{set}\nreturn 1;\nassert({within});"), &[]),
+        (
+            "",
+            &format!("{set}\nassert(false);\nassert({read});\nreturn 1;"),
+            &[],
+        ),
+        (
+            "",
+            &format!("{set}\nconst f = true || {read};\nreturn f ? 1 : 0;"),
+            &[],
+        ),
+        (
+            "",
+            &format!("let v: boolean;\nreturn 1;\nassert({read});"),
+            &["5:25 set-before-read"],
+        ),
+    ]);
+}

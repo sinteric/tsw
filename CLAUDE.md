@@ -726,6 +726,10 @@ ready and throws in its `[result]` import.
     and of maps, sets and dates crossing to and from the host against lists and
     texts, from `crates/bench/apps/crossing.ts`
     (`cargo run --release -p bench --bin crossing`),
+    and of calls that wait for the host one after another against
+    `Promise.all`, answered at once and later, from
+    `crates/bench/apps/together.ts`
+    (`cargo run --release -p bench --bin together`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
