@@ -1,0 +1,1 @@
+shapes.ts:2:15: `area` comes from square.ts and from circle.ts, and a file gives one thing by a name: say which one with `export { area } from "./square.ts"` [one-export-per-name]

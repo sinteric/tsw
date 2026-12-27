@@ -84,7 +84,7 @@ impl<'s> Check<'s> {
         for at in 0..self.jobs.len() {
             let job = &self.jobs[at];
             let around = |code: Span| all.iter().any(|s| code.contains_inclusive(*s));
-            if job.gcx.label.is_none() && job.code_span().is_some_and(around) {
+            if job.gcx.from.is_empty() && job.code_span().is_some_and(around) {
                 self.run_from(at, at + 1);
             }
         }

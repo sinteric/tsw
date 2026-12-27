@@ -75,6 +75,15 @@ impl World {
         self.imports.iter().find(|f| f.name == name)
     }
 
+    #[cfg(feature = "compile")]
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        let spaces = self.imports.iter().filter_map(|f| f.name.split_once('.'));
+        self.import(name).is_some()
+            || self.resource(name).is_some()
+            || self.named_type(name).is_some()
+            || spaces.map(|(space, _)| space).any(|s| s == name)
+    }
+
     pub fn resource(&self, name: &str) -> Option<&WorldResource> {
         self.resources.iter().find(|r| r.name == name)
     }

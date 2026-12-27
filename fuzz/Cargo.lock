@@ -1668,6 +1668,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_str",
+ "oxc_syntax",
  "regex-syntax",
  "wasm-encoder 0.264.0",
  "wasmparser 0.264.0",

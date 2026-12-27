@@ -8,10 +8,11 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::files::{EXPORT_FORM, unsealed};
+use crate::files::{EXPORT_FORM, file_mark, unsealed};
 use crate::ir::{Export, Expr, Func, FuncId, Host, HostId, Kind, LocalId, Shape, Stmt};
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ro, Ty};
+use crate::wit::Wit;
 
 use super::arrows::Given;
 use super::destructure::{From, Holds};
@@ -78,7 +79,7 @@ impl Job<'_> {
 
     pub(crate) fn for_every_type(&self) -> bool {
         let generic = matches!(&self.work, Work::Body { code, .. } if code.generics().is_some());
-        generic && self.gcx.label.is_none()
+        generic && self.gcx.from.is_empty()
     }
 }
 
@@ -222,8 +223,8 @@ impl<'s> Check<'s> {
             },
         };
         let main = st.span().start >= self.entry_from;
-        let also = self.also;
-        let given = |name: &str| exported && (main || also.contains(name));
+        let also = &self.spelling.main;
+        let given = |name: &str| exported && (main || also.contains_key(name));
         match decl {
             Declaration::FunctionDeclaration(f) if f.declare => d.host_decls.push((f, None)),
             Declaration::FunctionDeclaration(f) if f.body.is_none() => {
@@ -517,16 +518,40 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
+    fn one_host(&self, h: HostId, name: &str, span: Span) -> C<()> {
+        let own = &self.hosts[h];
+        let shape = |h: &Host| {
+            let params: Vec<Option<Wit>> = h.params.iter().map(|t| self.t.wit(t)).collect();
+            (params, self.t.wit(&h.ret), h.asy)
+        };
+        let mut same = self.hosts.iter().filter(|o| o.name == own.name);
+        if same.all(|o| shape(o) == shape(own)) {
+            return Ok(());
+        }
+        let name = name.split('<').next().unwrap_or(name);
+        let plain = unsealed(name);
+        let mut declared = self.host_fns.keys().chain(self.gfns.keys());
+        let other = declared.find(|o| **o != name && unsealed(o) == plain);
+        fail(
+            span,
+            "one-host-name",
+            format!(
+                "the host's `{plain}` is declared in {} with other types, and the host has one function by that name: declare it once, export it there and import it here",
+                other.map_or_else(|| "another file".into(), |o| file_mark(o))
+            ),
+        )
+    }
+
     pub(crate) fn new_host(&mut self, host: Host) -> HostId {
         let host = Host {
             name: unsealed(&host.name),
             ..host
         };
-        let own = (&host.name, &host.params, &host.ret);
+        let own = (&host.name, &host.params, &host.ret, host.asy);
         match self
             .hosts
             .iter()
-            .position(|h| (&h.name, &h.params, &h.ret) == own)
+            .position(|h| (&h.name, &h.params, &h.ret, h.asy) == own)
         {
             Some(h) => h,
             None => {
@@ -539,13 +564,16 @@ impl<'s> Check<'s> {
     pub(crate) fn host_decl(&mut self, f: &'s Function<'s>, name: &str) -> C<HostId> {
         let sig = self.host_sig(f)?;
         self.crossing_sig(Code::Fn(f), &sig)?;
-        Ok(self.new_host(Host {
+        let h = self.new_host(Host {
             name: name.to_owned(),
             names: param_names(&f.params),
             params: sig.params,
             ret: sig.ret,
             asy: sig.asy,
-        }))
+        });
+        let at = f.id.as_ref().map_or(f.span, |id| id.span);
+        self.one_host(h, name, at)?;
+        Ok(h)
     }
 
     pub(crate) fn crossing_sig(&self, code: Code<'s>, sig: &FnSig) -> C<()> {
@@ -607,13 +635,20 @@ impl<'s> Check<'s> {
         let func = self.push_fn(code, name, sig, open, None);
         self.fns.insert(name, func);
         if exported {
-            exports.push(Export {
-                name: unsealed(name),
+            exports.extend(self.host_names(name, span).into_iter().map(|name| Export {
+                name,
                 names: param_names(code.params()),
                 func,
-            });
+            }));
         }
         Ok(())
+    }
+
+    fn host_names(&self, name: &str, span: Span) -> Vec<String> {
+        if span.start >= self.entry_from {
+            return vec![unsealed(name)];
+        }
+        self.spelling.main.get(name).cloned().unwrap_or_default()
     }
 
     pub(crate) fn reserve(&mut self, sig: Rc<FnSig>) -> FuncId {

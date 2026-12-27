@@ -173,13 +173,18 @@ ready and throws in its `[result]` import.
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`.
     A program in several files becomes one text first: `files/scan.rs` reads
-    what a file declares, imports and exports again, and `files/mod.rs` finds
-    each name through the files (`Links`), checks it and puts the texts one after
-    another. Where a file writes `m.f` for a name of `import * as m`,
-    `lower/names.rs` makes it the name `f` in the parsed text, as `Spelling`
-    says; if a local `f` stands around such a use, the outer one is spelled
-    with a mark at its end (`SEAL`) everywhere, which `files::unsealed` takes
-    off again for errors, types and exports.
+    what a file declares, imports and exports again, `files/links.rs` finds
+    each name through the files (`Links`) and checks it, and `files/mod.rs` puts
+    the texts one after another. In the parsed text every top-level name of a
+    file, and every use of one in a file that imports it, under another name or
+    as `m.f` too, is then spelled as its own name with its file's number at the
+    end (`files/seal.rs`), as `Spelling` says and `lower/names.rs` does it, so
+    the checker and the writer see two names where two files use one. What
+    leaves the compiler has the plain name (`files::unsealed`): exports, the
+    interface and the imports. An error shows each such name as its own file
+    writes it, `Row`, `Mine`, `m.Row`, or `Row (in a.ts)` when the file sees
+    another `Row` (`Links::shown`), and a place inside a message counts from
+    its own file (`Check::at`).
     `lower/` changes the parsed text of a class before the names in it are
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
@@ -1048,10 +1053,11 @@ that `crates/harness/package-lock.json` pins.
   Node, those in `tests/programs/`, a folder for each, included, and the errors
   for imports. `crates/harness/src/js/modules.rs` prints each file as a function
   with its own names, so Node sees only what a file imports.
-  `harness::split` cuts a program into files that import each other, by name or
-  with `import * as`, and from a file that only exports again; `generated.rs` and the differential fuzz
-  target run some programs that way, and a split program must compile to the
-  same wasm as the program in one file.
+  `harness::split` cuts a program into files that import each other, by name,
+  under another name or with `import * as`, and from a file that only exports
+  again, where several files use the same top-level names; `generated.rs` and
+  the differential fuzz target run a part of every kind of program that way,
+  and a split program must compile to the same wasm as the program in one file.
 - `crates/harness/tests/nullable_parts.rs`: `T | null` fields of object
   types, tagged-union variants and classes, and arrays of `T | null` for
   numbers, booleans, string unions, strings and records (indexing past the

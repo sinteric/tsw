@@ -1,3 +1,4 @@
+use crate::files::unsealed;
 use crate::known::Value;
 use crate::types::{Own, Ty};
 use crate::typetab::Types;
@@ -29,8 +30,11 @@ impl Types {
                 Wit::Tuple(parts.collect::<Option<_>>()?)
             }
             Ty::Struct(i, _) => Wit::Record(self.wit_fields(*i, None)?),
-            Ty::Res(i) => Wit::Handle(self.resources[*i].host_name.clone()),
-            Ty::Lits(i) => Wit::Enum(self.lits[*i].name.clone(), self.lits[*i].members.clone()),
+            Ty::Res(i) => Wit::Handle(unsealed(&self.resources[*i].host_name)),
+            Ty::Lits(i) => Wit::Enum(
+                self.lits[*i].name.as_deref().map(unsealed),
+                self.lits[*i].members.clone(),
+            ),
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.wit_union(*u)?,
             Ty::Dec => Wit::Decimal,
             Ty::Places => Wit::Places,
@@ -94,7 +98,7 @@ impl Types {
             field: def.tag.clone(),
             bools,
         };
-        let name = (!def.in_place).then(|| def.name.clone());
+        let name = (!def.in_place).then(|| unsealed(&def.name));
         Some(Wit::Tagged(name, tag, cases))
     }
 }

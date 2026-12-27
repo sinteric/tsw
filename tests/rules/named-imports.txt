@@ -1,1 +1,1 @@
-main.ts:1:10: `double` keeps its name in every file: write it as `double` [named-imports]
+main.ts:1:8: a file has no default export here: import its names, as in `import { f } from "./f.ts"`, or all of them, `import * as f from "./f.ts"` [named-imports]

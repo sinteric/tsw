@@ -374,7 +374,7 @@ impl Check<'_> {
     }
 
     pub(crate) fn in_instance(&self) -> bool {
-        self.gcx.label.is_some()
+        !self.gcx.from.is_empty()
     }
 
     pub(crate) fn never_runs(&self) -> bool {
