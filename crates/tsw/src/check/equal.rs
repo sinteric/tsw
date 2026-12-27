@@ -335,7 +335,7 @@ impl<'s> Check<'s> {
             };
             self.learn_part(&mut same, &p, on, self.when_same(mine, theirs));
             if !cut && let Some(f) = self.when_other(mine, theirs) {
-                self.learn_part(&mut other, &p, on, f);
+                self.learn_from(&mut other, &p, on, (Some(mine), f));
             }
         }
         if apart {

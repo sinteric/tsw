@@ -117,16 +117,19 @@ impl<'s> Check<'s> {
         let mut flow = start.clone();
         if let On::Lits {
             set,
+            members,
             path: Some(p),
             owner,
-            ..
         } = on
         {
             let ms = &self.t.lits[*set].members;
-            let vals = group.iter().map(|k| Value::Str(ms[*k].as_str().into()));
-            let known = Known::of(vals.collect(), false);
-            let f = Fact::new(Ty::Lits(*set), Some(known));
-            self.learn_part(&mut flow, p, owner.as_ref(), f);
+            let fact = |all: &[usize]| {
+                let vals = all.iter().map(|k| Value::Str(ms[*k].as_str().into()));
+                Fact::new(Ty::Lits(*set), Some(Known::of(vals.collect(), false)))
+            };
+            let was = rest.then(|| fact(members));
+            let learnt = (was.as_ref(), fact(group));
+            self.learn_from(&mut flow, p, owner.as_ref(), learnt);
         }
         if let On::Kinds { on, whole, own, .. } = on {
             let words: Vec<&str> = group.iter().map(|k| WORDS[*k]).collect();

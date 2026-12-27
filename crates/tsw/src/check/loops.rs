@@ -246,7 +246,7 @@ impl<'s> Check<'s> {
             ro_init: None,
             frozen,
             loose: el.ty == Ty::I64 && self.loose_origin(&whole),
-            empty: false,
+            unset: None,
         };
         let (item, body) = self.run_loop(f.span, |s| {
             let done = s.fr().flow.clone();

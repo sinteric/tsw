@@ -30,6 +30,7 @@ pub(crate) struct Types {
     pub(crate) wires: HashMap<usize, Rc<Wire>>,
     pub(crate) params: RefCell<Vec<ParamDef>>,
     held_by: HashMap<usize, Vec<usize>>,
+    split_at: HashMap<(usize, String, String), usize>,
     lits_at: HashMap<Vec<String>, usize>,
     fns_at: HashMap<Rc<FnSig>, usize>,
     bare_fns: Vec<usize>,
@@ -263,7 +264,7 @@ impl Types {
 
     pub(crate) fn union_holds(&mut self, u: usize, all: Vec<usize>) {
         for i in &all {
-            let by = self.held_by.entry(*i).or_default();
+            let by = self.held_by.entry(self.whole(*i)).or_default();
             by.retain(|v| *v != u);
             by.push(u);
         }
@@ -274,7 +275,7 @@ impl Types {
         let by = self.held_by.get(&st).into_iter().flatten().copied();
         let holds = |u: &usize| {
             let def = self.unions.get(*u);
-            def.is_some_and(|d| d.variants.contains(&st))
+            def.is_some_and(|d| d.variants.iter().any(|v| self.whole(*v) == st))
         };
         let mut all: Vec<usize> = by.filter(holds).collect();
         all.sort_unstable();
@@ -419,6 +420,26 @@ impl Types {
             members,
         });
         self.lits.len() - 1
+    }
+
+    pub(crate) fn split_case(&mut self, whole: usize, tag: &str, value: &str) -> usize {
+        let key = (whole, tag.to_owned(), value.to_owned());
+        let set = self.lit_set(vec![value.to_owned()]);
+        let part = |i: &usize| {
+            let own = |s: &Rc<StructDef>| s.part_of == Some(whole);
+            self.structs.get(*i).is_some_and(own)
+                && self.type_of_field(*i, tag) == Some(&Ty::Lits(set))
+        };
+        if let Some(i) = self.split_at.get(&key).copied().filter(part) {
+            return i;
+        }
+        let at = self.field_named(whole, tag).expect("the tag is a field");
+        let mut def = StructDef::clone(&self.structs[whole]);
+        def.fields[at].1 = Ty::Lits(set);
+        def.part_of = Some(whole);
+        self.structs.push(Rc::new(def));
+        self.split_at.insert(key, self.structs.len() - 1);
+        self.structs.len() - 1
     }
 
     pub(crate) fn name_lits(&mut self, t: &Ty, name: &str) {

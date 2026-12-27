@@ -214,6 +214,30 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_members(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
+        let own = Ty::Struct(self.t.classes[ci].st, Ro::Mut);
+        let done = self.as_this(Some(own), |s| s.members_read(ci, c));
+        if done.is_err() {
+            Rc::make_mut(&mut self.t.classes[ci]).half_read = true;
+        }
+        done
+    }
+
+    pub(crate) fn as_this<T>(&mut self, class: Option<Ty>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.this_type, class);
+        let out = f(self);
+        self.this_type = was;
+        out
+    }
+
+    pub(crate) fn class_here(&self) -> Option<Ty> {
+        let around = || {
+            let class = self.frames.last()?.class?;
+            Some(Ty::Struct(self.t.classes[class].st, Ro::Mut))
+        };
+        self.this_type.clone().or_else(around)
+    }
+
+    fn members_read(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
         let st = self.t.classes[ci].st;
         let cname = self.t.structs[st].name.clone();
         one_signature_each(c)?;

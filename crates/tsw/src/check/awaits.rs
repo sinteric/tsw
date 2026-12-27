@@ -1,4 +1,6 @@
-use oxc_ast::ast::{AwaitExpression, CallExpression, Expression, StaticMemberExpression};
+use oxc_ast::ast::{
+    ArrowFunctionExpression, AwaitExpression, CallExpression, Expression, StaticMemberExpression,
+};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Target, Wait};
@@ -16,6 +18,22 @@ use super::{C, Check, Fail, Name, fail, fail_fix};
 pub(crate) const ALL_OR_EACH: &str = "begin all the calls and wait for them with `await Promise.all(xs.map((x) => load(x)))`, or go one by one with `for (const x of xs)` and `await` inside";
 const AWAIT_IN_ASYNC: &str = "await-in-async";
 pub(crate) type Waited = (Wait, Fact);
+
+#[derive(Clone, Copy)]
+pub(crate) enum WaitedBy<'s> {
+    Await(&'s AwaitExpression<'s>),
+    All,
+    Passed(&'s ArrowFunctionExpression<'s>),
+}
+
+pub(crate) fn write_async<T>(span: Span, why: &str) -> C<T> {
+    fail_fix(
+        span,
+        "async-matches-type",
+        format!("{why}: write `async` before the function"),
+        Some((Span::empty(span.start), "async ".to_owned())),
+    )
+}
 
 impl<'s> Check<'s> {
     fn can_wait(&self) -> bool {
@@ -117,37 +135,51 @@ impl<'s> Check<'s> {
             }
             _ => return direct_call(a.span),
         };
+        self.waited_for(WaitedBy::Await(a), c, a.span)
+    }
+
+    pub(crate) fn passed_call(
+        &mut self,
+        f: &'s ArrowFunctionExpression<'s>,
+        c: &'s CallExpression<'s>,
+    ) -> C<Expr> {
+        self.waited_for(WaitedBy::Passed(f), c, c.span)
+    }
+
+    fn waited_for(&mut self, by: WaitedBy<'s>, c: &'s CallExpression<'s>, span: Span) -> C<Expr> {
         if let Some(all) = self.all_awaited(c)? {
             return Ok(all);
         }
         let args = Args::of(&c.arguments);
-        let (wait, Fact { ty: ret, known }) = self.waited(Some(a), c, &args)?;
-        self.note_num(a.span, &ret);
-        Ok(Expr::new(Kind::Await(Box::new(wait)), ret, a.span).with(known))
+        let (wait, Fact { ty: ret, known }) = self.waited(by, c, &args)?;
+        if matches!(by, WaitedBy::Await(_)) {
+            self.note_num(span, &ret);
+        }
+        Ok(Expr::new(Kind::Await(Box::new(wait)), ret, span).with(known))
     }
 
     pub(crate) fn waited(
         &mut self,
-        a: Option<&'s AwaitExpression<'s>>,
+        by: WaitedBy<'s>,
         c: &'s CallExpression<'s>,
         args: &Args<'s>,
     ) -> C<Waited> {
         let callee = unparen(&c.callee);
         if let Some(n) = self.space_fn(callee)? {
-            return self.wait_named(a, c, n, args);
+            return self.wait_named(by, c, n, args);
         }
         match callee {
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
                 let what = match self.lookup(id)? {
-                    None => return self.wait_named(a, c, n, args),
+                    None => return self.wait_named(by, c, n, args),
                     Some(Name::Bad) => return Err(Fail::Told),
                     Some(Name::Lam(_)) => "local function".to_owned(),
                     Some(Name::Gen(k)) => match self.lifted(k) {
-                        Some(key) => return self.wait_named(a, c, key, args),
+                        Some(key) => return self.wait_named(by, c, key, args),
                         None => {
                             let got = self.wait_generic(k, c, args)?;
-                            return got.map_or_else(|| self.not_async(a, c, n), Ok);
+                            return got.map_or_else(|| self.not_async(by, c, n), Ok);
                         }
                     },
                     Some(Name::Var(v)) => {
@@ -170,7 +202,7 @@ impl<'s> Check<'s> {
                     ),
                 )
             }
-            Expression::StaticMemberExpression(m) => self.wait_member(a, c, m, args),
+            Expression::StaticMemberExpression(m) => self.wait_member(by, c, m, args),
             _ => {
                 let x = self.expr(callee, None)?;
                 if !is_fn(&x.ty) {
@@ -183,7 +215,7 @@ impl<'s> Check<'s> {
 
     fn wait_named(
         &mut self,
-        a: Option<&'s AwaitExpression<'s>>,
+        by: WaitedBy<'s>,
         c: &'s CallExpression<'s>,
         n: &'s str,
         args: &Args<'s>,
@@ -212,7 +244,7 @@ impl<'s> Check<'s> {
         let sig = self.target_sig(target);
         let n = shown(n);
         if !sig.asy {
-            return self.not_async(a, c, n);
+            return self.not_async(by, c, n);
         }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
@@ -222,7 +254,7 @@ impl<'s> Check<'s> {
 
     fn wait_member(
         &mut self,
-        a: Option<&'s AwaitExpression<'s>>,
+        by: WaitedBy<'s>,
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
         args: &Args<'s>,
@@ -235,7 +267,7 @@ impl<'s> Check<'s> {
         if let Some(k) = self.asked_method(&on.ty, method, m.span) {
             let (func, out, sig) = self.asked_call(c, m, (on, k), args)?;
             if !sig.asy {
-                return self.not_async(a, c, method);
+                return self.not_async(by, c, method);
             }
             return Ok((Wait::Call(func, out), Fact::bare(sig.ret.clone())));
         }
@@ -258,7 +290,7 @@ impl<'s> Check<'s> {
         let called = self.method_sig((c, m), &on.ty, args, None)?;
         let (target, sig, fills) = (called.target, called.sig, called.fills);
         if !sig.asy {
-            return self.not_async(a, c, method);
+            return self.not_async(by, c, method);
         }
         let gives = self.result_of(target)?;
         let shown = format!("`{method}`");
@@ -295,14 +327,14 @@ impl<'s> Check<'s> {
         Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
     }
 
-    fn not_async<T>(
-        &self,
-        a: Option<&'s AwaitExpression<'s>>,
-        c: &'s CallExpression<'s>,
-        name: &str,
-    ) -> C<T> {
-        let Some(a) = a.filter(|a| !adds_no_wait(a)) else {
-            return self.not_begun(c, name);
+    fn not_async<T>(&self, by: WaitedBy<'s>, c: &'s CallExpression<'s>, name: &str) -> C<T> {
+        let a = match by {
+            WaitedBy::Await(a) if !adds_no_wait(a) => a,
+            WaitedBy::Await(_) | WaitedBy::All => return self.not_begun(c, name),
+            WaitedBy::Passed(f) => {
+                let wants = "this place wants an async function";
+                return write_async(f.span, &format!("{wants}, and `{name}` is not async"));
+            }
         };
         fail_fix(
             c.span,

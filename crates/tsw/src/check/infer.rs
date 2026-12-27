@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    ArrowFunctionBody, ArrowFunctionExpression, Expression, FormalParameters, Function,
-    ReturnStatement, Statement, TSType, TSTypeAnnotation, TSTypeParameterDeclaration,
+    ArrowFunctionBody, ArrowFunctionExpression, CallExpression, Expression, FormalParameters,
+    Function, ReturnStatement, Statement, TSType, TSTypeAnnotation, TSTypeParameterDeclaration,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -20,32 +20,45 @@ use super::{C, Check, Fail, Goal, Returns, fail};
 pub(crate) enum Code<'s> {
     Fn(&'s Function<'s>),
     Arrow(&'s ArrowFunctionExpression<'s>, Option<&'s TSType<'s>>),
+    Passed(&'s ArrowFunctionExpression<'s>, &'s CallExpression<'s>),
 }
 
 pub(crate) enum Body<'s> {
+    Passed(&'s ArrowFunctionExpression<'s>, &'s CallExpression<'s>),
     Block(&'s [Statement<'s>]),
     Value(&'s Expression<'s>),
 }
 
 impl<'s> Code<'s> {
+    pub(crate) fn placed(f: &'s ArrowFunctionExpression<'s>, asy: bool) -> Code<'s> {
+        match f.body.as_expression().map(unparen) {
+            Some(Expression::CallExpression(c)) if asy && !f.r#async => Code::Passed(f, c),
+            _ => Code::Arrow(f, None),
+        }
+    }
+
+    pub(crate) fn is_arrow(self) -> bool {
+        matches!(self, Code::Arrow(..) | Code::Passed(..))
+    }
+
     pub(crate) fn params(self) -> &'s FormalParameters<'s> {
         match self {
             Code::Fn(f) => &f.params,
-            Code::Arrow(f, _) => &f.params,
+            Code::Arrow(f, _) | Code::Passed(f, _) => &f.params,
         }
     }
 
     pub(crate) fn ret(self) -> Option<&'s TSTypeAnnotation<'s>> {
         match self {
             Code::Fn(f) => f.return_type.as_deref(),
-            Code::Arrow(f, _) => f.return_type.as_deref(),
+            Code::Arrow(f, _) | Code::Passed(f, _) => f.return_type.as_deref(),
         }
     }
 
     pub(crate) fn generics(self) -> Option<&'s TSTypeParameterDeclaration<'s>> {
         match self {
             Code::Fn(f) => f.type_parameters.as_deref(),
-            Code::Arrow(f, _) => f.type_parameters.as_deref(),
+            Code::Arrow(f, _) | Code::Passed(f, _) => f.type_parameters.as_deref(),
         }
     }
 
@@ -53,12 +66,15 @@ impl<'s> Code<'s> {
         match self {
             Code::Fn(f) => f.r#async,
             Code::Arrow(f, _) => f.r#async,
+            Code::Passed(..) => true,
         }
     }
 
     pub(crate) fn passes(self) -> bool {
-        let Code::Arrow(f, _) = self else {
-            return false;
+        let f = match self {
+            Code::Arrow(f, _) => f,
+            Code::Passed(..) => return true,
+            Code::Fn(_) => return false,
         };
         matches!(f.body.as_expression(), Some(Expression::AwaitExpression(a)) if adds_no_wait(a))
     }
@@ -70,19 +86,20 @@ impl<'s> Code<'s> {
     pub(crate) fn span(self) -> Span {
         match self {
             Code::Fn(f) => f.span,
-            Code::Arrow(f, _) => f.span,
+            Code::Arrow(f, _) | Code::Passed(f, _) => f.span,
         }
     }
 
     pub(crate) fn named_at(self) -> Span {
         match self {
             Code::Fn(f) => f.id.as_ref().map_or(f.params.span, |id| id.span),
-            Code::Arrow(f, _) => f.params.span,
+            Code::Arrow(f, _) | Code::Passed(f, _) => f.params.span,
         }
     }
 
     pub(crate) fn body(self) -> Body<'s> {
         let b = match self {
+            Code::Passed(f, c) => return Body::Passed(f, c),
             Code::Fn(f) => return Body::Block(f.body.as_ref().map_or(&[], |b| &b.statements)),
             Code::Arrow(f, _) => &f.body,
         };
@@ -98,10 +115,10 @@ impl<'s> Code<'s> {
     pub(crate) fn gives_nothing(self) -> bool {
         match self.body() {
             Body::Block(ss) => {
-                let throws = matches!(self, Code::Arrow(..)) && ss.iter().any(throws);
+                let throws = self.is_arrow() && ss.iter().any(throws);
                 !throws && !self.generator() && !ss.iter().any(returns_value)
             }
-            Body::Value(_) => false,
+            Body::Value(_) | Body::Passed(..) => false,
         }
     }
 
@@ -329,7 +346,7 @@ impl<'s> Check<'s> {
                 let returns = Returns {
                     goal,
                     told: self.told_in(code)?,
-                    ..self.returns(want, matches!(code, Code::Arrow(..)))
+                    ..self.returns(want, code.is_arrow())
                 };
                 self.body_of(ss, returns, code.span())
             }
@@ -344,17 +361,28 @@ impl<'s> Check<'s> {
                 Ok((vec![Stmt { kind, span }], Ty::Bool, Fact::bare(Ty::Bool)))
             }
             Body::Value(e) => self.expr_body(e, want),
+            Body::Passed(f, c) => {
+                let x = self.passed_call(f, c)?;
+                let x = match want {
+                    Some(t) if !self.t.open(t) => self.fit(x, t, c.span)?,
+                    _ => x,
+                };
+                self.value_body(x, want, c.span)
+            }
         }
     }
 
     fn expr_body(&mut self, e: &'s Expression<'s>, want: Option<&Ty>) -> C<(Vec<Stmt>, Ty, Fact)> {
-        let mut out = vec![];
         if want == Some(&Ty::Void) {
             let out = self.expr_stmt(e)?;
             return Ok((out, Ty::Void, Fact::bare(Ty::Void)));
         }
         let x = self.initial(e, want)?;
-        let span = e.span();
+        self.value_body(x, want, e.span())
+    }
+
+    fn value_body(&self, x: Expr, want: Option<&Ty>, span: Span) -> C<(Vec<Stmt>, Ty, Fact)> {
+        let mut out = vec![];
         if x.ty == Ty::Void {
             out.push(Stmt {
                 kind: StmtKind::Expr(x),

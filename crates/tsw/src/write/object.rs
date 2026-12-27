@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Expr, Part as ObjPart, Piece};
+use crate::ir::{Expr, Moved, Part as ObjPart, Piece};
 use crate::layout::{F_ALLOC, F_RESERVE, F_SIZE, TID_RAW, ma};
 use crate::types::{Ro, Ty};
 
@@ -38,23 +38,41 @@ impl<'c> Out<'c> {
                     self.e(I::I32Const(size));
                     self.e(COPY);
                 }
-                ObjPart::Some(x, pairs) => {
-                    self.expr(x);
-                    let from = self.tmp(ValType::I32);
-                    self.e(I::LocalSet(from));
-                    for m in pairs {
-                        let (at, own) = self.field_at(&x.ty, m.from);
-                        let (to, want) = self.field_at(ty, m.to);
-                        let (own, want) = ((from, at, &own), (p, to, &want));
-                        match m.if_there {
-                            true => self.move_there(own, want),
-                            false => self.move_field(own, want),
-                        }
-                    }
-                }
+                ObjPart::Some(x, pairs) => self.copy_some((p, ty), x, pairs),
             }
         }
         self.e(I::LocalGet(p));
+    }
+
+    fn copy_some(&mut self, (p, ty): (u32, &Ty), x: &'c Expr, pairs: &[Moved]) {
+        self.expr(x);
+        let from = self.tmp(ValType::I32);
+        self.e(I::LocalSet(from));
+        let maybe = matches!(x.ty, Ty::Null(..));
+        if maybe {
+            self.e(I::LocalGet(from));
+            self.e(I::If(BlockType::Empty));
+        }
+        for m in pairs {
+            let (at, own) = self.field_at(x.ty.there(), m.from);
+            let (to, want) = self.field_at(ty, m.to);
+            let (own, want) = ((from, at, &own), (p, to, &want));
+            match m.if_there {
+                true => self.move_there(own, want),
+                false => self.move_field(own, want),
+            }
+        }
+        if !maybe {
+            return;
+        }
+        self.e(I::Else);
+        for m in pairs.iter().filter(|m| !m.set_before) {
+            let (to, want) = self.field_at(ty, m.to);
+            self.e(I::LocalGet(p));
+            self.coerce(&Ty::NullLit, &want);
+            self.store(&want, to);
+        }
+        self.e(I::End);
     }
 
     fn move_field(&mut self, (from, at, own): Slot<'_>, (p, to, want): Slot<'_>) {

@@ -10,6 +10,7 @@ use crate::types::{FnSig, Ty};
 use crate::typetab::Types;
 
 use super::arrows::Given;
+use super::awaits::write_async;
 use super::expr::{read_early, root_ident};
 use super::flow::{Path, Root};
 use super::generators::no_function_here;
@@ -17,7 +18,7 @@ use super::generic_local::generic_value;
 use super::infer::Code;
 use super::rest::takes_rest;
 use super::undo::Made;
-use super::{C, Check, Closure, Frame, Goal, Name, Var, fail, fail_fix};
+use super::{C, Check, Closure, Frame, Goal, Name, Var, fail};
 
 pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
@@ -82,7 +83,7 @@ impl<'s> Check<'s> {
     fn capture_var(&mut self, v: &Var, at: usize, way: Way, span: Span) -> C<Var> {
         let parent = &self.frames[at - 1];
         let l = parent.locals[v.id].clone();
-        let empty = v.empty && !parent.flow.is_filled(v.id);
+        let unset = v.unset.filter(|_| !parent.flow.is_filled(v.id));
         let start = self.frames[at].closure.as_ref().map_or(0, |c| c.start);
         if v.mutable && v.last >= start {
             if way != Way::Shares || !l.cell {
@@ -101,12 +102,12 @@ impl<'s> Check<'s> {
             self.frames[at].lets.push((id, v.last));
             return Ok(Var {
                 id,
-                empty,
+                unset,
                 ..v.clone()
             });
         }
-        if empty {
-            return read_early(self.text(span), span);
+        if let Some(unset) = unset {
+            return read_early(self.text(span), span, unset);
         }
         let path = Path {
             root: Root::Local(v.id),
@@ -130,7 +131,7 @@ impl<'s> Check<'s> {
             ro_init: None,
             frozen: leaves || v.frozen,
             known: known.or_else(|| v.known.clone()),
-            empty: false,
+            unset: None,
             ..v.clone()
         })
     }
@@ -489,7 +490,7 @@ impl<'s> Check<'s> {
     }
 
     fn value_arrow(&mut self, f: &'s ArrowFunctionExpression<'s>, k: usize) -> C<Expr> {
-        self.value_of(Code::Arrow(f, None), k, None)
+        self.value_of(Code::placed(f, self.t.fns[k].asy), k, None)
     }
 
     pub(crate) fn value_of(
@@ -549,12 +550,7 @@ impl<'s> Check<'s> {
         if code.asy() != asy {
             let want = self.name(&Ty::Fn(k));
             if asy {
-                return fail_fix(
-                    span,
-                    "async-matches-type",
-                    format!("this place wants {want}: write `async` before the function"),
-                    Some((Span::new(span.start, span.start), "async ".to_owned())),
-                );
+                return write_async(span, &format!("this place wants {want}"));
             }
             return fail(
                 span,
@@ -644,12 +640,12 @@ impl<'s> Check<'s> {
         let mut fr = Frame::new();
         fr.class = self.fr().class;
         fr.asy = sig.asy;
-        if let Code::Arrow(..) = code {
+        if code.is_arrow() {
             fr.flow = self.fr().flow.of_constants();
         }
         fr.closure = Some(Closure {
             start: match code {
-                Code::Arrow(f, _) => f.span.start,
+                Code::Arrow(f, _) | Code::Passed(f, _) => f.span.start,
                 Code::Fn(_) => 0,
             },
             bare: matches!(code, Code::Fn(_)),

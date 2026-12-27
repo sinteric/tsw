@@ -26,6 +26,7 @@ mod arrows;
 mod assign;
 mod assign_when;
 mod awaits;
+mod by_kind;
 mod bytes;
 mod calls;
 mod casts;
@@ -84,6 +85,8 @@ mod resolve;
 mod rest;
 mod rigid;
 mod sigs;
+mod split;
+mod spreads;
 mod statics;
 mod stmt;
 mod strings;
@@ -162,7 +165,12 @@ pub(crate) struct Var {
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
     pub(crate) loose: bool,
-    pub(crate) empty: bool,
+    pub(crate) unset: Option<Unset>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Unset {
+    pub(crate) null_goes: Option<u32>,
 }
 
 impl Var {
@@ -177,7 +185,7 @@ impl Var {
             ro_init: None,
             frozen: false,
             loose: false,
-            empty: false,
+            unset: None,
         }
     }
 }
@@ -348,6 +356,7 @@ pub(crate) struct Check<'s> {
     pub(crate) library_from: u32,
     pub(crate) world: Option<&'s World>,
     pub(crate) t: Types,
+    pub(crate) this_type: Option<Ty>,
     pub(crate) diags: Vec<CompileError>,
     pub(crate) failed: usize,
     pub(crate) spaces: HashSet<&'s str>,
@@ -515,6 +524,7 @@ impl<'s> Check<'s> {
             ready: false,
             made: vec![],
             jobs: vec![],
+            this_type: None,
             open: HashMap::new(),
             open_methods: HashMap::new(),
             through: vec![],

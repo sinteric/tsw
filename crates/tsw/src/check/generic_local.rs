@@ -68,7 +68,7 @@ impl<'s> Check<'s> {
         code.plain()?;
         let (name, start) = (b.name.as_str(), code.span().start);
         let params = self.type_params(code.generics())?.within(&self.gcx);
-        let arrow = matches!(code, Code::Arrow(..));
+        let arrow = code.is_arrow();
         let knows = arrow && !self.fr().flow.of_constants().knows_nothing();
         let form = if !knows && !self.sharing.reaches_out.contains(&start) {
             Form::Lifted

@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, LocalId, Stmt, StmtKind};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
-use crate::types::Ty;
+use crate::types::{Nil, Ty};
 
 use super::chosen::alone;
 use super::cond::Test;
@@ -16,7 +16,7 @@ use super::flow::{Fact, Path, Root};
 use super::infer::Code;
 use super::unknown::is_unknown;
 use super::widen::Origin;
-use super::{C, Check, Goal, Name, Returns, Var, fail};
+use super::{C, Check, Goal, Name, Returns, Unset, Var, fail};
 
 pub(crate) struct NewVar {
     pub(crate) mutable: bool,
@@ -26,7 +26,7 @@ pub(crate) struct NewVar {
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
     pub(crate) loose: bool,
-    pub(crate) empty: bool,
+    pub(crate) unset: Option<Unset>,
 }
 
 impl NewVar {
@@ -39,7 +39,7 @@ impl NewVar {
             ro_init: None,
             frozen: false,
             loose: false,
-            empty: false,
+            unset: None,
         }
     }
 }
@@ -229,7 +229,7 @@ impl<'s> Check<'s> {
                 ro_init: new.ro_init,
                 frozen: new.frozen,
                 loose: new.loose,
-                empty: new.empty,
+                unset: new.unset,
             },
         );
     }
@@ -344,7 +344,7 @@ impl<'s> Check<'s> {
             ro_init: (written.is_none() && ty.readonly()).then(|| init.span()),
             frozen: self.alias_frozen(init, &ty)?,
             loose: written.is_none() && self.loose(init, &x),
-            empty: false,
+            unset: None,
         };
         if written.is_none() {
             self.note_origin(b, Some(Origin::of(init)));
@@ -386,9 +386,13 @@ impl<'s> Check<'s> {
             );
         };
         let ty = self.resolve(&ta.type_annotation)?;
+        let null = ty.nil() == Some(Nil::Null) || self.holds_unknown(&ty);
+        let unset = Unset {
+            null_goes: null.then_some(ta.span.end),
+        };
         let new = NewVar {
             mutable: true,
-            empty: true,
+            unset: Some(unset),
             ..NewVar::constant()
         };
         let none = Expr::new(Kind::Null, ty.clone(), d.span);

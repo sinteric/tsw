@@ -869,11 +869,9 @@ impl Printer<'_> {
         let Some(w) = self.turned.get(&(at.start, at.end)).copied() else {
             return self.plain(e);
         };
-        let picked = matches!(e, Expression::ComputedMemberExpression(_));
         self.w(match &w.turn {
             Turn::Whole => "__place(",
             Turn::Part => "__loose(",
-            _ if picked => "__real(",
             _ => "__wide(",
         });
         self.plain(e)?;
@@ -1257,7 +1255,9 @@ impl Printer<'_> {
             }
             Expression::PrivateFieldExpression(p) => self.private_member(p)?,
             Expression::ComputedMemberExpression(m) => self.index(m)?,
-            f @ (Expression::ParenthesizedExpression(_) | Expression::TSNonNullExpression(_)) => {
+            f @ (Expression::ParenthesizedExpression(_)
+            | Expression::TSNonNullExpression(_)
+            | Expression::CallExpression(_)) => {
                 self.expr(f)?;
             }
             other => return Err(format!("cannot print callee at {:?}", other.span())),

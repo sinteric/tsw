@@ -3,11 +3,11 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::fits::part;
+use crate::fits::{narrowed, part};
 use crate::ir::{Expr, Kind, Moved, Part};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
-use crate::types::{Fields, Ro, Shape, Ty};
+use crate::types::{Fields, Nil, Ro, Shape, Ty};
 
 use super::flow::Fact;
 use super::generators::NAME_RULE;
@@ -42,6 +42,7 @@ pub(crate) struct Copied {
     x: Expr,
     st: usize,
     ro: Ro,
+    maybe: bool,
 }
 
 pub(crate) fn key_name<'s>(k: &PropertyKey<'s>) -> Option<&'s str> {
@@ -62,19 +63,19 @@ pub(crate) fn lasting(x: &Expr) -> Option<Known> {
 }
 
 fn copy_part(c: Copied, st: usize, takes: Vec<Moved>) -> Part {
-    if c.st == st && takes.iter().all(|m| !m.if_there) {
+    if c.st == st && !c.maybe && takes.iter().all(|m| !m.if_there) {
         return Part::All(c.x);
     }
     Part::Some(c.x, takes)
 }
 
 impl<'s> Check<'s> {
-    fn items(&mut self, o: &'s ObjectExpression<'s>) -> C<Vec<Item<'s>>> {
+    fn items(&mut self, o: &'s ObjectExpression<'s>, want: Option<&Ty>) -> C<Vec<Item<'s>>> {
         let mut out: Vec<Item<'s>> = vec![];
         for p in &o.properties {
             let p = match p {
                 ObjectPropertyKind::SpreadProperty(s) => {
-                    let one = self.copied(&s.argument)?;
+                    let one = self.copied(&s.argument, want)?;
                     self.not_overwritten(&out, &one)?;
                     out.push(Item::Spread(one));
                     continue;
@@ -116,10 +117,11 @@ impl<'s> Check<'s> {
         Ok(out)
     }
 
-    fn copied(&mut self, e: &'s Expression<'s>) -> C<Copied> {
-        let x = self.expr(e, None)?;
+    fn copied(&mut self, e: &'s Expression<'s>, want: Option<&Ty>) -> C<Copied> {
+        let x = self.spread_value(e, want)?;
         let x = self.apparent(x);
-        match x.ty {
+        let maybe = matches!(x.ty, Ty::Null(..));
+        match *x.ty.there() {
             Ty::Struct(..) if self.t.error_class(&x.ty).is_some() => fail(
                 e.span(),
                 SPREAD_RULE,
@@ -130,10 +132,9 @@ impl<'s> Check<'s> {
                     && (self.t.structs[st].own.is_none() || self.in_library(e.span())) =>
             {
                 self.no_methods_left(st, e.span())?;
-                Ok(Copied { x, st, ro })
+                Ok(Copied { x, st, ro, maybe })
             }
             ref t if self.holds_unknown(t) => self.unknown_spread(e.span()),
-            Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
             Ty::Param(_) => self.any_type(&x.ty, "has no fields", "{ id: string }", e.span()),
             Ty::Union(u, _) | Ty::Cases(u, ..) => fail(
                 e.span(),
@@ -209,7 +210,7 @@ impl<'s> Check<'s> {
         if let Some(x) = self.rigid_object(o)? {
             return Ok(x);
         }
-        let items = self.items(o)?;
+        let items = self.items(o, want)?;
         let mut tag = None;
         let known = match want {
             Some(Ty::Struct(i, _)) => Some(*i),
@@ -279,13 +280,13 @@ impl<'s> Check<'s> {
         o: &'s ObjectExpression<'s>,
         exp: Option<&Ty>,
     ) -> C<Expr> {
-        let items = self.items(o)?;
+        let items = self.items(o, None)?;
         let like = match exp {
             Some(Ty::Struct(st, _)) => Some(*st),
             _ => None,
         };
         let mut x = self.untyped_object(items, Way::Frozen(like), o.span)?;
-        x.ty = x.ty.deep();
+        x.ty = self.as_const_type(&x.ty);
         Ok(x)
     }
 
@@ -295,35 +296,22 @@ impl<'s> Check<'s> {
         if tag.is_empty() {
             return self.only_plain(u, span).map(|st| (st, None));
         }
-        let value = match items.iter().rfind(|i| self.gives(i, &tag)) {
+        let values = match items.iter().rfind(|i| self.gives(i, &tag)) {
             Some(Item::Field(f)) => {
-                let (value, x) = self.tag_value(f.value)?;
+                let (values, x) = self.tag_values(f.value)?;
                 read = x;
-                value
+                values
             }
             Some(Item::Spread(c)) => {
-                let p = self.t.field_named(c.st, &tag);
-                p.and_then(|p| self.t.only_value(&self.t.fields(c.st)[p].1))
+                let ty = self.t.type_of_field(c.st, &tag).cloned();
+                self.told_values(ty.and_then(|t| self.values(&Fact::bare(t))))
             }
-            None => None,
+            None => vec![],
         };
         let count = self.t.unions[u].variants.len();
-        let Some(value) = value else {
-            let kinds: Vec<String> = (0..count).map(|v| self.t.kind_shown(u, v)).collect();
+        let held = |v: &Value| (0..count).find(|c| self.t.kind_of(u, *c).as_ref() == Some(v));
+        if let Some(value) = values.iter().find(|v| held(v).is_none()) {
             return fail(
-                span,
-                TAG_RULE,
-                format!(
-                    "{} is told apart by `{tag}`: write it here with one of its values, {}",
-                    self.t.unions[u].name,
-                    kinds.join(", ")
-                ),
-            );
-        };
-        let found = (0..count).find(|v| self.t.kind_of(u, *v).as_ref() == Some(&value));
-        match found {
-            Some(v) => Ok((self.t.unions[u].variants[v], read)),
-            None => fail(
                 span,
                 "known-kind",
                 format!(
@@ -331,8 +319,22 @@ impl<'s> Check<'s> {
                     self.t.unions[u].name,
                     value.shown()
                 ),
-            ),
+            );
         }
+        let cases: Vec<usize> = values.iter().filter_map(held).collect();
+        if let Ty::Struct(st, _) = self.t.of_cases(u, &cases, Ro::Mut) {
+            return Ok((st, read));
+        }
+        let kinds: Vec<String> = (0..count).map(|v| self.t.kind_shown(u, v)).collect();
+        fail(
+            span,
+            TAG_RULE,
+            format!(
+                "{} is told apart by `{tag}`: write it here with one of its values, {}",
+                self.t.unions[u].name,
+                kinds.join(", ")
+            ),
+        )
     }
 
     fn only_plain(&self, u: usize, span: Span) -> C<usize> {
@@ -351,21 +353,22 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn tag_value(&mut self, e: &'s Expression<'s>) -> C<(Option<Value>, Read)> {
+    fn told_values(&self, known: Option<Known>) -> Vec<Value> {
+        known.map_or_else(Vec::new, |k| k.vals.to_vec())
+    }
+
+    fn tag_values(&mut self, e: &'s Expression<'s>) -> C<(Vec<Value>, Read)> {
         match unparen(e) {
             Expression::StringLiteral(s) => {
-                return Ok((s.value.as_str().map(|s| Value::Str(s.into())), None));
+                let value = s.value.as_str().map(|s| Value::Str(s.into()));
+                return Ok((value.into_iter().collect(), None));
             }
-            Expression::BooleanLiteral(b) => return Ok((Some(Value::Bool(b.value)), None)),
+            Expression::BooleanLiteral(b) => return Ok((vec![Value::Bool(b.value)], None)),
             _ => {}
         }
         let x = self.expr(e, None)?;
-        let known = self.values(&self.own(&x));
-        let one = known.and_then(|k| match &k.vals[..] {
-            [one] => Some(one.clone()),
-            _ => None,
-        });
-        Ok((one, Some((e.span(), x))))
+        let values = self.told_values(self.values(&self.own(&x)));
+        Ok((values, Some((e.span(), x))))
     }
 
     pub(crate) fn object_of_type(
@@ -382,6 +385,9 @@ impl<'s> Check<'s> {
                     let Some(p) = self.t.field_named(st, f.name) else {
                         return self.no_such_field(st, f);
                     };
+                    if self.t.left_out(st, p) {
+                        self.not_undefined(f)?;
+                    }
                     let want = match &self.t.fields(st)[p].1 {
                         Ty::Method(k) => Ty::Fn(*k),
                         t => part(t, ro),
@@ -407,7 +413,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn shown_object(&mut self, o: &'s ObjectExpression<'s>, want: &Ty) -> C<Expr> {
-        let items = self.items(o)?;
+        let items = self.items(o, Some(want))?;
         let picked;
         let want = match want.there() {
             Ty::Union(u, ro) | Ty::Cases(u, _, ro) => {
@@ -512,10 +518,12 @@ impl<'s> Check<'s> {
                 continue;
             };
             let own = self.t.field_named(c.st, &fields[to].0);
+            let from = own.expect("the spread has it");
             out.push(Moved {
-                from: own.expect("the spread has it"),
+                from,
                 to,
-                if_there: at > 0,
+                set_before: at > 0,
+                if_there: at > 0 && self.t.left_out(c.st, from),
             });
         }
         out
@@ -532,7 +540,7 @@ impl<'s> Check<'s> {
 
     fn surely(&self, c: &Copied, name: &str) -> bool {
         let p = self.t.public_field(c.st, name);
-        p.is_some_and(|p| !self.t.left_out(c.st, p))
+        !c.maybe && p.is_some_and(|p| !self.t.left_out(c.st, p))
     }
 
     fn givers(&self, items: &[Item<'s>], name: &str) -> (Vec<usize>, bool) {
@@ -576,6 +584,7 @@ impl<'s> Check<'s> {
         {
             return self.outside(k, want, c.x.span);
         }
+        let own = narrowed(&own, held(c.st), want);
         if self.t.assignable(&own, want) {
             return Ok(false);
         }
@@ -661,6 +670,11 @@ impl<'s> Check<'s> {
                     let p = self.t.field_named(c.st, name).expect("the spread has it");
                     let known = self.t.field_known(c.st, p).cloned();
                     let ty = self.given_type(c, name);
+                    let ty = match (&all, self.t.left_out(c.st, p)) {
+                        (Some(_), true) => ty.there().clone(),
+                        (None, false) if c.maybe => ty.or(Some(Nil::Missing)),
+                        _ => ty,
+                    };
                     Fact { ty, known }
                 }
                 (Item::Field(_), x) => {
@@ -674,7 +688,7 @@ impl<'s> Check<'s> {
                 all = Some(own);
                 continue;
             };
-            let more = own.ty.there();
+            let more = &own.ty;
             let Some(ty) = self.both_types(&was.ty, more) else {
                 let Item::Spread(c) = &items[*k] else {
                     unreachable!("a value written for a field always gives it")
@@ -703,8 +717,13 @@ impl<'s> Check<'s> {
             return vec![];
         };
         let fields = self.t.fields(*st);
+        let copied = |i: usize| {
+            parts
+                .iter()
+                .any(|p| matches!(p, Part::Some(_, all) if all.iter().any(|m| m.to == i)))
+        };
         let given = parts.iter().filter_map(|p| match p {
-            Part::Field(p, x) => {
+            Part::Field(p, x) if !copied(*p) => {
                 let (name, ty) = &fields[*p];
                 Some((name.clone(), self.assigned(ty, x)?))
             }

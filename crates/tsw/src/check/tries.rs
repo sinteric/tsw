@@ -220,6 +220,7 @@ impl<'s> Check<'s> {
                 && matches!(&j.work, Work::Body { code, .. } if match code {
                     Code::Fn(f) => f.return_type.is_some(),
                     Code::Arrow(_, t) => t.is_some(),
+                    Code::Passed(..) => false,
                 })
         })
     }

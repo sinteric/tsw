@@ -136,8 +136,7 @@ impl<'s> Check<'s> {
 
     fn needs_async<T>(&self, rt: Span, code: Code<'s>) -> C<T> {
         let start = code.span().start;
-        let named =
-            matches!(code, Code::Arrow(..)) || matches!(code, Code::Fn(f) if f.id.is_some());
+        let named = code.is_arrow() || matches!(code, Code::Fn(f) if f.id.is_some());
         let fix = named.then(|| (Span::new(start, start), "async ".to_owned()));
         fail_fix(
             rt,

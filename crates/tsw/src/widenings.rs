@@ -37,6 +37,20 @@ fn number(t: &Ty) -> bool {
     }
 }
 
+fn turns_number(x: &Expr) -> bool {
+    matches!(&x.kind, Kind::Fit(from) if whole(&from.ty) && number(&x.ty))
+}
+
+fn turned(x: &Expr) -> Option<&Expr> {
+    let Kind::Fit(from) = &x.kind else {
+        return None;
+    };
+    if turns_number(x) {
+        return Some(from);
+    }
+    turned(from)
+}
+
 fn whole_part(from: &Ty, to: &Ty) -> bool {
     match (from.there(), unfolded(to).there()) {
         (Ty::Mix(from), Ty::Mix(to)) => from.iter().any(whole) && to.contains(&Ty::F64),
@@ -61,8 +75,13 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
         });
     };
     match &x.kind {
-        Kind::Fit(from) if whole(&from.ty) && number(&x.ty) => add(from, Turn::Number),
+        Kind::Fit(from) if turns_number(x) => add(from, Turn::Number),
         Kind::Fit(from) if whole_part(&from.ty, &x.ty) => add(from, Turn::Part),
+        Kind::Keyed(k) => {
+            if let Some(from) = k.arms.iter().find_map(|(_, x)| turned(x)) {
+                add(from, Turn::Part);
+            }
+        }
         Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),
         Kind::Object(parts) => {
             for p in parts {

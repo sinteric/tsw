@@ -8,6 +8,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::known::Value;
 use crate::types::{Fields, Ro, Shape, StructDef, Ty, UnionDef};
 
 use super::generic::{GenCx, GenKind};
@@ -464,6 +465,7 @@ impl<'s> Check<'s> {
                 }
             }
         }
+        let all = self.split_apart(all);
         let made: Vec<usize> = all.iter().map(|(i, _)| *i).collect();
         let tag = match self.tag_of(&all, u.span) {
             Err(_) if self.t.told_by_make(&made) => String::new(),
@@ -498,26 +500,26 @@ impl<'s> Check<'s> {
 
     fn tag_of(&self, all: &[(usize, Span)], span: Span) -> C<String> {
         let (first, rest) = all.split_first().expect("a union has members");
-        let value = |i: usize, n: &str| {
-            let p = self.t.field_named(i, n)?;
-            self.t.only_value(&self.t.fields(i)[p].1)
+        let values = |i: usize, n: &str| match self.t.type_of_field(i, n) {
+            Some(Ty::Lits(set)) => {
+                let names = self.t.lits[*set].members.iter();
+                names.map(|m| Value::Str(m.as_str().into())).collect()
+            }
+            Some(t) => self.t.only_value(t).into_iter().collect(),
+            None => vec![],
         };
         let mut twice = None;
         for (n, _) in self.t.fields(first.0) {
-            let Some(one) = value(first.0, n) else {
-                continue;
-            };
-            let mut seen = vec![one];
-            let mut whole = true;
+            let mut seen = values(first.0, n);
+            let mut whole = seen.len() == 1;
             for (i, at) in rest {
-                match value(*i, n) {
-                    Some(k) if seen.contains(&k) => {
-                        twice = twice.or(Some((*at, n, k)));
-                        whole = false;
-                    }
-                    Some(k) => seen.push(k),
-                    None => whole = false,
+                let own = values(*i, n);
+                whole &= own.len() == 1;
+                if let Some(k) = own.iter().find(|k| seen.contains(k)) {
+                    twice = twice.or_else(|| Some((*at, n, k.clone())));
+                    whole = false;
                 }
+                seen.extend(own);
             }
             if whole {
                 return Ok(n.clone());

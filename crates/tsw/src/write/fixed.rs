@@ -333,6 +333,9 @@ impl<'c> Out<'c> {
                 }
                 Part::Some(x, pairs) => {
                     let from = self.fixed_value(x)?;
+                    if matches!(from, Fixed::Nothing) {
+                        continue;
+                    }
                     for m in pairs {
                         let want = &fields[m.to].1;
                         self.fixed_move(&from, &x.ty, m, want, &mut out[m.to])?;

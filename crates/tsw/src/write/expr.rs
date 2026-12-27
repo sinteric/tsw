@@ -332,11 +332,8 @@ impl<'c> Out<'c> {
     pub(crate) fn is_of_kinds(&mut self, u: usize, to: &Ty) {
         let kept = self.t.members(to);
         let all = self.kind_ids(u);
-        let own = self.t.unions[u].variants.iter().zip(all);
-        let ids: Vec<i32> = own
-            .filter(|(st, _)| kept.contains(st))
-            .map(|(_, id)| id)
-            .collect();
+        let kept = self.t.cases_of(u, |st| kept.contains(&st));
+        let ids: Vec<i32> = kept.into_iter().map(|v| all[v]).collect();
         let tag = self.tmp(ValType::I32);
         self.e(I::I32Load(ma(self.tag_off(u), 2)));
         self.e(I::LocalSet(tag));
