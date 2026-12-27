@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use harness::{Checker, generate, generate_dates, generate_json, generate_maps, generate_members, generate_objects, generate_patterns, generate_records, generate_steps, generate_texts, generate_together, split};
+use harness::{Checker, generate, generate_dates, generate_json, generate_kinds, generate_maps, generate_members, generate_objects, generate_patterns, generate_records, generate_steps, generate_texts, generate_together, generate_unknown, split};
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {
@@ -30,6 +30,10 @@ fuzz_target!(|data: &[u8]| {
     } else if first >= 142 {
         generate_together(data)
     } else if first >= 132 {
+        generate_kinds(data)
+    } else if first >= 122 {
+        generate_unknown(data)
+    } else if first >= 112 {
         generate_objects(data)
     } else {
         generate(data)

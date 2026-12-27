@@ -132,6 +132,7 @@ impl<'s> Check<'s> {
                 self.no_methods_left(st, e.span())?;
                 Ok(Copied { x, st, ro })
             }
+            ref t if self.holds_unknown(t) => self.unknown_spread(e.span()),
             Ty::Null(..) => self.maybe_null(&x.ty, e.span()),
             Ty::Param(_) => self.any_type(&x.ty, "has no fields", "{ id: string }", e.span()),
             Ty::Union(u, _) | Ty::Cases(u, ..) => fail(

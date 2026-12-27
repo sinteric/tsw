@@ -75,6 +75,7 @@ impl<'s> Check<'s> {
         let exp = exp.filter(|t| takes_open(e) || !self.t.open(t));
         let part = match exp.map(Ty::there) {
             Some(mix @ Ty::Mix(..)) if !passes_on(e) => Some(self.part_meant(mix, e)),
+            Some(want @ Ty::Unknown) => Some(self.meant_unknown(e, want)?),
             _ => None,
         };
         let exp = match &part {
@@ -886,10 +887,11 @@ impl<'s> Check<'s> {
             ),
             Ty::Param(_) => Ok(x),
             Ty::Mix(..) if any => Ok(x),
+            t if self.holds_unknown(t) => Ok(self.unknown_text(x)),
             Ty::Mix(..) => self.one_part_first(&x.ty, e.span()),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
             t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),
-            t if self.t.assignable(t, &Ty::Unknown) => {
+            t if self.t.error_class(t).is_some() => {
                 let span = x.span;
                 Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))
             }

@@ -2,7 +2,7 @@ use oxc_ast::ast::{BinaryExpression, CallExpression, Expression, UnaryExpression
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind};
-use crate::mixes::Sort;
+use crate::mixes::{Sort, unfolded};
 use crate::syntax::unparen;
 use crate::types::{Nil, Ty};
 use crate::typetab::Types;
@@ -37,6 +37,7 @@ impl Types {
     }
 
     pub(crate) fn words(&self, t: &Ty) -> Vec<&'static str> {
+        let t = &unfolded(t);
         let mut all: Vec<&str> = self.parts(t.there()).iter().map(|t| self.word(t)).collect();
         if matches!(t, Ty::Never | Ty::NullLit) {
             all.clear();
@@ -52,6 +53,7 @@ impl Types {
     }
 
     pub(crate) fn with_words(&self, t: &Ty, words: &[&str], kept: bool) -> Ty {
+        let t = &unfolded(t);
         let none = t.nil().map(none_word);
         self.only(t, &|part| match part {
             Some(t @ Ty::Param(_)) => Some(match words {
@@ -113,11 +115,6 @@ impl<'s> Check<'s> {
         let x = self.apparent(x);
         match x.ty {
             Ty::Void => fail(e.span(), "void-is-not-a-value", "void value"),
-            Ty::Unknown => fail(
-                e.span(),
-                "known-operator",
-                "`unknown` holds only errors here: test it with `instanceof`",
-            ),
             _ => Ok((x, own)),
         }
     }
@@ -235,9 +232,12 @@ impl<'s> Check<'s> {
         span: Span,
     ) -> C<Test> {
         let whole = Fact::of(&x);
+        let vague = self.unknown_whole(&whole);
         let (mut yes, mut no) = (self.fr().flow.clone(), self.fr().flow.clone());
         self.learn_kind(&mut yes, on, &whole, &is)?;
-        self.learn_kind(&mut no, on, &whole, &not)?;
+        if !vague {
+            self.learn_kind(&mut no, on, &whole, &not)?;
+        }
         let only_nothing = is == x.ty && not != Ty::Never;
         let is = if only_nothing { Ty::NullLit } else { is };
         let kind = Kind::Is(Box::new(x), is);

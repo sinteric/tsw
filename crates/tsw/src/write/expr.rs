@@ -2,6 +2,7 @@ use wasm_encoder::{BlockType, Ieee32, Ieee64, Instruction as I, ValType};
 
 use crate::ir::{Expr, Kind, Lam, LamBody, Lib, MathOp};
 use crate::layout::{F_SLEN, ma};
+use crate::mixes::unfolded;
 use crate::sites::TrapKind;
 use crate::types::{Num, Ty};
 
@@ -246,7 +247,7 @@ impl<'c> Out<'c> {
     }
 
     fn narrow(&mut self, from: &Ty, to: &Ty, check: bool) {
-        match (from, to) {
+        match (&unfolded(from), &unfolded(to)) {
             (from, Ty::Never) => {
                 self.drop_vals(from);
                 self.trap(TrapKind::Assert);
@@ -277,7 +278,8 @@ impl<'c> Out<'c> {
                 self.stop_if_zero();
                 self.e(I::LocalGet(p));
             }
-            (Ty::Unknown | Ty::Struct(..), Ty::Struct(st, _)) if check && from != to => {
+            (Ty::Made, to) if check => self.cast(&Ty::Made, to),
+            (from @ Ty::Struct(..), to @ Ty::Struct(st, _)) if check && from != to => {
                 self.still_a(*st);
             }
             _ => {}

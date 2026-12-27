@@ -49,6 +49,7 @@ fn as_takes_a_value_that_may_be_of_the_type() {
         "const a = { kind: \"dot\", x: n } as Shape;",
         "const a = held as readonly i64[];",
         "const a = null as string | null;",
+        "const a = m as unknown;",
     ] {
         assert_eq!(told(body), [""; 0], "{body}");
     }
@@ -66,7 +67,6 @@ fn as_refuses_a_value_that_is_never_of_the_type() {
         ("const a = { b: 1 } as Row;", "known-field", "no field `b`"),
         ("const a = {} as Row;", "every-field", "missing field `a`"),
         ("const a = m as any;", "no-any", "`any`"),
-        ("const a = m as unknown;", "type-mismatch", "only errors"),
         (
             "const a = word as string | null;",
             "missing-is-not-null",

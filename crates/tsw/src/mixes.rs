@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use crate::check::{MATCH, PATTERN};
 use crate::library::DATES;
-use crate::types::{Nil, Num, Shape, StructDef, Ty};
+use crate::types::{Nil, Num, Seal, Shape, StructDef, Ty};
 use crate::typetab::Types;
 
 pub(crate) const ANY_FN: usize = usize::MAX;
@@ -59,7 +59,7 @@ impl Sort {
             Sort::Flag => Ty::Bool,
             Sort::Decimal => Ty::Dec,
             Sort::Function => Ty::Fn(ANY_FN),
-            Sort::List | Sort::Object => Ty::Unknown,
+            Sort::List | Sort::Object => Ty::Made,
             Sort::Rigid(p) => Ty::Param(p),
             Sort::Handle => Ty::Res(0),
         }
@@ -84,6 +84,20 @@ pub(crate) fn boxes() -> Vec<Rc<StructDef>> {
     Sort::all().map(boxed).collect()
 }
 
+pub(crate) fn unfolded(t: &Ty) -> Ty {
+    let nil = match t {
+        Ty::Unknown => Nil::Null,
+        Ty::Null(t, n) if **t == Ty::Unknown => Nil::Null.or(*n),
+        t => return t.clone(),
+    };
+    Ty::Null(Box::new(every_kind()), nil)
+}
+
+pub(crate) fn every_kind() -> Ty {
+    let list = Ty::Array(Box::new(Ty::Unknown), Seal::Read, None);
+    Ty::Mix(vec![Ty::Str, Ty::F64, Ty::Bool, Ty::Dec, list, Ty::Made].into())
+}
+
 impl Types {
     pub(crate) fn sort(&self, t: &Ty) -> Option<Sort> {
         Some(match t {
@@ -95,7 +109,7 @@ impl Types {
             Ty::Fn(_) => Sort::Function,
             Ty::Array(..) => Sort::List,
             Ty::Struct(i, _) if self.listed(*i) => Sort::List,
-            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => Sort::Object,
+            Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Made => Sort::Object,
             Ty::Res(_) => Sort::Handle,
             Ty::Param(p) => Sort::Rigid(*p),
             _ => return None,

@@ -94,7 +94,7 @@ impl<'s> Check<'s> {
         DATES.into_iter().find(|k| *k == own.kind)
     }
 
-    fn date_type(&self, kind: &str) -> Ty {
+    pub(crate) fn date_type(&self, kind: &str) -> Ty {
         let name = format!("{PREFIX}{kind}");
         match self.aliases.get(name.as_str()) {
             Some(Alias::Made(t)) => t.clone(),

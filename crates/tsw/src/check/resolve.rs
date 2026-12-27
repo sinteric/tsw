@@ -134,11 +134,6 @@ impl<'s> Check<'s> {
                 "null-with-a-type",
                 "`void` holds no value, so `void | null` is not a type",
             ),
-            Ty::Unknown => fail(
-                span,
-                "caught-is-unknown",
-                "`unknown` holds an error, and this may be `null`: write `Error | null`",
-            ),
             t => Ok(t.or_null()),
         }
     }

@@ -58,13 +58,8 @@ fn what_is_caught_is_unknown() {
         "caught-is-unknown",
         &[
             (&caught("e", "return e.message;"), "or write it as text"),
-            (&caught("e", "return e.code;"), "test it with `instanceof`"),
             (&caught("{ message }", "return message;"), "name it"),
             (&caught("e: Error", "return e.message;"), "not `Error`"),
-            (
-                "function g(e: unknown | null): void {}\nexport function f(): void { g(null); }",
-                "write `Error | null`",
-            ),
         ],
     );
     assert_eq!(
@@ -72,11 +67,8 @@ fn what_is_caught_is_unknown() {
         caught("e: unknown", "return `${e}`;")
     );
     refused(
-        "type-mismatch",
-        &[(
-            &body("const e: unknown = n; return `${e}`;"),
-            "`unknown` holds only errors",
-        )],
+        "unknown-holds-data",
+        &[(&caught("e", "return e.code;"), "after `e instanceof ...`")],
     );
 }
 

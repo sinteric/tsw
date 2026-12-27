@@ -122,6 +122,7 @@ fn shape(ty: &TSType) -> Shape {
         TSType::TSBooleanKeyword(_) => "[\"flag\"]".into(),
         TSType::TSNumberKeyword(_) => "[\"f64\"]".into(),
         TSType::TSNullKeyword(_) => "[\"null\"]".into(),
+        TSType::TSUnknownKeyword(_) => "[\"unknown\"]".into(),
         TSType::TSParenthesizedType(t) => shape(&t.type_annotation)?,
         TSType::TSArrayType(t) => format!("[\"list\", () => {}]", shape(&t.element_type)?),
         TSType::TSTypeOperatorType(t) if t.operator == TSTypeOperatorOperator::Readonly => {

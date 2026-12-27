@@ -2,6 +2,7 @@ use wasm_encoder::{Instruction as I, ValType};
 
 use crate::folds;
 use crate::known::Value;
+use crate::mixes::unfolded;
 use crate::sites::TrapKind;
 use crate::types::{Num, Ty};
 
@@ -10,6 +11,7 @@ use super::fixed::{Fixed, inside, present};
 
 impl Out<'_> {
     pub(crate) fn cast(&mut self, from: &Ty, to: &Ty) {
+        let (from, to) = (&unfolded(from), &unfolded(to));
         if self.t.assignable(from, to) {
             return self.coerce(from, to);
         }
@@ -34,7 +36,18 @@ impl Out<'_> {
                 self.boxed(part);
             }
             (Ty::Str | Ty::Lits(_), Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => self.coerce(from, to),
-            (_, Ty::Nums(n, vals)) => self.one_of_numbers(*n, vals),
+            (_, Ty::Nums(n, vals)) => {
+                let given = from.num().expect("only a number is one of some");
+                self.one_of_numbers(given, vals);
+                self.num_convert(given, *n);
+            }
+            (Ty::Made, to) => {
+                let p = self.tmp(ValType::I32);
+                self.e(I::LocalTee(p));
+                self.holds(from, to);
+                self.stop_if_zero();
+                self.e(I::LocalGet(p));
+            }
             _ => self.cast_object(from, to),
         }
     }
@@ -82,6 +95,7 @@ impl Out<'_> {
     }
 
     pub(crate) fn fixed_cast(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
+        let (from, to) = (&unfolded(from), &unfolded(to));
         if self.t.assignable(from, to) {
             return self.fixed_as(v, from, to);
         }

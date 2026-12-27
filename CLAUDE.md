@@ -338,6 +338,12 @@ ready and throws in its `[result]` import.
     dates and the host's classes, and `write/mixes.rs` writes the boxes and the
     tests. `kinds_met` makes one where a conditional, `??`, a list or two ways
     through the code give different kinds.
+    `unknown` is `Ty::Unknown`: `null` or such a box, over the kinds that a test
+    finds again, which `mixes::unfolded` lists, so most rules see it as that
+    `Ty::Mix`. `Ty::Made` in it is an object known only by its block's type.
+    `check/unknown.rs` says what goes in, what comes out and what to write
+    instead, and `check/forms.rs` writes its text and its JSON last, over the
+    kinds that the finished program puts into an `unknown` anywhere.
     `x as T` is a plain conversion when `T` takes every `x`, and otherwise
     `Kind::Cast`, which stops the program for a value that is no `T`:
     `casts.rs` says which types may meet, `check/casts.rs` checks `as` and
@@ -691,9 +697,10 @@ ready and throws in its `[result]` import.
     the expression's start and end and its WIT type), and with a conversion
     at each whole number that becomes a `number` by itself, from
     `Output::turned` (each a `tsw::TurnAt`: the expression's start and end, and
-    its `Turn`, a whole number that becomes a `number`, the names of the fields
-    when a spread copies whole numbers into `number` fields, or a `number` used
-    as a place or a count, which stops unless it is whole),
+    its `Turn`, a whole number that becomes a `number`, a value of several kinds
+    whose whole number does, the names of the fields when a spread copies whole
+    numbers into `number` fields, or a `number` used as a place or a count, which
+    stops unless it is whole),
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs. `harness::canon` is wasmtime
     glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
@@ -795,8 +802,8 @@ that `crates/harness/package-lock.json` pins.
   answered at once, once with every await suspended, its frame copied out,
   the heap overwritten and the frame copied back.
 - `crates/harness/tests/generated.rs`: the same comparison over random
-  programs, with parts in every integer type and in `f32`, and one in four
-  made of object types (`crates/harness/src/generator/objects.rs`): fields in
+  programs, with parts in every integer type and in `f32`, and three in
+  sixteen made of object types (`crates/harness/src/generator/objects.rs`): fields in
   any order, wider objects where fewer fields are asked, `readonly` fields,
   unions with any tag, optional fields read with `?.` and set with `??=`,
   spreads that leave fields out and `...rest`; and `throw`, `try` and
@@ -812,7 +819,9 @@ that `crates/harness/package-lock.json` pins.
   JSON texts, whole, cut short and changed, into random types and writes them
   again (`crates/harness/src/generator/json.rs`), and one in sixteen with unions
   of random kinds, changed and tested in every way
-  (`crates/harness/src/generator/kinds.rs`), and one in sixteen with classes of
+  (`crates/harness/src/generator/kinds.rs`), and one in sixteen with `unknown`
+  values of every kind, inside each other, tested, thrown and sent through JSON
+  (`crates/harness/src/generator/unknown.rs`), and one in sixteen with classes of
   random fields, getters, setters and static members, private ones too, called
   through an interface next to objects written as literals
   (`crates/harness/src/generator/members.rs`), and one in sixteen with
@@ -914,6 +923,13 @@ that `crates/harness/package-lock.json` pins.
   that go on after an `await` and a compaction, constant ones, the memory of one
   that changes its kind and JSON. `tests/corpus/plain_unions*.ts` run them
   against Node.
+- `crates/tsw/tests/unknown.rs`: what goes into an `unknown`, what one refuses
+  before a test, what `as` and a guard tell of it, places that take their type
+  from one, and the size of a module that writes one.
+  `crates/tsw-host/tests/unknown.rs`: on wasmi and on wasmtime, `unknown`
+  values that a kept function holds and that go on after an `await` and a
+  compaction, a wrong `as`, one that is thrown, JSON of any shape and the memory
+  of a loop. `tests/corpus/unknown_*.ts` run them against Node.
 - `crates/tsw/tests/casts.rs`: what `as` and `satisfies` take and refuse, and
   the fix of `<T>x`. `crates/tsw-host/tests/casts.rs`: on wasmi and on wasmtime,
   a value of another type than `as` says stops the program, and a constant

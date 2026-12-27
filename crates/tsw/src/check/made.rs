@@ -2,6 +2,7 @@ use oxc_ast::ast::{BinaryExpression, Expression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::Expr;
+use crate::library::DATES;
 use crate::mixes::Sort;
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
@@ -14,6 +15,7 @@ use super::{C, Check, fail};
 pub(crate) struct Maker<'s> {
     name: &'s str,
     class: Option<usize>,
+    date: Option<Ty>,
 }
 
 impl Types {
@@ -29,6 +31,12 @@ impl Types {
 
     fn made(&self, t: &Ty, by: &Maker<'_>, kept: bool) -> Ty {
         self.only(t, &|part| match part {
+            Some(Ty::Made) if kept => {
+                let class = by.class.map(|c| Ty::Struct(self.classes[c].st, Ro::Mut));
+                let made = class.or_else(|| by.date.clone());
+                made.filter(|t| self.assignable(t, &Ty::Made))
+            }
+            Some(Ty::Made) => Some(Ty::Made),
             Some(t) if self.sort(t) == Some(Sort::Object) => {
                 Some(self.members_made(t, by, kept)).filter(|t| *t != Ty::Never)
             }
@@ -99,7 +107,11 @@ impl<'s> Check<'s> {
             _ => return Ok(None),
         };
         let class = self.error_named(name).or_else(|| self.class_at_name(name));
-        Ok(Some(Maker { name, class }))
+        let date = match class {
+            None if DATES.contains(&name) => Some(self.date_type(name)),
+            _ => None,
+        };
+        Ok(Some(Maker { name, class, date }))
     }
 
     pub(crate) fn made_test(&mut self, b: &'s BinaryExpression<'s>, x: Expr, own: &Ty) -> C<Test> {

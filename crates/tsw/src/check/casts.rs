@@ -13,6 +13,7 @@ use crate::types::Ty;
 use super::flow::Fact;
 use super::frozen::const_inner;
 use super::objlit::lasting;
+use super::unknown::is_unknown;
 use super::{C, Check, fail, fail_fix};
 
 const RULE: &str = "as-checks-one-value";
@@ -47,6 +48,10 @@ impl<'s> Check<'s> {
         if self.t.castable(&x.ty, &want) && self.may_be(&x, &want) {
             let kind = Kind::Cast(Box::new(x), want);
             return Ok(Expr::new(kind, own, a.span).with(known));
+        }
+        if is_unknown(&x.ty) || self.unknown_whole(&Fact::of(&x)) {
+            let (at, to) = (a.expression.span(), a.type_annotation.span());
+            self.cast_unknown(&x, &want, (at, to))?;
         }
         let sort = self.t.sort(x.ty.there());
         let inside = matches!(sort, Some(Sort::List | Sort::Object | Sort::Function));

@@ -12,6 +12,7 @@ impl Types {
             | Ty::Never
             | Ty::Is(_)
             | Ty::Unknown
+            | Ty::Made
             | Ty::Param(_)
             | Ty::Mix(..)
             | Ty::Open

@@ -158,20 +158,21 @@ impl<'s> Check<'s> {
         self.each_element(list, want, |s, one| s.convert(one, want))
     }
 
-    fn each_element(
+    pub(crate) fn each_element(
         &mut self,
         list: Expr,
         want: &Ty,
-        change: impl FnOnce(&Self, Expr) -> Expr,
+        change: impl FnOnce(&mut Self, Expr) -> Expr,
     ) -> Expr {
         let el = Fact::element(&list.ty).ty;
         let span = list.span;
         let params = vec![self.new_local(el.clone()), self.new_local(Ty::I64)];
         let one = Expr::new(Kind::Local(params[0]), el, span);
+        let body = LamBody::Value(change(self, one));
         let back = Back::Inline(Rc::new(Lam {
             params,
             ret: want.clone(),
-            body: LamBody::Value(change(self, one)),
+            body,
         }));
         let each = Each {
             op: EachOp::Map,

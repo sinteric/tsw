@@ -13,7 +13,7 @@ pub use diff::{Checker, Mismatch, Report};
 pub use generator::{
     generate, generate_dates, generate_json, generate_kinds, generate_maps, generate_members,
     generate_objects, generate_patterns, generate_records, generate_steps, generate_texts,
-    generate_together,
+    generate_together, generate_unknown,
 };
 pub use js::{Export, Scalar, to_js};
 pub use node::Node;

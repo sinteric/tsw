@@ -20,7 +20,8 @@ use super::{C, Check, fail, fail_fix};
 
 const KEYS_RULE: &str = "record-keys";
 const FORM_RULE: &str = "known-type-form";
-const RECORD: &str = "Record";
+pub(crate) const RECORD: &str = "Record";
+pub(crate) const TABLE: &str = "Map";
 const PARTIAL: &str = "Partial";
 const KEYED: &str = "Keyed";
 pub(crate) const RECORDS: [&str; 3] = [RECORD, PARTIAL, KEYED];
@@ -510,6 +511,12 @@ impl<'s> Check<'s> {
         let x = self.expr(e, None)?;
         let from = self.t.record(&x.ty);
         let keyed = m.own.kind == KEYED;
+        let (x, from) = match from {
+            Some(from) if self.value_changes(&from, &m.own) => {
+                self.record_changed(x, &from, &m.own)?
+            }
+            from => (x, from),
+        };
         let fits = from.as_ref().is_some_and(|from| {
             from.args[0] == m.own.args[0]
                 && self.t.assignable(&from.args[1], &m.own.args[1])
@@ -563,6 +570,44 @@ impl<'s> Check<'s> {
         m.made = Some(self.record_call(kind, &m.own, args, e.span())?);
         m.whole = true;
         Ok(())
+    }
+
+    fn value_changes(&self, from: &Own, to: &Own) -> bool {
+        let same = |i: usize| self.t.stored_alike(&from.args[i], &to.args[i]);
+        to.kind == RECORD
+            && !self.in_const
+            && self.t.assignable(&from.args[0], &to.args[0])
+            && self.t.assignable(&from.args[1], &to.args[1])
+            && !(same(0) && same(1))
+    }
+
+    fn record_changed(&mut self, x: Expr, from: &Own, to: &Own) -> C<(Expr, Option<Own>)> {
+        let span = x.span;
+        let family = if from.kind == KEYED { KEYED } else { RECORD };
+        let entries = self.record_call((family, "entries"), from, vec![x], span)?;
+        let pair = Ty::Struct(self.tuple_of(to.args.iter().cloned()), Ro::Mut);
+        let entries = self.each_element(entries, &pair, |s, one| {
+            let Ty::Struct(st, _) = one.ty else {
+                unreachable!("an entry is a tuple")
+            };
+            let Kind::Local(id) = one.kind else {
+                unreachable!("an entry has a place of its own")
+            };
+            let part = |i: usize| {
+                let on = Expr::new(Kind::Local(id), one.ty.clone(), span);
+                let ty = s.t.fields(st)[i].1.clone();
+                s.convert(
+                    Expr::new(Kind::Field(Box::new(on), i), ty, span),
+                    &to.args[i],
+                )
+            };
+            let parts = vec![part(0), part(1)];
+            s.made_tuple(parts, span)
+        });
+        let made = self.record_call((TABLE, "_from"), to, vec![entries], span)?;
+        let ty = self.record_kind(RECORD, to.args.clone(), span)?;
+        let own = self.t.record(&ty);
+        Ok((Expr { ty, ..made }, own))
     }
 
     fn record_shown(&self, own: &Own) -> String {

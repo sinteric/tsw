@@ -42,8 +42,8 @@ impl<'s> Check<'s> {
         }
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
+            t if self.holds_unknown(t) => return self.unknown_member(name, span),
             Ty::Null(..) => return self.maybe_null(ot, span),
-            Ty::Unknown => return self.unknown_member(name, span),
             Ty::Mix(..) => return self.parts_at(ot, name, span),
             _ => return self.no_field(ot, name, span),
         };
@@ -142,6 +142,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn maybe_null<T>(&self, t: &Ty, span: Span) -> C<T> {
+        if self.holds_unknown(t) {
+            return self.one_part_first(t, span);
+        }
         fail(
             span,
             "index-is-nullable",
@@ -364,6 +367,9 @@ impl<'s> Check<'s> {
             let key = self.record_key(&own, &c.expression)?;
             let x = self.record_at(&own, on, key, c.span)?;
             return self.maybe_known(c, x);
+        }
+        if self.holds_unknown(&on.ty) {
+            return self.unknown_key(self.text(c.object.span()), &c.expression, c.span);
         }
         if let Ty::Mix(..) = on.ty.there() {
             return self.one_part_first(&on.ty, c.object.span());

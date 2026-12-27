@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 17] = [
+const FILES: [&str; 18] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
@@ -19,6 +19,7 @@ const FILES: [&str; 17] = [
     include_str!("../lib/string.ts"),
     include_str!("../lib/temporal.ts"),
     include_str!("../lib/together.ts"),
+    include_str!("../lib/unknown.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
@@ -60,7 +61,9 @@ pub(crate) const YIELD: &str = "yield";
 pub(crate) const GENERATOR: &str = "Generator";
 pub(crate) const PLAIN_TEXT: &str = "toJSON";
 const RECORD: &str = "tsw$Record";
-const RECORDS: [&str; 7] = [
+const RECORDS: [&str; 9] = [
+    "tsw$Record$entries",
+    "tsw$Keyed$entries",
     "tsw$Partial",
     "tsw$Keyed",
     "tsw$Map",
@@ -69,6 +72,7 @@ const RECORDS: [&str; 7] = [
     "tsw$Map$set",
     "tsw$Map$delete",
 ];
+pub(crate) const LIST_TEXT: &str = "tsw$listText";
 const PATTERN: &str = "tsw$RegExp";
 const PARSE: &str = "parseRegExp";
 const PARSE_JSON: &str = "parseJson";
@@ -81,7 +85,7 @@ pub(crate) const BYTES: [&str; 4] = ["toUtf8", "parseUtf8", "toBase64", "parseBa
 const PARSE_PARTS: [&str; 3] = [PATTERN, "tsw$parseRegExp", "tsw$foundAny"];
 const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
 const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
-const RECORD_WORDS: [&str; 3] = ["Record", "Partial", "Object"];
+const RECORD_WORDS: [&str; 4] = ["Record", "Partial", "Object", "unknown"];
 const STARTS: [&str; 4] = ["function tsw$", "class tsw$", "const tsw$", "type tsw$"];
 
 struct Part {
@@ -357,6 +361,9 @@ pub(crate) fn used_by(src: &str) -> String {
     }
     if src.contains("...") {
         todo.push(whole(lib.by_name[CHARACTERS]));
+    }
+    if src.contains("unknown") || src.contains("catch") {
+        todo.push(whole(lib.by_name[LIST_TEXT]));
     }
     if src
         .split("string")

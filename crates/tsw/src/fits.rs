@@ -1,7 +1,8 @@
-use crate::check::{PATTERN, mixed};
+use crate::check::{PATTERN, RECORD, TABLE, mixed};
 use crate::ir::FuncId;
 use crate::known::Known;
 use crate::library::{DATES, GENERATOR};
+use crate::mixes::unfolded;
 use crate::types::{Elems, Method, Nil, Num, Own, Rigid, Ro, Seal, Shape, Ty};
 use crate::typetab::Types;
 
@@ -132,6 +133,9 @@ impl Types {
                 (n == m || value && mixed(*n, *m) == Some(*m)) && a.iter().all(|v| b.contains(v))
             }
             (Ty::Is(_), Ty::Bool) => true,
+            (from, Ty::Unknown) => self.fits(from, &unfolded(to), value, by),
+            (Ty::Unknown, to) => self.fits(&unfolded(from), to, value, by),
+            (from, Ty::Made) if is_object(from) => self.is_told(from, by),
             (Ty::Mix(..), Ty::Mix(..)) => {
                 let to = self.parts(to);
                 self.parts(from).iter().all(|a| {
@@ -145,12 +149,40 @@ impl Types {
                 let to = self.parts(to);
                 to.iter().any(|b| self.fits(from, b, true, by))
             }
-            (from, Ty::Unknown) => ro_of(from) == Ro::Mut && self.error_class(from).is_some(),
             (Ty::NullLit, Ty::Null(_, n)) => value && Nil::Null.fits(*n),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.fits(a, b, value, by),
             (f, Ty::Null(t, _)) => (value || t.is_ptr()) && self.fits(f, t, value, by),
             _ => false,
         }
+    }
+
+    fn is_told(&self, t: &Ty, by: &mut Trust) -> bool {
+        let ro = ro_of(t);
+        let all = self.members(t);
+        !all.is_empty() && all.into_iter().all(|st| self.told_as(st, ro, by))
+    }
+
+    fn told_as(&self, st: usize, ro: Ro, by: &mut Trust) -> bool {
+        let def = &self.structs[st];
+        match &def.own {
+            _ if def.cls.is_some() => ro == Ro::Mut && !def.name.contains('<'),
+            Some(own) if DATES.contains(&own.kind) => true,
+            Some(own) if own.kind == RECORD => self.fits(&own.args[1], &Ty::Unknown, false, by),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn unknown_record(&self, st: usize) -> bool {
+        let own = self.structs[st].own.as_deref();
+        own.is_some_and(|own| own.kind == RECORD)
+            && self.told_as(st, Ro::Deep, &mut Trust::default())
+    }
+
+    pub(crate) fn made_as_record(&self, st: usize) -> bool {
+        let own = self.structs[st].own.as_deref();
+        let own =
+            own.filter(|own| own.kind == RECORD || own.kind == TABLE && own.args[0] == Ty::Str);
+        own.is_some_and(|own| self.fits(&own.args[1], &Ty::Unknown, false, &mut Trust::default()))
     }
 
     fn rigid_fits(&self, p: usize, to: &Ty, value: bool, by: &mut Trust) -> bool {

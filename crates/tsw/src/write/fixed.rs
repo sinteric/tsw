@@ -8,6 +8,7 @@ use crate::ir::{
     Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
     Wait,
 };
+use crate::mixes::unfolded;
 use crate::types::{Num, Ro, Ty};
 use crate::visit::{each_expr, each_stmt};
 
@@ -377,6 +378,7 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn fixed_as(&self, v: Fixed, from: &Ty, to: &Ty) -> Option<Fixed> {
+        let (from, to) = (&unfolded(from), &unfolded(to));
         Some(match (from, to) {
             (Ty::Lits(_), Ty::Lits(b)) => {
                 let Fixed::Bits(id) = v else { return None };

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use wasm_encoder::{Instruction as I, ValType};
 
 use crate::layout::{F_STREQ, ma};
+use crate::mixes::unfolded;
 use crate::sites::TrapKind;
 use crate::types::{Num, Ty};
 use crate::typetab::Types;
@@ -103,6 +104,24 @@ impl Out<'_> {
     }
 
     fn find_lit(&mut self, set: usize) {
+        let at = self.lit_at(set);
+        self.lit_there(at);
+        self.stop_if_zero();
+        self.e(I::LocalGet(at));
+    }
+
+    pub(crate) fn is_lit(&mut self, set: usize) {
+        let at = self.lit_at(set);
+        self.lit_there(at);
+    }
+
+    fn lit_there(&mut self, at: u32) {
+        self.e(I::LocalGet(at));
+        self.e(I::I32Const(-1));
+        self.e(I::I32Ne);
+    }
+
+    fn lit_at(&mut self, set: usize) -> u32 {
         let text = self.tmp(ValType::I32);
         let at = self.tmp(ValType::I32);
         self.e(I::LocalSet(text));
@@ -119,11 +138,7 @@ impl Out<'_> {
             self.e(I::Select);
             self.e(I::LocalSet(at));
         }
-        self.e(I::LocalGet(at));
-        self.e(I::I32Const(-1));
-        self.e(I::I32Ne);
-        self.stop_if_zero();
-        self.e(I::LocalGet(at));
+        at
     }
 
     pub(crate) fn widen(&mut self, set: usize) {
@@ -170,6 +185,10 @@ impl Out<'_> {
     }
 
     pub(crate) fn coerce(&mut self, from: &Ty, to: &Ty) {
+        let (from, to) = (&unfolded(from), &unfolded(to));
+        if from == to {
+            return;
+        }
         match (from, to) {
             (Ty::Lits(a), Ty::Lits(b)) => self.held_to(*a, *b),
             (Ty::Lits(a), Ty::Str) => self.widen(*a),
@@ -196,6 +215,7 @@ impl Out<'_> {
     }
 
     fn coerce_inside(&mut self, from: &Ty, to: &Ty) {
+        let (from, to) = (&unfolded(from), &unfolded(to));
         let same = !matches!(
             (from, to),
             (Ty::Lits(_) | Ty::Num(_) | Ty::Nums(..), _)
