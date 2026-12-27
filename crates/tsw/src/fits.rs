@@ -284,6 +284,9 @@ impl Types {
         let (f, t) = (ro_of(from), ro_of(to));
         let to = self.members(to);
         self.members(from).into_iter().all(|a| {
+            if self.never_made(a) {
+                return true;
+            }
             let from = Obj { st: a, ro: f };
             let own = to.contains(&a);
             own && self.ro_fits(f, t, self.fields(a))
@@ -291,6 +294,10 @@ impl Types {
                     .iter()
                     .any(|b| self.object_fits(from, Obj { st: *b, ro: t }, by))
         })
+    }
+
+    fn never_made(&self, st: usize) -> bool {
+        self.fields(st).iter().any(|(_, t)| *t == Ty::Never)
     }
 
     fn object_fits(&self, a: Obj, b: Obj, by: &mut Trust) -> bool {

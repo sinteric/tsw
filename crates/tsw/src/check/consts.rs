@@ -1,7 +1,7 @@
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression,
-    IdentifierReference, NewExpression, ObjectPropertyKind, UnaryOperator, VariableDeclaration,
-    VariableDeclarationKind, VariableDeclarator,
+    IdentifierReference, NewExpression, ObjectExpression, ObjectPropertyKind, UnaryOperator,
+    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -14,6 +14,7 @@ use crate::types::{FnSig, Num, Ty};
 use crate::widenings;
 
 use super::decl::{const_fn, taken_name};
+use super::frozen::const_inner;
 use super::resolve::Alias;
 use super::widen::Origin;
 use super::{C, Check, Fail, Frame, fail};
@@ -57,9 +58,12 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>]) {
+    pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>], late: bool) {
         for v in decls {
             if v.kind != VariableDeclarationKind::Const {
+                if late {
+                    continue;
+                }
                 let r = fail(
                     v.span,
                     "no-module-variables",
@@ -69,8 +73,10 @@ impl<'s> Check<'s> {
                 continue;
             }
             for d in v.declarations.iter().filter(|d| const_fn(v, d).is_none()) {
-                let r = self.module_const(d);
-                self.told(r);
+                if d.init.as_ref().is_some_and(|e| self.holds_function(e)) == late {
+                    let r = self.module_const(d);
+                    self.told(r);
+                }
             }
         }
     }
@@ -92,7 +98,7 @@ impl<'s> Check<'s> {
             return Ok(());
         }
         self.defining.push(d);
-        let def = self.const_def(d, b.span, name);
+        let def = self.const_def_with_needs(d, b.span, name);
         self.defining.pop();
         if self.const_names.contains_key(name) {
             return def.map(|_| ());
@@ -123,6 +129,67 @@ impl<'s> Check<'s> {
             self.module_const(d)?;
         }
         Ok(self.const_names.get(name).copied())
+    }
+
+    fn const_def_with_needs(
+        &mut self,
+        d: &'s VariableDeclarator<'s>,
+        span: Span,
+        name: &'s str,
+    ) -> C<ConstDef<'s>> {
+        let before = std::mem::take(&mut self.needs);
+        let def = loop {
+            let def = self.const_def(d, span, name);
+            let needs = std::mem::take(&mut self.needs);
+            let jobs = needs.iter().filter_map(|f| self.open.get(f).copied());
+            let jobs: Vec<usize> = jobs.collect();
+            if def.is_ok() || jobs.is_empty() {
+                break def;
+            }
+            for job in jobs {
+                self.run_with_needs(job);
+            }
+        };
+        self.needs = before;
+        def
+    }
+
+    fn holds_function(&self, e: &Expression<'s>) -> bool {
+        match unparen(e) {
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => true,
+            Expression::Identifier(id) => self.fn_from.contains_key(id.name.as_str()),
+            Expression::ArrayExpression(a) => a.elements.iter().any(|el| match el {
+                ArrayExpressionElement::SpreadElement(s) => self.holds_function(&s.argument),
+                el => el.as_expression().is_some_and(|e| self.holds_function(e)),
+            }),
+            Expression::ObjectExpression(o) => o.properties.iter().any(|p| match p {
+                ObjectPropertyKind::ObjectProperty(p) => self.holds_function(&p.value),
+                ObjectPropertyKind::SpreadProperty(s) => self.holds_function(&s.argument),
+                ObjectPropertyKind::MethodProperty(_) => true,
+            }),
+            Expression::TSAsExpression(a) => self.holds_function(&a.expression),
+            Expression::TSSatisfiesExpression(s) => self.holds_function(&s.expression),
+            Expression::ConditionalExpression(c) => {
+                self.holds_function(&c.consequent) || self.holds_function(&c.alternate)
+            }
+            Expression::NewExpression(n) => {
+                let mut args = n.arguments.iter().filter_map(Argument::as_expression);
+                args.any(|e| self.holds_function(e))
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn literal_with_functions(
+        &self,
+        e: &'s Expression<'s>,
+    ) -> Option<&'s ObjectExpression<'s>> {
+        match unparen(e) {
+            Expression::ObjectExpression(o) if self.holds_function(e) => Some(o),
+            Expression::TSAsExpression(a) => self.literal_with_functions(const_inner(a)?),
+            Expression::TSSatisfiesExpression(s) => self.literal_with_functions(&s.expression),
+            _ => None,
+        }
     }
 
     fn const_def(
@@ -161,7 +228,8 @@ impl<'s> Check<'s> {
         }
         let written = want.is_some();
         let ty = want.unwrap_or_else(|| x.ty.clone().value());
-        if let Ty::Fn(_) | Ty::Res(_) | Ty::Void = ty {
+        let held = holds_object(&ty);
+        if matches!(ty, Ty::Fn(_) | Ty::Res(_) | Ty::Void) || !held && self.holds_function(init) {
             return fail(
                 d.span,
                 "constants-from-literals",
@@ -170,7 +238,7 @@ impl<'s> Check<'s> {
         }
         widenings::in_expr(&self.t, &x, &mut self.widenings);
         let known = x.known.clone().filter(|_| !written);
-        let held = holds_object(&ty).then(|| self.held_const(name, d.span, frame, x, ty.deep()));
+        let held = held.then(|| self.held_const(name, d.span, frame, x, ty.deep()));
         Ok(ConstDef {
             init,
             ty,
@@ -285,6 +353,7 @@ impl<'s> Check<'s> {
                 }
                 Ok(())
             }
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => Ok(()),
             Expression::Identifier(id) => self.const_above(id, me),
             Expression::TSAsExpression(a) => self.const_shape(&a.expression, me),
             Expression::TSSatisfiesExpression(s) => self.const_shape(&s.expression, me),
@@ -311,7 +380,9 @@ impl<'s> Check<'s> {
                 format!("`{n}` cannot use itself"),
             );
         }
+        let function = self.fn_from.get(n).copied();
         let at = self.const_decls.get(n).map(|d| d.span.start);
+        let at = at.or(function.flatten());
         if at.zip(me).is_some_and(|(at, me)| at > me.span.start) {
             return fail(
                 id.span,
@@ -320,6 +391,9 @@ impl<'s> Check<'s> {
                     "`{n}` is declared further down: a constant uses only the constants above it"
                 ),
             );
+        }
+        if function.is_some() {
+            return Ok(());
         }
         match self.const_named(n, id.span)? {
             Some(_) => Ok(()),
@@ -336,6 +410,49 @@ impl<'s> Check<'s> {
 
     fn collection_made(&self, n: &NewExpression<'_>) -> bool {
         ident_of(&n.callee).is_some_and(|n| self.library_type(n).is_some())
+    }
+
+    pub(crate) fn texts_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Option<Expr>> {
+        let Expression::Identifier(id) = unparen(e) else {
+            return Ok(None);
+        };
+        let Ty::Array(el, seal, _) = want else {
+            return Ok(None);
+        };
+        if !seal.readonly() || !matches!(**el, Ty::Str | Ty::Lits(_)) || self.in_const {
+            return Ok(None);
+        }
+        if self.lookup(id)?.is_some() {
+            return Ok(None);
+        }
+        let Some(k) = self.const_named(id.name.as_str(), id.span)? else {
+            return Ok(None);
+        };
+        let Some(def) = self.consts[k].clone() else {
+            return Err(Fail::Told);
+        };
+        let texts = matches!(&def.ty, Ty::Array(own, ..) if matches!(**own, Ty::Str | Ty::Lits(_)));
+        if !texts || self.t.assignable(&def.ty.deep(), want) {
+            return Ok(None);
+        }
+        let key = (k, want.clone());
+        let made = match self.restated.get(&key) {
+            Some(made) => *made,
+            None => {
+                let (frame, x) = self.apart(written_list(def.init), Some(want), true)?;
+                let held = self.held_const(&id.name, id.span, frame, x, want.deep());
+                self.consts.push(Some(ConstDef {
+                    ty: want.clone(),
+                    written: true,
+                    known: None,
+                    held: Some(held),
+                    ..def
+                }));
+                self.restated.insert(key, self.consts.len() - 1);
+                self.consts.len() - 1
+            }
+        };
+        self.const_use(made, None, e.span()).map(Some)
     }
 
     pub(crate) fn const_use(&mut self, k: usize, exp: Option<&Ty>, span: Span) -> C<Expr> {
@@ -365,6 +482,14 @@ impl<'s> Check<'s> {
         }
         e.span = span;
         Ok(self.as_lits(e, exp))
+    }
+}
+
+fn written_list<'s>(e: &'s Expression<'s>) -> &'s Expression<'s> {
+    match unparen(e) {
+        Expression::TSAsExpression(a) => written_list(&a.expression),
+        Expression::TSSatisfiesExpression(s) => written_list(&s.expression),
+        e => e,
     }
 }
 

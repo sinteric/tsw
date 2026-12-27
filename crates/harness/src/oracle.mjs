@@ -316,8 +316,8 @@ function __arr(o, m, args) {
       if (o.length === 0) __trap("no first element to start with");
       return o[m](step);
     }
-    case "sort": return o.sort((a, b) => __order(f(a, b)));
-    case "toSorted": return o.toSorted((a, b) => __order(f(a, b)));
+    case "sort": return args.length === 0 ? o.sort() : o.sort((a, b) => __order(f(a, b)));
+    case "toSorted": return args.length === 0 ? o.toSorted() : o.toSorted((a, b) => __order(f(a, b)));
     case "at": return __none(o.at(Number(f)));
     case "push": return BigInt(o.push(...args));
     case "pop": return __none(o.pop());

@@ -11,6 +11,7 @@ use crate::typetab::Types;
 
 use super::arrows::Given;
 use super::awaits::write_async;
+use super::decl::Work;
 use super::expr::{read_early, root_ident};
 use super::flow::{Path, Root};
 use super::generators::no_function_here;
@@ -20,6 +21,14 @@ use super::rest::takes_rest;
 use super::undo::Made;
 use super::{C, Check, Closure, Frame, Goal, Name, Var, fail};
 
+fn asked_early<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "write-types",
+        "a type above asks for the type of this constant before anything says what this function returns: write its return type, `(x: T): R => ...`",
+    )
+}
+
 pub(crate) fn kept_in_env(t: &Ty) -> bool {
     let res = |t: &Ty| t.is_ptr() || matches!(t, Ty::Res(_));
     match t {
@@ -28,8 +37,9 @@ pub(crate) fn kept_in_env(t: &Ty) -> bool {
     }
 }
 
-struct Lift<'s> {
-    code: Code<'s>,
+#[derive(Clone)]
+pub(crate) struct Lift<'s> {
+    pub(crate) code: Code<'s>,
     me: Option<SymbolId>,
     sig: FnSig,
     ret: Option<Ty>,
@@ -47,6 +57,9 @@ impl<'s> Check<'s> {
         let Some(c) = &self.frames[at].closure else {
             return Ok(None);
         };
+        if at == 0 {
+            return Ok(None);
+        }
         let way = c.way;
         let found = match self.find(sym, at - 1, span)? {
             None => return Ok(None),
@@ -147,7 +160,7 @@ impl<'s> Check<'s> {
         let Some(c) = &self.frames[at].closure else {
             return Ok(None);
         };
-        if c.bare {
+        if c.bare || at == 0 {
             return Ok(None);
         }
         let way = c.way;
@@ -411,6 +424,15 @@ impl<'s> Check<'s> {
             if self.gfns.contains_key(n) {
                 return generic_value(n, at);
             }
+            if !self.fns_known && self.fn_from.contains_key(n) {
+                return fail(
+                    at,
+                    "write-types",
+                    format!(
+                        "a type above asks for the type of this constant before `{n}` is known: write the type of the constant"
+                    ),
+                );
+            }
             return fail(at, "known-name", format!("unknown `{n}`"));
         };
         self.settled(target)?;
@@ -627,6 +649,26 @@ impl<'s> Check<'s> {
     }
 
     fn lift(&mut self, l: Lift<'s>) -> C<Expr> {
+        let func = self.reserve(Rc::new(l.sig.clone()));
+        let at = l.at;
+        if self.in_const && l.ret.as_ref().is_some_and(|t| !self.t.open(t)) {
+            let ty = Ty::Fn(self.t.fn_index(l.sig.clone()));
+            self.push_job(func, Work::Value(Box::new(l)));
+            return Ok(Expr::new(Kind::Closure(func), ty, at));
+        }
+        if self.in_const && !self.fns_known {
+            return asked_early(at);
+        }
+        let outer = std::mem::replace(&mut self.in_const, false);
+        let made = self.value_code(func, l);
+        self.in_const = outer;
+        let made = made?;
+        let ty = Ty::Fn(self.t.fn_index((*self.sigs[func]).clone()));
+        self.done[func] = Some(made);
+        Ok(Expr::new(Kind::Closure(func), ty, at))
+    }
+
+    pub(crate) fn value_code(&mut self, func: FuncId, l: Lift<'s>) -> C<Func> {
         let Lift {
             code,
             me,
@@ -637,12 +679,13 @@ impl<'s> Check<'s> {
             at,
             goal,
         } = l;
-        let func = self.reserve(Rc::new(sig.clone()));
         let mut fr = Frame::new();
-        fr.class = self.fr().class;
         fr.asy = sig.asy;
-        if code.is_arrow() {
-            fr.flow = self.fr().flow.of_constants();
+        if let Some(outer) = self.frames.last() {
+            fr.class = outer.class;
+            if code.is_arrow() {
+                fr.flow = outer.flow.of_constants();
+            }
         }
         fr.closure = Some(Closure {
             start: match code {
@@ -690,11 +733,10 @@ impl<'s> Check<'s> {
         if code.passes() {
             self.passes.insert(func);
         }
-        self.done[func] = Some(match code.generator() {
+        Ok(match code.generator() {
             true => self.in_steps(made, given),
             false => made,
-        });
-        Ok(Expr::new(Kind::Closure(func), Ty::Fn(ty), at))
+        })
     }
 
     fn frozen_name(&mut self, e: &'s Expression<'s>) -> C<Option<&'s IdentifierReference<'s>>> {

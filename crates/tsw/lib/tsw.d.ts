@@ -229,6 +229,7 @@ interface ReadonlyArray<T> {
   toSpliced(start: i64, count?: i64, ...items: T[]): T[];
   toReversed(): T[];
   toSorted(compare: (a: T, b: T) => i64): T[];
+  toSorted(this: readonly string[]): T[];
   forEach(visit: (value: T, index: i64) => void): void;
   map<U>(change: (value: T, index: i64) => U): U[];
   flatMap<U>(change: (value: T, index: i64) => readonly U[]): U[];
@@ -258,6 +259,7 @@ interface Array<T> extends ReadonlyArray<T> {
   fill(value: T, start?: i64, end?: i64): T[];
   reverse(): T[];
   sort(compare: (a: T, b: T) => i64): T[];
+  sort(this: readonly string[]): T[];
 }
 
 interface RegExpExecArray extends Array<string> {

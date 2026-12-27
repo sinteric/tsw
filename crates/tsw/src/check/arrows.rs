@@ -422,8 +422,13 @@ impl<'s> Check<'s> {
         goal: Goal,
         span: Span,
     ) -> C<Handed> {
-        if goal == Goal::Test
+        if goal != Goal::Nothing
             && let Some(made) = self.by_boolean(e, &given[0].fact)?
+        {
+            return Ok(made);
+        }
+        if goal == Goal::Value
+            && let Some(made) = self.by_string(e, &given[0].fact)?
         {
             return Ok(made);
         }
@@ -490,7 +495,13 @@ impl<'s> Check<'s> {
                 return no_function_here(f, "write the callback as an arrow function: `x => ...`");
             }
             other => {
-                let x = self.expr(other, None)?;
+                let place = self.t.fn_index(FnSig {
+                    params: given.iter().map(|g| g.fact.ty.clone()).collect(),
+                    ret: want.cloned().unwrap_or(Ty::Open),
+                    asy: false,
+                });
+                let call = matches!(other, Expression::CallExpression(_));
+                let x = self.expr(other, call.then_some(&Ty::Fn(place)))?;
                 self.value_back(x, e, given, span)?
             }
         };

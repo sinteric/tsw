@@ -53,6 +53,10 @@ pub(crate) fn key_name<'s>(k: &PropertyKey<'s>) -> Option<&'s str> {
     }
 }
 
+fn worked_out(p: &ObjectPropertyKind<'_>) -> bool {
+    matches!(p, ObjectPropertyKind::ObjectProperty(p) if p.key.is_computed())
+}
+
 pub(crate) fn lasting(x: &Expr) -> Option<Known> {
     let number = match &x.ty {
         Ty::Null(t, _) => t.num().is_some(),
@@ -70,9 +74,14 @@ fn copy_part(c: Copied, st: usize, takes: Vec<Moved>) -> Part {
 }
 
 impl<'s> Check<'s> {
-    fn items(&mut self, o: &'s ObjectExpression<'s>, want: Option<&Ty>) -> C<Vec<Item<'s>>> {
+    fn items(
+        &mut self,
+        o: &'s ObjectExpression<'s>,
+        given: &'s [ObjectPropertyKind<'s>],
+        want: Option<&Ty>,
+    ) -> C<Vec<Item<'s>>> {
         let mut out: Vec<Item<'s>> = vec![];
-        for p in &o.properties {
+        for p in given {
             let p = match p {
                 ObjectPropertyKind::SpreadProperty(s) => {
                     let one = self.copied(&s.argument, want)?;
@@ -211,7 +220,22 @@ impl<'s> Check<'s> {
         if let Some(x) = self.rigid_object(o)? {
             return Ok(x);
         }
-        let items = self.items(o, want)?;
+        let given = o.properties.iter().rposition(|p| !worked_out(p));
+        let (given, keyed) = o.properties.split_at(given.map_or(0, |last| last + 1));
+        if !given.is_empty() && !keyed.is_empty() {
+            let made = self.object_from(o, given, want)?;
+            return self.keyed_literal(made, keyed, o.span);
+        }
+        self.object_from(o, &o.properties, want)
+    }
+
+    fn object_from(
+        &mut self,
+        o: &'s ObjectExpression<'s>,
+        given: &'s [ObjectPropertyKind<'s>],
+        want: Option<&Ty>,
+    ) -> C<Expr> {
+        let items = self.items(o, given, want)?;
         let mut tag = None;
         let known = match want {
             Some(Ty::Struct(i, _)) => Some(*i),
@@ -284,7 +308,7 @@ impl<'s> Check<'s> {
         if let Some(want) = exp.filter(|t| self.numbered(t)) {
             return self.record_literal(o, &want.there().deep());
         }
-        let items = self.items(o, None)?;
+        let items = self.items(o, &o.properties, None)?;
         let like = match exp {
             Some(Ty::Struct(st, _)) => Some(*st),
             _ => None,
@@ -420,7 +444,7 @@ impl<'s> Check<'s> {
         if self.numbered(want) {
             return self.record_literal(o, want.there());
         }
-        let items = self.items(o, Some(want))?;
+        let items = self.items(o, &o.properties, Some(want))?;
         let picked;
         let want = match want.there() {
             Ty::Union(u, ro) | Ty::Cases(u, _, ro) => {
@@ -789,7 +813,9 @@ impl<'s> Check<'s> {
                     "`null` needs a type: write the type of the object, `const o: T = { ... }`",
                 );
             }
-            Ty::Void => return fail(x.span, "void-is-not-a-value", "void value"),
+            _ if self.holds_nothing(&x.ty) => {
+                return fail(x.span, "void-is-not-a-value", "void value");
+            }
             _ => {}
         }
         let own = x.known.as_ref().filter(|k| !k.fresh && !k.is_empty());

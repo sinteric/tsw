@@ -874,7 +874,9 @@ export function count(): i64 {
 
 ### `void-is-not-a-value`
 
-A function that returns nothing gives no value to keep or to pass.
+A function that returns nothing gives no value to keep or to pass. A generic
+function that calls one it was given, `retry(() => save())`, may have `void`
+as its type argument, and passes on that there is nothing.
 
 ```ts reject void-is-not-a-value
 type Done = { result: void };
@@ -2319,7 +2321,8 @@ export function second(n: i64): i64 {
 
 In JavaScript `new Array(n)` has `n` places that hold nothing, and reading one
 gives `undefined`. Here every place holds a value: fill the new list at once,
-make each value from its place, or start empty and `push`.
+make each value from its place, or start empty and `push`. `Array(n)` without
+`new` is the same list, written `new Array(n)`.
 
 ```ts reject new-array
 export function squares(n: i64): i64[] {
@@ -2879,6 +2882,7 @@ An object has the fields that its type names, so a key may read or set one only
 when its type says which names it may be. A `string` may be any text: a
 `Record` or a `Map` finds a value by one, and says when there is none. Fields
 of different types are set by their names, since one value does not fit them all.
+A copy with one field changed names it the same way, `{ ...counts, [op.kind]: 1 }`.
 
 ```ts reject key-of-object
 const PIXELS = { small: 12, large: 20 };
@@ -3839,7 +3843,10 @@ export function run(n: i64): i64 {
 
 `as` looks at one value when the program runs. What a list or an object holds,
 and what a function takes, it would have to take on trust, so a list of strings
-is not said to be a list of sizes: each of them is.
+is not said to be a list of sizes: each of them is. The other way there is
+nothing to check: `(ROLES as readonly string[]).includes(text)` reads a constant
+list of literals as strings. `Object.fromEntries(..) as Record<Role, i64>` looks
+that every named key is there, and stops the program when one is not.
 
 ```ts reject as-checks-one-value
 type Size = "small" | "large";
@@ -4118,8 +4125,10 @@ export function add(total: i64, n: i64): i64 {
 
 ### `constants-from-literals`
 
-A module constant is built from literals and the constants above it. Compute
-anything else inside a function.
+A module constant is built from literals, functions and the constants above it.
+Compute anything else inside a function. A function in one, alone or in a table
+such as `{ add: (a: i64, b: i64) => a + b }`, runs when it is called, so it may
+use every function and constant of the module.
 
 ```ts reject constants-from-literals
 function base(): i64 {
@@ -5247,6 +5256,8 @@ if (late(open[0] ?? first)) { ... }
   `Row[]`, and so is `rows.filter(isRow)` with a function that returns
   `r is Row`, see [Type guards](#type-guards). `rows.filter(Boolean)` keeps
   what is true as a condition, and gives a `Row[]` too.
+- `xs.map(String)` writes each element as text, as `${x}` does, and
+  `xs.map(Boolean)` tells of each one whether it is true as a condition.
 - `reduce` and `reduceRight` without a start value start from the first or the
   last element. An empty list has none, and stops the program, where
   JavaScript throws.
@@ -5426,9 +5437,10 @@ export function letters(word: string): i64 {
 
 ### `sort-compares`
 
-Unlike JavaScript, `sort` and `toSorted` need a compare function. Without one,
-JavaScript compares the elements as text, so `[10, 9, 1].sort()` gives
-`[1, 10, 9]`.
+`sort()` and `toSorted()` without a function compare as text, so in JavaScript
+`[10, 9, 1].sort()` gives `[1, 10, 9]`. They take no function only for a list
+of strings, `names.sort()`, which goes by the characters' numbers as in
+JavaScript; every other list needs a compare function.
 
 ```ts reject sort-compares
 export function smallest(n: i64): i64 {
@@ -6927,7 +6939,9 @@ export function run(n: i64): string {
 
 `never` is the type of what a function that always throws returns, and may be
 the type of a parameter. Nothing holds it, so no variable, field or list has
-it, and it does not cross to the host.
+it, and it does not cross to the host. As a type argument it says that a value
+is never there: a `Result<never>`, made by a function that only fails, goes
+where a `Result<i64>` is asked for.
 
 ```ts reject never-in-functions
 type Failed = { code: never };
@@ -7617,6 +7631,9 @@ export function f(): i64 {
 
 ### `outside-constraint`
 
+What a parameter `extends` is what every type argument must be. `object` is any
+object, list or function, so `T extends object` refuses a number and a text.
+
 ```ts reject outside-constraint
 function longest<T extends { length: i64 }>(a: T, b: T): T {
   return a.length < b.length ? b : a;
@@ -7659,7 +7676,9 @@ export function f(): i64 {
 
 ### `write-type-arguments`
 
-A type parameter that no argument tells is written at the call. So is one
+A type parameter that no argument tells is written at the call. An empty list
+or a `null` inside an argument tells nothing, and what stands beside it does:
+`depth({ value: 4, kids: [] })`. So is one
 whose argument was narrowed just before, `cell<Size>(s)` after
 `if (s === "small")`, since the call would be made for `"small"` alone.
 

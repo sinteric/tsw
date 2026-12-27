@@ -36,6 +36,7 @@ pub(crate) struct Mark {
     classes: usize,
     resources: usize,
     hosts: usize,
+    consts: usize,
     frames: Vec<FrameMark>,
     pub(crate) flow: Option<Flow>,
 }
@@ -60,6 +61,7 @@ impl Check<'_> {
             classes: self.t.classes.len(),
             resources: self.t.resources.len(),
             hosts: self.hosts.len(),
+            consts: self.consts.len(),
             frames: self
                 .frames
                 .iter()
@@ -73,6 +75,29 @@ impl Check<'_> {
                 .collect(),
             flow: self.frames.last().map(|f| f.flow.clone()),
         }
+    }
+
+    fn keep_types(&mut self, m: &mut Mark) {
+        let types = self.made.split_off(m.made);
+        let (types, code): (Vec<_>, Vec<_>) = types
+            .into_iter()
+            .partition(|made| matches!(made, Made::Type(..)));
+        self.made.extend(types);
+        m.made = self.made.len();
+        self.made.extend(code);
+        m.structs = self.t.structs.len();
+        m.unions = self.t.unions.len();
+        m.inline_structs = self.inline_structs.len();
+        m.inline_unions = self.inline_unions.len();
+        m.lits = self.t.lits.len();
+        m.params = self.t.params.borrow().len();
+    }
+
+    fn types_stand_alone(&self, m: &Mark) -> bool {
+        self.t.classes.len() == m.classes
+            && self.t.resources.len() == m.resources
+            && self.consts.len() == m.consts
+            && self.t.untyped.values().all(|f| *f < m.funcs)
     }
 
     pub(crate) fn undo(&mut self, m: &Mark) {
@@ -123,6 +148,9 @@ impl Check<'_> {
         self.t.classes.truncate(m.classes);
         self.t.resources.truncate(m.resources);
         self.hosts.truncate(m.hosts);
+        self.consts.truncate(m.consts);
+        self.const_names.retain(|_, k| *k < m.consts);
+        self.restated.retain(|_, k| *k < m.consts);
         let funcs = m.funcs;
         for (f, at) in self.frames.iter_mut().zip(&m.frames) {
             if f.locals.len() > at.locals || f.fns.len() > at.fns {
@@ -162,5 +190,18 @@ impl<'s> Check<'s> {
                 None
             }
         }
+    }
+
+    pub(crate) fn type_only(&mut self, f: impl FnOnce(&mut Self) -> C<Ty>) -> Option<Ty> {
+        let mut m = self.mark();
+        let ty = self.tried(f)?;
+        if self.types_stand_alone(&m) {
+            self.keep_types(&mut m);
+            self.undo(&m);
+        } else if let (Some(f), Some(flow)) = (self.frames.last_mut(), m.flow) {
+            self.numbers.truncate(m.numbers);
+            f.flow = flow;
+        }
+        Some(ty)
     }
 }

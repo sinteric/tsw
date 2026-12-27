@@ -195,6 +195,11 @@ impl<'c> Out<'c> {
                 self.e(I::I32Load(ma(off + 8, 2)));
             }
             Ty::Num(n) | Ty::Nums(n, _) => self.e(n.load(off)),
+            Ty::Void | Ty::NullLit => self.e(I::Drop),
+            Ty::Never => {
+                self.e(I::Drop);
+                self.trap(TrapKind::Assert);
+            }
             _ => self.e(I::I32Load(ma(off, 2))),
         }
     }
@@ -215,6 +220,7 @@ impl<'c> Out<'c> {
                 self.e(I::I32Store(ma(off + 8, 2)));
             }
             Ty::Num(n) | Ty::Nums(n, _) => self.e(n.store(off)),
+            t if t.vals().is_empty() => self.e(I::Drop),
             _ => self.e(I::I32Store(ma(off, 2))),
         }
     }

@@ -6,12 +6,14 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
+use crate::CompileError;
 use crate::ir::{Expr, FuncId, Kind, Shape, Stmt, StmtKind, Target, Wait};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::decl::Work;
 use super::flow::Fact;
+use super::rigid::holds;
 use super::together::adds_no_wait;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, Returns, fail};
@@ -241,7 +243,7 @@ impl<'s> Check<'s> {
                 self.finish(func, done);
                 continue;
             }
-            self.diags.truncate(told);
+            self.forget_told(at, told);
             self.numbers.truncate(numbers);
             self.drop_values(made);
             for f in needs {
@@ -256,6 +258,13 @@ impl<'s> Check<'s> {
                 stack.push((job, false));
             }
         }
+    }
+
+    fn forget_told(&mut self, job: usize, before: usize) {
+        let own = self.jobs[job].code_span();
+        let elsewhere = |e: &CompileError| own.is_some_and(|own| !holds(own, e));
+        let kept: Vec<CompileError> = self.diags.drain(before..).filter(elsewhere).collect();
+        self.diags.extend(kept);
     }
 
     pub(crate) fn keep_widened(&mut self, generic: bool) -> bool {
@@ -556,7 +565,7 @@ impl<'s> Check<'s> {
             }
         };
         self.returning().from.push(Origin::of(a));
-        if x.ty == Ty::Void {
+        if self.holds_nothing(&x.ty) {
             return fail(a.span(), "void-is-not-a-value", "void value");
         }
         let was_empty = found.as_ref().is_some_and(no_element);

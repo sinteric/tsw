@@ -20,7 +20,7 @@ struct Slots {
 }
 
 impl<'c> Out<'c> {
-    fn caps(&self, f: FuncId) -> &'c [Capture] {
+    pub(crate) fn caps(&self, f: FuncId) -> &'c [Capture] {
         match &self.func(f).shape {
             Shape::Value { caps, .. } => caps,
             _ => &[],

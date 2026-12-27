@@ -166,6 +166,14 @@ function tsw$Array$reduceRight<T, U>(xs: readonly T[], step: (total: U, value: T
   return total;
 }
 
+function tsw$Array$sort$texts<T>(xs: T[]): T[] {
+  return xs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function tsw$Array$toSorted$texts<T>(xs: readonly T[]): T[] {
+  return xs.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 function tsw$Array$reduceRight$first<T>(xs: readonly T[], step: (total: T, value: T, index: i64) => T): T {
   assert(xs.length > 0);
   let total = tsw$at(xs, xs.length - 1);

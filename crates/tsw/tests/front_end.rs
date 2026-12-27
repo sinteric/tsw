@@ -148,3 +148,36 @@ fn a_value_named_like_the_library_hides_it() {
     );
     assert!(tsw::compile(&kept).is_ok());
 }
+
+#[test]
+fn a_body_with_an_error_that_others_wait_for_is_refused() {
+    let src = "export class LruCache<K, V> {
+  private misses = 0;
+  constructor(private readonly capacity: number, private readonly onEvict?: (key: K, value: V) => void) {
+  }
+  get hitRate(): number {
+    const total = this.hits + this.misses;
+  }
+  get(key: K): V | undefined {
+    if (this.entries.size > this.capacity) {
+      if (oldest) {
+      }
+    }
+  }
+}
+function memoize<A, R>(fn: (arg: A) => R): (arg: A) => R {
+  const cache = new LruCache<A, { value: R }>(100);
+  return (arg) => {
+    const hit = cache.get(arg);
+    const value = fn(arg);
+  };
+}
+export function demo(n: number): number {
+  const c = new LruCache<string, number>(2, (k) => evicted.push(k));
+}
+";
+    let Err(e) = tsw::compile(src) else {
+        panic!("the program is refused");
+    };
+    assert_eq!((e.line, e.rule), (8, Some("no-undefined")));
+}

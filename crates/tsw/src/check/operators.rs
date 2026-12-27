@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use oxc_ast::ast::{
-    ClassElement, IdentifierReference, PropertyKey, TSIndexedAccessType, TSInterfaceDeclaration,
-    TSLiteral, TSSignature, TSType, TSTypeAnnotation, TSTypeName, TSTypeOperator, TSTypeQuery,
-    TSTypeQueryExprName,
+    ClassElement, IdentifierReference, ObjectPropertyKind, PropertyKey, TSIndexedAccessType,
+    TSInterfaceDeclaration, TSLiteral, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
+    TSTypeOperator, TSTypeQuery, TSTypeQueryExprName,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -14,6 +14,7 @@ use crate::types::{MAX_TYPE_DEPTH, Rigid, Ro, Ty};
 use super::flow::{Fact, Path, Root};
 use super::generic::GenCx;
 use super::objects::{Body, bare, parts_of};
+use super::objlit::key_name;
 use super::{C, Check, Fail, Name, fail};
 
 pub(crate) const KEYS_RULE: &str = "keys-of-a-type";
@@ -144,6 +145,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn keyof(&mut self, o: &'s TSTypeOperator<'s>) -> C<Ty> {
+        if let Some(names) = self.keys_shown(&o.type_annotation) {
+            return Ok(Ty::Lits(self.t.lit_set(names)));
+        }
         let t = self.resolve(&o.type_annotation)?;
         if let Ty::Param(_) = t {
             return Ok(self.t.rigid(Rigid::Keys(t), None));
@@ -160,6 +164,29 @@ impl<'s> Check<'s> {
             );
         }
         Ok(Ty::Lits(self.t.lit_set(names)))
+    }
+
+    fn keys_shown(&self, t: &'s TSType<'s>) -> Option<Vec<String>> {
+        let TSType::TSTypeQuery(q) = bare(t) else {
+            return None;
+        };
+        let TSTypeQueryExprName::IdentifierReference(id) = &q.expr_name else {
+            return None;
+        };
+        let n = id.name.as_str();
+        if self.local_fact(id).is_some() || self.const_names.contains_key(n) {
+            return None;
+        }
+        let d = self.const_decls.get(n)?;
+        let init = d.init.as_ref().filter(|_| d.type_annotation.is_none())?;
+        self.literal_with_functions(init)?
+            .properties
+            .iter()
+            .map(|p| match p {
+                ObjectPropertyKind::ObjectProperty(p) => key_name(&p.key).map(str::to_owned),
+                _ => None,
+            })
+            .collect()
     }
 
     pub(crate) fn keys_of(&mut self, t: &Ty, what: &str, span: Span) -> C<Vec<String>> {

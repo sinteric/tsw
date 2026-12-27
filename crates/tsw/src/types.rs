@@ -361,7 +361,7 @@ impl Ty {
     }
     pub(crate) fn vals(&self) -> Vec<ValType> {
         match self {
-            Ty::Void | Ty::NullLit | Ty::Never => vec![],
+            Ty::Void | Ty::NullLit | Ty::Never | Ty::Open => vec![],
             Ty::Null(t, _) if t.is_ptr() => vec![ValType::I32],
             Ty::Null(t, _) => vec![t.scalar_vt().unwrap(), ValType::I32],
             t if t.is_ptr() => vec![ValType::I32],

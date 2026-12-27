@@ -37,6 +37,12 @@ fn takes_hint(e: &Expression<'_>) -> bool {
 impl<'s> Check<'s> {
     pub(crate) fn cast(&mut self, a: &'s TSAsExpression<'s>) -> C<Expr> {
         let want = self.resolve(&a.type_annotation)?;
+        if let Some(x) = self.texts_as(&a.expression, &want)? {
+            return Ok(x);
+        }
+        if let Some(x) = self.whole_record(&a.expression, &want, a.span)? {
+            return Ok(x);
+        }
         let hint = takes_hint(&a.expression).then_some(&want);
         let x = self.expr(&a.expression, hint)?;
         let (own, known) = want.clone().opened();
@@ -49,7 +55,7 @@ impl<'s> Check<'s> {
             let kind = Kind::Cast(Box::new(x), want);
             return Ok(Expr::new(kind, own, a.span).with(known));
         }
-        if is_unknown(&x.ty) || self.unknown_whole(&Fact::of(&x)) {
+        if self.was_unknown(&x) {
             let (at, to) = (a.expression.span(), a.type_annotation.span());
             self.cast_unknown(&x, &want, (at, to))?;
         }
@@ -68,6 +74,12 @@ impl<'s> Check<'s> {
                 self.name(&want)
             ),
         )
+    }
+
+    fn was_unknown(&self, x: &Expr) -> bool {
+        is_unknown(&x.ty)
+            || self.unknown_whole(&Fact::of(x))
+            || self.t.parts(x.ty.there()).contains(&Ty::Made)
     }
 
     fn may_be(&self, x: &Expr, want: &Ty) -> bool {

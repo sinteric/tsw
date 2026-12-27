@@ -231,12 +231,45 @@ impl<'s> Check<'s> {
     fn answer(&mut self, a: &Ask<'s>) -> C<()> {
         for (i, t) in a.args.iter().enumerate() {
             if let Some(needs) = a.params.needs(i) {
-                let need = self.in_gen(a.inside.clone(), |s| s.resolve(needs))?;
+                let need = self.in_gen(a.inside.clone(), |s| s.need_type(needs))?;
                 let what = format!("{}` of `{}", a.params.names[i], a.name);
+                if matches!(bare(needs), TSType::TSObjectKeyword(_)) {
+                    self.is_an_object(&what, t, a.span)?;
+                    continue;
+                }
                 self.in_gen(a.from.clone(), |s| s.meets_need(&what, t, &need, a.span))?;
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn need_type(&mut self, t: &'s TSType<'s>) -> C<Ty> {
+        match bare(t) {
+            TSType::TSObjectKeyword(_) => self.literal_type(&[]),
+            _ => self.resolve(t),
+        }
+    }
+
+    fn is_an_object(&self, what: &str, t: &Ty, span: Span) -> C<()> {
+        let object = matches!(
+            self.t.bound(t),
+            Ty::Struct(..)
+                | Ty::Union(..)
+                | Ty::Cases(..)
+                | Ty::Made
+                | Ty::Array(..)
+                | Ty::Fn(_)
+                | Ty::Res(_)
+                | Ty::Never
+        );
+        if object {
+            return Ok(());
+        }
+        fail(
+            span,
+            "outside-constraint",
+            format!("`{what}` extends object, and {} is not one", self.name(t)),
+        )
     }
 
     pub(crate) fn meets_need(&self, what: &str, t: &Ty, need: &Ty, span: Span) -> C<()> {
@@ -303,14 +336,14 @@ impl<'s> Check<'s> {
             }
             t if mentions(t, &params.names) => false,
             t => {
-                let need = self.tried(|s| s.resolve(t));
+                let need = self.tried(|s| s.need_type(t));
                 need.is_some_and(|t| self.t.parts(t.there()).iter().any(plain))
             }
         }
     }
 
     pub(crate) fn written_types(&mut self, ta: &'s TSTypeParameterInstantiation<'s>) -> C<Vec<Ty>> {
-        ta.params.iter().map(|p| self.resolve(p)).collect()
+        ta.params.iter().map(|p| self.result_type(p)).collect()
     }
 }
 

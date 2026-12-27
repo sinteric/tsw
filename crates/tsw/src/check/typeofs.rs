@@ -114,7 +114,7 @@ impl<'s> Check<'s> {
         let own = x.ty.clone();
         let x = self.apparent(x);
         match x.ty {
-            Ty::Void => fail(e.span(), "void-is-not-a-value", "void value"),
+            _ if self.holds_nothing(&x.ty) => fail(e.span(), "void-is-not-a-value", "void value"),
             _ => Ok((x, own)),
         }
     }

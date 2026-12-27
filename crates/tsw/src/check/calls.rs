@@ -197,7 +197,8 @@ impl<'s> Check<'s> {
             if name == PATTERN && self.free_name(name) {
                 return self.made_pattern(&c.arguments, c.span);
             }
-            if c.type_arguments.is_some() && name != json::PARSE {
+            let array = name == "Array" && self.free_name(name);
+            if c.type_arguments.is_some() && name != json::PARSE && !array {
                 return no_type_args(c.span, &format!("`{name}`"));
             }
             if builtin(name)
@@ -209,6 +210,14 @@ impl<'s> Check<'s> {
                 Some(t) => (t, vec![]),
                 None => {
                     self.js_bytes_called(c)?;
+                    if array {
+                        return fail_fix(
+                            c.span,
+                            "new-array",
+                            "a list with places is made with `new`: `new Array(n).fill(value)`",
+                            Some((Span::empty(c.span.start), "new ".into())),
+                        );
+                    }
                     return fail(c.span, "known-name", format!("unknown function `{name}`"));
                 }
             }
@@ -251,6 +260,12 @@ impl<'s> Check<'s> {
             }
             "drop" => self.drop_call(c, args)?,
             "String" => self.string_call(c, args)?,
+            "Boolean" => {
+                let [a] = args else {
+                    return takes(c.span, "`Boolean`", 1);
+                };
+                self.tested(a)?
+            }
             "decimal" | "parseDecimal" | "toDecimal" => self.dec_builtin(c, name, args)?,
             "parseI64" | "parseF64" => self.parse_call(c, name, args)?,
             "isNaN" | "isFinite" => return self.number_test(c, name, args.len()),
