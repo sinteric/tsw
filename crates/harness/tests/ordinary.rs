@@ -27,6 +27,7 @@ const COMPILE_ONCE_FIXED: &[&str] = &[
     "ranking",
     "rate-limit",
     "stock-count",
+    "text-diff",
 ];
 
 const MOST_FIXES: usize = 50;

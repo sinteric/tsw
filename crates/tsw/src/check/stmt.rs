@@ -9,7 +9,7 @@ use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Nil, Ty};
 
-use super::assign::{Gives, from_element};
+use super::assign::Gives;
 use super::chosen::alone;
 use super::cond::Test;
 use super::destructure::Holds;
@@ -341,7 +341,7 @@ impl<'s> Check<'s> {
         let known = x.known.clone().filter(|k| !(mutable && k.fresh));
         let new = NewVar {
             mutable,
-            read: written.is_none() && from_element(&x),
+            read: written.is_none() && self.is_an_element(&x),
             known: known.filter(|_| written.is_none()),
             fixed: if mutable || written.is_some() {
                 None

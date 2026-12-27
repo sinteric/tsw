@@ -7,7 +7,7 @@ use crate::library::shown;
 use crate::syntax::unparen;
 use crate::types::{Nil, Ro, Ty};
 
-use super::accessors::{always_there, plain};
+use super::accessors::plain;
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::regex::PATTERN;
@@ -46,6 +46,7 @@ impl<'s> Check<'s> {
             Ty::Null(..) => {
                 let on = self.text(span).strip_suffix(name);
                 let on = on.and_then(|on| on.strip_suffix('.')).unwrap_or_default();
+                let on = Span::new(span.start, span.start + on.len() as u32);
                 return self.null_part(ot, span, on);
             }
             Ty::Mix(..) => return self.parts_at(ot, name, span),
@@ -170,24 +171,20 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn maybe_null<T>(&self, t: &Ty, span: Span) -> C<T> {
-        self.null_part(t, span, self.text(span))
+        self.null_part(t, span, span)
     }
 
-    fn null_part<T>(&self, t: &Ty, span: Span, on: &str) -> C<T> {
+    fn null_part<T>(&self, t: &Ty, span: Span, on: Span) -> C<T> {
         if self.holds_unknown(t) {
             return self.one_part_first(t, span);
         }
-        fail(
-            span,
-            "index-is-nullable",
-            format!(
-                "{} may be {}: {}{}",
-                self.name(t),
-                nothing(t),
-                self.how_to_check(t, span),
-                always_there(on)
-            ),
-        )
+        let msg = format!(
+            "{} may be {}: {}",
+            self.name(t),
+            nothing(t),
+            self.how_to_check(t, span)
+        );
+        self.fail_marked((span, "index-is-nullable"), &msg, on)
     }
 
     pub(crate) fn has_method(&self, ot: &Ty, name: &str) -> bool {
@@ -415,7 +412,13 @@ impl<'s> Check<'s> {
             let x = self.keyed_get(on, c)?;
             return self.maybe_known(c, x);
         }
+        if let Ty::Null(..) = on.ty {
+            return self.maybe_null(&on.ty, c.object.span());
+        }
         let el = self.indexed(&on.ty, c.span)?.or_null();
+        if self.past_the_end(&on) {
+            self.assumed_there.insert(c.span);
+        }
         let at = self.list_place(&c.expression)?;
         if let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..]) {
             match self.surely_at(on, f64::from_bits(*i), c.span)? {
@@ -446,6 +449,7 @@ impl<'s> Check<'s> {
     }
 
     fn character(&mut self, on: Expr, c: &'s ComputedMemberExpression<'s>) -> C<Expr> {
+        self.assumed_there.insert(c.span);
         let args = vec![self.convert(on, &Ty::Str), self.list_place(&c.expression)?];
         let kind = Kind::Lib(Lib::Text(StrOp::At), args);
         self.maybe_known(c, Expr::new(kind, Ty::Str.or(Some(Nil::Null)), c.span))
@@ -454,7 +458,7 @@ impl<'s> Check<'s> {
     pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Fact> {
         match t {
             Ty::Array(..) => Ok(Fact::element(t)),
-            Ty::Null(..) => self.null_part(t, span, ""),
+            Ty::Null(..) => self.maybe_null(t, span),
             Ty::Str | Ty::Lits(_) => fail(
                 span,
                 "index-arrays",

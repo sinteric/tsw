@@ -80,7 +80,7 @@ export function run(p: P, q: P | null, s: string): i64 {
         errors(src),
         [
             "4:11 known-field",
-            "5:11 index-is-nullable",
+            "5:20 index-is-nullable",
             "6:9 destructure-names",
             "7:9 destructure-names",
             "8:18 destructure-names",

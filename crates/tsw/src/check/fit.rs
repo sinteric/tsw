@@ -7,7 +7,7 @@ use crate::mixes::unfolded;
 use crate::syntax::{float_lit, unparen};
 use crate::types::{Nil, Num, Ty};
 
-use super::accessors::always_there;
+use super::echoes::MAY_BE_NULL;
 use super::equal::MISSING;
 use super::flow::Fact;
 use super::unknown::is_unknown;
@@ -187,11 +187,11 @@ impl<'s> Check<'s> {
             }
             (t, w) if is_unknown(t) => (super::parts::RULE, self.unknown_as(w, self.text(span))),
             (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
-                "index-is-nullable",
+                MAY_BE_NULL,
                 format!(
                     " ({}, or use `??`{})",
                     self.how_to_check(t, span),
-                    always_there(self.text(span))
+                    self.always_there(span)
                 ),
             ),
             (Ty::Num(Num::I64), Ty::Num(k)) => (
@@ -229,10 +229,13 @@ impl<'s> Check<'s> {
             }
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
-        fail(
+        fail_fix(
             span,
             rule,
             format!("expected {}, got {}{hint}", self.name(want), self.name(t)),
+            (rule == MAY_BE_NULL)
+                .then(|| self.say_there(span))
+                .flatten(),
         )
     }
 

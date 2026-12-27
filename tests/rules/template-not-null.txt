@@ -1,1 +1,2 @@
-3:19: i64 | null may be null, and only what is there can be written as text: check `!== null` first, or use `??` [template-not-null]
+3:19: i64 | null may be null, and only what is there can be written as text: check `!== null` first, or use `??`, or `a[1]!` when it is always there, which stops the program if it is not [template-not-null]
+fix 3:23: `` -> `!`

@@ -1,1 +1,2 @@
-3:10: i64 | null may be null: check `!== null` first, or use `??` [index-is-nullable]
+3:10: i64 | null may be null: check `!== null` first, or use `??`, or `xs[1]!` when it is always there, which stops the program if it is not [index-is-nullable]
+fix 3:15: `` -> `!`

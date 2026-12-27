@@ -129,11 +129,9 @@ impl<'s> Check<'s> {
                 } else {
                     format!("const f = {shown}; if (f {test}) {{ f(...); }}")
                 };
-                fail(
-                    callee.span(),
-                    "index-is-nullable",
-                    format!("`{shown}` is {}: check it first, `{check}`", self.name(t)),
-                )
+                let msg = format!("`{shown}` is {}: check it first, `{check}`", self.name(t));
+                let at = callee.span();
+                self.fail_marked((at, "index-is-nullable"), &msg, at)
             }
             _ => fail(
                 callee.span(),

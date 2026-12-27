@@ -77,24 +77,6 @@ pub(crate) struct Spot<'s> {
     pub(crate) touches: Vec<Path<'s>>,
 }
 
-pub(crate) fn from_element(x: &Expr) -> bool {
-    match &x.kind {
-        Kind::Index(..) => true,
-        Kind::After(first, given) => {
-            let Kind::Local(id) = given.kind else {
-                return false;
-            };
-            first.iter().any(|s| match &s.kind {
-                StmtKind::Let(l, x) | StmtKind::Set(Place::Local(l), x) => {
-                    *l == id && from_element(x)
-                }
-                _ => false,
-            })
-        }
-        _ => false,
-    }
-}
-
 fn operator(op: AssignmentOperator) -> Option<Option<B>> {
     use AssignmentOperator as A;
     Some(match op {
@@ -310,7 +292,7 @@ impl<'s> Check<'s> {
         }
         if let Some(at) = v.read
             && matches!(self.own(&x).ty, Ty::Null(..) | Ty::NullLit)
-            && !from_element(&x)
+            && !self.is_an_element(&x)
         {
             let ty = self.name(self.local_ty(root));
             return fail_fix(
@@ -404,6 +386,9 @@ impl<'s> Check<'s> {
                 if by.sure {
                     may_be_null = now.ty.nil().is_some();
                     now = self.asserted(now, span)?;
+                } else if let Ty::Null(..) = now.ty {
+                    self.assumed_there.extend(v.read.map(|_| id.span));
+                    return self.null_operand(&now.ty, id.span);
                 }
                 let loose = now.loose;
                 if gives == Gives::Old {
@@ -515,6 +500,7 @@ impl<'s> Check<'s> {
                 Ty::Num(n) if n.is_float() => Expr::new(Kind::Float(1.0), t.clone(), span),
                 Ty::Num(_) => Expr::new(Kind::Int(1), t.clone(), span),
                 Ty::Mix(..) => return self.many_parts(t, None, span),
+                Ty::Null(..) => return self.null_operand(t, span),
                 _ => return fail(span, "known-operator", "++/-- needs a number"),
             },
         };
@@ -857,6 +843,9 @@ impl<'s> Check<'s> {
         }
         if self.has_keys(&on.ty) {
             return self.keyed_spot(on, c);
+        }
+        if let Ty::Null(..) = on.ty {
+            return self.maybe_null(&on.ty, c.object.span());
         }
         let to = self.indexed(&on.ty, c.span)?;
         let at = self.list_place(&c.expression)?;

@@ -2282,7 +2282,11 @@ export function first(n: i64): i64 {
 
 ### `index-is-nullable`
 
-`a[i]` can be past the end, so it is `T | null`.
+`a[i]` can be past the end, so it is `T | null`: say what to use then,
+`a[i] ?? 0`, or say with `!` that it is always there, `a[i]!`, which stops the
+program at that place when it is not. `tsw fix` writes the `!` where the code
+needs the element, also behind a variable that holds one:
+`const [r, g] = parts;` and then `r! + g!`.
 
 ```ts reject index-is-nullable
 export function second(n: i64): i64 {

@@ -471,6 +471,13 @@ impl<'s> Check<'s> {
         for (p, (n, ty)) in fields.iter().enumerate() {
             let (from, sure) = self.givers(&items, n);
             if !sure && !self.t.left_out(st, p) {
+                let spread = from.iter().find_map(|k| match &items[*k] {
+                    Item::Spread(c) if c.maybe => self.say_there(c.x.span).map(|_| &c.x),
+                    _ => None,
+                });
+                if let Some(x) = spread {
+                    return self.maybe_null(&x.ty, x.span);
+                }
                 return self.no_value(n, !from.is_empty(), span);
             }
             if from.is_empty() {

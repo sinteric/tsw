@@ -4,7 +4,7 @@ use crate::CompileError;
 
 use super::Check;
 
-const MAY_BE_NULL: &str = "index-is-nullable";
+pub(crate) const MAY_BE_NULL: &str = "index-is-nullable";
 
 pub(crate) struct Doubt {
     test: Span,
