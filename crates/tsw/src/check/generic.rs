@@ -267,6 +267,7 @@ impl<'s> Check<'s> {
             private: vec![],
             owner: vec![],
             fits: vec![],
+            half_read: false,
         }));
         st
     }
@@ -320,14 +321,16 @@ impl<'s> Check<'s> {
         let from = self.asks.len();
         self.ask(&params, &key, &g, span);
         self.asked(from, Ok(()))?;
-        let t = self.in_gen(g, |s| {
+        let class = this.map(|ci| self.class_ty(ci));
+        let in_class = |s: &mut Self| {
             if let (true, Code::Fn(f)) = (host, code) {
                 s.never_missing(&iname, &key.1, span)?;
                 return Ok(Target::Host(s.host_decl(f, &host_name)?));
             }
             let (sig, open) = s.fn_sig(code)?;
             Ok(Target::Func(s.push_fn(code, &iname, sig, open, this)))
-        })?;
+        };
+        let t = self.as_this(class, |s| s.in_gen(g, in_class))?;
         self.made.push(Made::Fn(key.clone()));
         self.fn_insts.insert(key, t);
         Ok(t)
@@ -341,8 +344,13 @@ impl<'s> Check<'s> {
         around: Around<'_>,
         span: Span,
     ) -> C<(Target, Early)> {
-        let GenFn { code, params, .. } = self.gfns[n].clone();
-        let (targs, early) = self.called_with(n, (code, &params), explicit, args, around, span)?;
+        let GenFn {
+            code, params, this, ..
+        } = self.gfns[n].clone();
+        let class = this.map(|ci| self.class_ty(ci));
+        let (targs, early) = self.as_this(class, |s| {
+            s.called_with(n, (code, &params), explicit, args, around, span)
+        })?;
         if n.starts_with(PREFIX) {
             self.keys_ok(&params.names, &targs, span)?;
         }

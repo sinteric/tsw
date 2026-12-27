@@ -98,7 +98,7 @@ fn made_in<'s>(make: &'s Expression<'s>, path: &[Step]) -> Option<(&'s Expressio
     };
     match Code::Arrow(f, None).body() {
         Body::Value(e) => Some((e, rest.to_vec())),
-        Body::Block(_) => None,
+        Body::Block(_) | Body::Passed(..) => None,
     }
 }
 

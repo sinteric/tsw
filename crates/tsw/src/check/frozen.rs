@@ -147,7 +147,7 @@ impl<'s> Check<'s> {
                 self.own_type(x)?
             };
             spots.push(Spot {
-                ty: x.ty.deep(),
+                ty: x.ty.clone(),
                 known: lasting(&x),
             });
             pieces.push(Piece::One(x));
@@ -195,8 +195,18 @@ impl<'s> Check<'s> {
             values.push(self.own_type(x)?);
         }
         let mut x = self.made_tuple(values, a.span);
-        x.ty = x.ty.deep();
+        x.ty = self.as_const_type(&x.ty);
         Ok(x)
+    }
+
+    pub(crate) fn as_const_type(&mut self, t: &Ty) -> Ty {
+        let Ty::Struct(st, Ro::Mut) = *t else {
+            return t.deep();
+        };
+        if self.t.flat(self.t.fields(st)) {
+            return t.deep();
+        }
+        self.readonly_fields(st, Ro::Mut)
     }
 
     fn one_type(&mut self, a: &'s ArrayExpression<'s>, spots: &[Spot]) -> C<Option<Spot>> {

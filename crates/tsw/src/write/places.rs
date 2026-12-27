@@ -161,6 +161,11 @@ impl Places {
                 links.structs(c.st, t.classes[base].st);
             }
         }
+        for (st, def) in t.structs.iter().enumerate() {
+            if let Some(whole) = def.part_of {
+                links.structs(whole, st);
+            }
+        }
         for u in 0..t.unions.len() {
             links.unions_in(&Ty::Union(u, crate::types::Ro::Mut));
         }

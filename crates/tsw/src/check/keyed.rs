@@ -114,7 +114,7 @@ impl<'s> Check<'s> {
         self.keyed_value((on, at), key, arms, c.span)
     }
 
-    fn keyed_value(
+    pub(super) fn keyed_value(
         &mut self,
         (on, at): (Expr, usize),
         key: Expr,

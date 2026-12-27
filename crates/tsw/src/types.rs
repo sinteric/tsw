@@ -243,7 +243,7 @@ impl Ty {
             known: known.map(|k| k.kept()),
             spots: Some(spots.into()),
         };
-        Ty::Array(Box::new(el.deep()), Seal::Read, Some(Rc::new(elems)))
+        Ty::Array(Box::new(el.clone()), Seal::Read, Some(Rc::new(elems)))
     }
 
     pub(crate) fn elem_known(&self) -> Option<&Known> {
@@ -396,6 +396,7 @@ pub(crate) struct StructDef {
     pub(crate) opt: Vec<bool>,
     pub(crate) known: Vec<Option<Known>>,
     pub(crate) unread: &'static [&'static str],
+    pub(crate) part_of: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -489,6 +490,7 @@ pub(crate) struct ClassDef {
     pub(crate) private: Vec<bool>,
     pub(crate) owner: Vec<usize>,
     pub(crate) fits: Vec<(Ty, Span)>,
+    pub(crate) half_read: bool,
 }
 
 #[derive(Clone)]

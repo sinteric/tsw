@@ -302,6 +302,10 @@ impl<'s> Check<'s> {
             }
             TSType::TSIndexedAccessType(x) => self.index_named(x)?,
             TSType::TSTypeQuery(q) => self.type_query(q)?,
+            TSType::TSThisType(_) => match self.class_here() {
+                Some(class) => class,
+                None => return bad_form(t),
+            },
             TSType::TSTupleType(l) => self.tuple_type(l)?,
             TSType::TSUnionType(u) => self.resolve_union(u, t)?,
             TSType::TSTypeLiteral(l) => match sole_index(&l.members) {
@@ -629,7 +633,9 @@ fn instead_of(t: &TSType<'_>) -> &'static str {
         TSType::TSImportType(_) => {
             "import the type by name at the top of the file, `import type { T } from \"./file.ts\"`"
         }
-        TSType::TSThisType(_) => "`this` is no type here: write the name of the class",
+        TSType::TSThisType(_) => {
+            "`this` is a type only in a method of a class: write the name of the type"
+        }
         TSType::TSConstructorType(_) => {
             "a class is not a value here: take a function that makes the object, `() => T`"
         }

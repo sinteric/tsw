@@ -384,6 +384,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn no_method<T>(&self, ot: &Ty, method: &str, span: Span) -> C<T> {
+        self.whole_class(ot)?;
         fail(
             span,
             "known-method",

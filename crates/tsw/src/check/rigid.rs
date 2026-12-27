@@ -419,7 +419,8 @@ impl<'s> Check<'s> {
     }
 
     fn rigid_spread(&mut self, whole: &Ty, e: &'s Expression<'s>) -> C<()> {
-        let x = self.expr(e, None)?;
+        let mut x = self.spread_value(e, None)?;
+        x.ty = x.ty.there().clone();
         let partial = Rigid::Made("Partial".to_owned(), vec![whole.clone()]);
         let partial = self.t.rigid(partial, None);
         if self.t.assignable(&x.ty, &partial) {

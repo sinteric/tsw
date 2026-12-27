@@ -58,7 +58,7 @@ fn holds(from: Option<&Known>, to: Option<&Known>) -> bool {
     }
 }
 
-fn narrowed(from: &Ty, known: Option<&Known>, to: &Ty) -> Ty {
+pub(crate) fn narrowed(from: &Ty, known: Option<&Known>, to: &Ty) -> Ty {
     match to.there() {
         Ty::Nums(..) => from.clone().held_to(known),
         _ => from.clone(),
@@ -87,7 +87,7 @@ impl Types {
     }
 
     pub(crate) fn only_written(&self, from: &Ty, to: &Ty) -> bool {
-        Trust::default().back(|by| self.fits(from, to, true, by))
+        Trust::default().back(|by| self.fits(from, to, false, by))
     }
 
     pub(crate) fn read_as(&self, from: &Ty, to: &Ty) -> bool {
@@ -260,14 +260,24 @@ impl Types {
     pub(crate) fn members(&self, t: &Ty) -> Vec<usize> {
         match t {
             Ty::Struct(i, _) => vec![*i],
-            Ty::Union(u, _) => self.unions[*u].variants.clone(),
+            Ty::Union(u, _) => self.wholes(self.unions[*u].variants.iter().copied()),
             Ty::Cases(u, vs, _) => {
                 let all = &self.unions[*u].variants;
-                vs.iter().map(|v| all[*v]).collect()
+                self.wholes(vs.iter().map(|v| all[*v]))
             }
             Ty::Null(t, _) => self.members(t),
             _ => vec![],
         }
+    }
+
+    fn wholes(&self, all: impl Iterator<Item = usize>) -> Vec<usize> {
+        let mut out = vec![];
+        for st in all.map(|st| self.whole(st)) {
+            if !out.contains(&st) {
+                out.push(st);
+            }
+        }
+        out
     }
 
     fn objects_fit(&self, from: &Ty, to: &Ty, by: &mut Trust) -> bool {
@@ -451,11 +461,21 @@ impl Types {
 
     pub(crate) fn case_for(&self, u: usize, st: usize) -> Option<usize> {
         let all = &self.unions[u].variants;
-        all.iter().position(|v| *v == st).or_else(|| {
+        all.iter().position(|v| self.whole(*v) == st).or_else(|| {
             let from = Ty::Struct(st, Ro::Deep);
-            let fits = |v: &usize| self.assignable(&from, &Ty::Struct(*v, Ro::Deep));
+            let fits = |v: &usize| self.assignable(&from, &Ty::Struct(self.whole(*v), Ro::Deep));
             all.iter().position(fits)
         })
+    }
+
+    pub(crate) fn whole(&self, st: usize) -> usize {
+        self.structs[st].part_of.unwrap_or(st)
+    }
+
+    pub(crate) fn cases_of(&self, u: usize, held: impl Fn(usize) -> bool) -> Vec<usize> {
+        let all = self.unions[u].variants.iter().enumerate();
+        let kept = all.filter(|(_, st)| held(self.whole(**st)));
+        kept.map(|(v, _)| v).collect()
     }
 
     pub(crate) fn cases_in(&self, u: usize, t: &Ty) -> Option<Vec<usize>> {
@@ -474,11 +494,13 @@ impl Types {
 
     pub(crate) fn of_cases(&self, u: usize, vs: &[usize], r: Ro) -> Ty {
         let all = &self.unions[u].variants;
-        match vs {
+        let kept = self.wholes(vs.iter().map(|v| all[*v]));
+        let vs = self.cases_of(u, |st| kept.contains(&st));
+        match &kept[..] {
             [] => Ty::Never,
-            [v] => Ty::Struct(all[*v], r),
-            vs if vs.len() == all.len() => Ty::Union(u, r),
-            vs => Ty::Cases(u, vs.into(), r),
+            [st] => Ty::Struct(*st, r),
+            _ if vs.len() == all.len() => Ty::Union(u, r),
+            _ => Ty::Cases(u, vs.into(), r),
         }
     }
 
@@ -496,11 +518,10 @@ impl Types {
         });
         let all = ids.first().map_or_else(Vec::new, |i| self.unions_with(*i));
         let u = own.chain(all).find(|u| {
-            let all = &self.unions[*u].variants;
+            let all = self.members(&Ty::Union(*u, Ro::Mut));
             ids.iter().all(|i| all.contains(i))
         })?;
-        let all = &self.unions[u].variants;
-        let vs: Vec<usize> = (0..all.len()).filter(|v| ids.contains(&all[*v])).collect();
+        let vs = self.cases_of(u, |st| ids.contains(&st));
         Some(self.of_cases(u, &vs, ro_of(a)))
     }
 }

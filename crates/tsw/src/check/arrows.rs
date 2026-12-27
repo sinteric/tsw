@@ -125,7 +125,7 @@ impl<'s> Check<'s> {
         goal: Goal,
     ) -> C<Inlined> {
         let from = self.fr().sets.len();
-        let arrow = matches!(code, Code::Arrow(..));
+        let arrow = code.is_arrow();
         let closed = if arrow {
             let flow = self.flow_if_reached();
             flow.closed(&self.fr().lets, code.span().start)
@@ -187,6 +187,7 @@ impl<'s> Check<'s> {
                 return Ok(bare(LamBody::Block(first), ret, gives));
             }
             Body::Value(e) => e,
+            Body::Passed(..) => unreachable!("an async function is not written in place"),
         };
         if goal == Goal::Nothing {
             first.extend(self.expr_stmt(e)?);
@@ -265,7 +266,7 @@ impl<'s> Check<'s> {
             lam: true,
             goal,
             told: self.told_in(code)?,
-            ..self.returns(want.as_ref(), matches!(code, Code::Arrow(..)))
+            ..self.returns(want.as_ref(), code.is_arrow())
         };
         self.body_of(body, returns, code.span())
     }

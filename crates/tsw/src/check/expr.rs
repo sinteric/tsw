@@ -21,7 +21,7 @@ use super::members::nothing;
 use super::regex::PATTERN;
 use super::resolve::too_deep_msg;
 use super::widen::{Origin, number_of};
-use super::{C, Check, Fail, Frame, Name, Var, fail, fail_fix};
+use super::{C, Check, Fail, Frame, Name, Unset, Var, fail, fail_fix};
 
 pub(crate) fn root_ident<'s>(e: &'s Expression<'s>) -> Option<&'s IdentifierReference<'s>> {
     let mut cur = unparen(e);
@@ -150,10 +150,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn has_value(&self, v: &Var, id: &IdentifierReference<'s>) -> C<()> {
-        if v.empty && !self.fr().flow.is_filled(v.id) {
-            return read_early(&id.name, id.span);
+        match v.unset {
+            Some(unset) if !self.fr().flow.is_filled(v.id) => read_early(&id.name, id.span, unset),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     pub(crate) fn named(&mut self, id: &IdentifierReference<'s>) -> C<Option<Name>> {
@@ -601,6 +601,9 @@ impl<'s> Check<'s> {
             };
             return fail(l.span, "never-null", msg);
         };
+        if empty_list(&l.right) {
+            self.empty_of(&t, l.right.span())?;
+        }
         let right = match exp {
             Some(w) => self.near(&l.right, w)?,
             None => self.arm_with(&l.right, &t, &[Origin::of(&l.left)])?,
@@ -628,6 +631,22 @@ impl<'s> Check<'s> {
         };
         let right = self.convert(right, &ty);
         Ok(Expr::new(Kind::OrElse(Box::new([left, right])), ty, l.span).with(known))
+    }
+
+    fn empty_of(&self, t: &Ty, span: Span) -> C<()> {
+        let family = self.t.own(t).map(|own| own.family());
+        let Some(kind @ ("Map" | "Set")) = family else {
+            return Ok(());
+        };
+        fail_fix(
+            span,
+            "typed-empty-array",
+            format!(
+                "`[]` is a list, and this is {}: an empty one is `new {kind}()`",
+                self.name(t)
+            ),
+            Some((span, format!("new {kind}()"))),
+        )
     }
 
     fn not_null(&mut self, n: &'s TSNonNullExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
@@ -986,13 +1005,15 @@ fn refused<T>(e: &Expression<'_>) -> C<T> {
     }
 }
 
-pub(crate) fn read_early<T>(name: &str, span: Span) -> C<T> {
-    fail(
+pub(crate) fn read_early<T>(name: &str, span: Span, unset: Unset) -> C<T> {
+    let null = |at: u32| (Span::empty(at), " = null".to_owned());
+    fail_fix(
         span,
         "set-before-read",
         format!(
             "`{name}` may be read here before it has a value: set it on every way that leads here, or give it a value where it is declared"
         ),
+        unset.null_goes.map(null),
     )
 }
 

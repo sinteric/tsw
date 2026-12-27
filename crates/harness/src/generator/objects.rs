@@ -420,9 +420,15 @@ impl Gen<'_> {
         let (tag, kinds): (_, Vec<&'static str>) = if flag {
             ("ok", vec!["true", "false"])
         } else {
-            let all = vec!["\"p\"", "\"q\"", "\"r\"", "\"p s\""];
+            let all = [
+                ["\"p\"", "\"p\" | \"p2\""],
+                ["\"q\"", "\"q\" | \"q 2\" | \"q3\""],
+                ["\"r\"", "\"r2\" | \"r\""],
+                ["\"p s\"", "\"p s\" | \"\""],
+            ];
             let count = 2 + self.pick(3);
-            ("t", all.into_iter().take(count).collect())
+            let one = |of: &[&'static str; 2]| of[usize::from(self.chance(25))];
+            ("t", all.iter().take(count).map(one).collect())
         };
         let named = self.chance(60);
         let mut cases = vec![];
@@ -464,11 +470,11 @@ impl Gen<'_> {
 
     fn reader(&mut self, i: usize, u: &Union) {
         self.line(&format!("function case{i}(u: {}): string {{", u.name));
-        let by_switch = self.chance(50);
+        let last = u.kinds.len() - 1;
+        let by_switch = self.chance(50) || u.kinds[..last].iter().any(|k| k.contains('|'));
         if by_switch {
             self.line(&format!("switch (u.{}) {{", u.tag));
         }
-        let last = u.kinds.len() - 1;
         for (k, (kind, of)) in u.kinds.iter().zip(&u.cases).enumerate() {
             let shown: String = of.fields.iter().map(|f| read("u", f)).collect();
             let change = of.fields.first().and_then(|f| change("u", f));
@@ -479,7 +485,7 @@ impl Gen<'_> {
                 u.tag
             );
             if by_switch {
-                self.line(&format!("case {kind}: {body}"));
+                self.line(&format!("case {}: {body}", kind.replace(" | ", ": case ")));
             } else if k == last {
                 self.line(&body);
             } else if u.tag == "ok" && self.chance(50) {
@@ -553,6 +559,13 @@ impl Gen<'_> {
             parts.insert(at, format!("{}: {value}", f.name));
         }
         if let Some((tag, kind)) = tag {
+            let all: Vec<&str> = kind.split(" | ").collect();
+            let (a, b) = (all[self.pick(all.len())], all[self.pick(all.len())]);
+            let kind = if a == b {
+                a.to_owned()
+            } else {
+                format!("n > {} ? {a} : {b}", self.pick(9))
+            };
             let at = self.pick(parts.len() + 1);
             parts.insert(at, format!("{tag}: {kind}"));
         }
@@ -711,7 +724,28 @@ impl Gen<'_> {
         if parts.iter().all(|p| p.starts_with("...")) && nothing(&from) {
             return;
         }
+        for _ in 0..self.pick(3) {
+            let part = self.sometimes(r);
+            parts.push(part);
+        }
         self.declare(&format!("{{ {} }}", parts.join(", ")), r, true, false);
+    }
+
+    fn sometimes(&mut self, r: &Record) -> String {
+        let mut given = vec![];
+        for f in &r.fields {
+            if self.chance(30) {
+                given.push(format!("{}: {}", f.name, self.value(f.ty, "n")));
+            }
+        }
+        let (k, given) = (self.pick(9), format!("{{ {} }}", given.join(", ")));
+        match self.pick(5) {
+            0 => format!("...(n > {k} && {given})"),
+            1 => format!("...(n > {k} ? {given} : {{}})"),
+            2 => format!("...(n > {k} ? null : {given})"),
+            3 => format!("...(n > {k} && n % 2 === 0 && {given})"),
+            _ => format!("...(n > {k} ? {{}} : n % 2 === 0 && {given})"),
+        }
     }
 
     fn wider(&mut self) {

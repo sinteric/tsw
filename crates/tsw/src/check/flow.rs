@@ -331,7 +331,7 @@ pub(crate) fn owner(x: &Expr) -> Option<Owner> {
 }
 
 impl Check<'_> {
-    fn with_part(&self, on: &Ty, name: &str, holds: &Known) -> Ty {
+    fn with_part(&self, on: &Ty, name: &str, may_be: &dyn Fn(&Value) -> bool) -> Ty {
         let (u, vs, r) = match on {
             Ty::Union(u, r) => (*u, self.t.all_cases(*u), *r),
             Ty::Cases(u, vs, r) => (*u, vs.to_vec(), *r),
@@ -342,20 +342,43 @@ impl Check<'_> {
             let p = self.t.field_named(st, name);
             let ty = p.map(|p| self.t.fields(st)[p].1.clone());
             let own = ty.and_then(|t| self.values(&Fact::bare(t)));
-            own.is_none_or(|k| k.meets(holds))
+            own.is_none_or(|k| k.vals.iter().any(may_be))
         };
         let kept: Vec<usize> = vs.into_iter().filter(can).collect();
         self.t.of_cases(u, &kept, r)
     }
 
+    fn tells(&self, st: usize, name: &str) -> bool {
+        let ty = self.t.type_of_field(st, name);
+        ty.is_some_and(|t| self.t.only_value(t).is_some())
+    }
+
     pub(crate) fn learn_part(&self, flow: &mut Flow, p: &Path<'_>, owner: Option<&Owner>, f: Fact) {
+        self.learn_from(flow, p, owner, (None, f));
+    }
+
+    pub(crate) fn learn_from(
+        &self,
+        flow: &mut Flow,
+        p: &Path<'_>,
+        owner: Option<&Owner>,
+        (ruled_out_of, f): (Option<&Fact>, Fact),
+    ) {
         if let Some(o) = owner
             && let Some((name, rest)) = p.names.split_last()
             && let Some(holds) = self.values(&f)
         {
-            let on = self.with_part(&o.ty, name, &holds);
+            let was = ruled_out_of.and_then(|was| self.values(was));
+            let on = self.with_part(&o.ty, name, &|v| match &was {
+                Some(was) => holds.vals.contains(v) || !was.vals.contains(v),
+                None => holds.vals.contains(v),
+            });
             if on != o.ty {
-                let one = matches!(on, Ty::Struct(..) | Ty::Never);
+                let one = match self.t.members(&on)[..] {
+                    [] => true,
+                    [st] => self.tells(st, name),
+                    _ => false,
+                };
                 let on = if o.maybe { on.or_null() } else { on };
                 let whole = Path {
                     root: p.root,

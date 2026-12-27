@@ -105,6 +105,17 @@ pub(crate) enum Work<'s> {
     Json(Coder),
 }
 
+fn export_word(src: &str, at: u32) -> Option<Span> {
+    let head = &src[..at as usize];
+    let from = head.rfind("export")?;
+    let after = &head[from + "export".len()..];
+    let between = |w: &str| matches!(w, "const" | "async" | "function");
+    let gap = after.len() - after.trim_start().len();
+    let end = at as usize - after.len() + gap;
+    let alone = gap > 0 && after.split_whitespace().all(between);
+    alone.then(|| Span::new(from as u32, end as u32))
+}
+
 fn no_body(f: &Function, exported: bool) -> C<()> {
     let at = Span::new(f.span.start, f.span.start);
     fail_fix(
@@ -616,12 +627,13 @@ impl<'s> Check<'s> {
         }
         if let (Some(ps), Code::Fn(_) | Code::Arrow(_, None)) = (code.generics(), code) {
             if exported {
-                return fail(
+                return fail_fix(
                     span,
                     "no-generic-export",
                     format!(
                         "an exported function cannot be generic, because the host calls it with fixed types: export a function that calls `{name}<...>` with the types it needs"
                     ),
+                    export_word(self.src, span.start).map(|at| (at, String::new())),
                 );
             }
             let params = self.type_params(Some(ps))?;

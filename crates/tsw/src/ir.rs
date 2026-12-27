@@ -232,6 +232,7 @@ pub(crate) struct Short {
 pub(crate) struct Moved {
     pub(crate) from: usize,
     pub(crate) to: usize,
+    pub(crate) set_before: bool,
     pub(crate) if_there: bool,
 }
 
@@ -240,6 +241,7 @@ impl Moved {
         Moved {
             from,
             to,
+            set_before: false,
             if_there: false,
         }
     }

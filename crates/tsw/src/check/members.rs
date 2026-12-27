@@ -14,7 +14,7 @@ use super::regex::PATTERN;
 use super::resolve::Alias;
 use super::rest::Args;
 use super::targs::Early;
-use super::{C, Check, fail, fail_fix};
+use super::{C, Check, Fail, fail, fail_fix};
 
 pub(crate) fn not_null(t: &Ty) -> &'static str {
     if t.may_be_missing() {
@@ -100,10 +100,22 @@ impl<'s> Check<'s> {
         };
         let all = self.t.members(ot);
         let whole = self.name(ot);
-        let why = if all.iter().any(|i| self.t.field_named(*i, name).is_none()) {
-            format!("only some members of {whole} have `{name}`")
-        } else {
+        let has = |i: &usize| self.t.field_named(*i, name).is_some();
+        let def = &self.t.unions[*u];
+        let split = def.variants.iter().any(|v| self.t.whole(*v) != *v);
+        let why = if all.iter().all(has) {
             format!("`{name}` has another type in each member of {whole}")
+        } else if let Some(v) = self.t.cases_of(*u, |st| has(&st)).first().filter(|_| split) {
+            let (tag, kind) = (&def.tag, self.t.kind_shown(*u, *v));
+            return fail(
+                span,
+                "check-kind-first",
+                format!(
+                    "only some members of {whole} have `{name}`: ask for one that does, `.{tag} === {kind}`, or write a `switch` on `.{tag}`"
+                ),
+            );
+        } else {
+            format!("only some members of {whole} have `{name}`")
         };
         fail(
             span,
@@ -123,7 +135,19 @@ impl<'s> Check<'s> {
         )
     }
 
+    pub(crate) fn whole_class(&self, t: &Ty) -> C<()> {
+        let class = match t {
+            Ty::Struct(st, _) => self.t.structs[*st].cls,
+            _ => None,
+        };
+        match class {
+            Some(c) if self.t.classes[c].half_read => Err(Fail::Told),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn no_field<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
+        self.whole_class(ot)?;
         fail(
             span,
             "known-field",
@@ -291,6 +315,10 @@ impl<'s> Check<'s> {
         if self.has_accessor(&on.ty, name) {
             return self.got(on, name, span);
         }
+        let on = match self.by_kind(on, name, span)? {
+            Ok(x) => return Ok(x),
+            Err(on) => on,
+        };
         let (i, ty) = self.readable(&on.ty, name, span)?;
         if let Some(v) = self.value_of_field(&on.ty, name) {
             self.read_from.insert(span, v);
@@ -514,6 +542,7 @@ impl<'s> Check<'s> {
             format!("`new {name}`"),
             self.fills_of(Target::Func(class.ctor)),
         );
+        self.whole_class(&Ty::Struct(class.st, Ro::Mut))?;
         let ps = &class.ctor_params;
         let out = self.arguments(&called, fills.as_ref(), ps, &args, early, x.span)?;
         let ty = Ty::Struct(class.st, Ro::Mut);

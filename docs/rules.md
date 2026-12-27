@@ -783,7 +783,8 @@ export function start(): i64 {
 A type is a name, an array, a tuple, a function type, a union with `null`, a
 union of strings, of numbers, of object types with a `kind` or of kinds,
 `string | number`, or one [made from other types](#types-made-from-other-types). A tuple type
-names a fixed number of values.
+names a fixed number of values. In the methods of a class `this` is a type too,
+the class itself, for a method that gives `this` back: `where(p: string): this`.
 
 ```ts reject known-type-form
 type Line = [string, ...i64[]];
@@ -918,9 +919,12 @@ export function run(n: i64): i64 {
 
 The members of a union of object types share one field that tells them apart,
 and a literal of the union says which one it is. The field has any name, and
-in each member a string literal, `true` or `false` of its own. Classes need no
-such field, since `x instanceof Box` tells them apart, and one object type may
-stand beside them.
+in each member a string literal, `true` or `false` of its own. A member may
+have several strings, `{ kind: "add" | "sub"; left: Node; right: Node }`, that
+no other member has; it stays one member, so `=== "add"` tells which kind it is
+and leaves its type as it was, and the host sees a case for each kind. Classes
+need no such field, since `x instanceof Box` tells them apart, and one object
+type may stand beside them.
 
 ```ts reject tag-in-unions
 type Shape = { kind: "dot" } | { side: i64 };
@@ -1399,7 +1403,9 @@ export function get(n: i64 | null): i64 {
 A spread copies the fields of an object. Fields written after it take the
 place of the ones it gives, so a field written before a spread that has the
 same one would never be used. A spread that gives none of the fields of the
-type it fills is refused too, since it would do nothing.
+type it fills is refused too, since it would do nothing. A spread may give its
+fields only sometimes: `...(note && { note })`, `...(n > 2 ? { size: 2 } : {})`
+and `...found`, where `found` may be `null`, leave them as they were.
 
 ```ts reject object-spread
 type Row = { a: i64; b: i64 };
@@ -1446,8 +1452,8 @@ export function run(n: i64): i64 {
 ### `every-field`
 
 An object literal gives every field of its type but those written with `?`.
-A spread that may leave a field out does not give it: write the field before
-the spread.
+A spread that may leave a field out, or that is there only sometimes, does not
+give it: write the field before the spread.
 
 ```ts reject every-field
 type Row = { count: i64; name: string };
@@ -1492,6 +1498,8 @@ object written in place. It keeps every part readonly and gives it the type of
 its own value, so `["red", "green"] as const` is `readonly ["red", "green"]`,
 its `xs[0]` is `"red"` and never `null`, and its length is known. A list whose
 elements do not share one type is a [tuple](#tuples), `["ok", 200] as const`.
+A part that is a value made elsewhere keeps its own type: in
+`[row.id, row] as const` the pair does not change, and the row still may.
 A list spread into it is one made with `as const` too.
 
 ```ts reject as-const-literals
@@ -2224,7 +2232,8 @@ export function first(n: i64): string {
 
 A program never writes `undefined`: `null` stands for "no value", and
 `== null` finds a value that is missing too. `tsw fix` writes `null` in
-its place in a type, a value and a test. A `switch` names the values that are
+its place in a type, a value and a test, and in a field that may be left out
+it writes `...(done ? { at } : {})` for `at: done ? at : undefined`. A `switch` names the values that are
 there and leaves a missing one to `default`.
 
 ```ts reject no-undefined
@@ -5221,7 +5230,8 @@ export function pick(n: i64): i64 {
 ### `async-matches-type`
 
 An `async` arrow goes where the function type returns a `Promise`, and an
-arrow without `async` where it does not.
+arrow without `async` where it does not. An arrow that only passes the call of
+an async function on, `retry(() => load(1))`, needs no `async`.
 
 ```ts reject async-matches-type
 declare function loadNum(k: i64): Promise<i64>;
@@ -6430,9 +6440,12 @@ export function run(n: i64): string {
 
 ### `check-kind-first`
 
-A field that not every member of a union has, or that differs in type between
-them in a way one type does not hold, is read only after a test says which
-member it is.
+A field that not every member of a union has is read only after a test says
+which member it is. One that all have may be read at once. When its type
+differs from kind to kind, the value is of each of those types: a `string` in
+one and an `i64` in another give `string | i64`, a whole number in one and a
+`number` in another a `number`. Where no such type holds them all, as with two
+types of list, the test comes first, and so it does before such a field is set.
 
 ```ts reject check-kind-first
 type R = { kind: "ok"; v: i64 } | { kind: "err"; code: i64 };

@@ -210,6 +210,14 @@ ready and throws in its `[result]` import.
     program calls: it asks the object which class made it and calls that class's
     method, and otherwise the value in the field, so a call of it is a plain
     call for the rest of the compiler. The same file checks `implements`.
+    A member of a union whose tag has several literals, `kind: "add" | "sub"`,
+    is one member for the types and one struct for each literal in
+    `UnionDef::variants` (`check/split.rs`, `StructDef::part_of`), which the
+    kinds, the host and JSON use. `check/by_kind.rs` reads a field that all
+    members have and store differently, as a `Kind::Keyed` on the tag.
+    `check/spreads.rs` checks a spread that gives its fields only sometimes,
+    `...(note && { note })`. `Check::this_type` is the class that `this` names
+    as a type.
     A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
     `check/tuples.rs` checks its literals and indexes. `check/keyed.rs` checks
     `p[key]` on an object, whose key names one of its fields: it reads each
@@ -384,6 +392,8 @@ ready and throws in its `[result]` import.
     on (`Check::passes`) takes no turn in the queue. `lower/together.rs`
     makes `(x) => load(x)` in the `map` an async arrow and puts a `Promise.all`
     inside another one into an async function of its own.
+    An arrow that only passes an async call on, `() => load(1)`, is a
+    `Code::Passed` where an async function is wanted (`check/infer.rs`).
     An `await` is `Kind::Await` in what the checker gives, wherever it stands.
     `waits.rs` then takes each async function apart, so that every wait is a
     statement of its own (`StmtKind::Wait`): what was worked out before one goes
@@ -808,7 +818,8 @@ that `crates/harness/package-lock.json` pins.
   sixteen made of object types (`crates/harness/src/generator/objects.rs`): fields in
   any order, wider objects where fewer fields are asked, `readonly` fields,
   unions with any tag, optional fields read with `?.` and set with `??=`,
-  spreads that leave fields out and `...rest`; and `throw`, `try` and
+  spreads that leave fields out or are there only sometimes and `...rest`; and
+  `throw`, `try` and
   `finally` with classes made from `Error`, jumps out of each part included
   (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
   reads and walks `Map`s and `Set`s of every kind of key
@@ -958,6 +969,21 @@ that `crates/harness/package-lock.json` pins.
   stop inside such a call with its call stack, the budget it spends and async
   ones that wait for the host. `tests/corpus/methods_in_types.ts` runs them
   against Node.
+- `crates/tsw/tests/tag_sets.rs`: members of a union whose tag has several
+  literals, what a test of one leaves and what they refuse.
+  `crates/tsw-host/tests/tag_sets.rs`: on wasmi and on wasmtime, such a member
+  as one case for each kind, and alone as a record with an enum.
+  `tests/corpus/tag_sets*.ts` and `tests/corpus/field_by_kind*.ts` run them
+  against Node.
+- `crates/tsw/tests/small_forms.rs`: arrows that pass an async call on, parts of
+  an `as const` that keep their type, spreads that are there only sometimes,
+  `this` as a type, a field whose type differs by kind, and the fixes of a
+  missing first value, a generic export and an empty list where a map goes.
+  `crates/tsw-host/tests/small_forms.rs`: on wasmi and on wasmtime, the same in
+  a kept function, after an `await` and a compaction and to the host.
+  `tests/corpus/passed_calls.ts`, `tests/corpus/as_const_parts.ts`,
+  `tests/corpus/spread_when.ts` and `tests/corpus/this_type.ts` run them against
+  Node.
 - `crates/tsw/tests/object_keys.rs`: the keys that `p[key]` takes and refuses,
   what may be set by one, and constants that read others by place and by key.
   `crates/tsw-host/tests/object_keys.rs`: on wasmi and on wasmtime, keys that

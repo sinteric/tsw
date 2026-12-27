@@ -15,6 +15,7 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ro, Ty};
 use crate::waits::waits;
 
+use super::awaits::WaitedBy;
 use super::flow::Fact;
 use super::library::Called;
 use super::rest::Args;
@@ -389,7 +390,7 @@ impl<'s> Check<'s> {
             );
         }
         let args = Args::of(&c.arguments);
-        let (wait, Fact { ty, .. }) = self.waited(None, c, &args)?;
+        let (wait, Fact { ty, .. }) = self.waited(WaitedBy::All, c, &args)?;
         let call = self.begins(wait, c.span)?;
         if let Kind::Begin(_, args) = &call.kind
             && let Some(early) = args.iter().find(|a| waits(a))

@@ -39,9 +39,8 @@ impl Types {
             return None;
         };
         let own = self.members(from);
-        let all = self.unions[*u].variants.iter().enumerate();
         let fits = |st: usize| own.contains(&st) && self.assignable(&Ty::Struct(st, *ro), to);
-        let kept: Vec<usize> = all.filter(|(_, st)| fits(**st)).map(|(v, _)| v).collect();
+        let kept = self.cases_of(*u, fits);
         (!kept.is_empty()).then(|| self.of_cases(*u, &kept, *ro))
     }
 

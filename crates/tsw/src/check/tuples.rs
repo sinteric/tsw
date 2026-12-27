@@ -36,12 +36,17 @@ impl<'s> Check<'s> {
 
     pub(crate) fn kept_tuple(&mut self, t: &Ty) -> Ty {
         let (st, ro) = self.t.tuple(t).expect("a tuple is made readonly");
+        self.readonly_fields(st, ro)
+    }
+
+    pub(crate) fn readonly_fields(&mut self, st: usize, ro: Ro) -> Ty {
         let mut out = Fields {
-            shape: Shape::Tuple,
+            shape: self.t.structs[st].shape,
             ..Fields::default()
         };
-        for (n, t) in self.t.fields(st) {
-            out.push(n.clone(), t.clone(), true, false);
+        for (i, (n, t)) in self.t.fields(st).iter().enumerate() {
+            out.push(n.clone(), t.clone(), true, self.t.left_out(st, i));
+            out.known.push(self.t.field_known(st, i).cloned());
         }
         Ty::Struct(self.inline_struct(out), ro)
     }
@@ -359,7 +364,9 @@ impl<'s> Check<'s> {
         for (a, b) in left.iter().zip(&right) {
             all.push(self.met(a, b)?);
         }
-        Some(Ty::Struct(self.tuple_of(all), r.max(s)))
+        let kept = [x, y].iter().any(|st| self.t.field_kept(*st, 0));
+        let both = Ty::Struct(self.tuple_of(all), r.max(s));
+        Some(if kept { self.kept_tuple(&both) } else { both })
     }
 
     pub(crate) fn tuple_index(&mut self, on: &Ty, e: &'s Expression<'s>) -> C<f64> {

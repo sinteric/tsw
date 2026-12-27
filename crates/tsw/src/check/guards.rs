@@ -91,9 +91,7 @@ impl Types {
             return None;
         };
         let (own, gone) = (self.members(t), self.members(kept));
-        let all = self.unions[*u].variants.iter().enumerate();
-        let left = all.filter(|(_, st)| own.contains(st) && !gone.contains(st));
-        let left: Vec<usize> = left.map(|(v, _)| v).collect();
+        let left = self.cases_of(*u, |st| own.contains(&st) && !gone.contains(&st));
         (!left.is_empty()).then(|| self.of_cases(*u, &left, *ro))
     }
 

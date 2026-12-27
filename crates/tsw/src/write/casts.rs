@@ -147,16 +147,12 @@ impl Out<'_> {
             Fixed::Bits(own) => own,
             _ => return None,
         };
-        let is_kept = self.t.members(&kept).into_iter().any(|st| {
-            let kind = self
-                .t
-                .type_of_field(st, tag)
-                .and_then(|t| self.t.only_value(t));
-            match kind {
-                Some(Value::Str(s)) => self.lit_id(&s) as u64 == own,
-                Some(Value::Bool(b)) => u64::from(b) == own,
-                _ => false,
-            }
+        let members = self.t.members(&kept);
+        let cases = self.t.cases_of(u, |st| members.contains(&st));
+        let is_kept = cases.into_iter().any(|v| match self.t.kind_of(u, v) {
+            Some(Value::Str(s)) => self.lit_id(&s) as u64 == own,
+            Some(Value::Bool(b)) => u64::from(b) == own,
+            _ => false,
         });
         is_kept.then_some(v)
     }

@@ -98,6 +98,7 @@ function __loose(x) {
   return Array.isArray(x) ? x.map(__real) : __each_value(x, __real);
 }
 function __wide(x, ...fields) {
+  if (x instanceof Promise) return x.then((v) => __wide(v, ...fields));
   if (fields.length > 0) {
     const o = { ...x };
     for (const f of fields) if (o[f] !== undefined) o[f] = __wide(o[f]);
@@ -832,6 +833,10 @@ function __read_json(text, how) {
     throw e;
   }
 }
+function __tag(how) {
+  const [kind, a] = __shape(how);
+  return kind === "is" || (kind === "either" && a.every((s) => __shape(s)[0] === "is"));
+}
 function __meant(x, all) {
   const shapes = all.map(__shape).flatMap((s) => (s[0] === "either" ? s[1].map(__shape) : [s]));
   if (x === null || x === undefined) return ["null"];
@@ -847,10 +852,7 @@ function __meant(x, all) {
       case "object": break;
       default: return typeof x === "number" || typeof x === "bigint" || x instanceof __Dec;
     }
-    return plain && a.every(([name, optional, how]) => {
-      const [k, v] = __shape(how);
-      return optional || k !== "is" || x[name] === v;
-    });
+    return plain && a.every(([name, optional, how]) => optional || !__tag(how) || __is(x[name], how));
   });
 }
 function __is(x, how) {
@@ -873,7 +875,7 @@ function __is(x, how) {
     case "class": case "date": return x instanceof a;
     case "either": return a.some((s) => __is(x, s));
     case "object": return plain && a.every(([name, optional, part]) =>
-      __shape(part)[0] === "is" ? __is(x[name], part) : optional || name in x);
+      __tag(part) ? __is(x[name], part) : optional || name in x);
     default: return plain;
   }
 }

@@ -13,6 +13,7 @@ use crate::library::PREFIX;
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
+use super::awaits::write_async;
 use super::collections::kind_named;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenKind};
@@ -335,7 +336,12 @@ impl<'s> Check<'s> {
             if let (TSType::TSFunctionType(f), Expression::ArrowFunctionExpression(x)) =
                 (bare(pat), unparen(a))
             {
-                arrows.push((k, &**f, Code::Arrow(x, None)));
+                let asy = promised(&f.return_type.type_annotation).is_some();
+                let code = Code::placed(x, asy);
+                if asy && !code.asy() {
+                    return write_async(x.span, "this place wants an async function");
+                }
+                arrows.push((k, &**f, code));
                 continue;
             }
             if skip_arg(a) {

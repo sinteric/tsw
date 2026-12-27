@@ -84,11 +84,7 @@ impl Types {
     fn members_of(&self, t: &Ty, left: &[usize], ro: Ro) -> Ty {
         match t {
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
-                let all = self.unions[*u].variants.iter().enumerate();
-                let kept: Vec<usize> = all
-                    .filter(|(_, st)| left.contains(st))
-                    .map(|(v, _)| v)
-                    .collect();
+                let kept = self.cases_of(*u, |st| left.contains(&st));
                 self.of_cases(*u, &kept, ro)
             }
             _ if left.is_empty() => Ty::Never,

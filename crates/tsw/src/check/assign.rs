@@ -173,7 +173,7 @@ impl<'s> Check<'s> {
         let fr = self.f();
         fr.sets.push(root);
         fr.flow.forget_root(root);
-        if v.empty {
+        if v.unset.is_some() {
             fr.flow.fill(root);
         }
         let path = Path {
