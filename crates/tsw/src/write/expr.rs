@@ -408,6 +408,7 @@ impl<'c> Out<'c> {
                 self.e(I::F64ReinterpretI64);
             }
             Lib::Bytes(op) => self.byte_op(op, args),
+            Lib::OrderWord | Lib::OrderHalf => self.order_read(lib, &args[0]),
             Lib::Includes => self.array_search(&args[0], &args[1], true),
             Lib::IndexOf => self.array_search(&args[0], &args[1], false),
             Lib::Slice => self.array_slice(args),

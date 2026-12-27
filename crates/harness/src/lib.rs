@@ -4,6 +4,7 @@ mod diff;
 mod generator;
 mod js;
 mod node;
+mod order;
 mod programs;
 mod split;
 mod tsc;
@@ -16,7 +17,8 @@ pub use generator::{
     generate_together, generate_unknown,
 };
 pub use js::{Export, Scalar, to_js};
-pub use node::Node;
+pub use node::{Answer, Node};
+pub use order::order_table;
 pub use programs::{
     Block, BlockKind, block_files, block_world, folders, generated, generated_text, root,
     rule_blocks, rules_doc, sources, with_world,

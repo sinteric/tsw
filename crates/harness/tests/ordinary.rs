@@ -12,6 +12,7 @@ const COMPILE: &[&str] = &[
     "poll",
     "queue-retry",
     "save-draft",
+    "tag-cloud",
     "task-board",
     "undo-stack",
     "word-stats",
@@ -22,6 +23,7 @@ const COMPILE_ONCE_FIXED: &[&str] = &[
     "cart",
     "inbox-screen",
     "price-table",
+    "ranking",
     "rate-limit",
     "stock-count",
 ];

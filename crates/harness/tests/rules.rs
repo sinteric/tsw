@@ -160,7 +160,8 @@ fn every_code_has_a_rule() {
         .collect();
     let mut missing = Vec::new();
     let mut found = 0;
-    for p in sources(&root().join("crates/tsw/src")) {
+    let files = sources(&root().join("crates/tsw/src")).into_iter();
+    for p in files.filter(|p| p.extension().is_some_and(|e| e == "rs")) {
         let src = std::fs::read_to_string(&p).expect("source is readable");
         for code in codes(&src) {
             found += 1;

@@ -465,6 +465,8 @@ pub(crate) enum Lib {
     Whole,
     ToBits,
     FromBits,
+    OrderWord,
+    OrderHalf,
     Bytes(ByteOp),
     ParseInt,
     Fixed,

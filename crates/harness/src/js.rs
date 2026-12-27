@@ -1471,7 +1471,7 @@ const ARRAY_METHODS: [&str; 27] = [
 
 const NUMBER_TEXT: [&str; 3] = ["toExponential", "toPrecision", "toString"];
 
-const STRING_METHODS: [&str; 28] = [
+const STRING_METHODS: [&str; 29] = [
     "exec",
     "test",
     "match",
@@ -1499,6 +1499,7 @@ const STRING_METHODS: [&str; 28] = [
     "toUpperCase",
     "join",
     "lastIndexOf",
+    "localeCompare",
     "fill",
 ];
 

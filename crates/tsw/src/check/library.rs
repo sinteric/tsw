@@ -575,6 +575,8 @@ impl<'s> Check<'s> {
             "tsw$same" => (Lib::Same, Some(Ty::Bool)),
             "tsw$bits" => (Lib::ToBits, Some(Ty::I64)),
             "tsw$real" => (Lib::FromBits, Some(Ty::F64)),
+            "tsw$word" => (Lib::OrderWord, Some(Ty::I64)),
+            "tsw$half" => (Lib::OrderHalf, Some(Ty::I64)),
             "tsw$rank" => (Lib::Rank, Some(Ty::I64)),
             "tsw$found" => return self.found_in(args, c.span).map(Some),
             "tsw$foundBy" => (Lib::Found, Some(Ty::Bool)),

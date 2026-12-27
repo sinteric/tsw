@@ -11,7 +11,7 @@ use super::{C, Check, fail, fail_fix};
 use crate::known::Value;
 use crate::syntax::unparen;
 
-const STRING_METHODS: &str = "at, charAt, charCodeAt, codePointAt, concat, endsWith, includes, indexOf, lastIndexOf, padEnd, padStart, repeat, replace, replaceAll, slice, split, startsWith, toLowerCase, toUpperCase, trim, trimEnd and trimStart";
+const STRING_METHODS: &str = "at, charAt, charCodeAt, codePointAt, concat, endsWith, includes, indexOf, lastIndexOf, localeCompare, padEnd, padStart, repeat, replace, replaceAll, slice, split, startsWith, toLowerCase, toUpperCase, trim, trimEnd and trimStart";
 const COMMANDS: [&str; 4] = ["$$", "$&", "$`", "$'"];
 
 fn method_of(method: &str) -> Option<(StrOp, &'static [Ty], usize, Ty)> {
@@ -38,11 +38,6 @@ fn method_of(method: &str) -> Option<(StrOp, &'static [Ty], usize, Ty)> {
 
 fn no_string_method<T>(method: &str, span: Span) -> C<T> {
     match method {
-        "localeCompare" => fail(
-            span,
-            "compare-strings-with-operators",
-            "localeCompare orders text by the language settings of the machine it runs on, so two machines can disagree: compare with `<`, `a < b ? -1 : a > b ? 1 : 0`",
-        ),
         "toLocaleLowerCase" | "toLocaleUpperCase" => fail(
             span,
             "change-case-without-locale",
@@ -61,6 +56,20 @@ fn no_string_method<T>(method: &str, span: Span) -> C<T> {
             format!("string has no method `{method}`; strings have {STRING_METHODS}"),
         ),
     }
+}
+
+fn one_order<T>(c: &CallExpression<'_>) -> C<T> {
+    let rest = Span::new(
+        c.arguments[0].span().end,
+        c.arguments[c.arguments.len() - 1].span().end,
+    );
+    let says = "localeCompare has one order, the same for every language and on every machine, so it takes the other text and nothing else";
+    if c.arguments.len() > 2 {
+        let says =
+            format!("{says}; to leave out upper and lower case, compare what toLowerCase gives");
+        return fail(rest, "one-text-order", says);
+    }
+    fail_fix(rest, "one-text-order", says, Some((rest, String::new())))
 }
 
 impl<'s> Check<'s> {
@@ -113,6 +122,7 @@ impl<'s> Check<'s> {
             ("includes" | "indexOf" | "startsWith" | "endsWith", 2) => "$from",
             ("split", 2) => "$limit",
             ("replace" | "replaceAll", _) if self.put_as_is(args.counted()?)? => "$text",
+            ("localeCompare", 2..) => return one_order(c),
             ("substring" | "substr", _) => return self.use_slice(m, args.counted()?),
             _ => "",
         };

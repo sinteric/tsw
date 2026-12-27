@@ -180,6 +180,7 @@ interface String {
   endsWith(part: string, end?: i64): boolean;
   indexOf(part: string, from?: i64): i64;
   lastIndexOf(part: string, from?: i64): i64;
+  localeCompare(other: string): i64;
   replace(part: string, to: string | ((found: string) => string)): string;
   replaceAll(part: string, to: string | ((found: string) => string)): string;
   replace(pattern: RegExp, to: string | ((found: string, ...groups: any[]) => string)): string;
