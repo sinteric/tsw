@@ -101,11 +101,17 @@ impl<'s> Check<'s> {
         match unparen(e) {
             Expression::TSAsExpression(a) if const_inner(a).is_some() => {
                 let x = self.assertion(a, Some(want))?;
+                if self.numbered(want) {
+                    return Ok(x);
+                }
                 self.meets(&Fact::of(&x), &want.deep(), e.span())?;
                 Ok(x)
             }
             Expression::ObjectExpression(o) if self.asks_fields(want) => {
                 let x = self.shown_object(o, want)?;
+                if self.numbered(want) {
+                    return Ok(x);
+                }
                 self.has_every(&x.ty, want, o.span)?;
                 Ok(x)
             }

@@ -7,8 +7,9 @@ use crate::ir::{Expr, Func, FuncId, Kind, Local, Shape, Stmt, StmtKind, Wait};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ro, Ty};
 
+use super::generators::LIKE;
 use super::rest::Args;
-use super::{C, Check, fail};
+use super::{C, Check, fail, fail_fix};
 
 pub(crate) const IMPLEMENTS: &str = "implements-fits";
 const NOWHERE: Span = Span::new(u32::MAX, u32::MAX);
@@ -192,11 +193,27 @@ impl<'s> Check<'s> {
         vec![stmt(StmtKind::Expr(x)), stmt(StmtKind::Return(None))]
     }
 
+    fn walk_implemented<T>(&self, c: &Class<'_>, span: Span) -> C<T> {
+        let before = self.text(Span::new(c.span.start, span.start));
+        let alone = (c.implements.len() == 1).then(|| before.trim_end());
+        let word = alone.and_then(|all| all.strip_suffix("implements"));
+        let from = word.map(|all| c.span.start + all.trim_end().len() as u32);
+        fail_fix(
+            span,
+            IMPLEMENTS,
+            "a loop goes over an object by the `*[Symbol.iterator]()` of its class, which needs no more than that: leave this out",
+            from.map(|start| (Span::new(start, span.end), String::new())),
+        )
+    }
+
     pub(crate) fn implemented(&mut self, class: usize, c: &'s Class<'s>) -> C<()> {
         for i in &c.implements {
             let TSTypeName::IdentifierReference(id) = &i.expression else {
                 return fail(i.span, "known-type-form", "a class implements a type name");
             };
+            if LIKE.contains(&id.name.as_str()) && self.free_name(&id.name) {
+                return self.walk_implemented(c, i.span);
+            }
             let args = i.type_arguments.as_deref();
             let t = self.named_type(id.name.as_str(), args, i.span)?;
             let st = match &t {

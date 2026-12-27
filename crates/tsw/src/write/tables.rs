@@ -146,7 +146,7 @@ impl<'c> Out<'c> {
 
     fn fixed_keyed(&self, pairs: Vec<(Fixed, Fixed)>, ty: &Ty, own: &Own) -> Option<Fixed> {
         self.takes(pairs.len())?;
-        let ids = self.set_ids(own.args[0].plain_lits()?);
+        let ids = self.key_bits(&own.args[0])?;
         let mut order: Vec<usize> = vec![];
         let mut held = vec![Fixed::Nothing; ids.len()];
         for (key, value) in pairs {
@@ -156,9 +156,9 @@ impl<'c> Out<'c> {
             }
             held[rank] = value;
         }
-        let names = &self.t.lits[own.args[0].plain_lits()?].members;
+        let names = self.t.key_names(&own.args[0])?;
         order.sort_by_key(|rank| whole_name(&names[*rank]).unwrap_or(u32::MAX));
-        let order = order.iter().map(|k| Fixed::Bits(ids[*k] as u64));
+        let order = order.iter().map(|k| Fixed::Bits(ids[*k]));
         let Ty::Struct(st, _) = ty.plain() else {
             return None;
         };
@@ -167,13 +167,21 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn fixed_rank(&self, key: &'c Expr) -> Option<usize> {
-        let ids = self.set_ids(key.ty.plain_lits()?);
+        let ids = self.key_bits(&key.ty)?;
         Self::rank_of(&self.fixed_value(key)?, &ids)
     }
 
-    fn rank_of(key: &Fixed, ids: &[i32]) -> Option<usize> {
+    fn key_bits(&self, keys: &Ty) -> Option<Vec<u64>> {
+        if let Ty::Nums(_, vals) = keys {
+            return Some(vals.iter().map(|v| v.number() as i64 as u64).collect());
+        }
+        let ids = self.set_ids(keys.plain_lits()?);
+        Some(ids.iter().map(|id| *id as u64).collect())
+    }
+
+    fn rank_of(key: &Fixed, ids: &[u64]) -> Option<usize> {
         match key {
-            Fixed::Bits(id) => ids.iter().position(|k| *k as u64 == *id),
+            Fixed::Bits(id) => ids.iter().position(|k| k == id),
             _ => None,
         }
     }
@@ -221,7 +229,7 @@ impl<'c> Out<'c> {
             let keys = self.listed(table.get(self.t.field_named(*inner, "keys")?)?)?;
             return Some(keys.iter().cloned().zip(held.iter().cloned()).collect());
         }
-        let ids = self.set_ids(self.t.own_at(*st, Ro::Mut)?.args[0].plain_lits()?);
+        let ids = self.key_bits(&self.t.own_at(*st, Ro::Mut)?.args[0])?;
         let pair = |key: &Fixed| Some((key.clone(), held[Self::rank_of(key, &ids)?].clone()));
         self.listed(part("order")?)?.iter().map(pair).collect()
     }

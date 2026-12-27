@@ -2,6 +2,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::hash::{MARKS, NOTHING, SPREAD};
 use crate::ir::{Expr, Kind};
+use crate::known::Value;
 use crate::layout::F_SHASH;
 use crate::types::{Num, Ty};
 
@@ -142,13 +143,50 @@ impl<'c> Out<'c> {
             self.e(I::I64Const(k as i64));
             return;
         }
-        let Ty::Lits(set) = key.ty else {
-            unreachable!("only a string union has places")
+        let set = match &key.ty {
+            Ty::Lits(set) => *set,
+            Ty::Nums(_, vals) => {
+                self.number_rank(key, vals);
+                return;
+            }
+            _ => unreachable!("only a union has places"),
         };
         self.expr(key);
         let ids = self.set_ids(set);
         self.id_to_index(&ids);
         self.e(I::I64ExtendI32U);
+    }
+
+    fn number_rank(&mut self, key: &'c Expr, vals: &[Value]) {
+        if let Kind::Fit(from) = &key.kind
+            && let Kind::Int(k) = from.kind
+        {
+            let at = vals.iter().position(|v| v.number() as i128 == k);
+            self.e(I::I64Const(at.expect("one of its numbers") as i64));
+            return;
+        }
+        self.expr(key);
+        let first = vals[0].number() as i64;
+        let in_a_row = |(i, v): (usize, &Value)| v.number() as i64 == first + i as i64;
+        if vals.iter().enumerate().all(in_a_row) {
+            self.e(I::I64Const(first));
+            self.e(I::I64Sub);
+            return;
+        }
+        let (x, at) = (self.tmp(ValType::I64), self.tmp(ValType::I64));
+        self.e(I::LocalSet(x));
+        self.e(I::I64Const(0));
+        self.e(I::LocalSet(at));
+        for (i, v) in vals.iter().enumerate().skip(1) {
+            self.e(I::I64Const(i as i64));
+            self.e(I::LocalGet(at));
+            self.e(I::LocalGet(x));
+            self.e(I::I64Const(v.number() as i64));
+            self.e(I::I64Eq);
+            self.e(I::Select);
+            self.e(I::LocalSet(at));
+        }
+        self.e(I::LocalGet(at));
     }
 
     pub(crate) fn forget(&mut self, args: &'c [Expr]) {

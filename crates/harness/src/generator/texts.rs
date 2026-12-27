@@ -12,12 +12,21 @@ struct Gen<'a> {
 
 const SHORT: [&str; 10] = ["", "a", "l", ",", " ", "나", "ab", "가나", "é", "$&"];
 const WIDE: [&str; 4] = ["😀", "a😀", "😀나😀", "x"];
+const READ: &str = "function read(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch (e) {
+    return e instanceof URIError ? e.message : \"other\";
+  }
+}
+
+";
 
 pub fn generate_texts(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: String::new(),
+        out: READ.to_owned(),
         texts: vec![],
         counts: vec![],
         fresh: 0,
@@ -124,7 +133,7 @@ impl Gen<'_> {
             return self.part();
         }
         let on = self.text(d - 1);
-        match self.pick(16) {
+        match self.pick(19) {
             0 | 1 => {
                 let m = ["replace", "replaceAll"][self.pick(2)];
                 let (part, to) = (self.part(), self.part());
@@ -153,7 +162,35 @@ impl Gen<'_> {
             11 => format!("String.fromCodePoint({})", self.code()),
             12 => format!("({} ? {on} : {})", self.test(d - 1), self.part()),
             13 | 14 => self.number_text(),
+            16 => format!("encodeURIComponent({on})"),
+            17 => self.address(&on),
             _ => on,
+        }
+    }
+
+    fn address(&mut self, on: &str) -> String {
+        let cut = self.pick(8);
+        match self.pick(4) {
+            0 => format!("read({on})"),
+            1 => format!("read(encodeURIComponent({on}))"),
+            2 => format!("read(encodeURIComponent({on}).slice({cut}))"),
+            _ => {
+                let to = ["%", "%4", "%C3", "%a9"][self.pick(4)];
+                format!("read(encodeURIComponent({on}).replace(\"%\", \"{to}\"))")
+            }
+        }
+    }
+
+    fn whole_text(&mut self) -> String {
+        let (on, base) = (self.part(), self.pick(36));
+        let n = self.place();
+        match self.pick(3) {
+            0 => format!("(parseI64({on}, 2 + {base}) ?? -1)"),
+            1 => format!("(parseI64(`${{{n}}}1`, 2 + {base}) ?? -1)"),
+            _ => {
+                let x = self.number();
+                format!("(parseI64({x}.toString(2 + {base}).slice(0, 14), 2 + {base}) ?? -1)")
+            }
         }
     }
 
@@ -222,7 +259,7 @@ impl Gen<'_> {
             return self.place();
         }
         let on = self.text(d - 1);
-        match self.pick(10) {
+        match self.pick(12) {
             0 => format!("{on}.length"),
             1 => format!("{on}.indexOf({}, {})", self.part(), self.spot(0)),
             2 => format!("{on}.lastIndexOf({}, {})", self.part(), self.place()),
@@ -237,6 +274,7 @@ impl Gen<'_> {
             }
             7 => format!("Math.sign({} - {})", self.place(), self.place()),
             8 => format!("{on}.localeCompare({})", self.text(d - 1)),
+            9 => self.whole_text(),
             _ => self.place(),
         }
     }

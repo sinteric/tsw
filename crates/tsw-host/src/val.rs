@@ -4,10 +4,10 @@ use std::sync::Arc;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{SpanFieldwise, Timestamp, ZonedDateTime};
 use rust_decimal::Decimal;
-use tsw::{DateKind, Field, FuncType, MapKind, Wit, World, param_name};
+use tsw::{DateKind, Field, FuncType, Wit, World, param_name};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
-use crate::collections::{apart, each_once};
+use crate::collections::{apart, each_once, key_count};
 use crate::engine::{Block, HostCall};
 use crate::error::Error;
 
@@ -453,10 +453,7 @@ pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
         (Wit::Map(kind, k, v), Val::Map(es)) => {
             es.iter().all(|(a, b)| conforms(a, k) && conforms(b, v))
                 && apart(es.iter().map(|(a, _)| a))
-                && match (kind, &**k) {
-                    (MapKind::Record, Wit::Enum(_, cs)) => cs.len() == es.len(),
-                    _ => true,
-                }
+                && key_count(*kind, k).is_none_or(|all| all == es.len())
         }
         (Wit::Choice(c), Val::S64(x)) => c.base() == Wit::S64 && c.has_whole(*x),
         (Wit::Choice(c), Val::F64(x)) => c.base() == Wit::F64 && c.has(*x),

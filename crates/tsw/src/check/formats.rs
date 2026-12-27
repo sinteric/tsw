@@ -1,4 +1,4 @@
-use oxc_ast::ast::{CallExpression, StaticMemberExpression};
+use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Bit, Expr, Kind, Target};
@@ -10,7 +10,7 @@ use super::{C, Check, fail};
 
 fn count_of(method: &str) -> (i64, i64, &'static str) {
     match method {
-        "toString" => (2, 36, "a base from 2 to 36"),
+        "toString" | "parseI64" => (2, 36, "a base from 2 to 36"),
         "toPrecision" => (1, 100, "a count of digits from 1 to 100"),
         _ => (0, 100, "a count of digits after the point from 0 to 100"),
     }
@@ -51,18 +51,7 @@ impl<'s> Check<'s> {
                 self.number_text("toExponential$short", vec![on], c.span)
             }
             ("toString" | "toExponential" | "toPrecision", [count]) => {
-                let (least, most, what) = count_of(method);
-                let written = int_literal(count);
-                let fits = written
-                    .is_none_or(|v| v.fract() == 0.0 && (least as f64..=most as f64).contains(&v));
-                if !fits || is_negated_literal(count) {
-                    return fail(
-                        count.span(),
-                        "number-text-count",
-                        format!("`{method}` takes {what}"),
-                    );
-                }
-                let count = self.place_as(count)?;
+                let count = self.count_given(method, count)?;
                 let (name, ty) = match (method, on.ty.num()) {
                     ("toString", Some(Num::U64)) => ("toString$unsigned", Ty::Num(Num::U64)),
                     ("toString", Some(n)) if !n.is_float() => ("toString$whole", Ty::I64),
@@ -95,6 +84,21 @@ impl<'s> Check<'s> {
                 ),
             ),
         }
+    }
+
+    pub(crate) fn count_given(&mut self, method: &str, count: &'s Expression<'s>) -> C<Expr> {
+        let (least, most, what) = count_of(method);
+        let written = int_literal(count);
+        let fits =
+            written.is_none_or(|v| v.fract() == 0.0 && (least as f64..=most as f64).contains(&v));
+        if !fits || is_negated_literal(count) {
+            return fail(
+                count.span(),
+                "number-text-count",
+                format!("`{method}` takes {what}"),
+            );
+        }
+        self.place_as(count)
     }
 
     fn number_text(&mut self, name: &str, args: Vec<Expr>, span: Span) -> C<Expr> {

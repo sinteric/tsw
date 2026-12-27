@@ -125,12 +125,13 @@ impl<'s> Check<'s> {
         };
         let leaves = way == Way::Leaves;
         let ty = if leaves { x.ty.deep() } else { x.ty.clone() };
+        let known = known.or_else(|| v.known.clone()).or(x.known.clone());
         Ok(Var {
             id: self.captured(at, ty, Src::Value(x)),
             mutable: false,
             ro_init: None,
             frozen: leaves || v.frozen,
-            known: known.or_else(|| v.known.clone()),
+            known,
             unset: None,
             ..v.clone()
         })
@@ -665,7 +666,8 @@ impl<'s> Check<'s> {
         let body = self.code_body(code, ret.as_ref(), goal);
         let fr = self.frames.pop().expect("the frame pushed above");
         let caps = fr.closure.map_or(vec![], |c| c.caps);
-        let (body, ret, _) = body?;
+        let (body, ret, gives) = body?;
+        let ret = ret.held_to(gives.known.as_ref());
         let given = first.len();
         first.extend(body);
         let asy = sig.asy;

@@ -99,6 +99,8 @@ pub(crate) fn builtin(n: &str) -> bool {
             | "parseUtf8"
             | "toBase64"
             | "parseBase64"
+            | "encodeURIComponent"
+            | "decodeURIComponent"
             | "isNaN"
             | "isFinite"
             | "parseInt"
@@ -143,6 +145,7 @@ const LANGUAGE: &[&str] = &[
     "Set",
     "Temporal",
     "TypeError",
+    "URIError",
     "console",
     "f32",
     "f64",
@@ -188,6 +191,7 @@ mod tests {
         "SymbolConstructor",
         "TemplateStringsArray",
         "TypeErrorConstructor",
+        "URIErrorConstructor",
         "placesBrand",
     ];
 

@@ -118,6 +118,8 @@ below the code's `###` heading, and their errors carry the code above.
   text, as JavaScript does, so what `${x}` writes reads back as `x`; it gives
   `null` past the largest `f64`, as in `"1e400"`, and for a whole number that
   an `f64` would change, as in `"9007199254740993"`, which `parseI64` reads.
+  `parseI64(s, 16)` reads the digits of another base, from 2 to 36, with
+  letters of either case and no `0x`, so `"ff"` is `255` and `"fg"` is `null`.
   JavaScript's `parseInt`, `parseFloat` and
   `Number` are not part of tsw, see [`strict-parse`](#strict-parse). Read
   money with `parseDecimal`, see [Decimals](#decimals).
@@ -375,7 +377,7 @@ export function hash(xs: i64[]): i64 {
 JavaScript's `parseInt`, `parseFloat` and `Number` make a number out of text
 that is not one: `parseInt("12abc")` is `12` and `Number("")` is `0`.
 `parseI64` and `parseF64` read the whole text and give `null` when it is not a
-number. `isNaN` and `isFinite` make a number of what they are given too:
+number, and `parseI64(s, 16)` reads another base. `isNaN` and `isFinite` make a number of what they are given too:
 `Number.isNaN` and `Number.isFinite` test a number.
 
 ```ts reject strict-parse
@@ -461,8 +463,9 @@ export function long(x: f64): string {
 ### `number-text-count`
 
 `toString` takes a base from 2 to 36, `toPrecision` a count of digits from 1
-to 100 and `toExponential` a count of digits after the point from 0 to 100.
-One written in the code outside that range is an error.
+to 100, `toExponential` a count of digits after the point from 0 to 100 and
+`parseI64` a base from 2 to 36. One written in the code outside that range is
+an error, and one that is only known while running stops the program.
 
 ```ts reject number-text-count
 export function short(x: number): string {
@@ -604,7 +607,9 @@ export function first(n: i64): i64 {
 
 ### `type-mismatch`
 
-A value has the type its place wants.
+A value has the type its place wants. A list goes where a list that is only
+read is asked when its elements are kept the same way: an `i64[]` is copied,
+`[...xs]`, to go where a `readonly number[]` is asked.
 
 ```ts reject type-mismatch
 export function label(n: i64): string {
@@ -1069,6 +1074,9 @@ export function run(n: i64): i64 {
 ### `plain-members`
 
 A class member has a plain name and is public, `private` or named with `#`.
+The one other name is `*[Symbol.iterator]()`, a public generator without
+parameters that a loop over the object goes through, see
+[`for-of-arrays`](#for-of-arrays).
 
 ```ts reject plain-members
 class Counter {
@@ -2057,6 +2065,11 @@ export function price(amount: string): string {
 - `split(sep)` gives a `string[]`, and `split(sep, n)` its first `n` parts;
   `split("")` gives one string per character. `xs.join(sep)` joins a `string[]`,
   with `","` when `sep` is left out.
+- `encodeURIComponent(s)` writes a text as a part of a web address, with `%`
+  and two digits for each byte of what may not stand there, and
+  `decodeURIComponent(s)` reads one back, both as in JavaScript. A text with a
+  `%` that is not followed by two digits, or whose bytes are no text, throws a
+  `URIError`, see [Errors](#errors).
 - `padStart(n, fill)` and `padEnd(n, fill)` fill to `n` UTF-16 units, with
   `" "` when `fill` is left out. `repeat(n)` repeats; a negative `n` traps,
   as JavaScript throws.
@@ -2353,8 +2366,11 @@ export function grid(n: i64): i64[][] {
 ### `for-of-arrays`
 
 `for-of` loops over an array, the characters of a string, a `Map`, a `Set` and
-what `keys()`, `values()` and `entries()` give. For anything else, loop with
-an index.
+what `keys()`, `values()` and `entries()` give. It loops over an object whose
+class has a generator without parameters named `*[Symbol.iterator]()`, and so
+do `[...cache]`, `Array.from(cache)`, `new Set(cache)`, `f(...cache)` and
+`yield* cache`: each calls it once and goes over what it gives. For anything
+else, loop with an index.
 
 ```ts reject for-of-arrays
 export function sum(n: i64): i64 {
@@ -2373,6 +2389,33 @@ export function sum(n: i64): i64 {
     total += i;
   }
   return total;
+}
+```
+
+```ts example
+class Recent<T> {
+  #kept: T[] = [];
+  add(x: T): void {
+    this.#kept.push(x);
+    if (this.#kept.length > 3) {
+      this.#kept.shift();
+    }
+  }
+  *[Symbol.iterator](): Generator<T> {
+    yield* this.#kept.toReversed();
+  }
+}
+
+export function run(n: i64): string {
+  const recent = new Recent<i64>();
+  for (let i = 0; i < n % 100; i++) {
+    recent.add(i);
+  }
+  let sum = 0;
+  for (const x of recent) {
+    sum += x;
+  }
+  return `${sum} ${[...recent].join()}`;
 }
 ```
 
@@ -3047,6 +3090,9 @@ export function count(names: string[]): i64 {
 - A loop that leaves early, with `break`, `return` or an error, ends the
   generator, and its `finally` blocks run. One that is asked only with
   `next()` and then dropped stays where it is.
+- A class says what a loop over its objects goes through with a generator
+  named `*[Symbol.iterator]()`, see
+  [`for-of-arrays`](#for-of-arrays).
 - A generator only gives: `yield` has no value, `return` takes none, and
   there is no `async function*`.
 - A generator stays in the program: the host gets a list, `[...g]`.
@@ -3227,6 +3273,10 @@ export async function run(n: i64): Promise<i64> {
   key: the object that makes one names them all, `r[status]` is `i64` and
   nothing is taken out. The place of each key is known when the program is
   compiled, so nothing is searched for.
+- `Record<1 | 2 | 3, string>` does the same for a union of whole numbers:
+  `{ 1: "low", 2: "mid", 3: "high" }`, `r[level]`, `r[1]`, and `[-1]: v` for a
+  number below zero. `Object.keys` and `Object.entries` give such a key as
+  text, `"1"`, as in TypeScript.
 - `Partial<Record<Status, i64>>` may leave keys out: `r[status]` is a value
   that may be missing.
 - `r[key] += 1` counts only in a record that has a value for every key. In the
@@ -3245,7 +3295,7 @@ export async function run(n: i64): Promise<i64> {
   `Map`, and `Object.groupBy(rows, (r) => r.kind)` a `Partial<Record<K, T[]>>`.
 - `Readonly<Record<string, i64>>` does not change. A module constant can be a
   record, and is made when the program is compiled.
-- For keys that are numbers or booleans, and for a table that changes all the
+- For keys that are any number or a boolean, and for a table that changes all the
   time, use a `Map`.
 
 ```ts example
@@ -3273,8 +3323,8 @@ export function run(n: i64): string {
 
 ### `record-keys`
 
-The keys of a `Record` are strings or a string union. For other keys use a
-`Map`, which keeps them as they are. `Object.keys` and the others take a
+The keys of a `Record` are strings, a string union or a union of whole numbers.
+For other keys use a `Map`, which keeps them as they are. `Object.keys` and the others take a
 record only: the fields of an object type are known when it is written, so
 name them.
 
@@ -3539,6 +3589,8 @@ export function weight(big: boolean): i64 {
 - A value of one is a number wherever a number goes: in `+` and the other
   operators, a comparison, a template and a `Map` key. What `p + 1` gives is
   a plain number again.
+- `Record<Priority, string>` has a value for every member, when all are whole,
+  see [Records](#records).
 - A plain number is not a member until it is compared with each one:
   `if (n === 1 || n === 2 || n === 3) p = n;`. So `p++` and `p += 1` are
   refused, see [`known-literal`](#known-literal).
@@ -6276,7 +6328,8 @@ Promise.
   as a list of the tuples of a key and a value, and a `Set` as `Wit::Set`, a
   list of its values. Both keep their order. A key that comes in twice stops the
   program where it comes in, and so does a `Record` that names its keys and lacks
-  one of them. WIT text has `map<k, v>` for a `Map`; a world that uses the others
+  one of them. The keys of a `Record` are strings, an enum or a
+  [union of whole numbers](#number-unions). WIT text has `map<k, v>` for a `Map`; a world that uses the others
   is written as tsw declarations. A Rust host takes `IndexMap<K, V>` or
   `BTreeMap<K, V>` for a `Map`, `Dict<..>` of either for a `Record`,
   `PartialDict<..>` for a `Partial` of one and `IndexSet<K>` or `BTreeSet<K>` for
@@ -6674,9 +6727,10 @@ export function run(n: i64): i64 {
 - Only an `Error` is thrown, or an object of a class made from it. An `Error`
   has a `message` and a `name`, both strings; `new Error()` has an empty
   message. `stack` and `cause` are not there.
-- `RangeError` and `TypeError` are classes made from `Error`, for a value out
-  of its range and for one of the wrong kind. A date that is none throws a
-  `RangeError`. The other error classes of JavaScript are not there: write
+- `RangeError`, `TypeError` and `URIError` are classes made from `Error`, for a
+  value out of its range, for one of the wrong kind and for a text that is no
+  part of a web address. A date that is none throws a `RangeError`, and
+  `decodeURIComponent` a `URIError`. The other error classes of JavaScript are not there: write
   `Error` or a class of your own.
 - `class NotFound extends Error { ... }` adds fields and methods. Its
   constructor calls `super(message)` once, as a statement of its own, before
@@ -6972,7 +7026,9 @@ export function f(): i64 {
 and the compiler checks that it does: the class has every field and method of
 the object type, public and with types that fit. A class may name several,
 `implements Sized, Named`. A class goes where its fields and methods fit
-without saying so too; `implements` puts the error at the class.
+without saying so too; `implements` puts the error at the class. An
+`Iterable<T>` is no object type here, so a class with `*[Symbol.iterator]()`
+does not name it.
 
 ```ts reject implements-fits
 interface Sized {

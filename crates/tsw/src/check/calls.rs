@@ -4,7 +4,7 @@ use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Target};
-use crate::library::{BYTES, shown};
+use crate::library::{PLAIN, shown};
 use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
@@ -257,7 +257,7 @@ impl<'s> Check<'s> {
             "parseInt" | "parseFloat" | "Number" => return self.loose_parse(c, name, args),
             "places" => self.places_call(c, args)?,
             PARSE => self.called_by_name(c, name, args, exp)?,
-            _ if BYTES.contains(&name) => self.called_by_name(c, name, args, exp)?,
+            _ if PLAIN.contains(&name) => self.called_by_name(c, name, args, exp)?,
             json::PARSE => self.parse_json(c, args, exp)?,
             _ => return Ok(None),
         }))

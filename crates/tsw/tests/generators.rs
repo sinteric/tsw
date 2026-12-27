@@ -105,7 +105,7 @@ export function c(): i64 {
             "12:15 generator-has-a-name",
         ]
     );
-    let src = "class A { *[Symbol.iterator](): Generator<i64> { yield 1; } }\n";
+    let src = "class A { *[Symbol.asyncIterator](): Generator<i64> { yield 1; } }\n";
     assert_eq!(errors(src), ["1:11 plain-members"]);
     assert!(message(src).contains("`*items()`"));
 }

@@ -1,10 +1,11 @@
 use oxc_ast::ast::{
-    CallExpression, Expression, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    StaticMemberExpression, TSIndexSignature, TSSignature, TSType, UnaryExpression,
+    CallExpression, Expression, ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
+    StaticMemberExpression, TSIndexSignature, TSSignature, TSType, UnaryExpression, UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
+use crate::known::Value;
 use crate::syntax::unparen;
 use crate::types::{Nil, Own, Ro, Ty};
 
@@ -12,7 +13,9 @@ use super::assign::{Gives, Spot, To};
 use super::calls::plain_call;
 use super::consts::not_constant;
 use super::flow::{Fact, Path};
+use super::json::number_made;
 use super::library::Called;
+use super::numbers::int_literal;
 use super::objlit::key_name;
 use super::rest::Args;
 use super::widen::Origin;
@@ -33,6 +36,16 @@ pub(crate) fn sole_index<'s>(members: &'s [TSSignature<'s>]) -> Option<&'s TSInd
     }
 }
 
+pub(crate) fn number_key(k: &PropertyKey<'_>) -> Option<f64> {
+    match k {
+        PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => Some(n.value),
+        PropertyKey::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => {
+            int_literal(&u.argument).map(|v| -v)
+        }
+        _ => None,
+    }
+}
+
 fn list_of(t: &Ty, all: Vec<Expr>, span: Span) -> Expr {
     let kind = Kind::Array(all.into_iter().map(Piece::One).collect());
     Expr::new(kind, Ty::arr(t.clone()), span)
@@ -44,11 +57,11 @@ struct Run {
     values: Vec<Expr>,
 }
 
-struct Making<'s> {
+struct Making {
     own: Own,
     made: Option<Expr>,
     run: Run,
-    names: Vec<&'s str>,
+    names: Vec<String>,
     whole: bool,
     span: Span,
 }
@@ -132,7 +145,8 @@ impl<'s> Check<'s> {
         let kind = match &key {
             Ty::Str => RECORD,
             Ty::Lits(_) => KEYED,
-            Ty::Param(_) => {
+            Ty::Nums(n, _) if !n.is_float() => KEYED,
+            Ty::Param(_) if self.t.keys_of_records(&key) => {
                 let bound = self.record_type(Ty::Str, value.clone(), span)?;
                 return Ok(self.rigid_made(RECORD, vec![key, value], Some(bound)));
             }
@@ -148,7 +162,7 @@ impl<'s> Check<'s> {
                     span,
                     KEYS_RULE,
                     format!(
-                        "the keys of a `Record` are strings or a string union, not {shown}{instead}"
+                        "the keys of a `Record` are strings, a string union or a union of whole numbers, not {shown}{instead}"
                     ),
                 );
             }
@@ -221,15 +235,16 @@ impl<'s> Check<'s> {
         Expr::new(Kind::Field(Box::new(on), at), ty, span)
     }
 
-    fn rank(key: Expr) -> Expr {
+    fn rank(own: &Own, key: Expr) -> Expr {
         let span = key.span;
+        let key = key.for_key(&own.args[0]);
         Expr::new(Kind::Lib(Lib::Rank, vec![key]), Ty::I64, span)
     }
 
     pub(crate) fn record_at(&mut self, own: &Own, on: Expr, key: Expr, span: Span) -> C<Expr> {
         let value = own.args[1].clone();
         if own.kind == KEYED {
-            let args = vec![self.held_list(on, span), Self::rank(key)];
+            let args = vec![self.held_list(on, span), Self::rank(own, key)];
             return Ok(Expr::new(Kind::Lib(Lib::At, args), value, span));
         }
         let nil = if own.kind == PARTIAL {
@@ -264,19 +279,23 @@ impl<'s> Check<'s> {
 
     pub(crate) fn record_name(&self, on: &Ty, own: &Own, name: &str, span: Span) -> C<Expr> {
         match &own.args[0] {
-            Ty::Lits(set) if self.t.lit_index(*set, name).is_none() => fail(
+            t if !self.t.takes_key(t, name) => fail(
                 span,
                 "known-field",
                 format!("{} has no `{name}`", self.name(on)),
             ),
             Ty::Lits(set) => self.lit_const(*set, name, span),
+            Ty::Nums(n, _) => {
+                let one = name.parse().map(Value::num).expect("one of its numbers");
+                Ok(number_made(*n, &one, span))
+            }
             _ => Ok(Expr::new(Kind::Str(name.to_owned()), Ty::Str, span)),
         }
     }
 
     pub(crate) fn entry_asked(&self, own: &Own, name: &str, span: Span) -> C<Ty> {
         match &own.args[0] {
-            Ty::Lits(set) if self.t.lit_index(*set, name).is_none() => fail(
+            t if !self.t.takes_key(t, name) => fail(
                 span,
                 "known-field",
                 format!("{} has no `{name}`", self.record_shown(own)),
@@ -286,11 +305,8 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn keys_missing(&self, own: &Own, given: &dyn Fn(&str) -> bool) -> Option<String> {
-        let Ty::Lits(set) = own.args[0] else {
-            return None;
-        };
-        let mut all = self.t.lits[set].members.iter();
-        all.find(|n| own.kind == KEYED && !given(n)).cloned()
+        let mut all = self.t.key_names(&own.args[0])?.into_iter();
+        all.find(|n| own.kind == KEYED && !given(n))
     }
 
     pub(crate) fn record_member(&mut self, own: &Own, on: Expr, name: &str, span: Span) -> C<Expr> {
@@ -307,7 +323,7 @@ impl<'s> Check<'s> {
     ) -> Spot<'s> {
         let span = on.span;
         let place = if own.kind == KEYED {
-            Place::Index(self.held_list(on, span), Self::rank(key))
+            Place::Index(self.held_list(on, span), Self::rank(own, key))
         } else {
             Place::Index(on, key)
         };
@@ -431,6 +447,30 @@ impl<'s> Check<'s> {
             .transpose()
     }
 
+    pub(crate) fn numbered(&self, t: &Ty) -> bool {
+        let own = self.t.record(t.there());
+        own.is_some_and(|own| matches!(own.args[0], Ty::Nums(..)))
+    }
+
+    pub(crate) fn not_number_keys(&self, o: &ObjectExpression<'_>) -> C<()> {
+        let key = |p: &ObjectPropertyKind<'_>| match p {
+            ObjectPropertyKind::ObjectProperty(p) => number_key(&p.key),
+            _ => None,
+        };
+        let Some(keys) = o.properties.iter().map(key).collect::<Option<Vec<f64>>>() else {
+            return Ok(());
+        };
+        let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
+        fail(
+            o.span,
+            KEYS_RULE,
+            format!(
+                "the keys of this object are numbers: give it the type `Record<{}, V>`, with the type of its values as `V`",
+                keys.join(" | ")
+            ),
+        )
+    }
+
     pub(crate) fn record_literal(&mut self, o: &'s ObjectExpression<'s>, want: &Ty) -> C<Expr> {
         let mut m = Making {
             own: self.t.record(want).expect("a record"),
@@ -460,14 +500,21 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn record_entry(&mut self, m: &mut Making<'s>, p: &'s ObjectProperty<'s>, want: &Ty) -> C<()> {
+    fn record_entry(&mut self, m: &mut Making, p: &'s ObjectProperty<'s>, want: &Ty) -> C<()> {
         let el = Fact::bare(m.own.args[1].clone());
-        if let Some(name) = key_name(&p.key) {
+        let numbered = matches!(m.own.args[0], Ty::Nums(..));
+        let name = match key_name(&p.key) {
+            Some(name) => Some(name.to_owned()),
+            None => number_key(&p.key)
+                .filter(|_| numbered)
+                .map(|v| v.to_string()),
+        };
+        if let Some(name) = name {
             if m.names.contains(&name) {
                 return fail(p.span, "one-definition", format!("`{name}` given twice"));
             }
+            let key = self.record_name(want, &m.own, &name, p.key.span())?;
             m.names.push(name);
-            let key = self.record_name(want, &m.own, name, p.key.span())?;
             let x = self.elem_as(&p.value, &el)?;
             m.run.keys.push(key);
             m.run.values.push(x);
@@ -501,7 +548,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn record_so_far(&mut self, m: &mut Making<'s>) -> C<Expr> {
+    fn record_so_far(&mut self, m: &mut Making) -> C<Expr> {
         match m.made.take() {
             Some(x) => Ok(x),
             None => {
@@ -511,7 +558,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn record_run(&mut self, m: &mut Making<'s>) -> C<()> {
+    fn record_run(&mut self, m: &mut Making) -> C<()> {
         let Run { keys, values } = std::mem::take(&mut m.run);
         if keys.is_empty() {
             return Ok(());
@@ -527,7 +574,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn record_spread(&mut self, m: &mut Making<'s>, e: &'s Expression<'s>) -> C<()> {
+    fn record_spread(&mut self, m: &mut Making, e: &'s Expression<'s>) -> C<()> {
         let x = self.expr(e, None)?;
         let from = self.t.record(&x.ty);
         let keyed = m.own.kind == KEYED;
@@ -635,12 +682,10 @@ impl<'s> Check<'s> {
         Self::note_record(own.kind, [k, v]).expect("a record")
     }
 
-    fn record_whole(&mut self, m: Making<'s>, want: &Ty) -> C<Expr> {
-        let Ty::Lits(set) = m.own.args[0] else {
-            unreachable!("its keys are a string union")
-        };
-        let all = &self.t.lits[set].members;
-        if let Some(n) = all.iter().find(|n| !m.names.contains(&n.as_str())) {
+    fn record_whole(&mut self, m: Making, want: &Ty) -> C<Expr> {
+        let all = self.t.key_names(&m.own.args[0]);
+        let all = all.expect("its keys are a union");
+        if let Some(n) = all.iter().find(|n| !m.names.contains(n)) {
             return fail(m.span, "every-field", format!("missing field `{n}`"));
         }
         let args = vec![
@@ -676,6 +721,11 @@ impl<'s> Check<'s> {
                     return self.not_a_record(&x.ty, name, on, c.span);
                 };
                 let family = if own.kind == KEYED { KEYED } else { RECORD };
+                let name = match (&own.args[0], name) {
+                    (Ty::Nums(..), "keys") => "keys$text",
+                    (Ty::Nums(..), "entries") => "entries$text",
+                    _ => name,
+                };
                 self.record_call((family, name), &own, vec![x], c.span)
             }
             ("hasOwn", [on, key]) => {
@@ -690,7 +740,7 @@ impl<'s> Check<'s> {
                         c.span,
                         "never-null",
                         format!(
-                            "{} has a value for every key: test the text against each one, `k === \"a\"`",
+                            "{} has a value for every key: compare the key with each one",
                             self.name(&x.ty)
                         ),
                     );
@@ -779,12 +829,13 @@ impl<'s> Check<'s> {
         let kind = match &own.args[0] {
             Ty::Str if part == "_from" => RECORD,
             Ty::Str | Ty::Lits(_) => some,
+            Ty::Nums(n, _) if !n.is_float() => some,
             t => {
                 return fail(
                     c.span,
                     KEYS_RULE,
                     format!(
-                        "the keys of a `Record` are strings or a string union, not {}: make a `Map` of it",
+                        "the keys of a `Record` are strings, a string union or a union of whole numbers, not {}: make a `Map` of it",
                         self.name(t)
                     ),
                 );

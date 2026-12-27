@@ -185,7 +185,7 @@ impl<'s> Check<'s> {
 
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
-        let list = self.match_texts(list);
+        let list = self.own_walk(list)?;
         match &list.ty {
             t if self.walkable(t) => {
                 let none = Fact::bare(Ty::Never);
@@ -212,6 +212,14 @@ impl<'s> Check<'s> {
             t if self.holds_unknown(t) => self.unknown_as_list(self.text(e.span()), e.span()),
             t if matches!(t.there(), Ty::Mix(..)) => self.one_part_first(t, e.span()),
             Ty::Null(..) => self.maybe_null(&list.ty, e.span()),
+            t if self.t.class_of(t).is_some() => fail(
+                e.span(),
+                "for-of-arrays",
+                format!(
+                    "{} does not say what a loop over it goes through: give the class a generator `*[Symbol.iterator]() {{ ... }}`, with a `yield` for each value",
+                    self.name(t)
+                ),
+            ),
             t => fail(
                 e.span(),
                 "for-of-arrays",

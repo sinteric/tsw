@@ -15,6 +15,7 @@ use super::assign::Change;
 use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
+use super::records::number_key;
 use super::regex::MATCH;
 use super::stmt::NewVar;
 use super::widen::Origin;
@@ -361,7 +362,7 @@ impl<'s> Check<'s> {
                     "`[ ... ]` takes elements from an array, not {}",
                     self.name(t)
                 );
-                if self.walkable(t) {
+                if self.walkable(t) || self.has_walk(t) {
                     say += ": take them from a list of it, `[...x]`";
                 }
                 fail(span, RULE, say)
@@ -371,6 +372,15 @@ impl<'s> Check<'s> {
 
     fn field_of(&mut self, src: &Source<'s>, key: &'s PropertyKey<'s>, span: Span) -> C<From<'s>> {
         let Some(name) = key_name(key) else {
+            if let (Some(n), Some(own)) = (number_key(key), self.record_here(&src.ty, span)) {
+                let x = self.record_member(&own, src.whole(span), &n.to_string(), span)?;
+                return Ok(From {
+                    x,
+                    path: None,
+                    origin: src.origin.as_ref().map(Origin::element),
+                    frozen: src.frozen,
+                });
+            }
             return fail(key.span(), RULE, "name the field: `const { a } = p`");
         };
         let x = self.member(src.whole(span), name, span)?;

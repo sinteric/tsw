@@ -14,6 +14,7 @@ use crate::types::{Nil, Ty};
 
 use super::cond::Test;
 use super::flow::{Fact, Path, Root};
+use super::frozen::const_inner;
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::held::Held;
@@ -995,6 +996,9 @@ fn passes_on(e: &Expression<'_>) -> bool {
 }
 
 fn takes_open(e: &Expression<'_>) -> bool {
+    if let Expression::TSAsExpression(a) = e {
+        return const_inner(a).is_some();
+    }
     matches!(
         e,
         Expression::ParenthesizedExpression(_)

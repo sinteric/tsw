@@ -130,7 +130,12 @@ const PUNCT: &[&str] = &[
     "**", "<<", ">>",
 ];
 
+pub(crate) fn blank(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
 struct Scan<'a> {
+    whole: &'a str,
     src: &'a [u8],
     at: usize,
     frames: Vec<Frame>,
@@ -141,10 +146,33 @@ struct Scan<'a> {
     last_word_heads: bool,
     angle_next: bool,
     angles: u32,
+    comments: Vec<(usize, usize)>,
+    patterns: bool,
 }
 
-pub(crate) fn check(src: &str) -> R<u32> {
+pub(crate) struct Scanned {
+    pub(crate) peak: u32,
+    pub(crate) patterns: bool,
+    comments: Vec<(usize, usize)>,
+}
+
+impl Scanned {
+    pub(crate) fn without_comments(&self, src: &str) -> String {
+        let mut out = String::with_capacity(src.len());
+        let mut from = 0;
+        for (start, end) in &self.comments {
+            out.push_str(&src[from..*start]);
+            out.push(' ');
+            from = *end;
+        }
+        out.push_str(&src[from..]);
+        out
+    }
+}
+
+pub(crate) fn check(src: &str) -> R<Scanned> {
     let mut s = Scan {
+        whole: src,
         src: src.as_bytes(),
         at: 0,
         frames: vec![Frame {
@@ -161,6 +189,8 @@ pub(crate) fn check(src: &str) -> R<u32> {
         last_word_heads: false,
         angle_next: false,
         angles: 0,
+        comments: vec![],
+        patterns: false,
     };
     while s.at < s.src.len() {
         if s.top().kind == Kind::Text {
@@ -169,7 +199,11 @@ pub(crate) fn check(src: &str) -> R<u32> {
             s.code()?;
         }
     }
-    Ok(s.peak)
+    Ok(Scanned {
+        peak: s.peak,
+        patterns: s.patterns,
+        comments: s.comments,
+    })
 }
 
 impl Scan<'_> {
@@ -179,6 +213,11 @@ impl Scan<'_> {
 
     fn byte(&self, k: usize) -> u8 {
         self.src.get(self.at + k).copied().unwrap_or(0)
+    }
+
+    fn blank(&self) -> Option<usize> {
+        let c = self.whole.get(self.at..)?.chars().next()?;
+        blank(c).then(|| c.len_utf8())
     }
 
     fn count(&mut self, start: usize) -> R<()> {
@@ -299,12 +338,18 @@ impl Scan<'_> {
     fn code(&mut self) -> R<()> {
         let c = self.byte(0);
         let start = self.at;
+        if let Some(space) = self.blank() {
+            self.at += space;
+            return Ok(());
+        }
         match c {
-            b' ' | b'\t' | b'\r' | b'\n' => self.at += 1,
             b'/' if self.byte(1) == b'/' => {
-                while self.at < self.src.len() && self.byte(0) != b'\n' {
+                let ends =
+                    |r: &[u8]| matches!(r, [b'\n' | b'\r', ..] | [0xe2, 0x80, 0xa8 | 0xa9, ..]);
+                while self.at < self.src.len() && !ends(&self.src[self.at..]) {
                     self.at += 1;
                 }
+                self.comments.push((start, self.at));
             }
             b'/' if self.byte(1) == b'*' => {
                 self.at += 2;
@@ -312,6 +357,7 @@ impl Scan<'_> {
                     self.at += 1;
                 }
                 self.at += 2;
+                self.comments.push((start, self.at.min(self.src.len())));
             }
             b'\'' | b'"' => self.quoted(c),
             b'`' => {
@@ -403,6 +449,7 @@ impl Scan<'_> {
     }
 
     fn regex(&mut self) {
+        self.patterns = true;
         self.token_start(Some(""));
         self.at += 1;
         let mut class = false;
@@ -426,7 +473,10 @@ impl Scan<'_> {
     fn word(&mut self, start: usize) -> R<()> {
         while self.at < self.src.len() {
             let b = self.byte(0);
-            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'#' | b'\\') || b >= 0x80 {
+            let named = b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'$' | b'#' | b'\\')
+                || b >= 0x80 && self.blank().is_none();
+            if named {
                 self.at += 1;
             } else {
                 break;

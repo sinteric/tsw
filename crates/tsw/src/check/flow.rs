@@ -540,6 +540,17 @@ impl Check<'_> {
     }
 
     pub(crate) fn own(&self, x: &Expr) -> Fact {
+        let own = self.narrowest(x);
+        match &x.known {
+            Some(told) if !told.fresh && own.known.is_some() => Fact {
+                known: Some(told.clone()),
+                ..own
+            },
+            _ => own,
+        }
+    }
+
+    fn narrowest(&self, x: &Expr) -> Fact {
         match &x.kind {
             Kind::Null if x.ty.nil() != Some(Nil::Missing) => Fact::bare(Ty::NullLit),
             Kind::Fit(from) => {

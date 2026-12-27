@@ -26,7 +26,9 @@ const COMPILE_ONCE_FIXED: &[&str] = &[
     "price-table",
     "ranking",
     "rate-limit",
+    "route-match",
     "stock-count",
+    "survey-stats",
     "text-diff",
 ];
 

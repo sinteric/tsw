@@ -299,10 +299,12 @@ fn compile_text(
     spelling: &Spelling,
     opts: &Options<'_>,
 ) -> Result<Output, CompileError> {
-    let peak = limits::check(src).map_err(|e| locate(src, e))?;
-    let small = peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES;
+    let scanned = limits::check(src).map_err(|e| locate(src, e))?;
+    let plain = scanned.without_comments(src);
+    let small = scanned.peak <= limits::INLINE_OPEN && src.len() <= limits::INLINE_BYTES;
     let text = Text {
-        whole: format!("{src}{}", library::used_by(src)),
+        whole: format!("{src}{}", library::used_by(&plain, scanned.patterns)),
+        waits_for_all: library::waits_for_all(&plain),
         own: src.len(),
         prelude,
         from,
@@ -313,6 +315,7 @@ fn compile_text(
 
 struct Text<'n> {
     whole: String,
+    waits_for_all: bool,
     own: usize,
     prelude: usize,
     from: usize,
@@ -418,11 +421,14 @@ fn lowered<'a>(
     if own.contains("constructor") {
         lower::as_fields(program, alloc);
     }
+    if own.contains("Symbol") {
+        lower::named_walks(program, alloc);
+    }
     lower::as_arrows(program, alloc).map_err(|e| text.at(e))?;
     if own.contains(library::YIELD) {
         lower::one_by_one(program, alloc);
     }
-    if library::waits_for_all(own) {
+    if text.waits_for_all {
         lower::as_waits(program, alloc);
     }
     Ok(())

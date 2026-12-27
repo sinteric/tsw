@@ -461,6 +461,19 @@ impl Types {
         quoted(self.lits[i].members.iter(), ", ")
     }
 
+    pub(crate) fn key_names(&self, keys: &Ty) -> Option<Vec<String>> {
+        match keys {
+            Ty::Lits(set) => Some(self.lits[*set].members.clone()),
+            Ty::Nums(_, vals) => Some(vals.iter().map(|v| v.number().to_string()).collect()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn takes_key(&self, keys: &Ty, name: &str) -> bool {
+        let names = self.key_names(keys);
+        names.is_none_or(|all| all.iter().any(|n| n == name))
+    }
+
     pub(crate) fn lit_index(&self, set: usize, text: &str) -> Option<usize> {
         self.lits[set].members.iter().position(|m| m == text)
     }

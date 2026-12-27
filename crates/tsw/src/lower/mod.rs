@@ -10,6 +10,7 @@ mod privates;
 mod properties;
 mod statics;
 mod together;
+mod walks;
 mod yields;
 
 pub(crate) use indexed::as_records;
@@ -18,6 +19,7 @@ pub(crate) use names::spelled;
 pub(crate) use properties::{as_fields, makes_field};
 pub(crate) use statics::Statics;
 pub(crate) use together::as_waits;
+pub(crate) use walks::{WALK, is_walk, named_walks};
 pub(crate) use yields::one_by_one;
 
 pub(crate) fn needed(src: &str) -> bool {

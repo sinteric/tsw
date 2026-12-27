@@ -168,10 +168,18 @@ impl<'s> Check<'s> {
     }
 
     fn kept_keys(&mut self, whole: &Ty, k: &(Ty, Span), what: &str, span: Span) -> C<Ty> {
-        let names = self.names_in(k, what)?;
+        let own = self.t.record(whole);
+        let numbered = own.as_ref().and_then(|own| match &own.args[0] {
+            Ty::Nums(n, _) => Some(*n),
+            _ => None,
+        });
+        let names = match (&k.0, numbered) {
+            (Ty::Nums(..), Some(_)) => self.t.key_names(&k.0).expect("a union"),
+            _ => self.names_in(k, what)?,
+        };
         let stays = |n: &String| names.contains(n) == (what == "Pick");
-        if let Some(own) = self.t.record(whole) {
-            let Ty::Lits(set) = own.args[0] else {
+        if let Some(own) = own {
+            let Some(all) = self.t.key_names(&own.args[0]) else {
                 return fail(
                     span,
                     FORM_RULE,
@@ -181,13 +189,18 @@ impl<'s> Check<'s> {
                     ),
                 );
             };
-            let all = self.t.lits[set].members.clone();
             self.names_there(&names, &all, whole, k.1)?;
             let kept: Vec<String> = all.into_iter().filter(stays).collect();
             if kept.is_empty() {
                 return self.nothing_left(what, span);
             }
-            let keys = Ty::Lits(self.t.lit_set(kept));
+            let keys = match numbered {
+                Some(n) => {
+                    let number = |k: &String| Value::num(k.parse().expect("a number's text"));
+                    Ty::nums(n, &kept.iter().map(number).collect::<Vec<_>>())
+                }
+                None => Ty::Lits(self.t.lit_set(kept)),
+            };
             let args = vec![keys, own.args[1].clone()];
             let kind = if own.kind == "Partial" {
                 "Partial"

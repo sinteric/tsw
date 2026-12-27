@@ -257,6 +257,9 @@ impl<'s> Check<'s> {
             },
             "Map" => self.library_fn(space, name).filter(|_| name == "groupBy"),
             "String" => self.library_fn(space, &format!("{name}$static")),
+            _ if matches!(name, "parseInt" | "parseFloat") => {
+                return self.loose_parse(c, name, args.counted()?);
+            }
             _ => self.number_static(name, args.counted()?),
         };
         let Some(name) = found else {

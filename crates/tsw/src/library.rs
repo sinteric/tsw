@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 19] = [
+use crate::limits::blank;
+
+const FILES: [&str; 20] = [
+    include_str!("../lib/address.ts"),
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
@@ -44,7 +47,7 @@ pub(crate) const DATES: [&str; 6] = [
     "ZonedDateTime",
     "Duration",
 ];
-pub(crate) const ERRORS: [&str; 2] = ["RangeError", "TypeError"];
+pub(crate) const ERRORS: [&str; 3] = ["RangeError", "TypeError", "URIError"];
 const PROMISE: &str = "tsw$Promise$";
 pub(crate) const ALL: &str = "tsw$Promise$all";
 const TOGETHER: [&str; 9] = [
@@ -82,7 +85,16 @@ const READ_JSON: [&str; 4] = ["tsw$parseJson", "tsw$lacking", "tsw$twice", "tsw$
 const WRITE_JSON: [&str; 2] = ["tsw$JSON$stringify$static", "tsw$indentOf"];
 pub(crate) const PARSE_F64: &str = "parseF64";
 pub(crate) const READ_F64: &str = "tsw$parseF64";
-pub(crate) const BYTES: [&str; 4] = ["toUtf8", "parseUtf8", "toBase64", "parseBase64"];
+const PARSE_I64: &str = "parseI64";
+pub(crate) const READ_I64: &str = "tsw$parseI64";
+pub(crate) const PLAIN: [&str; 6] = [
+    "toUtf8",
+    "parseUtf8",
+    "toBase64",
+    "parseBase64",
+    "encodeURIComponent",
+    "decodeURIComponent",
+];
 const PARSE_PARTS: [&str; 3] = [PATTERN, "tsw$parseRegExp", "tsw$foundAny"];
 const PATTERN_WORDS: [&str; 3] = ["RegExp", "RegExpExecArray", "RegExpMatchArray"];
 const BEFORE_PATTERN: [&str; 5] = ["return", "case", "of", "in", "typeof"];
@@ -117,26 +129,21 @@ fn name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || !b.is_ascii()
 }
 
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii() && !blank(c)
+}
+
 fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    let mut member = false;
+    let mut rest = text;
     std::iter::from_fn(move || {
-        while at < bytes.len() && !name_byte(bytes[at]) {
-            if !bytes[at].is_ascii_whitespace() {
-                member = bytes[at] == b'.';
-            }
-            at += 1;
-        }
-        let from = at;
-        while at < bytes.len() && name_byte(bytes[at]) {
-            at += 1;
-        }
-        let text = &text[from..at];
-        (from < at).then(|| Word {
-            text,
-            member: std::mem::take(&mut member),
-        })
+        let from = rest.find(name_char)?;
+        let (gap, word) = rest.split_at(from);
+        let end = word.find(|c| !name_char(c)).unwrap_or(word.len());
+        let (text, after) = word.split_at(end);
+        rest = after;
+        let gap = gap.trim_end_matches(blank);
+        let member = gap.ends_with('.') && !gap.ends_with("...");
+        Some(Word { text, member })
     })
 }
 
@@ -263,7 +270,10 @@ impl Library {
         if !w.member && w.text == PARSE_F64 {
             return vec![whole(self.by_name[READ_F64])];
         }
-        if !w.member && (BYTES.contains(&w.text) || ERRORS.contains(&w.text)) {
+        if !w.member && w.text == PARSE_I64 {
+            return vec![whole(self.by_name[READ_I64])];
+        }
+        if !w.member && (PLAIN.contains(&w.text) || ERRORS.contains(&w.text)) {
             return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         if !w.member && w.text == PARSE {
@@ -342,7 +352,7 @@ pub(crate) fn waits_for_all(src: &str) -> bool {
     })
 }
 
-pub(crate) fn used_by(src: &str) -> String {
+pub(crate) fn used_by(src: &str, patterns: bool) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
     let mut todo: Vec<Use> = words(src)
@@ -357,7 +367,7 @@ pub(crate) fn used_by(src: &str) -> String {
     if src.contains("console") {
         todo.push(whole(lib.by_name[SHOWN]));
     }
-    if has_pattern(src) {
+    if patterns || has_pattern(src) {
         todo.push(whole(lib.by_name[PATTERN]));
     }
     if src.contains("...") {

@@ -816,6 +816,7 @@ impl<'s> Check<'s> {
         self.change_ok(&c.object)?;
         let on = self.expr(&c.object, None)?;
         if let Some(ty) = self.rigid_at(&on.ty, &c.expression, c.span)? {
+            self.writable(&c.object, &self.t.bound(&on.ty))?;
             let at = Expr::new(Kind::Null, Ty::I64, c.span);
             return Ok(Spot {
                 to: Fact::bare(ty),

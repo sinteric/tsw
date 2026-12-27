@@ -8,6 +8,7 @@ struct Gen<'a> {
     out: String,
     fresh: usize,
     form: Form,
+    counted: bool,
     all: Vec<String>,
 }
 
@@ -19,10 +20,13 @@ enum Form {
 }
 
 const NAMES: [&str; 5] = ["low", "3", "mid", "high", "12"];
+const COUNTS: [&str; 5] = ["30", "1", "-4", "12", "7"];
 const TEXTS: [&str; 6] = ["k1", "7", "가나", "a b", "x", "07"];
 
-fn field(name: &str) -> String {
-    if name.starts_with(|c: char| c.is_ascii_digit()) || name.contains(' ') {
+fn field(name: &str, counted: bool) -> String {
+    if counted {
+        format!("[{name}]")
+    } else if name.starts_with(|c: char| c.is_ascii_digit()) || name.contains(' ') {
         format!("[\"{name}\"]")
     } else {
         format!(".{name}")
@@ -30,18 +34,28 @@ fn field(name: &str) -> String {
 }
 
 pub fn generate_records(bytes: &[u8]) -> String {
-    let names = NAMES.map(|n| format!("\"{n}\"")).join(" | ");
     let mut g = Gen {
         bytes,
         at: 0,
-        out: format!(
-            "type Name = {names};\n\n{CELL}function named(n: i64): Name {{\n  const all: Name[] = [{}];\n  return all[n % 5] ?? \"low\";\n}}\n\n",
-            NAMES.map(|n| format!("\"{n}\"")).join(", ")
-        ),
+        out: String::new(),
         fresh: 0,
         form: Form::Text,
+        counted: false,
         all: vec![],
     };
+    g.counted = g.pick(3) == 0;
+    let names = if g.counted {
+        COUNTS.map(str::to_owned)
+    } else {
+        NAMES.map(|n| format!("\"{n}\""))
+    };
+    let _ = write!(
+        g.out,
+        "type Name = {};\n\n{CELL}function named(n: i64): Name {{\n  const all: Name[] = [{}];\n  return all[n % 5] ?? {};\n}}\n\n",
+        names.join(" | "),
+        names.join(", "),
+        names[0]
+    );
     for k in 0..=g.pick(2) {
         g.function(k);
     }
@@ -69,10 +83,22 @@ impl Gen<'_> {
     }
 
     fn names(&self) -> &'static [&'static str] {
-        if self.form == Form::Text {
-            &TEXTS
-        } else {
-            &NAMES
+        match self.form {
+            Form::Text => &TEXTS,
+            _ if self.counted => &COUNTS,
+            _ => &NAMES,
+        }
+    }
+
+    fn by_count(&self) -> bool {
+        self.counted && self.form != Form::Text
+    }
+
+    fn written(&self, name: &str) -> String {
+        match self.by_count() {
+            true if name.starts_with('-') => format!("[{name}]"),
+            true => name.to_owned(),
+            false => format!("\"{name}\""),
         }
     }
 
@@ -86,7 +112,7 @@ impl Gen<'_> {
         let step = 1 + names.len() % 2;
         let all = (0..count).map(|i| {
             let name = names[(from + i * step) % names.len()];
-            format!("\"{name}\": {n} + {i}")
+            format!("{}: {n} + {i}", self.written(name))
         });
         let all: Vec<String> = all.collect();
         format!("{{ {} }}", all.join(", "))
@@ -101,7 +127,8 @@ impl Gen<'_> {
             let name = format!("R{k}x{i}");
             let over = i > 0 && self.pick(2) == 0;
             let made = if over {
-                format!("{{ ...R{k}x{}, \"{}\": 99 }}", i - 1, self.names()[1])
+                let key = self.written(self.names()[1]);
+                format!("{{ ...R{k}x{}, {key}: 99 }}", i - 1)
             } else {
                 made
             };
@@ -124,6 +151,7 @@ impl Gen<'_> {
     fn key(&mut self, n: &str) -> String {
         let fixed = self.pick(self.names().len());
         match (self.pick(3), self.form) {
+            (0, _) if self.by_count() => self.names()[fixed].to_owned(),
             (0, _) => format!("\"{}\"", self.names()[fixed]),
             (1, Form::Text) => format!("`k${{{n} % 7}}`"),
             (_, Form::Text) => format!("`${{{n} * 5 % 23}}`"),
@@ -134,7 +162,7 @@ impl Gen<'_> {
     fn place(&mut self, on: &str, n: &str) -> String {
         if self.pick(3) == 0 {
             let at = self.pick(self.names().len());
-            return format!("{on}{}", field(self.names()[at]));
+            return format!("{on}{}", field(self.names()[at], self.by_count()));
         }
         format!("{on}[{}]", self.key(n))
     }
@@ -222,7 +250,7 @@ impl Gen<'_> {
             2 if self.form != Form::Whole || key.starts_with("named") => {
                 format!("{{ ...{on}, [{key}]: {n} % 7, ...{over} }}")
             }
-            3 if self.form != Form::Whole => {
+            3 if self.form != Form::Whole && !self.by_count() => {
                 let text = "Object.fromEntries(Object.entries(#).map(([k, v]) => [k, v + 1]))";
                 text.replace('#', &on)
             }

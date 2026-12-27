@@ -10,10 +10,22 @@ class __Mixed extends Error {}
 class __Error extends Error {}
 const __Range = RangeError;
 const __Type = TypeError;
+const __URI = URIError;
 const __RangeError = class RangeError extends __Error { name = "RangeError"; };
 const __TypeError = class TypeError extends __Error { name = "TypeError"; };
+const __URIError = class URIError extends __Error { name = "URIError"; };
 globalThis.RangeError = __RangeError;
 globalThis.TypeError = __TypeError;
+globalThis.URIError = __URIError;
+const __decode = decodeURIComponent;
+globalThis.decodeURIComponent = (t) => {
+  try {
+    return __decode(t);
+  } catch (e) {
+    if (e instanceof __URI) throw new __URIError(e.message);
+    throw e;
+  }
+};
 let __stopped = false;
 function __trap(m) { __stopped = true; throw new __Trap(m); }
 function __caught(e) {
@@ -470,11 +482,16 @@ function __made(a) {
   const from = Object.getPrototypeOf(a);
   return from !== null && from !== Object.prototype;
 }
+function __name_of(a, i) {
+  return typeof i === "bigint" && typeof a === "object" && !Array.isArray(a) ? String(i) : i;
+}
 function __get(a, i) {
+  i = __name_of(a, i);
   if (typeof i === "string") return Object.hasOwn(a, i) || (__made(a) && i in a) ? a[i] : null;
   return __inRange(a, i) ? __whole(a[Number(i)]) : null;
 }
 function __set(a, i, v) {
+  i = __name_of(a, i);
   if (typeof i === "string") {
     a[i] = v;
     return v;
@@ -501,6 +518,7 @@ function __at(a, i) {
   };
 }
 function __upd(a, i, f, before) {
+  i = __name_of(a, i);
   if (typeof i !== "string" && !__inRange(a, i)) __trap("index out of range");
   const j = typeof i === "string" ? i : Number(i);
   const old = a[j];
@@ -649,10 +667,15 @@ function decimal(t) {
   if (d === null) throw new __Mixed("decimal literal " + t);
   return d;
 }
-function __pint(t) {
+function __pint(t, radix = 10n) {
   if (typeof t !== "string") throw new __Mixed("parseI64 of " + typeof t);
-  if (!/^[+-]?[0-9]+$/.test(t)) return null;
-  const v = BigInt(t);
+  const by = BigInt(radix);
+  if (by < 2n || by > 36n) __trap("base " + by);
+  if (!/^[+-]?[0-9a-z]+$/i.test(t)) return null;
+  const digits = [...t.replace(/^[+-]/, "")].map((c) => BigInt(parseInt(c, 36)));
+  if (digits.some((d) => d >= by)) return null;
+  const size = digits.reduce((v, d) => v * by + d, 0n);
+  const v = t[0] === "-" ? -size : size;
   return v < __MIN || v > __MAX ? null : v;
 }
 function __plain(v) {
@@ -730,7 +753,7 @@ function __exact(word) {
 }
 function __keys(s) {
   const [kind, a] = __shape(s);
-  return kind === "either" ? a.flatMap(__keys) : kind === "is" ? [a] : [];
+  return kind === "either" ? a.flatMap(__keys) : kind === "is" ? [a] : kind === "among" ? a.map(String) : [];
 }
 function __fields(x, shape) {
   if (x.fields === undefined) __unfit();

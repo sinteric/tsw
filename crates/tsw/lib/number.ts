@@ -308,3 +308,33 @@ function tsw$Number$toPrecision(x: number, count: i64): string {
     ? minus + "0." + "0".repeat(-1 - power) + digits
     : minus + digits.slice(0, power + 1) + "." + digits.slice(power + 1);
 }
+
+function tsw$digitOf(c: i64): i64 {
+  if (c >= 48 && c <= 57) {
+    return c - 48;
+  }
+  const small = c | 32;
+  return small >= 97 && small <= 122 ? small - 87 : 99;
+}
+
+function tsw$parseI64(s: string, radix: i64): i64 | null {
+  assert(radix >= 2 && radix <= 36);
+  const size = tsw$bytes(s);
+  const sign = size > 0 ? tsw$byte(s, 0) : 0;
+  const first: i64 = sign === 45 || sign === 43 ? 1 : 0;
+  if (first === size) {
+    return null;
+  }
+  let value: i64 = 0;
+  for (let at = first; at < size; at++) {
+    const digit = tsw$digitOf(tsw$byte(s, at));
+    if (digit >= radix || value < idiv(-9223372036854775808 + digit, radix)) {
+      return null;
+    }
+    value = value * radix - digit;
+  }
+  if (sign === 45) {
+    return value;
+  }
+  return value === -9223372036854775808 ? null : -value;
+}

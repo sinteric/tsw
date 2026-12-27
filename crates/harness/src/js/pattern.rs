@@ -34,6 +34,11 @@ impl Printer<'_> {
     fn key(&mut self, k: &PropertyKey) -> R {
         if let PropertyKey::StaticStringLiteral(k) = k {
             self.w(&super::json_string(k.value.as_str().unwrap_or("")));
+            self.w(": ");
+            return Ok(());
+        }
+        if let Some(n) = super::number_key(k) {
+            self.w(&format!("[{n}]: "));
             return Ok(());
         }
         let PropertyKey::StaticIdentifier(k) = k else {

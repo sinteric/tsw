@@ -41,7 +41,7 @@ impl Check<'_> {
             _ => None,
         };
         let count = match &own.args[..] {
-            [Ty::Lits(set), _] if own.kind == "Keyed" => Some(self.t.lits[*set].members.len()),
+            [keys, _] if own.kind == "Keyed" => self.t.key_names(keys).map(|all| all.len()),
             _ => None,
         };
         Ok(Wire {
