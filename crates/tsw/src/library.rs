@@ -41,7 +41,7 @@ pub(crate) const DATES: [&str; 6] = [
     "ZonedDateTime",
     "Duration",
 ];
-pub(crate) const PROMISE_ALL: &str = "Promise.all";
+const PROMISE: &str = "tsw$Promise$";
 pub(crate) const ALL: &str = "tsw$Promise$all";
 const TOGETHER: [&str; 9] = [
     "tsw$asks",
@@ -178,7 +178,7 @@ impl Library {
         for (i, text) in texts.iter().enumerate() {
             let name = declared(text);
             out.by_name.insert(name, i);
-            if name.matches('$').count() > 1 {
+            if name.matches('$').count() > 1 && !name.starts_with(PROMISE) {
                 out.by_word.entry(shown(name)).or_default().push(i);
             }
         }
@@ -328,6 +328,13 @@ fn library() -> &'static Library {
     LIBRARY.get_or_init(Library::read)
 }
 
+pub(crate) fn waits_for_all(src: &str) -> bool {
+    src.split("Promise").skip(1).any(|s| {
+        let member = s.trim_start().strip_prefix('.');
+        member.is_some_and(|s| s.trim_start().starts_with("all"))
+    })
+}
+
 pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
@@ -336,6 +343,9 @@ pub(crate) fn used_by(src: &str) -> String {
         .collect();
     if src.contains("**") {
         todo.push(whole(lib.by_name[POWER]));
+    }
+    if waits_for_all(src) {
+        todo.push(whole(lib.by_name[ALL]));
     }
     if src.contains("console") {
         todo.push(whole(lib.by_name[SHOWN]));

@@ -1127,9 +1127,15 @@ async function answered(ctx, call) {
   const end = () => { ended = true; };
   Promise.resolve(call).then(end, end);
   await tick();
+  let idle = 0;
   while (!ended) {
-    if (vm.runInContext("__open.length", ctx) === 0) throw new Error("waits for nothing");
-    vm.runInContext("__answer_one()", ctx, { timeout: 5000 });
+    if (vm.runInContext("__open.length", ctx) === 0) {
+      idle += 1;
+      if (idle > 8) throw new Error("waits for nothing");
+    } else {
+      idle = 0;
+      vm.runInContext("__answer_one()", ctx, { timeout: 5000 });
+    }
     await tick();
   }
   return call;
