@@ -412,6 +412,7 @@ fn a_place_in_a_list_says_how_to_read_what_is_always_there() {
         "function f(xs: { a: i64 }[], n: i64): i64 { return xs[n].a; }",
         "function f(xs: string[], n: i64): string { return xs[n].trim(); }",
         "function f(xs: string[], n: i64): i64 { return xs[n].length; }",
+        "function f(xs: i64[][], n: i64): i64 { return xs[n][0] ?? 0; }",
     ];
     for c in cases {
         let e = tsw::compile(c).err().expect("the program is refused");
@@ -419,7 +420,7 @@ fn a_place_in_a_list_says_how_to_read_what_is_always_there() {
     }
     let cases = [
         "function f(p: { a: string | null }): string { return p.a; }",
-        "function f(xs: i64[][], n: i64): i64 { return xs[n][0] ?? 0; }",
+        "function f(p: { a: i64 | null }): i64 { return p.a + 1; }",
     ];
     for c in cases {
         let e = tsw::compile(c).err().expect("the program is refused");

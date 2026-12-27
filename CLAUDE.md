@@ -386,6 +386,9 @@ ready and throws in its `[result]` import.
     or the whole program when they are in a module constant.
     `check/nested.rs` says where a `function` inside a function is made: before
     the statement that first uses it, after what it uses is declared.
+    `check/there.rs` knows what the text reads as always there, an element of a
+    list or a variable that starts from one, and gives the error of such a value
+    where it may be `null` the fix `!`.
     `check/chosen.rs` says what to write for `a && f();`, `a ? f() : g();` and an
     object that is made and left.
     `check/labels.rs` checks labels and every `break` and `continue`: one with a
@@ -940,6 +943,10 @@ that `crates/harness/package-lock.json` pins.
   of a loop that sets in its test and the place of a stop.
   `tests/corpus/assigned_values*.ts` and `tests/corpus/changes_in_a_row.ts` run them against Node, and generated
   programs have them in every kind of expression.
+- `crates/tsw/tests/always_there.rs`: the `!` that `tsw fix` writes after a list
+  element and after a variable that holds one, for each kind of use, and where it
+  writes none. `crates/tsw-host/tests/always_there.rs`: on wasmi and on wasmtime,
+  a program with these marks and the place where a missing element stops it.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
   one, and the errors of a type that cannot be made.
   `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,

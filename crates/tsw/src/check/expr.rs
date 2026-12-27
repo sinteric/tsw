@@ -334,6 +334,7 @@ impl<'s> Check<'s> {
             Some(Name::Lam(k)) => return self.local_fn_value(k, id.span),
             Some(Name::Gen(_)) => return generic_value(n, id.span),
             Some(Name::Var(v)) => {
+                self.assumed_there.extend(v.read.map(|_| id.span));
                 let x = self.var_value(&v, id.span);
                 return Ok(self.as_lits(x, exp));
             }
@@ -385,6 +386,7 @@ impl<'s> Check<'s> {
                         );
                     }
                     Ty::Mix(..) => return self.one_part_first(&x.ty, u.argument.span()),
+                    Ty::Null(..) => return self.null_operand(&x.ty, u.argument.span()),
                     t => {
                         return fail(
                             u.span,
@@ -958,16 +960,15 @@ impl<'s> Check<'s> {
                 let span = x.span;
                 Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))
             }
-            Ty::Null(..) | Ty::NullLit => fail(
-                e.span(),
-                "template-not-null",
-                format!(
+            Ty::Null(..) | Ty::NullLit => {
+                let msg = format!(
                     "{} may be {}, and only what is there can be written as text: {}, or use `??`",
                     self.name(&x.ty),
                     nothing(&x.ty),
                     self.how_to_check(&x.ty, x.span)
-                ),
-            ),
+                );
+                self.fail_marked((e.span(), "template-not-null"), &msg, e.span())
+            }
             t => fail(
                 e.span(),
                 "template-scalars",

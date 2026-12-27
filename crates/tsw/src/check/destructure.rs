@@ -11,7 +11,7 @@ use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Fields, Nil, Ro, Shape, Ty};
 
-use super::assign::{Change, from_element};
+use super::assign::Change;
 use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
@@ -226,7 +226,7 @@ impl<'s> Check<'s> {
         };
         let new = NewVar {
             mutable,
-            read: from_element(&x),
+            read: self.is_an_element(&x),
             known: x.known.clone().filter(|k| !(mutable && k.fresh)),
             frozen: frozen && super::kept_in_env(&ty),
             loose: x.loose
@@ -272,24 +272,28 @@ impl<'s> Check<'s> {
         self.or_default(From { x, ..from }, or)
     }
 
-    fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> Source<'s> {
+    fn source(&mut self, from: From<'s>, out: &mut Vec<Stmt>) -> C<Source<'s>> {
         let From {
             x,
             path,
             origin,
             frozen,
         } = from;
-        let held = self.held(self.apparent(x), out);
+        let x = self.apparent(x);
+        if let Ty::Null(..) = x.ty {
+            return self.maybe_null(&x.ty, x.span);
+        }
+        let held = self.held(x, out);
         let Kind::Local(id) = held.kind else {
             unreachable!("a held value is a local")
         };
-        Source {
+        Ok(Source {
             id,
             ty: held.ty,
             path,
             origin,
             frozen,
-        }
+        })
     }
 
     fn bind_fields(
@@ -299,7 +303,7 @@ impl<'s> Check<'s> {
         holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out);
+        let src = self.source(from, out)?;
         for p in &op.properties {
             let part = self.field_of(&src, &p.key, p.span)?;
             self.bind(&p.value, part, holds, out)?;
@@ -319,7 +323,7 @@ impl<'s> Check<'s> {
         holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out);
+        let src = self.source(from, out)?;
         self.is_list(&src.ty, ap.rest.as_ref().map(|r| r.span), ap.span)?;
         for (i, el) in ap.elements.iter().enumerate() {
             let (p, or) = match el {
@@ -352,7 +356,6 @@ impl<'s> Check<'s> {
             },
             Ty::Array(..) => Ok(()),
             t if self.patterned(t) == Some(MATCH) => Ok(()),
-            Ty::Null(..) => self.maybe_null(t, span),
             t => {
                 let mut say = format!(
                     "`[ ... ]` takes elements from an array, not {}",
@@ -600,7 +603,7 @@ impl<'s> Check<'s> {
         from: From<'s>,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out);
+        let src = self.source(from, out)?;
         self.is_list(&src.ty, t.rest.as_ref().map(|r| r.span), t.span)?;
         for (i, el) in t.elements.iter().enumerate() {
             if let Some((to, or)) = target_of(el) {
@@ -621,7 +624,7 @@ impl<'s> Check<'s> {
         from: From<'s>,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out);
+        let src = self.source(from, out)?;
         let mut named = vec![];
         for p in &t.properties {
             match p {

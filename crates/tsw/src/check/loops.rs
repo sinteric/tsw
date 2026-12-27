@@ -211,6 +211,7 @@ impl<'s> Check<'s> {
             }
             t if self.holds_unknown(t) => self.unknown_as_list(self.text(e.span()), e.span()),
             t if matches!(t.there(), Ty::Mix(..)) => self.one_part_first(t, e.span()),
+            Ty::Null(..) => self.maybe_null(&list.ty, e.span()),
             t => fail(
                 e.span(),
                 "for-of-arrays",

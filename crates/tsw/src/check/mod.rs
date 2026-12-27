@@ -94,6 +94,7 @@ mod strings;
 mod switch;
 mod targs;
 mod temporal;
+mod there;
 mod through;
 mod together;
 mod tries;
@@ -418,6 +419,7 @@ pub(crate) struct Check<'s> {
     pub(crate) defining: Vec<&'s VariableDeclarator<'s>>,
     pub(crate) in_const: bool,
     pub(crate) getters: HashSet<Span>,
+    pub(crate) assumed_there: HashSet<Span>,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
     pub(crate) origins: Vec<Option<Origin<'s>>>,
     pub(crate) wide: HashSet<Span>,
@@ -547,6 +549,7 @@ impl<'s> Check<'s> {
             consts: vec![],
             const_names: HashMap::new(),
             getters: HashSet::new(),
+            assumed_there: HashSet::new(),
             const_decls: HashMap::new(),
             defining: vec![],
             in_const: false,

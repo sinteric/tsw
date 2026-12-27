@@ -7,7 +7,6 @@ use crate::types::{Num, Ty};
 
 use super::cond::Test;
 use super::equal::null_side;
-use super::members::nothing;
 use super::widen::{Origin, mixed};
 use super::{C, Check, fail, fail_fix};
 
@@ -172,6 +171,11 @@ impl<'s> Check<'s> {
                 return self.one_part_first(&x.ty, e.span());
             }
         }
+        for (x, e) in [(&l, &n.left), (&r, &n.right)] {
+            if let Ty::Null(..) = x.ty {
+                return self.null_operand(&x.ty, e.span());
+            }
+        }
         if n.operator == B::Addition {
             self.mixed_add(&l.ty, &r.ty, n.span)?;
         }
@@ -308,16 +312,7 @@ impl<'s> Check<'s> {
                     op.as_str()
                 ),
             ),
-            (_, Ty::Null(..)) => fail(
-                span,
-                "index-is-nullable",
-                format!(
-                    "{} may be {}: {}, or use `??`",
-                    self.name(t),
-                    nothing(t),
-                    self.how_to_check(t, span)
-                ),
-            ),
+            (_, Ty::Null(..)) => self.null_operand(t, span),
             (B::Subtraction, _) if self.dated(t).is_some() => fail(
                 span,
                 "known-operator",
