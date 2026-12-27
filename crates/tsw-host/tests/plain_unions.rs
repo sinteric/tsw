@@ -136,7 +136,9 @@ fn values_of_every_kind_go_on_after_an_await() {
                 Run::Waiting(task) => {
                     p.compact().expect("compacts");
                     let next = answers.next().expect("three questions");
-                    run = p.complete(task, next).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, next)
+                        .expect("resumes");
                 }
             }
         };

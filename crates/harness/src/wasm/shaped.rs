@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tsw::{Interface, Wit};
 use wasmtime::{Caller, Linker, Module, Val as W, ValType};
 
-use super::{Host, Kind, Pending, escaped, export_fn, modulo, not_thrown, zero};
+use super::{Host, Kind, Pending, asked, escaped, export_fn, given, modulo, not_thrown, zero};
 use crate::canon::{self, InCaller, Read, Val};
 use crate::clock;
 
@@ -93,7 +93,7 @@ pub(super) fn link(
             let vals = canon::lift_args(&mut InCaller(&mut c), &item.params, args)?;
             if item.name == "loadRows" {
                 let n = vals.first().map_or(0, Val::s64);
-                results[0] = W::I32(c.data_mut().call(Pending::Rows(n)));
+                results[0] = W::I32(asked(&mut c, Pending::Rows(n)));
                 return Ok(());
             }
             if own_space == CONSOLE {
@@ -249,7 +249,7 @@ fn behave(c: &mut Caller<'_, Host>, iface: &Interface, item: &Called, vals: Vec<
             }
             Val::S64(sum)
         }
-        "[result]loadRows" => c.data_mut().reply.take().unwrap_or(Val::List(vec![])),
+        "[result]loadRows" => given(c).rows.unwrap_or(Val::List(vec![])),
         _ => return cell(c, name, vals),
     }))
 }

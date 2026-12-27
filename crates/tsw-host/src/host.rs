@@ -18,6 +18,23 @@ use crate::val::{Args, FnAt, FuncRef, Ret, Val, Value, arity, fit_all, subst, ty
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(pub(crate) u64);
 
+#[derive(Clone, Debug)]
+pub struct Waiting {
+    pub(crate) ticket: Ticket,
+    pub(crate) import: String,
+    pub(crate) place: i64,
+}
+
+impl Waiting {
+    pub fn ticket(&self) -> Ticket {
+        self.ticket
+    }
+
+    pub fn import(&self) -> &str {
+        &self.import
+    }
+}
+
 pub enum Answer<R> {
     Now(R),
     Later(Ticket),
@@ -1335,7 +1352,7 @@ fn adapter<T: 'static>(
     };
     Ok(Arc::new(
         move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
-            let reply = (hf.f)(g, &site, args, results)?;
+            let reply = (hf.f)(g, &site, args, results);
             answered(g, &site, reply, results)
         },
     ))
@@ -1344,17 +1361,44 @@ fn adapter<T: 'static>(
 fn answered<T>(
     g: &mut dyn Guest<T>,
     site: &Site,
-    reply: Reply,
+    reply: Result<Reply, Error>,
     results: &mut [Raw],
 ) -> Result<(), Error> {
+    let reply = match reply {
+        Err(Error::Thrown(t)) if site.is_async => {
+            g.state().rt.answer = Some(Err(*t));
+            Reply::Given
+        }
+        reply => reply?,
+    };
     match (reply, site.is_async) {
         (Reply::Given, false) => Ok(()),
-        (Reply::Given, true) => set_ready(results, 1),
-        (Reply::Later(t), true) => {
-            g.state().rt.waiting = Some((site.name.clone(), t.0));
+        (Reply::Given, true) => {
+            let place = answer_place(g)?;
+            let rt = &mut g.state().rt;
+            if let Some(answer) = rt.answer.take() {
+                rt.answers.insert(place, answer);
+            }
+            set_ready(results, 1)
+        }
+        (Reply::Later(ticket), true) => {
+            let place = answer_place(g)?;
+            g.state().rt.waiting.push(Waiting {
+                ticket,
+                import: site.name.clone(),
+                place,
+            });
             set_ready(results, 0)
         }
         (Reply::Later(_), false) => Err(Error::ty("a function that is not async answered later")),
+    }
+}
+
+pub(crate) fn answer_place<T>(g: &mut dyn Guest<T>) -> Result<i64, Error> {
+    if g.has_global(Global::Answer) {
+        g.global_i64(Global::Answer)
+    } else {
+        Ok(0)
     }
 }
 
@@ -1385,7 +1429,7 @@ fn host_value<T: 'static>(shape: &Shape, name: &str) -> Result<RawFn<T>, Error> 
                 .downcast_ref::<ErasedFn<T>>()
                 .cloned()
                 .ok_or_else(|| Error::ty("a function made for a host of another type"))?;
-            let reply = f(g, &site, args, results)?;
+            let reply = f(g, &site, args, results);
             answered(g, &site, reply, results)
         },
     ))
@@ -1432,16 +1476,14 @@ fn builtin<T: 'static>(shape: &Shape, name: &str) -> Result<Option<RawFn<T>>, Er
         let nothing = shape.import(base)?.result.is_none();
         let name = base.to_owned();
         return Ok(Some(Arc::new(
-            move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| match g
-                .state()
-                .rt
-                .answer
-                .take()
-            {
-                Some(Ok(s)) => abi::unstash(g, s, args, results),
-                Some(Err(t)) => Err(t.into()),
-                None if nothing => Ok(()),
-                None => Err(Error::ty(format!("`{name}` has no answer yet"))),
+            move |g: &mut dyn Guest<T>, args: &[Raw], results: &mut [Raw]| {
+                let place = answer_place(g)?;
+                match g.state().rt.answers.remove(&place) {
+                    Some(Ok(s)) => abi::unstash(g, s, args, results),
+                    Some(Err(t)) => Err(t.into()),
+                    None if nothing => Ok(()),
+                    None => Err(Error::ty(format!("`{name}` has no answer yet"))),
+                }
             },
         )));
     }

@@ -216,7 +216,10 @@ fn a_waiting_task_holds_its_resources() {
             Vec::<u32>::new(),
             "{e:?}: the task still holds it"
         );
-        let done = p.complete(task, 4_i64).expect("complete").done();
+        let done = p
+            .complete(task.waits()[0].ticket(), task, 4_i64)
+            .expect("complete")
+            .done();
         assert_eq!(done, Some(7), "{e:?}");
         let Run::Waiting(task) = p
             .call_async::<(i64,), i64>("waitWith", (3,))

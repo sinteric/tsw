@@ -55,9 +55,13 @@ fn drive(e: Engine, out: &tsw::Output) -> (Result<i64, String>, u32, u32) {
         match run {
             Run::Done(v) => break Ok(v),
             Run::Waiting(task) => {
-                let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
+                let v: i64 = if task.waits()[0].import() == "f" {
+                    10
+                } else {
+                    100
+                };
                 p.data_mut().pending.clear();
-                run = match p.complete(task, v) {
+                run = match p.complete(task.waits()[0].ticket(), task, v) {
                     Ok(r) => r,
                     Err(err) => break Err(format!("{err:?}")),
                 };
@@ -288,10 +292,14 @@ fn an_async_for_loop_without_a_test_resumes_past_the_loop() {
             match run {
                 Run::Done(v) => break v,
                 Run::Waiting(task) => {
-                    let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
+                    let v: i64 = if task.waits()[0].import() == "f" {
+                        10
+                    } else {
+                        100
+                    };
                     p.data_mut().pending.clear();
                     run = p
-                        .complete(task, v)
+                        .complete(task.waits()[0].ticket(), task, v)
                         .unwrap_or_else(|err| panic!("{e:?}: {err}"));
                 }
             }

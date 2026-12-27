@@ -10,7 +10,7 @@ use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
-use crate::library::PREFIX;
+use crate::library::{ALL, PREFIX};
 use crate::syntax::unparen;
 
 #[derive(Clone, Copy)]
@@ -539,11 +539,28 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
+    fn begins_all(&self, at: NodeId) -> bool {
+        let nodes = self.sem.nodes();
+        let each = nodes.parent_id(at);
+        let (outer, from) = self.climb(each, nodes.get_node(each).kind().span());
+        let AstKind::CallExpression(c) = nodes.parent_kind(outer) else {
+            return false;
+        };
+        let Expression::StaticMemberExpression(m) = unparen(&c.callee) else {
+            return false;
+        };
+        m.property.name == "all"
+            && is_named(&m.object, "Promise")
+            && arg_at(&c.arguments, from) == Some(0)
+    }
+
     fn call_use(&self, at: NodeId, c: &CallExpression<'_>, i: usize, from: Span) -> Use {
         let call = c.span;
         match unparen(&c.callee) {
             Expression::StaticMemberExpression(m) if is_array_method(m.property.name.as_str()) => {
-                if i == 0 {
+                if i == 0 && self.begins_all(at) {
+                    self.param_use(ALL, 1, call)
+                } else if i == 0 {
                     Use::Stay
                 } else {
                     Use::Leave(from)

@@ -138,7 +138,11 @@ fn walk_wait<'a>(v: &mut impl Visit<'a>, w: &'a Wait) {
             v.expr(x);
             v.exprs(xs);
         }
-        Wait::Yield(x) => v.expr(x),
+        Wait::Yield(x) | Wait::Group(x) => v.expr(x),
+        Wait::All(all) => {
+            v.stmts(&all.begin);
+            v.exprs([&all.group, &all.ended, &all.gives]);
+        }
     }
 }
 
@@ -202,6 +206,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::All(xs)
         | Kind::Any(xs)
         | Kind::Call(_, xs)
+        | Kind::Begin(_, xs)
         | Kind::Host(_, xs)
         | Kind::Inline(_, xs)
         | Kind::Lib(_, xs) => v.exprs(xs),

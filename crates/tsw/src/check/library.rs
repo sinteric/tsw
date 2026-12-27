@@ -20,6 +20,7 @@ use super::infer::Code;
 use super::json::Way;
 use super::rest::Args;
 use super::targs::Around;
+use super::together::given;
 use super::widen::Origin;
 use super::{C, Check, fail, fail_fix};
 
@@ -499,6 +500,13 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(Lib::Found, out), Ty::Bool, span))
     }
 
+    fn given_as(&mut self, c: &'s CallExpression<'s>, args: Counted<'_, 's>) -> C<Expr> {
+        let call = self.expr(args[0], None)?;
+        let types = c.type_arguments.as_ref();
+        let ty = self.resolve(&types.expect("the library names the type").params[0])?;
+        Ok(given(call, ty))
+    }
+
     pub(crate) fn library_call(
         &mut self,
         c: &'s CallExpression<'s>,
@@ -547,6 +555,16 @@ impl<'s> Check<'s> {
             "tsw$found" => return self.found_in(args, c.span).map(Some),
             "tsw$foundBy" => (Lib::Found, Some(Ty::Bool)),
             "tsw$resume" => (Lib::Resume, Some(Ty::Void)),
+            "tsw$queue" => {
+                let queue = self.library_object("Queue", c.span)?;
+                (Lib::Turns, Some(queue.or_null()))
+            }
+            "tsw$queued" => (Lib::Turn, Some(Ty::Void)),
+            "tsw$answer" => (Lib::Answer, Some(Ty::Void)),
+            "tsw$answered" => (Lib::Answered, Some(Ty::I64)),
+            "tsw$wake" => (Lib::Wake, Some(Ty::Void)),
+            "tsw$begin" => return Ok(Some(self.begun(args[0])?.0)),
+            "tsw$gave" => return self.given_as(c, args).map(Some),
             "tsw$spend" => (Lib::Spend, Some(Ty::Void)),
             "tsw$characters" => {
                 let text = Kind::Str(CHARACTER_TABLE.to_owned());

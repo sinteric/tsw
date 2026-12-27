@@ -21,7 +21,8 @@ use crate::mixes::ANY_FN;
 use crate::regex::help;
 use crate::runtime::{self, helpers};
 use crate::sites::{
-    BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, THROW, THROWN_GLOBAL,
+    ANSWER_GLOBAL, BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, THROW,
+    THROWN_GLOBAL,
 };
 use crate::types::Ty;
 use crate::{R, casemap, chars, decops, err_rule, hash, numparse, remainder, strops, text};
@@ -87,7 +88,7 @@ impl Out<'_> {
             module.section(&imps);
         }
         module.section(&fsec);
-        let n_lifts = self.n_lifts as u64;
+        let n_lifts = self.n_lifts as u64 + self.woken.len() as u64;
         let has_table = n_lifts > 0 || self.calls_values || !self.call_hosts.is_empty();
         if has_table {
             let mut tab = TableSection::new();
@@ -127,16 +128,21 @@ impl Out<'_> {
         });
         module.section(&mem);
         let stack = self.call_stack.then_some(STACK_AT as i32);
-        module.section(&globals([heap_base, inbox, inbox_len], stack));
+        let together = self.together.is_some();
+        module.section(&globals([heap_base, inbox, inbox_len], stack, together));
         let fb = self.fb;
         module.section(&export_section(
             fb,
             &exports,
             self.call_stack,
-            self.throws.used,
+            (self.throws.used, self.together.map(|_| self.turns_at() + 1)),
         ));
         if n_lifts > 0 {
-            let idx: Vec<u32> = (0..n_lifts as u32).map(|k| lift_base + k).collect();
+            let woken = self.woken.iter().map(|f| self.fn_at[*f].resume);
+            let idx: Vec<u32> = (0..self.n_lifts)
+                .map(|k| lift_base + k)
+                .chain(woken)
+                .collect();
             let mut el = ElementSection::new();
             el.active(
                 Some(0),
@@ -152,6 +158,23 @@ impl Out<'_> {
         data.active(0, &ConstExpr::i32_const(0), self.data.iter().copied());
         module.section(&data);
         Ok(module.finish())
+    }
+
+    fn also_reset(&self) -> Vec<I<'static>> {
+        let mut out = vec![];
+        if self.call_stack {
+            out.extend([I::I32Const(0), I::GlobalSet(G_DEPTH)]);
+        }
+        if self.together.is_some() {
+            let at = self.turns_at();
+            out.extend([
+                I::I32Const(0),
+                I::GlobalSet(at),
+                I::I64Const(0),
+                I::GlobalSet(at + 1),
+            ]);
+        }
+        out
     }
 
     fn area(&mut self, len: usize) -> i32 {
@@ -171,7 +194,7 @@ impl Out<'_> {
         let scan = self.scan_fn(false);
         let rscan = self.scan_fn(true);
         let mut code = CodeSection::new();
-        let hs = helpers(fb, scan, rscan, self.call_stack);
+        let hs = helpers(fb, scan, rscan, &self.also_reset());
         for f in &hs {
             code.function(f);
         }
@@ -551,7 +574,11 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     .collect()
 }
 
-fn globals([heap_base, inbox, inbox_len]: [i32; 3], stack: Option<i32>) -> GlobalSection {
+fn globals(
+    [heap_base, inbox, inbox_len]: [i32; 3],
+    stack: Option<i32>,
+    together: bool,
+) -> GlobalSection {
     let mut g = GlobalSection::new();
     let gt = |m| GlobalType {
         val_type: ValType::I32,
@@ -572,20 +599,22 @@ fn globals([heap_base, inbox, inbox_len]: [i32; 3], stack: Option<i32>) -> Globa
     g.global(gt(false), &ConstExpr::i32_const(inbox));
     g.global(gt(false), &ConstExpr::i32_const(inbox_len));
     g.global(gt(true), &ConstExpr::i32_const(0));
-    g.global(
-        GlobalType {
-            val_type: ValType::I64,
-            mutable: true,
-            shared: false,
-        },
-        &ConstExpr::i64_const(-1),
-    );
+    let whole = GlobalType {
+        val_type: ValType::I64,
+        mutable: true,
+        shared: false,
+    };
+    g.global(whole, &ConstExpr::i64_const(-1));
     g.global(gt(true), &ConstExpr::i32_const(0));
     g.global(gt(true), &ConstExpr::i32_const(0));
     if let Some(stack) = stack {
         g.global(gt(true), &ConstExpr::i32_const(0));
         g.global(gt(false), &ConstExpr::i32_const(stack));
         g.global(gt(true), &ConstExpr::i32_const(0));
+    }
+    if together {
+        g.global(gt(true), &ConstExpr::i32_const(0));
+        g.global(whole, &ConstExpr::i64_const(0));
     }
     g
 }
@@ -594,7 +623,7 @@ fn export_section(
     fb: u32,
     exports: &[(String, u32)],
     call_stack: bool,
-    throws: bool,
+    (throws, answer): (bool, Option<u32>),
 ) -> ExportSection {
     let mut ex = ExportSection::new();
     ex.export("memory", ExportKind::Memory, 0);
@@ -624,6 +653,9 @@ fn export_section(
     if call_stack {
         ex.export(DEPTH_GLOBAL, ExportKind::Global, G_DEPTH);
         ex.export(STACK_GLOBAL, ExportKind::Global, G_STACK);
+    }
+    if let Some(at) = answer {
+        ex.export(ANSWER_GLOBAL, ExportKind::Global, at);
     }
     for (n, i) in exports {
         ex.export(n, ExportKind::Func, *i);

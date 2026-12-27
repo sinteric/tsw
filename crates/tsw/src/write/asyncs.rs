@@ -9,7 +9,7 @@ use crate::types::{Ro, Ty};
 
 use super::Out;
 use super::shape::Sig;
-use super::steps::RUNNING;
+use super::steps::{RUNNING, flat};
 use super::stmt::count;
 
 pub(crate) struct AsyncOut {
@@ -20,8 +20,7 @@ pub(crate) struct AsyncOut {
     pub(crate) slots: HashMap<LocalId, u32>,
 }
 
-pub(crate) fn frame_head(ret: &Ty) -> Vec<(String, Ty)> {
-    let mut head = vec![("$state".into(), Ty::I64)];
+fn result_fields(ret: &Ty, head: &mut Vec<(String, Ty)>) {
     match ret {
         Ty::Void | Ty::Never => head.push(("$ret".into(), Ty::I64)),
         Ty::Null(x, _) if !x.is_ptr() => {
@@ -30,7 +29,6 @@ pub(crate) fn frame_head(ret: &Ty) -> Vec<(String, Ty)> {
         }
         t => head.push(("$ret".into(), t.clone())),
     }
-    head
 }
 
 pub(crate) fn waits(s: &Stmt) -> i64 {
@@ -52,6 +50,22 @@ pub(crate) fn waits(s: &Stmt) -> i64 {
 }
 
 impl<'c> Out<'c> {
+    pub(crate) fn frame_head(&self, ret: &Ty) -> Vec<(String, Ty)> {
+        let mut head = match &self.together {
+            Some(all) => flat(self.t.fields(all.call)),
+            None => vec![("$state".into(), Ty::I64)],
+        };
+        result_fields(ret, &mut head);
+        head
+    }
+
+    pub(crate) fn result_off(&self) -> u32 {
+        match &self.together {
+            Some(all) => 8 * flat(self.t.fields(all.call)).len() as u32,
+            None => 8,
+        }
+    }
+
     fn kept_ty(&mut self, id: LocalId) -> Ty {
         let ty = self.local_ty(id);
         if self.is_cell(id) {
@@ -241,7 +255,7 @@ impl<'c> Out<'c> {
         if throws {
             self.e(I::Return);
             self.e(I::End);
-            self.set_state(-1);
+            self.failed(f);
         }
         ((vec![ValType::I32], vec![]), self.end_fn())
     }
@@ -277,6 +291,7 @@ impl<'c> Out<'c> {
             self.e(I::LocalGet(k));
             self.store_vt(*v, 8 * (first + k));
         }
+        self.known_by(f, fp);
         self.started(f, fp);
         self.e(I::LocalGet(fp));
         ((pv, vec![ValType::I32]), self.end_fn())
@@ -290,7 +305,7 @@ impl<'c> Out<'c> {
         if matches!(ret, Ty::Void | Ty::Never) {
             self.e(I::Drop);
         } else {
-            self.load(ret, 8);
+            self.load(ret, self.result_off());
         }
         ((vec![ValType::I32], ret.vals()), self.end_fn())
     }
@@ -310,6 +325,8 @@ impl<'c> Out<'c> {
             Wait::Host(h, args) => self.wait_host(*h, args, k),
             Wait::Value(f, args) => self.wait_value(f, args, k),
             Wait::Yield(x) => self.hand_over(x, k),
+            Wait::Group(x) => self.wait_group(x, k),
+            Wait::All(_) => unreachable!("calls that run together are begun first"),
         }
         if let Some(id) = id {
             self.start_local(id);
@@ -360,15 +377,25 @@ impl<'c> Out<'c> {
         self.e(I::I64Ne);
     }
 
+    pub(crate) fn suspend_unless_ready(&mut self, k: i64) {
+        self.unless_ready();
+        self.suspend_if(k);
+    }
+
+    pub(crate) fn suspend_for(&mut self, sub: u32, k: i64) {
+        self.sub_waits(sub);
+        self.suspend_if(k);
+    }
+
     fn wait_host(&mut self, h: HostId, args: &'c [Expr], k: i64) {
         let at = self.host_at[h];
         let host = &self.hosts[h];
         self.first_time();
         self.args(args);
         self.lower_args(&host.params);
+        self.asks();
         self.call_host(at.idx);
-        self.e(I::I32Eqz);
-        self.suspend_if(k);
+        self.suspend_unless_ready(k);
         self.when_resumed();
         self.e(I::End);
         let result = at.result.expect("an async host function gives a result");
@@ -391,14 +418,15 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(fp));
         self.e(I::LocalGet(sub));
         self.e(I::I32Store(ma(sub_off, 2)));
-        self.e(I::LocalGet(sub));
-        self.not_done();
-        self.suspend_if(k);
+        self.suspend_for(sub, k);
         self.when_resumed();
-        self.e(I::LocalGet(fp));
-        self.e(I::I32Load(ma(sub_off, 2)));
-        self.e(I::Call(at.resume));
+        self.go_on_in(sub_off, |s| {
+            s.e(I::LocalGet(fp));
+            s.e(I::I32Load(ma(sub_off, 2)));
+            s.e(I::Call(at.resume));
+        });
         self.passed_on(throws);
+        self.sub_failed(sub_off, throws);
         self.e(I::LocalGet(fp));
         self.e(I::I32Load(ma(sub_off, 2)));
         self.not_done();
@@ -418,6 +446,6 @@ impl<'c> Out<'c> {
         let fp = self.fp();
         self.e(I::LocalGet(fp));
         self.e(I::I32Load(ma(sub_off, 2)));
-        self.load(ret, 8);
+        self.load(ret, self.result_off());
     }
 }

@@ -116,8 +116,12 @@ fn an_async_method_waits_for_the_host_and_resumes() {
         );
         assert_eq!(p.data().asked.len(), 1, "{e:?}");
         assert_eq!(p.data().asked[0].0, "png", "{e:?}");
-        assert_eq!(task.ticket(), p.data().asked[0].1, "{e:?}");
-        assert_eq!(done(*e, p.complete(task, 39_i64)), 42, "{e:?}");
+        assert_eq!(task.waits()[0].ticket(), p.data().asked[0].1, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(task.waits()[0].ticket(), task, 39_i64)),
+            42,
+            "{e:?}"
+        );
     }
 }
 
@@ -138,8 +142,12 @@ fn an_async_method_waits_more_than_once() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let first = waiting(*e, p.call_async::<(i64,), i64>("pickTwice", (1,)));
-        let second = waiting(*e, p.complete(first, 4_i64));
-        assert_eq!(done(*e, p.complete(second, 2_i64)), 42, "{e:?}");
+        let second = waiting(*e, p.complete(first.waits()[0].ticket(), first, 4_i64));
+        assert_eq!(
+            done(*e, p.complete(second.waits()[0].ticket(), second, 2_i64)),
+            42,
+            "{e:?}"
+        );
     }
 }
 
@@ -150,7 +158,11 @@ fn a_job_freed_by_the_host_still_resumes_the_waiting_call() {
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
         let w = p.data().wins[0];
         assert!(p.drop_res(w), "{e:?}: the job is live");
-        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(task.waits()[0].ticket(), task, 1_i64)),
+            1,
+            "{e:?}"
+        );
         assert_eq!(p.data().marks, [1], "{e:?}");
     }
 }
@@ -166,7 +178,7 @@ fn a_freed_job_used_after_the_await_stops_the_program() {
         let w = p.data().wins[0];
         assert!(p.drop_res(w), "{e:?}: the job is live");
         let stop = p
-            .complete(task, 1_i64)
+            .complete(task.waits()[0].ticket(), task, 1_i64)
             .err()
             .and_then(|err| err.trap().map(|t| t.stop));
         assert_eq!(stop, Some(Stop::Freed), "{e:?}");
@@ -174,7 +186,11 @@ fn a_freed_job_used_after_the_await_stops_the_program() {
             *e,
             p.call_async::<(i64, String), i64>("pickOne", (5, "png".to_owned())),
         );
-        assert_eq!(done(*e, p.complete(again, 1_i64)), 6, "{e:?}: runs again");
+        assert_eq!(
+            done(*e, p.complete(again.waits()[0].ticket(), again, 1_i64)),
+            6,
+            "{e:?}: runs again"
+        );
     }
 }
 
@@ -186,7 +202,11 @@ fn a_job_dropped_by_the_program_still_resumes_the_waiting_call() {
         let w = p.data().wins[0];
         p.call::<(Res<Job>,), ()>("close", (w,))
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
-        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(task.waits()[0].ticket(), task, 1_i64)),
+            1,
+            "{e:?}"
+        );
         assert_eq!(p.data().marks, [1], "{e:?}");
     }
 }
@@ -198,7 +218,11 @@ fn a_freed_job_resumes_every_async_function_that_awaits_it() {
         let task = waiting(*e, p.call_async::<(i64,), i64>("outer", (3,)));
         let w = p.data().wins[0];
         assert!(p.drop_res(w), "{e:?}");
-        assert_eq!(done(*e, p.complete(task, 1_i64)), 1, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(task.waits()[0].ticket(), task, 1_i64)),
+            1,
+            "{e:?}"
+        );
         assert_eq!(p.data().marks, [1, 2], "{e:?}");
     }
 }
@@ -208,7 +232,11 @@ fn a_live_job_still_resumes_its_call() {
     for e in Engine::ALL {
         let mut p = program(*e);
         let task = waiting(*e, p.call_async::<(i64,), i64>("pickMarked", (3,)));
-        assert_eq!(done(*e, p.complete(task, 9_i64)), 9, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(task.waits()[0].ticket(), task, 9_i64)),
+            9,
+            "{e:?}"
+        );
         assert_eq!(p.data().marks, [9], "{e:?}");
     }
 }
@@ -227,7 +255,11 @@ fn a_dropped_task_never_resumes() {
             *e,
             p.call_async::<(i64, String), i64>("pickOne", (4, "png".to_owned())),
         );
-        assert_eq!(done(*e, p.complete(again, 1_i64)), 5, "{e:?}");
+        assert_eq!(
+            done(*e, p.complete(again.waits()[0].ticket(), again, 1_i64)),
+            5,
+            "{e:?}"
+        );
     }
 }
 

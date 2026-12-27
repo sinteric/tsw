@@ -192,11 +192,13 @@ fn an_async_host_function_value_is_awaited() {
             panic!("{e:?}: done before its second wait");
         };
         assert!(
-            task.waiting_on().starts_with("[call-host]"),
+            task.waits()[0].import().starts_with("[call-host]"),
             "{e:?}: {}",
-            task.waiting_on()
+            task.waits()[0].import()
         );
-        let got = p.complete(task, 7_i64).expect("resumes");
+        let got = p
+            .complete(task.waits()[0].ticket(), task, 7_i64)
+            .expect("resumes");
         assert_eq!(got.done(), Some(20 + 7), "{e:?}");
         assert_eq!(p.data().calls, 2, "{e:?}");
         assert_eq!(p.resources(), 1, "{e:?}: the finished task held it");
@@ -375,7 +377,9 @@ export function fill(n: i64): i64 {{
         p.data_mut().kept.remove(0);
         p.compact().expect("compacts");
         assert_eq!(p.call::<(i64,), i64>("fill", (4096,)).expect("runs"), 4096);
-        let got = p.complete(task, 5_i64).expect("resumes");
+        let got = p
+            .complete(task.waits()[0].ticket(), task, 5_i64)
+            .expect("resumes");
         assert_eq!(got.done(), Some(20 + 2 + 5), "{e:?}");
         assert_eq!(p.run(&second, ()).expect("runs"), 22, "{e:?}");
     }

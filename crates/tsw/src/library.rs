@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
@@ -17,6 +17,7 @@ const FILES: [&str; 15] = [
     include_str!("../lib/regex.ts"),
     include_str!("../lib/string.ts"),
     include_str!("../lib/temporal.ts"),
+    include_str!("../lib/together.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
@@ -39,6 +40,19 @@ pub(crate) const DATES: [&str; 6] = [
     "Instant",
     "ZonedDateTime",
     "Duration",
+];
+pub(crate) const PROMISE_ALL: &str = "Promise.all";
+pub(crate) const ALL: &str = "tsw$Promise$all";
+const TOGETHER: [&str; 9] = [
+    "tsw$asks",
+    "tsw$asked",
+    "tsw$called",
+    "tsw$waits",
+    "tsw$again",
+    "tsw$ended",
+    "tsw$broke",
+    "tsw$begunAt",
+    "tsw$Promise$_given",
 ];
 pub(crate) const YIELD: &str = "yield";
 pub(crate) const GENERATOR: &str = "Generator";
@@ -201,6 +215,9 @@ impl Library {
         let record = out.by_name[RECORD];
         let uses: Vec<Use> = RECORDS.iter().map(|n| whole(out.by_name[n])).collect();
         out.parts[record].uses.extend(uses);
+        let all = out.by_name[ALL];
+        let uses: Vec<Use> = TOGETHER.iter().map(|n| whole(out.by_name[n])).collect();
+        out.parts[all].uses.extend(uses);
         out
     }
 

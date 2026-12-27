@@ -9,6 +9,7 @@ use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
+use super::awaits::ALL_OR_EACH;
 use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
@@ -440,7 +441,7 @@ impl<'s> Check<'s> {
                 span,
                 "no-async-callback",
                 format!(
-                    "this function is {shown}: an array callback runs to the end without waiting; loop with `for (const x of xs)` and await inside"
+                    "this function is {shown}: an array method does not wait for its callback; {ALL_OR_EACH}"
                 ),
             );
         }
@@ -467,7 +468,7 @@ impl<'s> Check<'s> {
                 at,
                 "no-async-callback",
                 format!(
-                    "`{n}` is async: an array callback runs to the end without waiting; loop with `for (const x of xs)` and write `const v = await {n}(x);` inside"
+                    "`{n}` is async: an array method does not wait for its callback; begin all the calls and wait for them with `await Promise.all(xs.map({n}))`, or go one by one with `for (const x of xs)` and `await {n}(x)` inside"
                 ),
             );
         }
@@ -578,6 +579,6 @@ fn no_async_back<T>(span: Span) -> C<T> {
     fail(
         span,
         "no-async-callback",
-        "an array callback runs to the end without waiting: loop with `for (const x of xs)` and await inside",
+        format!("an array method does not wait for its callback: {ALL_OR_EACH}"),
     )
 }

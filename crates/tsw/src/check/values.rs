@@ -681,6 +681,9 @@ impl<'s> Check<'s> {
             asy,
             body: first,
         };
+        if code.passes() {
+            self.passes.insert(func);
+        }
         self.done[func] = Some(match code.generator() {
             true => self.in_steps(made, given),
             false => made,

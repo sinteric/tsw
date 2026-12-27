@@ -204,7 +204,9 @@ fn each_stretch_between_awaits_gets_the_whole_budget() {
                 Run::Waiting(task) => {
                     let (_, k) = p.data_mut().tickets.pop().expect("a ticket");
                     answered += 1;
-                    run = p.complete(task, k).expect("complete");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, k)
+                        .expect("complete");
                 }
             }
         };

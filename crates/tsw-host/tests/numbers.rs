@@ -173,7 +173,9 @@ export async function wait(): Promise<u16> {
             panic!("wait should wait on {e:?}");
         };
         assert_eq!(
-            p.complete(t, Some(41u16)).unwrap().done(),
+            p.complete(t.waits()[0].ticket(), t, Some(41u16))
+                .unwrap()
+                .done(),
             Some(42),
             "{e:?}"
         );
@@ -181,7 +183,9 @@ export async function wait(): Promise<u16> {
             panic!("wait should wait on {e:?}");
         };
         assert_eq!(
-            p.complete(t, None::<u16>).unwrap().done(),
+            p.complete(t.waits()[0].ticket(), t, None::<u16>)
+                .unwrap()
+                .done(),
             Some(10),
             "{e:?}"
         );

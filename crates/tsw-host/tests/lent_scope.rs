@@ -177,7 +177,7 @@ fn waiting<R>(e: Engine, run: Result<Run<R>, Error>) -> tsw_host::Task<R> {
 fn done<R>(e: Engine, run: Result<Run<R>, Error>) -> R {
     match run.unwrap_or_else(|err| panic!("{e:?}: {err}")) {
         Run::Done(v) => v,
-        Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waiting_on()),
+        Run::Waiting(t) => panic!("{e:?}: still waiting on {}", t.waits()[0].import()),
     }
 }
 
@@ -219,7 +219,7 @@ fn the_code_after_an_await_gets_the_scope_its_entry_point_lends() {
         let v = done(
             *e,
             with_ui(&mut second, &mut app, |v| {
-                p.complete_in::<Build, i64, i64>(v, task, 41)
+                p.complete_in::<Build, i64, i64>(v, task.waits()[0].ticket(), task, 41)
             }),
         );
         assert_eq!(v, 41, "{e:?}");
@@ -242,7 +242,7 @@ fn a_waiting_task_keeps_no_scope() {
                 p.call_async_in::<Build, (), i64>(v, "onOpen", ())
             }),
         );
-        let Err(err) = p.complete(task, 1_i64) else {
+        let Err(err) = p.complete(task.waits()[0].ticket(), task, 1_i64) else {
             panic!("{e:?}: a resumed task without a lent scope should fail");
         };
         assert!(matches!(err, Error::Host(_)), "{e:?}: {err}");
@@ -269,7 +269,7 @@ fn a_kept_async_function_starts_and_resumes_with_lent_scopes() {
         let v = done(
             *e,
             with_ui(&mut labels, &mut app, |v| {
-                p.complete_in::<Build, i64, i64>(v, task, 6)
+                p.complete_in::<Build, i64, i64>(v, task.waits()[0].ticket(), task, 6)
             }),
         );
         assert_eq!(v, 7, "{e:?}");
@@ -286,13 +286,17 @@ fn a_shared_value_that_is_not_send_is_lent_to_every_entry_point() {
         r.unwrap_or_else(|err| panic!("{e:?}: {err}"));
         assert!(Rc::ptr_eq(&back, &log), "{e:?}");
         let (r, _) = p.call_async_with::<_, (), i64>(Rc::clone(&log), "onOpen", ());
-        let (r, _) = p.complete_with(Rc::clone(&log), waiting(*e, r), 5_i64);
+        let task = waiting(*e, r);
+        let ticket = task.waits()[0].ticket();
+        let (r, _) = p.complete_with(Rc::clone(&log), ticket, task, 5_i64);
         assert_eq!(done(*e, r), 5, "{e:?}");
         p.call::<(), ()>("arm", ())
             .unwrap_or_else(|err| panic!("{e:?}: {err}"));
         let k = p.data().kept.clone().expect("kept");
         let (r, _) = p.start_with(Rc::clone(&log), &k, ());
-        let (r, _) = p.complete_with(Rc::clone(&log), waiting(*e, r), 1_i64);
+        let task = waiting(*e, r);
+        let ticket = task.waits()[0].ticket();
+        let (r, _) = p.complete_with(Rc::clone(&log), ticket, task, 1_i64);
         assert_eq!(done(*e, r), 2, "{e:?}");
         assert_eq!(
             *log.borrow(),

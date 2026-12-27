@@ -104,6 +104,9 @@ impl Check<'_> {
         self.t.untyped.retain(|_, f| *f < m.funcs);
         self.field_values.retain(|(c, _), _| *c < m.classes);
         self.through.retain(|t| t.func < m.funcs);
+        self.passes.retain(|f| *f < m.funcs);
+        self.beginners.retain(|_, f| *f < m.funcs);
+        self.together = self.together.filter(|t| t.made_before(m.funcs));
         self.open_methods.retain(|f, _| *f < m.funcs);
         self.done.truncate(m.funcs);
         self.sigs.truncate(m.funcs);

@@ -217,10 +217,10 @@ fn an_error_ends_an_async_call() {
         let Run::Waiting(task) = p.call_async::<_, i64>("wait", (6_i64,)).unwrap() else {
             panic!("{e:?}: `wait` waits");
         };
-        let Run::Waiting(task) = p.complete(task, 6_i64).unwrap() else {
+        let Run::Waiting(task) = p.complete(task.waits()[0].ticket(), task, 6_i64).unwrap() else {
             panic!("{e:?}: the `finally` waits");
         };
-        let err = p.complete(task, 0_i64).map(|_| 0);
+        let err = p.complete(task.waits()[0].ticket(), task, 0_i64).map(|_| 0);
         assert_eq!(thrown(err).message, "no item 6", "{e:?}");
     }
 }

@@ -4,6 +4,7 @@ use wasmparser::{BinaryReader, Parser, Payload};
 pub const SITE_GLOBAL: &str = "__site";
 pub const DEPTH_GLOBAL: &str = "__depth";
 pub const STACK_GLOBAL: &str = "__stack";
+pub const ANSWER_GLOBAL: &str = "__answer";
 pub const BUDGET_GLOBAL: &str = "__budget";
 pub const THROWN_GLOBAL: &str = "__thrown";
 pub const NEW_ERROR: &str = "__new_error";

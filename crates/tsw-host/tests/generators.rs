@@ -162,7 +162,9 @@ fn generators_go_on_after_an_await_and_a_compaction() {
                 Run::Waiting(task) => {
                     asked += 1;
                     p.compact().expect("compacts");
-                    run = p.complete(task, asked * 100).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, asked * 100)
+                        .expect("resumes");
                 }
             }
         };

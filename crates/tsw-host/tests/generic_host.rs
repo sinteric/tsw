@@ -164,7 +164,10 @@ fn a_generic_async_function_is_answered_with_a_value_of_its_type() {
             panic!("{e:?}: wait did not wait");
         };
         let (_, v) = p.data_mut().tickets.pop().expect("a ticket");
-        match p.complete(task, Generic::<0>(v)).expect("complete") {
+        match p
+            .complete(task.waits()[0].ticket(), task, Generic::<0>(v))
+            .expect("complete")
+        {
             Run::Done(n) => assert_eq!(n, 6, "{e:?}"),
             _ => panic!("{e:?}: wait did not finish"),
         }
@@ -287,7 +290,10 @@ fn a_type_argument_with_commas_of_its_own_is_one_argument() {
             panic!("{e:?}: wait did not wait");
         };
         let (_, v) = p.data_mut().tickets.pop().expect("a ticket");
-        match p.complete(task, Generic::<0>(v)).expect("complete") {
+        match p
+            .complete(task.waits()[0].ticket(), task, Generic::<0>(v))
+            .expect("complete")
+        {
             Run::Done(n) => assert_eq!(n, 12, "{e:?}"),
             _ => panic!("{e:?}: wait did not finish"),
         }

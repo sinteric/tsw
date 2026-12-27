@@ -62,6 +62,7 @@ impl Check<'_> {
             asy: want.asy,
             body,
         });
+        self.passes.insert(func);
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
     }
 

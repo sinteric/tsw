@@ -6,7 +6,7 @@ use oxc_span::Span;
 use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::R;
-use crate::check::Checked;
+use crate::check::{Checked, Together};
 use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stmt};
 use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::regex::Regex;
@@ -52,6 +52,7 @@ mod stmt;
 mod strings;
 mod tables;
 mod throws;
+mod together;
 mod values;
 mod wires;
 
@@ -120,6 +121,10 @@ pub(crate) struct Out<'c> {
     pub(crate) finals: Vec<OpenFinally>,
     pub(crate) throws: Throws,
     pub(crate) error_tid: i32,
+    pub(crate) together: Option<Together>,
+    pub(crate) passes: &'c HashSet<FuncId>,
+    pub(crate) woken: Vec<FuncId>,
+    pub(crate) wakes: usize,
     pub(crate) ret: Ty,
     pub(crate) func: Option<&'c Func>,
     pub(crate) vars: Vec<u32>,
@@ -210,6 +215,10 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         finals: vec![],
         throws: Throws::default(),
         error_tid: 0,
+        together: checked.together,
+        passes: &checked.passes,
+        woken: vec![],
+        wakes: 0,
         ret: Ty::Void,
         func: None,
         vars: vec![],
@@ -312,6 +321,7 @@ impl<'c> Out<'c> {
     pub(crate) fn begin_fn(&mut self, ret: &Ty) {
         self.code.clear();
         self.locals.clear();
+        self.wakes = 0;
         self.ck = None;
         self.labels.clear();
         self.depth = 0;
@@ -372,7 +382,12 @@ impl<'c> Out<'c> {
         for i in &self.code {
             func.instruction(i);
         }
-        self.made = Some(Made::of(&self.code, &self.locals, self.body_span.take()));
+        self.made = Some(Made::of(
+            &self.code,
+            &self.locals,
+            self.body_span.take(),
+            self.wakes,
+        ));
         self.asy = None;
         func
     }

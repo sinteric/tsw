@@ -194,7 +194,10 @@ fn a_script_written_to_the_world_compiles_against_it_and_runs() {
             title: "x".into(),
             page_count: 4,
         };
-        match p.complete(task, doc).expect("complete") {
+        match p
+            .complete(task.waits()[0].ticket(), task, doc)
+            .expect("complete")
+        {
             Run::Done(s) => assert_eq!(s, "x:4", "{e:?}"),
             _ => panic!("{e:?}: fetch did not finish"),
         }

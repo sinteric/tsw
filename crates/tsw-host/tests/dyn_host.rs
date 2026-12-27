@@ -328,7 +328,11 @@ fn an_async_function_from_data_answers_now_and_later() {
             panic!("{e:?}: fetch did not wait");
         };
         match p
-            .complete(task, Some(Val::String("later".into())))
+            .complete(
+                task.waits()[0].ticket(),
+                task,
+                Some(Val::String("later".into())),
+            )
             .expect("complete")
         {
             Run::Done(v) => assert_eq!(v, Some(Val::String("later!".into())), "{e:?}"),
@@ -340,7 +344,7 @@ fn an_async_function_from_data_answers_now_and_later() {
         else {
             panic!("{e:?}: fetch did not wait");
         };
-        let m = type_err(p.complete(task, Some(Val::S64(1))));
+        let m = type_err(p.complete(task.waits()[0].ticket(), task, Some(Val::S64(1))));
         assert!(m.contains("does not fit"), "{e:?}: {m}");
         match p.call_async::<Vec<Val>, Option<Val>>("fetch", vec![Val::S64(-1)]) {
             Err(Error::Host(m)) => assert_eq!(m.error.to_string(), "no such id", "{e:?}"),

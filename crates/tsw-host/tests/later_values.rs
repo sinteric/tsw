@@ -155,7 +155,9 @@ fn answered(p: &mut Program<Later>, mut run: Run<String>, answers: &[i64]) -> St
             Run::Waiting(task) => {
                 p.compact().expect("compacts");
                 let next = *answers.next().expect("an answer for each question");
-                run = p.complete(task, next).expect("resumes");
+                run = p
+                    .complete(task.waits()[0].ticket(), task, next)
+                    .expect("resumes");
             }
         }
     }

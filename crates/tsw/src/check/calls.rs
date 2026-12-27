@@ -304,6 +304,9 @@ impl<'s> Check<'s> {
         if self.is_temporal(&m.object)? {
             return self.date_kind_called(c, method);
         }
+        if self.is_promise(&m.object)? {
+            return self.promise_call(c, m);
+        }
         if let Some(space) = self.space_of(&m.object)? {
             self.surely_called(c)?;
             if !matches!(space, "Array" | "Map" | "Object") {

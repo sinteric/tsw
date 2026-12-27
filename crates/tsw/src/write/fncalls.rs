@@ -234,7 +234,7 @@ impl Out<'_> {
             }
             cx.e(I::LocalGet(0));
             cx.e(I::I32Load(ma(WRAP_SUB, 2)));
-            cx.load(&ret, 8);
+            cx.load(&ret, cx.result_off());
         };
         self.entry(&[ValType::I32], &[], &ret, &[], (&|_| {}, &post))
     }

@@ -83,7 +83,9 @@ fn held_above_2_gib(e: Engine) {
         "{e:?}"
     );
     assert_eq!(
-        p.complete(task, 40i64).expect("complete").done(),
+        p.complete(task.waits()[0].ticket(), task, 40i64)
+            .expect("complete")
+            .done(),
         Some(42),
         "{e:?}"
     );

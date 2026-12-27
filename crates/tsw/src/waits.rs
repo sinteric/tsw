@@ -4,7 +4,7 @@ use oxc_span::Span;
 
 use crate::ir::{
     ArmTest, Bit, Expr, Func, Held, Kind, Local, LocalId, Loop, On, Part, Piece, Place, Safe,
-    Short, Step, Stmt, StmtKind, Switch, Wait,
+    Short, Step, Stmt, StmtKind, Switch, Together, Wait,
 };
 use crate::types::Ty;
 use crate::visit::{Visit, each_stmt, walk_expr};
@@ -85,7 +85,9 @@ impl Lift<'_> {
     fn kind(&mut self, kind: StmtKind, early: &mut Early) -> Option<StmtKind> {
         Some(match kind {
             StmtKind::Let(id, x) => match x.kind {
-                Kind::Await(w) => StmtKind::Wait(Some(id), self.wait(*w, early)),
+                Kind::Await(w) if !matches!(*w, Wait::All(_)) => {
+                    StmtKind::Wait(Some(id), self.wait(*w, early))
+                }
                 _ => StmtKind::Let(id, self.lift(x, early)),
             },
             StmtKind::Expr(x) if waits(&x) => {
@@ -192,10 +194,22 @@ impl Lift<'_> {
         let parts = match &mut w {
             Wait::Call(_, args) | Wait::Host(_, args) => args.iter_mut().collect(),
             Wait::Value(f, args) => std::iter::once(f).chain(args).collect(),
-            Wait::Yield(x) => vec![x],
+            Wait::Yield(x) | Wait::Group(x) => vec![x],
+            Wait::All(_) => unreachable!("calls that run together are begun first"),
         };
         self.in_order(parts, early);
         w
+    }
+
+    fn together(&mut self, all: Together, span: Span, early: &mut Early) -> Expr {
+        early.extend(self.stmts(all.begin));
+        for kind in [
+            StmtKind::Wait(None, Wait::Group(all.group)),
+            StmtKind::Expr(all.ended),
+        ] {
+            early.push(Stmt { kind, span });
+        }
+        all.gives
     }
 
     fn in_order(&mut self, parts: Vec<&mut Expr>, early: &mut Early) {
@@ -270,7 +284,11 @@ impl Lift<'_> {
         let made = |kind| Expr::new(kind, ty.clone(), span);
         let kind = match x.kind {
             Kind::Await(w) => {
-                let wait = self.wait(*w, early);
+                let w = match *w {
+                    Wait::All(all) => return self.together(*all, span, early),
+                    w => w,
+                };
+                let wait = self.wait(w, early);
                 let id = (ty != Ty::Void).then(|| self.local(ty.clone()));
                 early.push(Stmt {
                     kind: StmtKind::Wait(id, wait),
@@ -579,6 +597,7 @@ fn parts_of(kind: &mut Kind) -> Vec<&mut Expr> {
         Kind::Index(a, b) | Kind::Compare(_, a, b) => vec![a, b],
         Kind::Join(xs)
         | Kind::Call(_, xs)
+        | Kind::Begin(_, xs)
         | Kind::Host(_, xs)
         | Kind::Inline(_, xs)
         | Kind::Lib(_, xs) => xs.iter_mut().collect(),

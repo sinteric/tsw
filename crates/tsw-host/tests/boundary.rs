@@ -406,16 +406,18 @@ export function plain(n: i64): i64 { return n + 1; }
                     break;
                 }
                 Run::Waiting(task) => {
-                    assert_eq!(task.waiting_on(), "loadNum", "{e:?}");
+                    assert_eq!(task.waits()[0].import(), "loadNum", "{e:?}");
                     let (t, k) = p.data_mut().tickets.pop().expect("a ticket");
-                    assert_eq!(t, task.ticket(), "{e:?}");
+                    assert_eq!(t, task.waits()[0].ticket(), "{e:?}");
                     assert_eq!(
                         p.call::<(i64,), i64>("plain", (k,)).expect("between"),
                         k + 1,
                         "{e:?}"
                     );
                     answered += 1;
-                    run = p.complete(task, k * 3).expect("complete");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, k * 3)
+                        .expect("complete");
                 }
             }
         }
@@ -485,7 +487,9 @@ export function arm(k: i64): void {
                 Run::Waiting(task) => {
                     p.compact().expect("compact while waiting");
                     let (_, k) = p.data_mut().inner.tickets.pop().expect("ticket");
-                    run = p.complete(task, k * 7).expect("complete");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, k * 7)
+                        .expect("complete");
                 }
             }
         }
@@ -626,8 +630,11 @@ export async function h(k: i64): Promise<i64> {
         let Run::Waiting(task) = p.call_async::<(i64,), i64>("h", (9,)).expect("start") else {
             panic!("h should wait on {e:?}");
         };
-        assert_eq!(task.waiting_on(), "calc.load", "{e:?}");
-        let v = p.complete(task, 40i64).expect("complete").done();
+        assert_eq!(task.waits()[0].import(), "calc.load", "{e:?}");
+        let v = p
+            .complete(task.waits()[0].ticket(), task, 40i64)
+            .expect("complete")
+            .done();
         assert_eq!(v, Some(43), "{e:?}");
     }
 }
@@ -734,7 +741,10 @@ export function armAsync(tag: string): void {
         else {
             panic!("{e:?}: async kept did not wait");
         };
-        let done = p.complete(task, "ok".to_owned()).expect("complete").done();
+        let done = p
+            .complete(task.waits()[0].ticket(), task, "ok".to_owned())
+            .expect("complete")
+            .done();
         assert_eq!(done.as_deref(), Some("async:live:ok"), "{e:?}");
     }
 }

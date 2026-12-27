@@ -6,7 +6,7 @@ use crate::abi;
 use crate::engine::{Block, Global, Guest, Raw, State, call_named as call, unthrown};
 use crate::error::{Error, Thrown};
 use crate::host::{
-    Async, GuestFn, Kept, Res, Resource, Ticket, call_value, check_fn, kept, lower_args,
+    Async, GuestFn, Kept, Res, Resource, Ticket, Waiting, call_value, check_fn, kept, lower_args,
     lower_call, new_res, res, take_res, value_fits,
 };
 use crate::scope::{self, Lent, Own, Scope, Slot};
@@ -77,19 +77,14 @@ pub struct Task<R> {
     export: Arc<str>,
     blob: Vec<u8>,
     off: i32,
-    import: String,
-    ticket: Ticket,
+    waits: Vec<Waiting>,
     holds: Arc<[u32]>,
     _r: PhantomData<fn() -> R>,
 }
 
 impl<R> Task<R> {
-    pub fn ticket(&self) -> Ticket {
-        self.ticket
-    }
-
-    pub fn waiting_on(&self) -> &str {
-        &self.import
+    pub fn waits(&self) -> &[Waiting] {
+        &self.waits
     }
 
     pub fn holds(&self) -> &[u32] {
@@ -99,7 +94,8 @@ impl<R> Task<R> {
 
 impl<R> std::fmt::Debug for Task<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Task({} waits on {})", self.export, self.import)
+        let on: Vec<&str> = self.waits.iter().map(Waiting::import).collect();
+        write!(f, "Task({} waits on {})", self.export, on.join(", "))
     }
 }
 
@@ -288,8 +284,9 @@ fn segment<T, X>(
     rt.keep_lifted = false;
     if out.is_err() {
         rt.pending.clear();
-        rt.waiting = None;
+        rt.waiting.clear();
         rt.answer = None;
+        rt.answers.clear();
     }
     out
 }
@@ -305,6 +302,19 @@ fn set_budget<T>(g: &mut dyn Guest<T>) -> Result<(), Error> {
     g.set_global_i64(Global::Budget, n)
 }
 
+fn waited<'t, T, R>(
+    g: &mut dyn Guest<T>,
+    ticket: Ticket,
+    task: &'t Task<R>,
+) -> Result<&'t str, Error> {
+    g.state().shape.own(task.prog, "this task")?;
+    let mut waits = task.waits.iter();
+    waits
+        .find(|w| w.ticket == ticket)
+        .map(Waiting::import)
+        .ok_or_else(|| Error::ty("this task does not wait for that ticket"))
+}
+
 fn result_wit<T>(g: &mut dyn Guest<T>, export: &str) -> Result<Option<tsw::Wit>, Error> {
     Ok(g.state().shape.export(export)?.result.clone())
 }
@@ -317,11 +327,12 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         g.state().rt.keep_lifted = true;
         return abi::take::<R>(g, w.as_ref(), &out).map(Run::Done);
     }
-    let Some((import, ticket)) = g.state().rt.waiting.take() else {
+    let waits = std::mem::take(&mut g.state().rt.waiting);
+    if waits.is_empty() {
         return Err(Error::engine(
             "the program waited without a pending host call",
         ));
-    };
+    }
     let fp = thawed(g, fp)?;
     let (off, held) = reported(g, |g| one_i32(g, "__pack", &[Raw::I32(fp)]))?;
     let holds = Arc::<[u32]>::from(held);
@@ -334,8 +345,7 @@ fn drive<T, R: Ret>(g: &mut dyn Guest<T>, export: &Arc<str>, fp: i32) -> Result<
         export: Arc::clone(export),
         blob,
         off,
-        import,
-        ticket: Ticket(ticket),
+        waits,
         holds,
         _r: PhantomData,
     }))
@@ -515,29 +525,41 @@ impl<T: 'static> Program<T> {
         })
     }
 
-    pub fn complete<R: Ret, V: Ret>(&mut self, task: Task<R>, value: V) -> Result<Run<R>, Error> {
+    pub fn complete<R: Ret, V: Ret>(
+        &mut self,
+        ticket: Ticket,
+        task: Task<R>,
+        value: V,
+    ) -> Result<Run<R>, Error> {
         let g = self.g();
-        g.state().shape.own(task.prog, "this task")?;
-        let want = g.state().shape.import(&task.import)?.result.clone();
+        let import = waited(g, ticket, &task)?;
+        let want = g.state().shape.import(import)?.result.clone();
         if !V::AT_RUN_TIME && !fit_all(&[], V::wit().as_ref(), &[], want.as_ref(), &[]) {
             return Err(Error::ty(format!(
-                "`{}` answers with {want:?}, not {:?}",
-                task.import,
+                "`{import}` answers with {want:?}, not {:?}",
                 V::wit()
             )));
         }
         value.fits(want.as_ref())?;
-        self.go_on(task, |g| abi::stash(g, want.as_ref(), &value).map(Ok))
+        self.go_on(ticket, task, |g| {
+            abi::stash(g, want.as_ref(), &value).map(Ok)
+        })
     }
 
-    pub fn refuse<R: Ret>(&mut self, task: Task<R>, error: Thrown) -> Result<Run<R>, Error> {
-        self.g().state().shape.own(task.prog, "this task")?;
-        self.go_on(task, |_| Ok(Err(error)))
+    pub fn refuse<R: Ret>(
+        &mut self,
+        ticket: Ticket,
+        task: Task<R>,
+        error: Thrown,
+    ) -> Result<Run<R>, Error> {
+        waited(self.g(), ticket, &task)?;
+        self.go_on(ticket, task, |_| Ok(Err(error)))
     }
 
     fn go_on<R: Ret>(
         &mut self,
-        task: Task<R>,
+        ticket: Ticket,
+        mut task: Task<R>,
         answer: impl FnOnce(&mut dyn Guest<T>) -> Result<Answered, Error>,
     ) -> Result<Run<R>, Error> {
         segment(self.g(), |g| {
@@ -551,7 +573,14 @@ impl<T: 'static> Program<T> {
                 &[Raw::I32(len.cast_signed()), Raw::I32(task.off)],
             )?;
             let s = answer(g)?;
-            g.state().rt.answer = Some(s);
+            let done = task.waits.extract_if(.., |w| w.ticket == ticket);
+            let place = done.map(|w| w.place).next().unwrap_or_default();
+            if g.has_global(Global::Answer) {
+                g.set_global_i64(Global::Answer, place)?;
+            }
+            let rt = &mut g.state().rt;
+            rt.answers.insert(place, s);
+            rt.waiting = std::mem::take(&mut task.waits);
             call(g, &format!("{}$resume", task.export), &[Raw::I32(fp)])?;
             drive(g, &task.export, fp)
         })
@@ -624,10 +653,11 @@ impl<T: 'static> Program<T> {
     pub fn complete_with<S: 'static, R: Ret, V: Ret>(
         &mut self,
         scope: S,
+        ticket: Ticket,
         task: Task<R>,
         value: V,
     ) -> (Result<Run<R>, Error>, S) {
-        self.scoped(scope, |p| p.complete(task, value))
+        self.scoped(scope, |p| p.complete(ticket, task, value))
     }
 
     pub fn call_in<S: Scope, A: Args, R: Ret>(
@@ -669,28 +699,31 @@ impl<T: 'static> Program<T> {
     pub fn complete_in<S: Scope, R: Ret, V: Ret>(
         &mut self,
         v: &mut S::Cx<'_>,
+        ticket: Ticket,
         task: Task<R>,
         value: V,
     ) -> Result<Run<R>, Error> {
-        scope::lend::<_, S, _>(self, v, |p| p.complete(task, value))
+        scope::lend::<_, S, _>(self, v, |p| p.complete(ticket, task, value))
     }
 
     pub fn refuse_with<S: 'static, R: Ret>(
         &mut self,
         scope: S,
+        ticket: Ticket,
         task: Task<R>,
         error: Thrown,
     ) -> (Result<Run<R>, Error>, S) {
-        self.scoped(scope, |p| p.refuse(task, error))
+        self.scoped(scope, |p| p.refuse(ticket, task, error))
     }
 
     pub fn refuse_in<S: Scope, R: Ret>(
         &mut self,
         v: &mut S::Cx<'_>,
+        ticket: Ticket,
         task: Task<R>,
         error: Thrown,
     ) -> Result<Run<R>, Error> {
-        scope::lend::<_, S, _>(self, v, |p| p.refuse(task, error))
+        scope::lend::<_, S, _>(self, v, |p| p.refuse(ticket, task, error))
     }
 
     pub fn start<A: Args, R: Ret>(

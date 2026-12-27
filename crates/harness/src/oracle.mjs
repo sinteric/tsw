@@ -124,7 +124,7 @@ let __said = [];
 function __shown(x) { return String(x ?? null); }
 const console = {};
 for (const level of ["log", "info", "warn", "error", "debug"]) {
-  console[level] = (...xs) => { __said.push(level + ": " + xs.join(" ")); };
+  console[level] = (...xs) => { if (!__stopped) __said.push(level + ": " + xs.join(" ")); };
 }
 const __raw = new WeakMap();
 const __REAL = ["total", "hoursInDay"];
@@ -912,7 +912,46 @@ class __Customer {
   tier() { return __mod(this.k, 4n); }
 }
 function getNum(k) { __int(k, 0n, "getNum"); return __num(k); }
-async function loadNum(k) { __int(k, 0n, "loadNum"); return __num(k); }
+let __suspends = false;
+let __open = [];
+let __steps = 0;
+function __answered(v) {
+  if (!__suspends) return (async () => v())();
+  return new Promise((ok, no) => {
+    __open.push(() => { try { ok(v()); } catch (e) { no(e); } });
+  });
+}
+function __answer_one() {
+  const at = (__steps * 7 + 3) % __open.length;
+  __steps += 1;
+  __open.splice(at, 1)[0]();
+}
+function __together(begin) {
+  return new Promise((ok, no) => {
+    const calls = [];
+    let first = null;
+    const broke = (e) => {
+      if (!(e instanceof __Error)) { __stopped = true; no(e); }
+      first ??= { e };
+    };
+    try { begin(calls); } catch (e) { broke(e); }
+    if (__stopped) return;
+    const gives = [];
+    let left = calls.length;
+    const ended = () => { if (first === null) ok(gives); else no(first.e); };
+    const one = () => { left -= 1; if (left === 0) ended(); };
+    calls.forEach((c, i) => c.then((v) => { gives[i] = v; one(); }, (e) => { broke(e); one(); }));
+    if (left === 0) ended();
+  });
+}
+function __all(fs) { return __together((calls) => { for (const f of fs) calls.push(f()); }); }
+function __all_of(xs, f) {
+  return __together((calls) => {
+    const n = xs.length;
+    for (let i = 0; i < n && i < xs.length; i++) calls.push(f(xs[i], BigInt(i)));
+  });
+}
+function loadNum(k) { __int(k, 0n, "loadNum"); return __answered(() => __num(k)); }
 function __asked(k) {
   if (__mod(k, 5n) !== 3n) return __num(k);
   const e = new __Error(k + " is refused");
@@ -920,15 +959,15 @@ function __asked(k) {
   throw e;
 }
 function askNum(k) { __int(k, 0n, "askNum"); return __asked(k); }
-async function askLater(k) { __int(k, 0n, "askLater"); return __asked(k); }
+function askLater(k) { __int(k, 0n, "askLater"); return __answered(() => __asked(k)); }
 function getRate(r) { __int(r, 0n, "getRate"); return __rate(r); }
-async function fetchRate(r) { __int(r, 0n, "fetchRate"); return __rate(r); }
+function fetchRate(r) { __int(r, 0n, "fetchRate"); return __answered(() => __rate(r)); }
 function getItem(k) { __int(k, 0n, "getItem"); return new __Item(k); }
-async function loadItem(k) { __int(k, 0n, "loadItem"); return new __Item(k); }
+function loadItem(k) { __int(k, 0n, "loadItem"); return __answered(() => new __Item(k)); }
 function getOrder(k) { __int(k, 0n, "getOrder"); return new __Order(k); }
-async function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return new __Order(k); }
+function fetchOrder(k) { __int(k, 0n, "fetchOrder"); return __answered(() => new __Order(k)); }
 function getCustomer(k) { __int(k, 0n, "getCustomer"); return new __Customer(k); }
-async function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return new __Customer(k); }
+function fetchCustomer(k) { __int(k, 0n, "fetchCustomer"); return __answered(() => new __Customer(k)); }
 function __copy(v) {
   if (Array.isArray(v)) return v.map(__copy);
   if (v instanceof Map) return new Map([...v].map(__copy));
@@ -955,7 +994,7 @@ function rows(n) {
   }
   return out;
 }
-async function loadRows(n) { return rows(n); }
+function loadRows(n) { return __answered(() => rows(n)); }
 function total(rs) {
   let s = 0n;
   for (const r of rs) s = BigInt.asIntN(64, s + r.id + BigInt(r.name.length) + (r.done ? 100n : 0n));
@@ -995,6 +1034,8 @@ function __later(from = 0, out = []) {
   for (let i = from; i < __kept.length && i < __LATER_MAX; i++) {
     const [f, args] = __kept[i];
     const before = __kept.length;
+    __suspends = i % 2 === 0;
+    __stopped = false;
     let v;
     try {
       v = f(...args);
@@ -1004,8 +1045,16 @@ function __later(from = 0, out = []) {
       continue;
     }
     if (v instanceof Promise) {
-      const fail = (e) => { __kept.length = before; return __fail(e); };
-      return v.then(__out, fail).then((o) => { out.push(o); return __later(i + 1, out); });
+      const fail = async (e) => {
+        __kept.length = before;
+        const o = __fail(e);
+        if (o.t === "trap") { __open = []; await __tick(); }
+        return o;
+      };
+      return v.then(__out, fail).then((o) => {
+        out.push(o);
+        return __later(i + 1, out);
+      });
     }
     out.push(__out(v));
   }
@@ -1025,13 +1074,16 @@ function __out(v) {
   return { t: "error", m: "unsupported result " + typeof v };
 }
 function __fail(e) {
-  __stopped = false;
   if (e instanceof __Error) return { t: "thrown", m: e.name + ": " + e.message };
   if (e instanceof __Trap) return { t: "trap", m: e.message };
   if (e instanceof RangeError) return { t: "trap", m: e.message };
   return { t: "error", m: String(e && e.stack || e) };
 }
-function __invoke(f, args) {
+function __invoke(f, args, suspends) {
+  __stopped = false;
+  __suspends = suspends;
+  __open = [];
+  __steps = 0;
   __kept = [];
   __said = [];
   try {
@@ -1068,8 +1120,23 @@ const NOW = 1772964123456789012n;
 const ZONE = "America/New_York";
 let temporal;
 
+const tick = () => new Promise((ok) => setImmediate(ok));
+
+async function answered(ctx, call) {
+  let ended = false;
+  const end = () => { ended = true; };
+  Promise.resolve(call).then(end, end);
+  await tick();
+  while (!ended) {
+    if (vm.runInContext("__open.length", ctx) === 0) throw new Error("waits for nothing");
+    vm.runInContext("__answer_one()", ctx, { timeout: 5000 });
+    await tick();
+  }
+  return call;
+}
+
 async function run(req) {
-  const ctx = vm.createContext({ TextEncoder, TextDecoder, Buffer });
+  const ctx = vm.createContext({ TextEncoder, TextDecoder, Buffer, __tick: tick });
   try {
     vm.runInContext(PRELUDE, ctx);
     if (req.js.includes("Temporal")) {
@@ -1085,9 +1152,10 @@ async function run(req) {
   for (const c of req.calls) {
     ctx.__name = c.f;
     ctx.__args = c.args.map(arg);
+    ctx.__waits = c.waits;
     let r;
     try {
-      r = await vm.runInContext("__invoke(__name, __args)", ctx, { timeout: 5000 });
+      r = await answered(ctx, vm.runInContext("__invoke(__name, __args, __waits)", ctx, { timeout: 5000 }));
       r.said = vm.runInContext("__said", ctx);
     } catch (e) {
       const t = e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? "slow" : "error";
