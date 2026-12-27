@@ -202,7 +202,7 @@ impl<'s> Check<'s> {
                 _ => fail(r.span, "every-path-returns", "missing return value"),
             };
         };
-        if want == Ty::Void {
+        if self.holds_nothing(&want) {
             let msg = if goal == Goal::Nothing {
                 "a forEach callback returns nothing: write `return;`"
             } else if lam {
@@ -334,7 +334,9 @@ impl<'s> Check<'s> {
                     "`null` needs a type: `let x: T | null = null`",
                 );
             }
-            Ty::Void => return fail(d.span, "void-is-not-a-value", "void value"),
+            t if self.holds_nothing(&t) => {
+                return fail(d.span, "void-is-not-a-value", "void value");
+            }
             t => t,
         };
         let assigned = self.assigned(&ty, &x);

@@ -17,6 +17,7 @@ use super::awaits::write_async;
 use super::collections::kind_named;
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenKind};
+use super::holes::{Written, has_hole};
 use super::infer::Code;
 use super::objects::parts_of;
 use super::params::{Params, param_named};
@@ -49,7 +50,7 @@ fn skip_arg(e: &Expression<'_>) -> bool {
 }
 
 #[derive(Clone)]
-struct Bound {
+pub(crate) struct Bound {
     ty: Ty,
     near: Option<Fact>,
     literal: Option<Known>,
@@ -71,7 +72,7 @@ impl Bound {
     }
 }
 
-type Binds = Vec<Option<Bound>>;
+pub(crate) type Binds = Vec<Option<Bound>>;
 
 type Near = Vec<Option<Ty>>;
 
@@ -229,14 +230,14 @@ pub(crate) fn mentions(t: &TSType<'_>, params: &[&str]) -> bool {
     }
 }
 
-fn bare<'a, 's>(t: &'a TSType<'s>) -> &'a TSType<'s> {
+pub(crate) fn bare<'a, 's>(t: &'a TSType<'s>) -> &'a TSType<'s> {
     match t {
         TSType::TSParenthesizedType(p) => bare(&p.type_annotation),
         t => t,
     }
 }
 
-fn promised<'s>(t: &'s TSType<'s>) -> Option<&'s TSType<'s>> {
+pub(crate) fn promised<'s>(t: &'s TSType<'s>) -> Option<&'s TSType<'s>> {
     let TSType::TSTypeReference(r) = t else {
         return None;
     };
@@ -355,13 +356,21 @@ impl<'s> Check<'s> {
             let hint = self.pattern_hint(pat, &env(takes.names(), &binds, &near));
             let hint = match self.needed(takes, pat, a, &binds) {
                 Some(need) => Some(need),
-                None => hint,
+                None if matches!(unparen(a), Expression::CallExpression(_)) => {
+                    hint.or_else(|| self.call_hint(pat, &env(takes.names(), &binds, &near)))
+                }
+                None => hint.or_else(|| self.placed_literal(takes, pat, a, &near)),
             };
             let got = hint.and_then(|t| self.tried(|s| s.expr(a, Some(&t))));
             let got = match got {
                 Some(x) => Some(x),
                 None => {
                     let hint = self.pattern_hint(pat, &env(takes.names(), &binds, &[]));
+                    if hint.is_none() && has_hole(a) {
+                        let (params, span) = (takes.names(), a.span());
+                        self.unify_written(Written { pat, params, span }, a, &mut binds)?;
+                        continue;
+                    }
                     self.alone(a, hint.as_ref())?
                 }
             };
@@ -445,6 +454,22 @@ impl<'s> Check<'s> {
             Some(x) if self.is_among(&x.ty.clone().every_case(), &need) => None,
             _ => Some(need),
         }
+    }
+
+    fn placed_literal(
+        &mut self,
+        takes: &Takes<'_, 's>,
+        pat: &'s TSType<'s>,
+        a: &'s Expression<'s>,
+        near: &Near,
+    ) -> Option<Ty> {
+        let known: Vec<Ty> = near.iter().cloned().collect::<Option<_>>()?;
+        let chosen = |t: &Ty| matches!(t.there(), Ty::Lits(_) | Ty::Nums(..));
+        let literal = is_object(a) && known.iter().any(chosen);
+        let whole = literal && !known.iter().any(|t| self.t.open(t));
+        whole
+            .then(|| self.tried(|s| s.resolved_with(takes.own, &known, pat)))
+            .flatten()
     }
 
     fn walked_arg(
@@ -597,7 +622,7 @@ impl<'s> Check<'s> {
         if ret == Ty::Never {
             return always_throws(code.span());
         }
-        if !code.asy() || ret != Ty::Void || !gives_void(gives, takes.names(), binds) {
+        if ret != Ty::Void || !gives_void(gives, takes.names(), binds) {
             self.unify(gives, &Fact::bare(ret), takes.names(), binds, code.span())?;
         }
         Ok(Some(x))
@@ -730,7 +755,7 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn unify(
+    pub(crate) fn unify(
         &self,
         pat: &'s TSType<'s>,
         got: &Fact,
@@ -831,9 +856,7 @@ impl<'s> Check<'s> {
         let gives = &f.return_type.type_annotation;
         let gives = promised(gives).filter(|_| sig.asy).unwrap_or(gives);
         if sig.ret == Ty::Void {
-            if sig.asy {
-                gives_void(gives, params, binds);
-            }
+            gives_void(gives, params, binds);
             return Ok(());
         }
         self.unify(gives, &Fact::bare(sig.ret.clone()), params, binds, span)
@@ -987,7 +1010,7 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn unify_args(
+    pub(crate) fn unify_args(
         &self,
         pats: &'s [TSType<'s>],
         inner: Vec<Option<Bound>>,
@@ -1097,7 +1120,7 @@ impl<'s> Check<'s> {
         };
         let ty = match &got.ty {
             Ty::NullLit => return Ok(()),
-            Ty::Void => {
+            t if self.holds_nothing(t) => {
                 return fail(
                     span,
                     "void-is-not-a-value",

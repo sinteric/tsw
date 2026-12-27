@@ -107,6 +107,7 @@ pub(crate) fn builtin(n: &str) -> bool {
             | "parseFloat"
             | "Number"
             | "String"
+            | "Boolean"
     )
 }
 

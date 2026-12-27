@@ -322,7 +322,10 @@ ready and throws in its `[result]` import.
     only when it calls a function of the program. `check/targs.rs` works out
     type arguments: from the receiver, then the plain arguments, then the
     place the result goes to, then what an arrow returns, then the parameter's
-    default and at last its constraint. `check/params.rs` holds a generic's
+    default and at last its constraint. `check/holes.rs` goes over an argument
+    written as a list or an object that holds `[]` or `null` beside the
+    parameter's type, so that its other parts tell the type arguments
+    (`Check::type_only` keeps the types of such a first look and undoes the rest). `check/params.rs` holds a generic's
     parameters (`Params`) with what each one `extends` and its default, and
     refuses a type argument that does not keep a constraint; one asked for while
     the declarations are still being read waits in `asks`. A generic body is
@@ -1043,6 +1046,19 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/passed_calls.ts`, `tests/corpus/as_const_parts.ts`,
   `tests/corpus/spread_when.ts` and `tests/corpus/this_type.ts` run them against
   Node.
+- `crates/tsw/tests/found_types.rs`: type arguments found beside an empty list or
+  a `null` and in calls inside each other, `void`, `never` and `object` as type
+  arguments, constants that hold functions, lists of texts that sort by
+  themselves, keys named by their literals in a spread, whole records, and
+  `String` and `Boolean` given to `map`.
+  `crates/tsw-host/tests/found_types.rs`: on wasmi and on wasmtime, the same in a
+  kept function and after an `await` and a compaction, a stop in a constant's
+  function and in a record that lacks a key, and the memory of a loop.
+  `tests/corpus/found_beside_empty.ts`, `tests/corpus/constant_functions.ts`,
+  `tests/corpus/void_arguments.ts`, `tests/corpus/never_arguments.ts`,
+  `tests/corpus/object_constraint.ts`, `tests/corpus/named_keys.ts`,
+  `tests/corpus/sorted_texts.ts` and `tests/corpus/string_boolean_calls.ts` run
+  them against Node, and the generated object types have some of them.
 - `crates/tsw/tests/four_forms.rs`: what `parseI64` with a base,
   `encodeURIComponent`, a `Record` with number keys and `*[Symbol.iterator]()`
   take and refuse, generic ones too, functions whose result is a union of

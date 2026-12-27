@@ -184,7 +184,9 @@ impl<'s> Check<'s> {
             let known = x.known.clone();
             let ty = match x.ty.clone() {
                 Ty::NullLit => return null_needs_type(v.span()),
-                Ty::Void => return fail(v.span(), "void-is-not-a-value", "void value"),
+                t if self.holds_nothing(&t) => {
+                    return fail(v.span(), "void-is-not-a-value", "void value");
+                }
                 t => t.value(),
             };
             let id = self.new_local(ty.clone());

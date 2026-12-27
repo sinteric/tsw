@@ -134,7 +134,7 @@ impl<'s> Check<'s> {
             });
         }
         let no_value = |t: &&Ty| match t {
-            Ty::Void => *n != ALL,
+            Ty::Void | Ty::Never => n.starts_with(PREFIX) && *n != ALL,
             t => **t == Ty::NullLit,
         };
         if let Some(t) = args.iter().find(no_value) {
@@ -440,10 +440,7 @@ impl<'s> Check<'s> {
         }
         match (ta, self.gtypes.contains_key(n)) {
             (Some(ta), true) => {
-                let mut args = vec![];
-                for p in &ta.params {
-                    args.push(self.resolve(p)?);
-                }
+                let args = self.written_types(ta)?;
                 Ok(Some(self.inst_type(n, args, span)?))
             }
             (Some(_), false) if self.alias_of(n) => fail(

@@ -161,8 +161,12 @@ impl<'s> Check<'s> {
 
     pub(crate) fn lookup(&mut self, id: &IdentifierReference<'s>) -> C<Option<Name>> {
         let found = self.named(id)?;
-        if let Some(Name::Var(v)) = &found {
-            self.has_value(v, id)?;
+        match &found {
+            Some(Name::Var(v)) => self.has_value(v, id)?,
+            None if self.fns_known => {
+                self.const_named(&id.name, id.span)?;
+            }
+            _ => {}
         }
         Ok(found)
     }
@@ -731,6 +735,11 @@ impl<'s> Check<'s> {
                 return self.open_list(a, want);
             }
         }
+        if exp.is_none()
+            && let Some(el) = self.told_by_another(a)
+        {
+            return self.array(a, Some(&Ty::arr(el)));
+        }
         let mut early = None;
         let el = match exp.map(Ty::there) {
             Some(t @ Ty::Array(..)) => Fact::element(t),
@@ -939,12 +948,16 @@ impl<'s> Check<'s> {
 
     pub(crate) fn printed(&mut self, e: &'s Expression<'s>) -> C<Expr> {
         let x = self.expr(e, None)?;
+        self.as_text(x, e.span())
+    }
+
+    pub(crate) fn as_text(&mut self, x: Expr, at: Span) -> C<Expr> {
         let any = matches!(x.ty, Ty::Param(_));
         let x = self.apparent(x);
         match &x.ty {
             t if self.t.written(t) => Ok(x),
             Ty::Param(p) if self.t.is_keys(*p) => fail(
-                e.span(),
+                at,
                 super::rigid::RULE,
                 format!(
                     "{} may be a symbol in TypeScript: write `String(...)` around it",
@@ -954,7 +967,7 @@ impl<'s> Check<'s> {
             Ty::Param(_) => Ok(x),
             Ty::Mix(..) if any => Ok(x),
             t if self.holds_unknown(t) => Ok(self.unknown_text(x)),
-            Ty::Mix(..) => self.one_part_first(&x.ty, e.span()),
+            Ty::Mix(..) => self.one_part_first(&x.ty, at),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
             t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),
             t if self.t.error_class(t).is_some() => {
@@ -968,10 +981,10 @@ impl<'s> Check<'s> {
                     nothing(&x.ty),
                     self.how_to_check(&x.ty, x.span)
                 );
-                self.fail_marked((e.span(), "template-not-null"), &msg, e.span())
+                self.fail_marked((at, "template-not-null"), &msg, at)
             }
             t => fail(
-                e.span(),
+                at,
                 "template-scalars",
                 format!(
                     "a string, a number, a decimal, a boolean or an error can be written as text, not {}: write a field of it",

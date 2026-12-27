@@ -35,7 +35,7 @@ impl Faults {
     }
 }
 
-fn holds(s: Span, e: &CompileError) -> bool {
+pub(super) fn holds(s: Span, e: &CompileError) -> bool {
     (s.start as usize..s.end as usize).contains(&(e.col - 1))
 }
 
@@ -190,7 +190,7 @@ impl<'s> Check<'s> {
         };
         for (i, t) in args.iter().enumerate() {
             if let Some(needs) = params.needs(i) {
-                let bound = self.in_gen(inside.clone(), |s| s.resolve(needs))?;
+                let bound = self.in_gen(inside.clone(), |s| s.need_type(needs))?;
                 if bound != Ty::Unknown {
                     self.t.bind(t, bound);
                 }

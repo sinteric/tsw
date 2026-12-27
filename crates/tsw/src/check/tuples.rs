@@ -8,13 +8,13 @@ use crate::fits::part;
 use crate::ir::{Expr, Kind, Part, Piece, Place};
 use crate::known::Value;
 use crate::syntax::unparen;
-use crate::types::{Fields, Ro, Shape, Ty};
+use crate::types::{Fields, FnSig, Ro, Shape, Ty};
 
 use super::assign::{Spot, To};
 use super::expr::hole;
 use super::flow::Fact;
 use super::objlit::{Item, Prop, lasting};
-use super::targs::mentions;
+use super::targs::{bare, mentions, promised};
 use super::widen::{Origin, mixed};
 use super::{C, Check, Fail, fail};
 
@@ -96,6 +96,27 @@ impl<'s> Check<'s> {
             Ty::Array(t, ..) | Ty::Null(t, _) => self.holds_tuple(t),
             t => self.t.tuple(t).is_some(),
         }
+    }
+
+    pub(crate) fn call_hint(&mut self, t: &'s TSType<'s>, env: &[(&'s str, Ty)]) -> Option<Ty> {
+        let TSType::TSFunctionType(f) = bare(t) else {
+            return None;
+        };
+        if promised(&f.return_type.type_annotation).is_some() {
+            return None;
+        }
+        let params = f.params.items.iter();
+        let params: Option<Vec<Ty>> = params
+            .map(|p| Some(self.shaped(&p.type_annotation.as_ref()?.type_annotation, env, 0)))
+            .collect();
+        let ret = self.shaped(&f.return_type.type_annotation, env, 0);
+        let sig = FnSig {
+            params: params?,
+            ret,
+            asy: false,
+        };
+        let whole = !sig.params.iter().any(|t| self.t.open(t));
+        whole.then(|| Ty::Fn(self.t.fn_index(sig)))
     }
 
     fn shaped(&mut self, t: &'s TSType<'s>, env: &[(&'s str, Ty)], depth: usize) -> Ty {

@@ -132,12 +132,6 @@ impl<'s> Check<'s> {
     fn nullable(&mut self, t: &'s TSType<'s>, span: Span) -> C<Ty> {
         let inner = self.resolve(t)?;
         match inner {
-            Ty::Null(..)
-                if self.is_param(t) || matches!(bare(t), TSType::TSIndexedAccessType(_)) =>
-            {
-                Ok(inner.or_null())
-            }
-            Ty::Null(..) => fail(span, "null-with-a-type", "`T | null | null`"),
             Ty::Void => fail(
                 span,
                 "null-with-a-type",
@@ -424,16 +418,6 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn is_param(&self, t: &TSType<'_>) -> bool {
-        match t {
-            TSType::TSTypeReference(r) if r.type_arguments.is_none() => match &r.type_name {
-                TSTypeName::IdentifierReference(id) => self.gcx.get(id.name.as_str()).is_some(),
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
     fn readonly_ref(&mut self, name: &str, args: &'s [TSType<'s>], span: Span) -> C<Ty> {
         match (name, args) {
             ("Readonly", [t]) => self.readonly_of(t, span),
@@ -554,7 +538,7 @@ impl<'s> Check<'s> {
             };
             let name = key.name.as_str();
             let t = self.resolve(&ta.type_annotation)?;
-            if t == Ty::Void {
+            if self.holds_nothing(&t) {
                 return fail(
                     p.span,
                     "void-is-not-a-value",

@@ -395,18 +395,21 @@ impl<'s> Check<'s> {
         let [a] = args else {
             return takes(c.span, "`String`", 1);
         };
-        if self.rigid {
-            let x = self.expr(a, None)?;
-            if matches!(x.ty, Ty::Param(_)) {
-                return Ok(Expr::new(Kind::Null, Ty::Str, x.span));
-            }
+        let x = self.expr(a, None)?;
+        self.string_of(x)
+    }
+
+    pub(crate) fn string_of(&mut self, x: Expr) -> C<Expr> {
+        let span = x.span;
+        if self.rigid && matches!(x.ty, Ty::Param(_)) {
+            return Ok(Expr::new(Kind::Null, Ty::Str, span));
         }
-        let x = self.printed(a)?;
+        let x = self.as_text(x, span)?;
         if x.ty == Ty::Str {
             return Ok(x);
         }
         let kind = Kind::Template(vec![ir::Bit::Value(x)]);
-        Ok(Expr::new(kind, Ty::Str, c.span))
+        Ok(Expr::new(kind, Ty::Str, span))
     }
 }
 

@@ -6,7 +6,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
 use crate::known::Value;
-use crate::syntax::unparen;
+use crate::syntax::{ident_of, unparen};
 use crate::types::{Nil, Own, Ro, Ty};
 
 use super::assign::{Gives, Spot, To};
@@ -697,6 +697,31 @@ impl<'s> Check<'s> {
             ty: want.clone(),
             ..made
         })
+    }
+
+    pub(crate) fn whole_record(
+        &mut self,
+        e: &'s Expression<'s>,
+        want: &Ty,
+        span: Span,
+    ) -> C<Option<Expr>> {
+        let Expression::CallExpression(c) = unparen(e) else {
+            return Ok(None);
+        };
+        let made = matches!(&c.callee, Expression::StaticMemberExpression(m)
+            if ident_of(&m.object) == Some("Object")
+                && matches!(m.property.name.as_str(), "fromEntries" | "groupBy"));
+        let own = self.record_here(want, span);
+        let Some(own) = own.filter(|own| made && own.kind == KEYED) else {
+            return Ok(None);
+        };
+        let some = self.record_kind(PARTIAL, own.args.clone(), span)?;
+        let x = self.expr_as(e, &some)?;
+        let count = self.t.key_names(&own.args[0]).map_or(0, |all| all.len());
+        let count = Expr::new(Kind::Int(count as i128), Ty::I64, span);
+        let made = self.record_call((KEYED, "_whole"), &own, vec![x, count], span)?;
+        let ty = want.clone();
+        Ok(Some(Expr { ty, ..made }))
     }
 
     pub(crate) fn object_static(

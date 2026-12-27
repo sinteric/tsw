@@ -29,6 +29,7 @@ use super::params::Params;
 use super::resolve::{Alias, is_lit_union};
 use super::sigs::host_rest;
 use super::stmt::NewVar;
+use super::values::Lift;
 use super::{C, Check, Fail, Frame, Goal, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
@@ -66,12 +67,14 @@ impl Job<'_> {
             Work::Ctor { c, .. } | Work::Init { c, .. } => ("constructor".into(), c.span),
             Work::Fields { c, .. } => ("a field".into(), c.span),
             Work::Json(coder) => ("JSON".into(), coder.span),
+            Work::Value(l) => ("function value".into(), l.code.span()),
         }
     }
 
     pub(crate) fn code_span(&self) -> Option<Span> {
         match &self.work {
             Work::Body { code, .. } => Some(code.span()),
+            Work::Value(l) => Some(l.code.span()),
             Work::Ctor { c, .. } | Work::Init { c, .. } | Work::Fields { c, .. } => Some(c.span),
             Work::Json(_) => None,
         }
@@ -103,6 +106,7 @@ pub(crate) enum Work<'s> {
         c: &'s Class<'s>,
     },
     Json(Coder),
+    Value(Box<Lift<'s>>),
 }
 
 fn export_word(src: &str, at: u32) -> Option<Span> {
@@ -206,7 +210,11 @@ impl<'s> Check<'s> {
         if !self.diags.is_empty() {
             return None;
         }
-        self.module_consts(&d.consts);
+        for f in &d.funcs {
+            let from = matches!(f.code, Code::Arrow(..)).then_some(f.span.start);
+            self.fn_from.insert(f.name, from);
+        }
+        self.module_consts(&d.consts, false);
         self.keep_widened(false);
         self.flush_classes();
         for f in rest {
@@ -220,6 +228,9 @@ impl<'s> Check<'s> {
                 self.told(r);
             }
         }
+        self.fns_known = true;
+        self.module_consts(&d.consts, true);
+        self.keep_widened(false);
         Some((d, exports))
     }
 
@@ -693,6 +704,11 @@ impl<'s> Check<'s> {
             name: name.into(),
             this,
         };
+        self.push_job(func, work);
+        func
+    }
+
+    pub(crate) fn push_job(&mut self, func: FuncId, work: Work<'s>) {
         let gcx = self.gcx.clone();
         self.jobs.push(Job {
             func,
@@ -700,7 +716,6 @@ impl<'s> Check<'s> {
             work,
             ran: false,
         });
-        func
     }
 
     pub(crate) fn run_job(&mut self, at: usize) -> Option<(Func, Fact)> {
@@ -726,6 +741,10 @@ impl<'s> Check<'s> {
             }
             Work::Json(coder) => {
                 let made = s.json_code(&coder, &sig)?;
+                Ok((made, Fact::bare(sig.ret.clone())))
+            }
+            Work::Value(l) => {
+                let made = s.value_code(func, *l)?;
                 Ok((made, Fact::bare(sig.ret.clone())))
             }
         });

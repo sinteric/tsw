@@ -8,6 +8,7 @@ use crate::ir::{
     Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
     Wait,
 };
+use crate::layout::ENV_TID;
 use crate::mixes::unfolded;
 use crate::types::{Num, Ro, Ty};
 use crate::visit::{each_expr, each_stmt};
@@ -30,6 +31,7 @@ pub(crate) enum Fixed {
     List(Rc<[Fixed]>),
     Held(FuncId),
     Regex(usize, usize),
+    Function(FuncId),
 }
 
 pub(crate) fn inside(v: Fixed) -> Option<Fixed> {
@@ -145,6 +147,7 @@ impl<'c> Out<'c> {
             (Kind::Dec(bytes), _) => Fixed::Dec(*bytes),
             (Kind::Null, _) => Fixed::Nothing,
             (Kind::Regex(r), Ty::Struct(st, _)) => Fixed::Regex(*r, *st),
+            (Kind::Closure(f), _) if self.caps(*f).is_empty() => Fixed::Function(*f),
             (Kind::Lit(k), t) => {
                 let set = &self.t.lits[t.plain_lits()?];
                 Fixed::Bits(self.lit_id(&set.members[*k]) as u64)
@@ -465,6 +468,17 @@ impl<'c> Out<'c> {
         at + HEAD as usize
     }
 
+    fn function_place(&mut self, f: FuncId) -> usize {
+        let slot = self.fn_at[f].slot.expect("a function value has a slot") as i32;
+        let next = if self.func(f).asy { slot + 1 } else { 0 };
+        let at = self.room(HEAD as usize + 8);
+        let words = [ENV_TID + slot, slot, next];
+        let words = words.map(i32::to_le_bytes);
+        self.data[at..at + 4].copy_from_slice(&words[0]);
+        self.data[at + HEAD as usize..][..8].copy_from_slice(words[1..].as_flattened());
+        at + HEAD as usize
+    }
+
     fn room(&mut self, bytes: usize) -> usize {
         let at = self.data.len().next_multiple_of(8);
         self.data.resize(at + bytes, 0);
@@ -481,6 +495,7 @@ impl<'c> Out<'c> {
             }
             Fixed::Nothing => 0,
             Fixed::Regex(r, st) => self.regex_place(*r, *st) as u64,
+            Fixed::Function(f) => self.function_place(*f) as u64,
             Fixed::There(v) => self.word_of(v, t),
             Fixed::Held(f) => {
                 let at = self.fixed_at(*f);

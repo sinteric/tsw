@@ -72,6 +72,12 @@ impl<'s> Check<'s> {
             let name = name.expect("a program that names `reduceRight` holds it");
             return self.library_named(name, (on, m), c, all, exp);
         }
+        if let "sort" | "toSorted" = method
+            && all.counted().is_ok_and(<[_]>::is_empty)
+            && matches!(el, Ty::Str | Ty::Lits(_))
+        {
+            return self.sort_texts((on, m), c, all, exp);
+        }
         if by_library(method, all) {
             return self.library_method("Array", (on, m), c, all, exp);
         }
@@ -333,6 +339,40 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Each(Box::new(each)), ty, span).with(known))
     }
 
+    fn sorts_own(&mut self, list: &Expr, m: &'s StaticMemberExpression<'s>, span: Span) -> C<()> {
+        self.change_ok(&m.object)?;
+        if !list.ty.readonly() {
+            return Ok(());
+        }
+        let text = self.text(m.object.span());
+        fail(
+            span,
+            "sort-readonly",
+            format!(
+                "sort changes the array, and `{text}` is {}: `{text}.toSorted(...)` gives a sorted copy",
+                self.name(&list.ty)
+            ),
+        )
+    }
+
+    fn sort_texts(
+        &mut self,
+        (on, m): (Expr, &'s StaticMemberExpression<'s>),
+        c: &'s CallExpression<'s>,
+        args: &Args<'s>,
+        exp: Option<&Ty>,
+    ) -> C<Expr> {
+        let family = if m.property.name == "sort" {
+            self.sorts_own(&on, m, c.span)?;
+            "Array$sort"
+        } else {
+            "Array$toSorted"
+        };
+        let name = self.library_fn(family, "texts");
+        let name = name.expect("a program that names the method holds it");
+        self.library_named(name, (on, m), c, args, exp)
+    }
+
     fn sort(
         &mut self,
         list: Expr,
@@ -347,24 +387,13 @@ impl<'s> Check<'s> {
                 span,
                 "sort-compares",
                 format!(
-                    "{method} needs one function that compares two elements, `xs.{method}((a, b) => a - b)`: without one, JavaScript compares them as text"
+                    "{method} needs one function that compares two elements, `xs.{method}((a, b) => a - b)`: without one, JavaScript compares them as text, which is right only for a list of strings"
                 ),
             );
         };
         let el = Fact::element(&list.ty);
         if op == EachOp::Sort {
-            self.change_ok(&m.object)?;
-            if list.ty.readonly() {
-                let text = self.text(m.object.span());
-                return fail(
-                    span,
-                    "sort-readonly",
-                    format!(
-                        "sort changes the array, and `{text}` is {}: `{text}.toSorted(...)` gives a sorted copy",
-                        self.name(&list.ty)
-                    ),
-                );
-            }
+            self.sorts_own(&list, m, span)?;
         }
         let one = Given::new(el.clone(), Origin::of(&m.object).element());
         let Handed {
@@ -417,6 +446,11 @@ impl<'s> Check<'s> {
             }
             e => e,
         };
+        let told = match exp {
+            None => self.told_total(f, start)?,
+            Some(_) => None,
+        };
+        let exp = exp.or(told.as_ref());
         let el = Given::new(Fact::element(&list.ty), Origin::of(code).element());
         let x = match exp {
             Some(t) => {

@@ -110,6 +110,11 @@ function tsw$Keyed$_from<K, V>(keys: K[], values: readonly V[]): tsw$Keyed<K, V>
   return { order: tsw$ordered(keys, keys), held };
 }
 
+function tsw$Keyed$_whole<K, V>(m: tsw$ReadonlyMap<K, V>, count: i64): tsw$Keyed<K, V> {
+  assert(tsw$Map$_size(m) === count);
+  return tsw$Keyed$_from(tsw$Record$keys(m), tsw$Record$values(m));
+}
+
 function tsw$Keyed$_copy<K, V>(from: tsw$Keyed<K, V>): tsw$Keyed<K, V> {
   return { order: from.order.slice(), held: from.held.slice() };
 }

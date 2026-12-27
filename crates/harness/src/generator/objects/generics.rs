@@ -18,6 +18,10 @@ function told<T>(x: T): string {
   if (x == null) { return \"-\"; }
   return Array.isArray(x) ? \"l\" : \"o\";
 }
+type Held<T> = { one: T; none: T[]; gone: T | null; more: Held<T>[] };
+function held<T>(h: Held<T>): T { return h.none[0] ?? h.gone ?? h.more[0]?.none[0] ?? h.one; }
+function by<T>(k: (x: T) => i64): (a: T, b: T) => i64 { return (a, b) => k(a) - k(b); }
+function flipped<T>(f: (a: T, b: T) => i64): (a: T, b: T) => i64 { return (a, b) => f(b, a); }
 class Kit<S> {
   seen: i64 = 0;
   own: S;
@@ -44,7 +48,7 @@ impl Gen<'_> {
         let at = self.pick(v.of.fields.len());
         let f = v.of.fields[at].clone();
         let first = if v.of.class { 3 } else { 0 };
-        match first + self.pick(10 - first) {
+        match first + self.pick(13 - first) {
             0 => self.peeked(&v, &f),
             1 => self.put(&v, &f),
             2 => self.column(&v, &f),
@@ -54,6 +58,9 @@ impl Gen<'_> {
             6 => self.captures(&v, &f),
             7 => self.again(&v, &f),
             8 => self.within(&v, &f),
+            9 => self.beside(&v, &f),
+            10 => self.ordered(&v, &f),
+            11 => self.renamed(&v),
             _ => self.line(&format!("out.push(told({}.{}));", v.name, f.name)),
         }
     }
@@ -63,6 +70,51 @@ impl Gen<'_> {
         if simple(f.ty) {
             let or = if may_miss(f.ty) { " ?? \"-\"" } else { "" };
             self.line(&format!("out.push(`${{peek({x}, \"{n}\"){or}}}`);"));
+        }
+    }
+
+    fn beside(&mut self, v: &Var, f: &Field) {
+        let one = format!("{}.{}", v.name, f.name);
+        let more = match self.pick(3) {
+            0 => "[]".to_owned(),
+            1 => format!("[{{ one: {one}, none: [], gone: null, more: [] }}]"),
+            _ => format!("[{{ one: {one}, none: [{one}], gone: null, more: [] }}]"),
+        };
+        self.line(&format!(
+            "out.push(told(held({{ one: {one}, none: [], gone: null, more: {more} }})));"
+        ));
+    }
+
+    fn ordered(&mut self, v: &Var, f: &Field) {
+        let (x, n) = (&v.name, f.name);
+        let list = format!("[{x}, {x}]");
+        match f.ty {
+            Ty::Int if self.chance(50) => {
+                self.line(&format!(
+                    "out.push({list}.sort(flipped(by((x) => x.{n}))).map((x) => x.{n}).map(String).join());"
+                ));
+            }
+            Ty::Int => self.line(&format!(
+                "out.push({list}.toSorted(by((x) => x.{n})).map((x) => Boolean(x.{n})).map(String).join());"
+            )),
+            Ty::Text => self.line(&format!(
+                "out.push([\"k\", ...{list}.map((x) => x.{n}), \"\", \"a\"].sort().join(\"|\"));"
+            )),
+            _ => {}
+        }
+    }
+
+    fn renamed(&mut self, v: &Var) {
+        if !v.of.copies() {
+            return;
+        }
+        let fields = v.of.fields.iter().filter(|f| f.ty == Ty::Int);
+        let names: Vec<_> = fields.map(|f| f.name).collect();
+        if let [first, .., last] = names[..] {
+            let (k, at) = (self.name("k"), self.pick(9));
+            self.line(&format!("const {k} = n > {at} ? \"{first}\" : \"{last}\";"));
+            let value = format!("{{ ...{}, [{k}]: {at} }}", v.name);
+            self.declare(&value, &v.of, false, v.exact);
         }
     }
 

@@ -420,6 +420,10 @@ impl Check<'_> {
         !self.gcx.from.is_empty()
     }
 
+    pub(crate) fn holds_nothing(&self, t: &Ty) -> bool {
+        *t == Ty::Void && !self.in_instance()
+    }
+
     pub(crate) fn never_runs(&self) -> bool {
         self.in_instance() && !self.live()
     }

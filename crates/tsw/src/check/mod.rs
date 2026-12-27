@@ -56,6 +56,7 @@ mod generic_local;
 mod given;
 mod guards;
 mod held;
+mod holes;
 mod infer;
 mod inherit;
 mod json;
@@ -379,6 +380,8 @@ pub(crate) struct Check<'s> {
     pub(crate) inline_unions: objects::Names,
     pub(crate) union_parts: Vec<(usize, Vec<Ty>)>,
     pub(crate) fns: HashMap<&'s str, FuncId>,
+    pub(crate) fn_from: HashMap<&'s str, Option<u32>>,
+    pub(crate) fns_known: bool,
     pub(crate) sigs: Vec<Rc<FnSig>>,
     pub(crate) defaults: HashMap<FuncId, Defaults<'s>>,
     pub(crate) guards: HashMap<FuncId, guards::Guard>,
@@ -415,6 +418,7 @@ pub(crate) struct Check<'s> {
     pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
     pub(crate) consts: Vec<Option<ConstDef<'s>>>,
     pub(crate) const_names: HashMap<&'s str, usize>,
+    pub(crate) restated: HashMap<(usize, Ty), usize>,
     pub(crate) const_decls: HashMap<&'s str, &'s VariableDeclarator<'s>>,
     pub(crate) defining: Vec<&'s VariableDeclarator<'s>>,
     pub(crate) in_const: bool,
@@ -511,6 +515,8 @@ impl<'s> Check<'s> {
             inline_unions: objects::Names::default(),
             union_parts: vec![],
             fns: HashMap::new(),
+            fn_from: HashMap::new(),
+            fns_known: false,
             sigs: vec![],
             defaults: HashMap::new(),
             guards: HashMap::new(),
@@ -548,6 +554,7 @@ impl<'s> Check<'s> {
             named: HashMap::new(),
             consts: vec![],
             const_names: HashMap::new(),
+            restated: HashMap::new(),
             getters: HashSet::new(),
             assumed_there: HashSet::new(),
             const_decls: HashMap::new(),

@@ -1,13 +1,13 @@
-use oxc_ast::ast::{ComputedMemberExpression, Expression};
+use oxc_ast::ast::{ComputedMemberExpression, Expression, ObjectPropertyKind};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Keyed, Kind, Place};
+use crate::ir::{Expr, Keyed, Kind, Place, Stmt, StmtKind};
 use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
 
 use super::accessors::GET;
-use super::assign::{Spot, To};
+use super::assign::{Spot, To, after};
 use super::flow::{Fact, Path};
 use super::widen::Origin;
 use super::{C, Check, fail};
@@ -52,6 +52,7 @@ impl<'s> Check<'s> {
         let names = self.shared_names(on);
         let hint = (!names.is_empty()).then(|| Ty::Lits(self.t.lit_set(names)));
         let key = self.expr(e, hint.as_ref())?;
+        let key = self.as_lits(key, hint.as_ref());
         let known = self.values(&Fact::of(&key));
         let known: Option<Vec<String>> = known.and_then(|k| {
             let text = |v: &Value| match v {
@@ -173,6 +174,59 @@ impl<'s> Check<'s> {
         Expr::new(kind, to.ty.clone(), span).with(to.known.clone())
     }
 
+    pub(crate) fn keyed_literal(
+        &mut self,
+        made: Expr,
+        given: &'s [ObjectPropertyKind<'s>],
+        span: Span,
+    ) -> C<Expr> {
+        let ty = made.ty.clone();
+        let at = self.new_local(ty.clone());
+        let whole = Expr::new(Kind::Local(at), ty.clone(), span);
+        let kind = StmtKind::Let(at, made);
+        let mut first = vec![Stmt { kind, span }];
+        for p in given {
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                unreachable!("a key in brackets has a value")
+            };
+            let name = p.key.as_expression().expect("a key in brackets");
+            let Keys { key, names } = self.keys(&ty, name)?;
+            let mut to: Option<Fact> = None;
+            let mut fields = vec![];
+            for (k, name) in &names {
+                let (i, own) = self.field(&ty, name, p.span)?;
+                let known = self.known_field(&ty, name);
+                let own = Fact { ty: own, known };
+                self.alike(name, &own, to.as_ref(), p.span)?;
+                to = Some(own);
+                fields.push((*k, i));
+            }
+            let x = self.elem_as(&p.value, &to.unwrap_or(Fact::bare(Ty::Never)))?;
+            let on = Expr {
+                ty: changing(ty.clone()),
+                ..Expr::new(Kind::Local(at), ty.clone(), span)
+            };
+            let kind = StmtKind::Set(Place::Keyed(on, key, fields), x);
+            first.push(Stmt { kind, span: p.span });
+        }
+        Ok(after(first, Some(whole), span))
+    }
+
+    fn alike(&self, name: &str, own: &Fact, other: Option<&Fact>, span: Span) -> C<()> {
+        match other {
+            Some(to) if to != own => fail(
+                span,
+                RULE,
+                format!(
+                    "`{name}` holds {}, and another field that this may set holds {}: set each field by its name",
+                    self.name(&own.ty),
+                    self.name(&to.ty)
+                ),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn keyed_spot(
         &mut self,
         on: Expr,
@@ -196,18 +250,7 @@ impl<'s> Check<'s> {
                 );
             }
             let (i, own) = self.field_to_set(&c.object, &on.ty, name, c.span, false)?;
-            let alike = to.as_ref().is_none_or(|to| *to == own);
-            if !alike {
-                return fail(
-                    c.span,
-                    RULE,
-                    format!(
-                        "`{name}` holds {}, and another field that this may set holds {}: set each field by its name",
-                        self.name(&own.ty),
-                        self.name(&to.as_ref().unwrap_or(&own).ty)
-                    ),
-                );
-            }
+            self.alike(name, &own, to.as_ref(), c.span)?;
             to = Some(own);
             fields.push((*k, i));
         }

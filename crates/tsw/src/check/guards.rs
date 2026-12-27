@@ -336,20 +336,16 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn by_boolean(&mut self, e: &'s Expression<'s>, given: &Fact) -> C<Option<Handed>> {
-        let Expression::Identifier(id) = unparen(e) else {
+        let Some((at, x)) = self.given_to(e, BOOLEAN, given)? else {
             return Ok(None);
         };
-        if id.name != BOOLEAN || !self.free_name(BOOLEAN) || self.lookup(id)?.is_some() {
-            return Ok(None);
-        }
-        let at = self.new_local(given.ty.clone());
-        let x = Expr::new(Kind::Local(at), given.ty.clone(), id.span).with(given.known.clone());
-        self.can_test(&x.ty, id.span)?;
-        self.clear_boolean(&x, id.span)?;
+        let span = x.span;
+        self.can_test(&x.ty, span)?;
+        self.clear_boolean(&x, span)?;
         let ty = self.when(given, true).ty;
         let x = match x.ty {
             Ty::Bool => x,
-            _ => Expr::new(Kind::Truthy(Box::new(x)), Ty::Bool, id.span),
+            _ => Expr::new(Kind::Truthy(Box::new(x)), Ty::Bool, span),
         };
         let lam = Lam {
             params: vec![at],
@@ -364,6 +360,40 @@ impl<'s> Check<'s> {
                 known: given.known.clone(),
             }),
         }))
+    }
+
+    pub(crate) fn by_string(&mut self, e: &'s Expression<'s>, given: &Fact) -> C<Option<Handed>> {
+        let Some((at, x)) = self.given_to(e, "String", given)? else {
+            return Ok(None);
+        };
+        let x = self.string_of(x)?;
+        let lam = Lam {
+            params: vec![at],
+            ret: Ty::Str,
+            body: LamBody::Value(x),
+        };
+        Ok(Some(Handed {
+            back: Back::Inline(Rc::new(lam)),
+            gives: Fact::bare(Ty::Str),
+            keeps: None,
+        }))
+    }
+
+    fn given_to(
+        &mut self,
+        e: &'s Expression<'s>,
+        name: &str,
+        given: &Fact,
+    ) -> C<Option<(LocalId, Expr)>> {
+        let Expression::Identifier(id) = unparen(e) else {
+            return Ok(None);
+        };
+        if id.name != name || !self.free_name(name) || self.lookup(id)?.is_some() {
+            return Ok(None);
+        }
+        let at = self.new_local(given.ty.clone());
+        let x = Expr::new(Kind::Local(at), given.ty.clone(), id.span).with(given.known.clone());
+        Ok(Some((at, x)))
     }
 
     pub(crate) fn keeps_by_test(&self, on: Option<LocalId>, yes: &Flow, no: &Flow) -> Option<Fact> {
