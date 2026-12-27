@@ -1,0 +1,2 @@
+2:52: localeCompare has one order, the same for every language and on every machine, so it takes the other text and nothing else [one-text-order]
+fix 2:52: `, "ko"` -> ``

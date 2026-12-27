@@ -8,6 +8,10 @@ publish = false
 [dependencies]
 tsw = { path = "../tsw" }
 tsw-host = { path = "../tsw-host", default-features = false, features = ["wasmtime"] }
+icu_collator = { version = "=2.1.2", features = ["unstable"] }
+icu_collections = "=2.1.1"
+icu_normalizer = "=2.1.1"
+icu_provider = "2.1"
 jiff.workspace = true
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
@@ -16,6 +20,7 @@ oxc_semantic.workspace = true
 oxc_span.workspace = true
 serde_json.workspace = true
 wasmtime.workspace = true
+zerovec = "0.11"
 
 [dev-dependencies]
 rust_decimal.workspace = true

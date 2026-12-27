@@ -222,7 +222,7 @@ impl Gen<'_> {
             return self.place();
         }
         let on = self.text(d - 1);
-        match self.pick(9) {
+        match self.pick(10) {
             0 => format!("{on}.length"),
             1 => format!("{on}.indexOf({}, {})", self.part(), self.spot(0)),
             2 => format!("{on}.lastIndexOf({}, {})", self.part(), self.place()),
@@ -236,6 +236,7 @@ impl Gen<'_> {
                 format!("Math.{m}(...[...{on}].map(({c}) => {c}.charCodeAt() ?? 0), {more})")
             }
             7 => format!("Math.sign({} - {})", self.place(), self.place()),
+            8 => format!("{on}.localeCompare({})", self.text(d - 1)),
             _ => self.place(),
         }
     }

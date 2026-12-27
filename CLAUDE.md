@@ -300,6 +300,17 @@ ready and throws in its `[result]` import.
     `toUtf8`, `parseUtf8`, `toBase64` and `parseBase64` are `lib/bytes.ts`, over
     a `u8[]`, the one type for bytes; `check/bytes.rs` refuses JavaScript's own
     names for bytes (`TextEncoder`, `Uint8Array`, `btoa`, ..) with a fix to these.
+    `localeCompare` is `lib/order.ts`: it goes over both texts once for each of
+    the three levels, character by character and without a list, and only
+    where marks stand out of order or join a letter past another mark it splits
+    both and puts them in order first. Its table, `order/weights.bin`, is
+    Unicode's default order (CLDR 48, Unicode 17), read with `tsw$word` and
+    `tsw$half` (`write/order.rs`) and put into a module that calls it, once.
+    `crates/harness/src/order/` makes the table from the data of the crates
+    `icu_collator` and `icu_normalizer`, pinned for this, and
+    `cargo run -p harness --bin order` writes it again. Chinese characters go
+    by their numbers, as the published order says; Node's go by radical and
+    stroke.
     `forEach` of one is `Kind::Walk`, written in place (`write/each.rs`). `chars.rs` writes the wasm that takes one character out of a
     string and makes one from its number. In the wasm a library function has no
     sites of its own: a stop in it is at the call of it, and it spends budget
@@ -764,6 +775,9 @@ ready and throws in its `[result]` import.
     `Promise.all`, answered at once and later, from
     `crates/bench/apps/together.ts`
     (`cargo run --release -p bench --bin together`),
+    and of sorting names with `localeCompare` and by number against the crate
+    `icu_collator` and Rust's own order, from `crates/bench/apps/names.ts`
+    (`cargo run --release -p bench --bin names`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -1075,6 +1089,16 @@ that `crates/harness/package-lock.json` pins.
   in one copy too, and bytes that a kept function holds and that go on after an
   `await` and a compaction. `tests/corpus/bytes.ts` runs the four functions on
   random and broken input against Node.
+- `crates/tsw/tests/text_order.rs`: what `localeCompare` refuses, with and
+  without a fix, and the table once in a module that calls it.
+  `crates/tsw-host/tests/text_order.rs`: on wasmi and on wasmtime, names
+  sorted, in a kept function too, marks in any order and the memory of a loop.
+  `crates/harness/tests/order.rs`: the table is the one made from the data,
+  every character but the Chinese ones stands where Node puts it, random texts
+  of many scripts compare as in Node, which gets them in Unicode's form NFD,
+  since its own order depends on the form there, and the forms of one text are
+  equal; `TSW_ORDER_CASES` sets how many (40,000 by default).
+  `tests/corpus/text_order.ts` and generated programs run it against Node too.
 - `crates/tsw/tests/records.rs`: the errors and fixes of `Record`, `Partial` of
   one and the functions of `Object`, and the size of a module with constant
   ones. `crates/tsw-host/tests/records.rs`: on wasmi and on wasmtime, records

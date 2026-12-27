@@ -2059,7 +2059,16 @@ export function price(amount: string): string {
   `"STRASSE"`, `"İ".toLowerCase()` is `"i̇"`, and a `Σ` at the end of a
   word becomes `ς`. The tables come from Node (`scripts/case_tables.mjs`),
   Unicode 17.
-- `localeCompare`, `toLocaleLowerCase` and `toLocaleUpperCase` are rejected.
+- `a.localeCompare(b)` gives `-1`, `0` or `1` for the order in which people
+  sort names: `"résumé"` stands beside `"resume"` and `"apple"` before
+  `"Zoe"`, where `<` goes by the number of each character. The order is the
+  one that Unicode publishes for all languages at once (CLDR 48, Unicode 17),
+  the same on every machine. Two spellings of one text, `é` as one character
+  or as `e` and an accent, give `0`. Chinese characters go by their numbers,
+  where Node sorts them by radical and stroke. A module that calls it holds
+  the table of the order, about 140 KB, 65 KB compressed, and any other
+  module holds nothing of it.
+- `toLocaleLowerCase` and `toLocaleUpperCase` are rejected.
 
 ```ts example
 export function label(n: i64, x: f64, on: boolean): string {
@@ -2069,23 +2078,21 @@ export function label(n: i64, x: f64, on: boolean): string {
 }
 ```
 
-### `compare-strings-with-operators`
+### `one-text-order`
 
-`localeCompare` orders text by the language settings of the machine it runs
-on, so two machines can sort the same list differently. Compare with `<` and
-`>`.
+In JavaScript `localeCompare` sorts by the language settings of the machine it
+runs on, so two machines can sort one list differently. Here it has one order,
+and takes no language and no options.
 
-```ts reject compare-strings-with-operators
-export function after(n: i64): boolean {
-  const name = `b${n}`;
-  return name.localeCompare("b") > 0;
+```ts reject one-text-order
+export function sorted(names: string[]): string[] {
+  return names.toSorted((a, b) => a.localeCompare(b, "ko"));
 }
 ```
 
-```ts fix compare-strings-with-operators
-export function after(n: i64): boolean {
-  const name = `b${n}`;
-  return name > "b";
+```ts fix one-text-order
+export function sorted(names: string[]): string[] {
+  return names.toSorted((a, b) => a.localeCompare(b));
 }
 ```
 

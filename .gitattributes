@@ -1,1 +1,2 @@
 crates/tsw/src/regex/characters.txt -text
+crates/tsw/src/order/weights.bin binary

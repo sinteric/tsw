@@ -41,6 +41,7 @@ mod mixes;
 mod module;
 mod nums;
 mod object;
+mod order;
 mod places;
 mod plan;
 mod reach;
@@ -83,6 +84,7 @@ pub(crate) struct Out<'c> {
     pub(crate) uses_numparse: bool,
     pub(crate) uses_ftos: bool,
     pub(crate) uses_case: bool,
+    pub(crate) order_at: Option<u32>,
     pub(crate) uses_inbox: bool,
     pub(crate) regexes: &'c [Regex],
     pub(crate) regex_slots: Vec<usize>,
@@ -177,6 +179,7 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         uses_numparse: false,
         uses_ftos: false,
         uses_case: false,
+        order_at: None,
         uses_inbox: false,
         regexes: &checked.regexes,
         regex_slots: vec![],

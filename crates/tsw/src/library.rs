@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 18] = [
+const FILES: [&str; 19] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
@@ -13,6 +13,7 @@ const FILES: [&str; 18] = [
     include_str!("../lib/math.ts"),
     include_str!("../lib/moments.ts"),
     include_str!("../lib/number.ts"),
+    include_str!("../lib/order.ts"),
     include_str!("../lib/patterns.ts"),
     include_str!("../lib/records.ts"),
     include_str!("../lib/regex.ts"),

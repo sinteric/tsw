@@ -429,7 +429,9 @@ function __regex(s, m, p, args) {
     return to(...given.map((x, i) => (i === at ? BigInt(x) : __none(x))), ...groups);
   });
 }
+const __collate = new Intl.Collator("en").compare;
 function __str(o, m, args) {
+  if (m === "localeCompare") return BigInt(__collate(o.normalize("NFD"), args[0].normalize("NFD")));
   if (o instanceof RegExp && o.global && (m === "exec" || m === "test")) {
     throw new __Error(m + " takes a pattern without the flag g, and this one is " + o);
   }
