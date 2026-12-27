@@ -29,6 +29,7 @@ pub(crate) struct Sharing {
     pub(crate) sets: Vec<Set>,
     pub(crate) recursive: HashSet<u32>,
     pub(crate) needs: HashMap<u32, Vec<u32>>,
+    pub(crate) uses: HashMap<u32, Vec<u32>>,
     pub(crate) generics: Vec<Span>,
     pub(crate) reaches_out: HashSet<u32>,
 }
@@ -125,6 +126,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                         out.recursive.insert(g.span.start);
                     }
                     out.needs.insert(g.span.start, w.needs(s, g.span));
+                    out.uses.insert(g.span.start, w.uses(s));
                     let made_once = once || g.r#async || g.generator;
                     f.local_fns.insert(s, (g.span, made_once));
                     let generic = g.type_parameters.iter();
@@ -270,6 +272,12 @@ impl<'s> Walk<'_, 's> {
             .collect()
     }
 
+    fn uses(&self, f: SymbolId) -> Vec<u32> {
+        let refs = self.sem.scoping().get_resolved_references(f);
+        refs.map(|r| self.sem.nodes().get_node(r.node_id()).kind().span().start)
+            .collect()
+    }
+
     fn collect_fns(&mut self) {
         let sem = self.sem;
         for n in sem.nodes().iter() {
@@ -411,8 +419,14 @@ impl<'s> Walk<'_, 's> {
                     continue;
                 }
                 let flags = scoping.symbol_flags(*s);
-                if flags.is_block_scoped() && !flags.is_const_variable() && flags.is_variable() {
-                    out.cells.insert(scoping.symbol_span(*s).start);
+                let declared = scoping.symbol_span(*s).start;
+                let given = flags.is_function_scoped_declaration();
+                let changes = match given {
+                    true => out.last.contains_key(&declared),
+                    false => !flags.is_const_variable(),
+                };
+                if flags.is_variable() && changes {
+                    out.cells.insert(declared);
                 }
             }
         }

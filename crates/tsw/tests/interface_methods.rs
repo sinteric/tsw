@@ -204,7 +204,7 @@ export function run(): i64 {
 class Kept {{ f: ((n: i64) => void) | null = null; each(f: (n: i64) => void): void {{ this.f = f; }} }}"
     );
     let all = told(&keeps);
-    assert!(all[0].contains(" capture-const: `sum` is a `let` variable"));
+    assert!(all[0].contains(" capture-const: `sum` changes: a function value"));
     let field = format!("{sums}\ntype Other = {{ each: (f: (n: i64) => void) => void }};");
     assert!(told(&field)[0].contains(" capture-const: "));
 }

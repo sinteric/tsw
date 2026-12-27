@@ -35,6 +35,7 @@ pub(crate) struct Types {
     bare_fns: Vec<usize>,
     pub(crate) asked: RefCell<Vec<FuncId>>,
     pub(crate) unknown: HashSet<FuncId>,
+    pub(crate) untyped: HashMap<usize, FuncId>,
 }
 
 pub(crate) struct Wire {
@@ -361,6 +362,9 @@ impl Types {
     }
 
     pub(crate) fn fields(&self, st: usize) -> &[(String, Ty)] {
+        if let Some(func) = self.untyped.get(&st) {
+            self.asked.borrow_mut().push(*func);
+        }
         &self.structs[st].fields
     }
 

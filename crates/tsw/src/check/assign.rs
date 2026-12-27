@@ -122,7 +122,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn changeable(&mut self, id: &'s IdentifierReference<'s>) -> C<Var> {
         let n = id.name.as_str();
-        match self.lookup(id)? {
+        match self.named(id)? {
             Some(Name::Bad) => Err(Fail::Told),
             Some(Name::Var(v)) if v.mutable => Ok(v),
             None if !self.const_names.contains_key(n) => {
@@ -131,7 +131,7 @@ impl<'s> Check<'s> {
             _ => fail(
                 id.span,
                 "only-let-changes",
-                format!("`{n}` is const or a parameter"),
+                format!("`{n}` keeps the value it starts with: change a `let` instead"),
             ),
         }
     }
@@ -173,6 +173,9 @@ impl<'s> Check<'s> {
         let fr = self.f();
         fr.sets.push(root);
         fr.flow.forget_root(root);
+        if v.empty {
+            fr.flow.fill(root);
+        }
         let path = Path {
             root: Root::Local(root),
             names: vec![],
@@ -192,6 +195,23 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let v = self.changeable(id)?;
+        let made = self.next_value(&v, id, (op, rhs), span);
+        if made.is_err() {
+            self.f().flow.fill(v.id);
+        }
+        match made? {
+            Some(x) => self.set_local(&v, x, span, out),
+            None => Ok(()),
+        }
+    }
+
+    fn next_value(
+        &mut self,
+        v: &Var,
+        id: &'s IdentifierReference<'s>,
+        (op, rhs): Change<'s>,
+        span: Span,
+    ) -> C<Option<Expr>> {
         let declared = self.local_ty(v.id).clone();
         let from = self.origin_of(self.symbol(id));
         let x = match op {
@@ -204,16 +224,17 @@ impl<'s> Check<'s> {
                 Rhs::One => unreachable!("`++` has an operator"),
             },
             Some(op) => {
-                let now = self.var_value(&v, id.span);
+                self.has_value(v, id)?;
+                let now = self.var_value(v, id.span);
                 let ty = now.ty.clone();
                 let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 let x = self.stepped(now, op, right, span)?;
                 self.fit(x, &declared, span)?
             }
         };
-        self.set_local(&v, x, span, out)
+        Ok(Some(x))
     }
 
     fn stepped(&mut self, now: Expr, op: B, right: Expr, span: Span) -> C<Expr> {
@@ -542,10 +563,14 @@ impl<'s> Check<'s> {
             return self.setter_spot(on, name, span);
         }
         let (i, to) = self.field_to_set(object, &on.ty, name, span, on_this.is_some())?;
+        let value = self.value_of_field(&on.ty, name);
         Ok(Spot {
             place: To::Place(Place::Field(on, i)),
             to,
-            from: Some(Origin::of(object).field(name)),
+            from: Some(match value {
+                Some(v) => Origin::of(v),
+                None => Origin::of(object).field(name),
+            }),
             path: None,
             of_this: on_this.map(|_| name),
             element: false,

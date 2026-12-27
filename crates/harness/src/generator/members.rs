@@ -6,6 +6,7 @@ struct Gen<'a> {
     out: String,
     class: Class,
     made: Vec<String>,
+    set: Vec<String>,
 }
 
 #[derive(Default)]
@@ -36,6 +37,7 @@ pub fn generate_members(bytes: &[u8]) -> String {
         out: String::new(),
         class: Class::default(),
         made: vec![],
+        set: vec![],
     };
     g.out.push_str(ASKED);
     let last = g.pick(3);
@@ -127,6 +129,7 @@ impl Gen<'_> {
             closed: self.pick(3) == 0,
             ..Class::default()
         };
+        self.set.clear();
         let says = if self.pick(2) == 0 {
             " implements Asked"
         } else {
@@ -149,20 +152,22 @@ impl Gen<'_> {
         for i in 0..=self.pick(3) {
             let hidden = if self.pick(2) == 0 { "#" } else { "" };
             let name = format!("{hidden}f{i}");
-            let start = match self.pick(3) {
-                0 => format!(" = {}", self.pick(9)),
-                _ => String::new(),
+            let start = match self.pick(4) {
+                0 => format!(": i64 = {}", self.pick(9)),
+                1 => format!(" = {}", self.pick(9)),
+                2 => match self.class.fields.last() {
+                    Some(f) if self.set.contains(f) => format!(" = this.{f} + 1"),
+                    _ => " = -3".to_owned(),
+                },
+                _ => ": i64".to_owned(),
             };
-            let _ = writeln!(self.out, "  {name}: i64{start};");
+            let _ = writeln!(self.out, "  {name}{start};");
+            if start.contains('=') {
+                self.set.push(name.clone());
+            }
             self.class.fields.push(name);
         }
-        let private = if self.class.closed { "private " } else { "" };
-        let _ = write!(self.out, "\n  {private}constructor(a: i64, b: i64) {{\n");
-        for (i, f) in self.class.fields.clone().iter().enumerate() {
-            let from = if i % 2 == 0 { "a" } else { "b" };
-            let _ = writeln!(self.out, "    this.{f} = {from} % {};", 40 + i);
-        }
-        self.out.push_str("  }\n");
+        self.constructor();
         if self.class.closed {
             let _ = write!(
                 self.out,
@@ -177,6 +182,38 @@ impl Gen<'_> {
         }
         self.asked();
         self.out.push_str("}\n\n");
+    }
+
+    fn constructor(&mut self) {
+        let private = if self.class.closed { "private " } else { "" };
+        let fields = self.class.fields.clone();
+        let mut params = vec![];
+        for p in ["a", "b"] {
+            let kept = ["", "", "public ", "readonly "][self.pick(4)];
+            params.push(format!("{kept}{p}: i64"));
+            match kept {
+                "" => {}
+                "public " => self.class.fields.push(p.to_owned()),
+                _ => self.class.gets.push(p.to_owned()),
+            }
+        }
+        let params = params.join(", ");
+        let _ = write!(self.out, "\n  {private}constructor({params}) {{\n");
+        if self.pick(3) == 0 {
+            self.out.push_str("    a = (a % 1000) + (b % 7);\n");
+        }
+        for (i, f) in fields.iter().enumerate() {
+            let from = if i % 2 == 0 { "a" } else { "b" };
+            let _ = writeln!(self.out, "    this.{f} = {from} % {};", 40 + i);
+        }
+        self.out.push_str("  }\n");
+    }
+
+    fn changed(&mut self, name: &str) -> String {
+        match self.pick(3) {
+            0 => format!("    {name} = ({name} % 1000) * 2;\n"),
+            _ => String::new(),
+        }
     }
 
     fn asked(&mut self) {
@@ -197,11 +234,12 @@ impl Gen<'_> {
             "\n  maybe(n: i64){ret} {{\n    if (n % 3 === 0) return {none};\n    return {maybe};\n  }}\n"
         );
         reads.push("n".to_owned());
+        let changed = self.changed("n");
         let block = self.block("this", &to, &reads);
         let gives = self.number(&reads, 2);
         let _ = write!(
             self.out,
-            "\n  plain(n: i64) {{\n{block}    return {gives};\n  }}\n"
+            "\n  plain(n: i64) {{\n{changed}{block}    return {gives};\n  }}\n"
         );
     }
 
@@ -271,9 +309,10 @@ impl Gen<'_> {
             reads.push("to".to_owned());
             let block = self.block("this", &fields, &reads);
             let at = self.one_of(&fields).unwrap_or_default();
+            let changed = self.changed("to");
             let _ = write!(
                 self.out,
-                "\n  set {name}(to: i64) {{\n{block}    this.{at} = to % 500;\n  }}\n"
+                "\n  set {name}(to: i64) {{\n{changed}{block}    this.{at} = to % 500;\n  }}\n"
             );
             self.class.sets.push(name.clone());
         }
@@ -301,11 +340,12 @@ impl Gen<'_> {
             reads.push(m.replace('@', on));
         }
         let to = [self.class.fields.clone(), self.class.sets.clone()].concat();
+        let changed = self.changed("n");
         let block = self.block(on, &to, &reads);
         let gives = self.number(&reads, 2);
         let _ = write!(
             self.out,
-            "\n  {first}: i64 {{\n{block}    return {gives};\n  }}\n"
+            "\n  {first}: i64 {{\n{changed}{block}    return {gives};\n  }}\n"
         );
         self.class.methods.push(if shared {
             format!("{class}.{name}(@, 3)")

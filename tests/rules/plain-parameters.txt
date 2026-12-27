@@ -1,1 +1,1 @@
-2:15: parameter properties are not supported: declare the field and assign it [plain-parameters]
+2:15: a parameter that makes a field is one name with `private`, `public` or `readonly` before it: drop `protected` and `override` [plain-parameters]

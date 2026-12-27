@@ -163,6 +163,9 @@ impl<'s> Check<'s> {
                 Some(out)
             }
             (Expression::TSNonNullExpression(x), _) => go(&x.expression, path),
+            (Expression::StaticMemberExpression(m), _) if self.read_from.contains_key(&m.span) => {
+                go(self.read_from[&m.span], path)
+            }
             (Expression::StaticMemberExpression(m), _) => {
                 let own = Step::Field(m.property.name.to_string());
                 go(&m.object, with(own, path, &mut buf))
@@ -225,6 +228,9 @@ impl<'s> Check<'s> {
         let mut e = unparen(e);
         loop {
             e = match e {
+                Expression::StaticMemberExpression(m) if self.read_from.contains_key(&m.span) => {
+                    return true;
+                }
                 Expression::StaticMemberExpression(m) => unparen(&m.object),
                 Expression::ComputedMemberExpression(c) => unparen(&c.object),
                 Expression::TSNonNullExpression(x) => unparen(&x.expression),
@@ -354,6 +360,9 @@ impl<'s> Check<'s> {
         let mut at = unparen(from.at);
         loop {
             at = match at {
+                Expression::StaticMemberExpression(m) if self.read_from.contains_key(&m.span) => {
+                    break;
+                }
                 Expression::StaticMemberExpression(m) => {
                     path.insert(0, Step::Field(m.property.name.to_string()));
                     unparen(&m.object)

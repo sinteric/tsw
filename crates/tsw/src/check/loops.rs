@@ -11,7 +11,7 @@ use crate::leaves::Set;
 use crate::types::Ty;
 
 use super::cond::Test;
-use super::destructure::From;
+use super::destructure::{From, Holds};
 use super::flow::{Fact, Flow};
 use super::stmt::NewVar;
 use super::widen::Origin;
@@ -245,6 +245,7 @@ impl<'s> Check<'s> {
             ro_init: None,
             frozen,
             loose: el.ty == Ty::I64 && self.loose_origin(&whole),
+            empty: false,
         };
         let (item, body) = self.run_loop(f.span, |s| {
             let done = s.fr().flow.clone();
@@ -256,7 +257,7 @@ impl<'s> Check<'s> {
             } else {
                 let x = Expr::new(Kind::Local(item), el.ty.clone(), p.span());
                 let from = From::item(x.with(el.known.clone()), whole.clone(), frozen);
-                let r = s.bind(p, from, mutable, &mut body);
+                let r = s.bind(p, from, Holds::of(mutable), &mut body);
                 s.told(r);
                 s.no_names(p);
             }

@@ -1,1 +1,0 @@
-2:7: a variable needs an initial value [start-with-a-value]

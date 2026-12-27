@@ -378,10 +378,11 @@ impl Gen<'_> {
             let p = format!("p{k}");
             let tn = self.tname(*t);
             let _ = write!(self.out, "{p}: {tn}");
+            let mutable = self.chance(40);
             self.vars.push(Var {
                 name: p,
                 ty: *t,
-                mutable: false,
+                mutable,
             });
         }
         let rest = !export && self.chance(25);
@@ -508,6 +509,9 @@ impl Gen<'_> {
                 let t = self.ty();
                 let name = self.name("v");
                 let mutable = self.chance(70);
+                if mutable && nested && self.chance(25) {
+                    return self.set_later(ret, t, name);
+                }
                 let tn = self.tname(t);
                 let kw = if mutable { "let" } else { "const" };
                 let _ = write!(self.out, "{kw} {name}: {tn} = ");
@@ -592,6 +596,53 @@ impl Gen<'_> {
         }
     }
 
+    fn set_later(&mut self, ret: Ty, ty: Ty, name: String) {
+        let tn = self.tname(ty);
+        let _ = writeln!(self.out, "let {name}: {tn};");
+        self.indent();
+        match self.pick(4) {
+            0 => {
+                self.w("switch (getNum(");
+                self.expr(Ty::I64, 1);
+                self.w(") % 3) { case 0: case 2: ");
+                self.set(&name, ty);
+                self.w(" break; case 1: ");
+                self.set(&name, ty);
+                self.w(" break; default: ");
+                self.set(&name, ty);
+                self.w(" }\n");
+            }
+            1 => {
+                self.w("try { ");
+                self.set(&name, ty);
+                self.w(" } catch { ");
+                self.set(&name, ty);
+                self.w(" }\n");
+            }
+            _ => {
+                self.w("if (");
+                self.expr(Ty::Bool, 1);
+                self.w(") ");
+                self.block_then(ret, |g| {
+                    g.indent();
+                    g.set(&name, ty);
+                    g.w("\n");
+                });
+                self.w(" else { ");
+                self.set(&name, ty);
+                self.w(" }\n");
+            }
+        }
+        let mutable = true;
+        self.vars.push(Var { name, ty, mutable });
+    }
+
+    fn set(&mut self, name: &str, ty: Ty) {
+        let _ = write!(self.out, "{name} = ");
+        self.expr(ty, 1);
+        self.w(";");
+    }
+
     fn load(&mut self) {
         let name = self.name("w");
         let asks = self.chance(25);
@@ -672,7 +723,7 @@ impl Gen<'_> {
                     mutable: false,
                 });
                 let _ = write!(self.out, "{x} => {{ {v} += ");
-                self.expr(Ty::I64, 1);
+                self.expr_at_once(Ty::I64, 1);
                 self.w("; });\n");
                 self.vars.truncate(mark);
             }

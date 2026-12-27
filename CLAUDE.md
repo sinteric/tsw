@@ -145,7 +145,8 @@ call, so the budget covers the work between two awaits.
     with wasm-encoder; its one error is a program too big for wasm memory. `check/flow.rs`
     follows what each place is known to hold along the paths through a body,
     by type and by literal value (`known.rs`), as `tsc` does, a place in a local
-    variable or in a module constant (`Root`); a loop whose body does not check with
+    variable or in a module constant (`Root`), and which variables declared
+    without a value have one (`filled`); a loop whose body does not check with
     what was known before it is checked once more without what was known of the
     variables it sets (`check/loops.rs`); `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and
@@ -173,7 +174,10 @@ call, so the budget covers the work between two awaits.
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
     each static member after its class as a function or a constant named
     `Box.make`. `lower/methods.rs` makes a method written in an object literal
-    an arrow function, for every program. A getter or a setter is a method named `get area` or
+    an arrow function, for every program. `lower/properties.rs` makes a
+    constructor's parameter with `readonly`, `private` or `public` a field of the
+    class and a statement that sets it. `check/field_types.rs` finds the type of
+    a field that writes none from the value it starts with. A getter or a setter is a method named `get area` or
     `set area`, which `check/accessors.rs` calls where the name is read or set.
     A method that an object type asks for is a field of type `Ty::Method`, a
     function value in an object made by a literal and nothing in a class
@@ -330,6 +334,8 @@ call, so the budget covers the work between two awaits.
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
     or the whole program when they are in a module constant.
+    `check/nested.rs` says where a `function` inside a function is made: before
+    the statement that first uses it, after what it uses is declared.
     `check/labels.rs` checks labels and every `break` and `continue`: one with a
     label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
     labelled statement or one round of its loop.
@@ -821,6 +827,15 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/later_values.rs`: a variable read before every way has set
+  it, in functions too, parameters that change, fields that take their type from
+  a value and constructor parameters that are fields.
+  `crates/tsw-host/tests/later_values.rs`: on wasmi and on wasmtime, all four in
+  a kept function, after an `await` and a compaction and in a generator, their
+  memory and the place of a stop. `tests/corpus/set_later.ts`,
+  `tests/corpus/changed_parameters.ts`, `tests/corpus/class_fields_from_values.ts`
+  and `tests/corpus/parameter_fields.ts` run them against Node, and generated
+  programs use them too.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
   one, and the errors of a type that cannot be made.
   `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,

@@ -88,9 +88,9 @@ impl<'s> Check<'s> {
             span,
             "known-literal",
             format!(
-                "this list holds only {}, because it was made from those values: write its type where it is made, `const xs: {} = ...`",
+                "only {} fits here, because this place took its type from those values: write its type, with `{}`, where it is declared",
                 k.shown(" or "),
-                self.name(&Ty::arr(ty.clone()))
+                self.name(ty)
             ),
         )
     }

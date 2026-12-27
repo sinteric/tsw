@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use oxc_span::Span;
@@ -124,6 +124,7 @@ pub(crate) struct Flow {
     pub(crate) live: bool,
     facts: Facts,
     unset: Vec<String>,
+    filled: BTreeSet<LocalId>,
 }
 
 impl Flow {
@@ -200,6 +201,7 @@ impl Flow {
             live: true,
             facts,
             unset: self.unset.clone(),
+            filled: self.filled.clone(),
         }
     }
 
@@ -234,7 +236,28 @@ impl Flow {
             }
         }
         self.unset.retain(|n| after.unset.contains(n));
+        self.filled.extend(&after.filled);
         self
+    }
+
+    pub(crate) fn with_values(&self, set: impl Iterator<Item = LocalId>) -> Flow {
+        let filled = if self.live {
+            self.filled.clone()
+        } else {
+            set.collect()
+        };
+        Flow {
+            filled,
+            ..Flow::start()
+        }
+    }
+
+    pub(crate) fn fill(&mut self, id: LocalId) {
+        self.filled.insert(id);
+    }
+
+    pub(crate) fn is_filled(&self, id: LocalId) -> bool {
+        !self.live || self.filled.contains(&id)
     }
 
     pub(crate) fn unset(&mut self, names: Vec<String>) {
@@ -384,6 +407,7 @@ impl Check<'_> {
             live: true,
             facts,
             unset,
+            filled: &a.filled & &b.filled,
         }
     }
 

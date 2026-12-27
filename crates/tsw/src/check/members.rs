@@ -66,6 +66,9 @@ impl<'s> Check<'s> {
         let (Some(p), Some(ty)) = (at[0], ty) else {
             unreachable!("an object type has a member")
         };
+        if ty == Ty::Void {
+            return self.typed_by(name, ids[0], span);
+        }
         let ty = if ot.parts_readonly() { ty.deep() } else { ty };
         Ok((p, ty))
     }
@@ -277,6 +280,9 @@ impl<'s> Check<'s> {
             return self.got(on, name, span);
         }
         let (i, ty) = self.readable(&on.ty, name, span)?;
+        if let Some(v) = self.value_of_field(&on.ty, name) {
+            self.read_from.insert(span, v);
+        }
         let known = self.known_field(&on.ty, name);
         let x = Expr::new(Kind::Field(Box::new(on), i), ty, span).with(known);
         Ok(self.plain_flag(x))

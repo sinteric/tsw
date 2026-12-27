@@ -45,7 +45,7 @@ fn class_of<'b, 'a>(st: &'b Statement<'a>) -> Option<&'b Class<'a>> {
     (!class.declare).then_some(&**class)
 }
 
-fn class_in<'b, 'a>(st: &'b mut Statement<'a>) -> Option<&'b mut Class<'a>> {
+pub(super) fn class_in<'b, 'a>(st: &'b mut Statement<'a>) -> Option<&'b mut Class<'a>> {
     let class = match st {
         Statement::ClassDeclaration(c) => c,
         Statement::ExportDeclaration(x) => match &mut x.declaration {

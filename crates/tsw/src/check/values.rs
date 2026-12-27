@@ -10,7 +10,7 @@ use crate::types::{FnSig, Ty};
 use crate::typetab::Types;
 
 use super::arrows::Given;
-use super::expr::root_ident;
+use super::expr::{read_early, root_ident};
 use super::flow::{Path, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
@@ -82,6 +82,7 @@ impl<'s> Check<'s> {
     fn capture_var(&mut self, v: &Var, at: usize, way: Way, span: Span) -> C<Var> {
         let parent = &self.frames[at - 1];
         let l = parent.locals[v.id].clone();
+        let empty = v.empty && !parent.flow.is_filled(v.id);
         let start = self.frames[at].closure.as_ref().map_or(0, |c| c.start);
         if v.mutable && v.last >= start {
             if way != Way::Shares || !l.cell {
@@ -89,16 +90,23 @@ impl<'s> Check<'s> {
                 return self.stays_out(
                     at,
                     span,
-                    &format!("`{name}`, a `let` variable"),
+                    &format!("`{name}`, a variable that changes"),
                     "capture-const",
                     format!(
-                        "`{name}` is a `let` variable: a function value that leaves its call sees a copy, so copy it into a `const` first, `const now = {name};`"
+                        "`{name}` changes: a function value that leaves its call sees a copy, so copy it into a `const` first, `const now = {name};`"
                     ),
                 );
             }
             let id = self.captured(at, l.ty, Src::Cell(v.id));
             self.frames[at].lets.push((id, v.last));
-            return Ok(Var { id, ..v.clone() });
+            return Ok(Var {
+                id,
+                empty,
+                ..v.clone()
+            });
+        }
+        if empty {
+            return read_early(self.text(span), span);
         }
         let path = Path {
             root: Root::Local(v.id),
@@ -121,6 +129,7 @@ impl<'s> Check<'s> {
             ro_init: None,
             frozen: leaves || v.frozen,
             known: known.or_else(|| v.known.clone()),
+            empty: false,
             ..v.clone()
         })
     }

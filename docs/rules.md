@@ -197,8 +197,8 @@ below the code's `###` heading, and their errors carry the code above.
 - What a test says holds where TypeScript says it does: in the branch, after
   an `if` that leaves, round a loop, and inside an arrow function for a `let`
   that is not set again after it. It holds for variables, fields
-  (`p.note`) and elements at a fixed place (`xs[0]`, or `xs[i]` with a `const`
-  or a parameter `i`). A field or an element is read again at each use, and
+  (`p.note`) and elements at a fixed place (`xs[0]`, or `xs[i]` with an `i` that
+  never changes). A field or an element is read again at each use, and
   the program stops there when a call has changed it to something else.
 - A value known to be one of some literals keeps them, as in TypeScript:
   after `if (s === "a")` a test `s === "b"` is an error, and so is
@@ -661,11 +661,39 @@ export function sign(n: i64): i64 {
 
 ### `write-types`
 
-A parameter and a field have their types written down. A parameter with a
-literal default takes the default's type, and a function passed where a
-function type is known takes its types from there. A result's type may be left
-out: the compiler reads it from what the function returns, as `tsc` does. A
-function that calls itself, directly or through others, writes it.
+A parameter has its type written down. A parameter with a literal default takes
+the default's type, and a function passed where a function type is known takes
+its types from there. A result's type may be left out: the compiler reads it
+from what the function returns, as `tsc` does. A function that calls itself,
+directly or through others, writes it.
+
+A field takes its type from the value it starts with, `count = 0`, and becomes a
+`number` when one is put into it, as a `let` does. A `readonly` field that starts
+with a literal is known to hold that one. A field writes its type when its value
+is `null` or `[]`, when the constructor sets it, and when its value needs the
+type of the field itself.
+
+```ts example
+class Till {
+  readonly kind = "till";
+  count = 0;
+  total = 0;
+  open = false;
+  notes: string[] = [];
+
+  add(price: number): void {
+    this.count += 1;
+    this.total += price;
+  }
+}
+
+export function run(n: i64): string {
+  const till = new Till();
+  till.add(n + 0.5);
+  const kind: "till" = till.kind;
+  return `${kind} ${till.count} ${till.total}`;
+}
+```
 
 ```ts reject write-types
 export function twice(n) {
@@ -941,29 +969,57 @@ export function same(n: i64): i64 {
 
 ### `plain-parameters`
 
-A parameter is a name or a pattern, with a type. A class declares its fields
-apart from the parameters of its constructor.
+A parameter is a name or a pattern, with a type. In a constructor, `private`,
+`public` or `readonly` before a name makes it a field too, which is set before
+the rest of the constructor runs, or right after `super(...)`:
+
+```ts example
+class Seat {
+  constructor(
+    readonly row: i64,
+    private taken = false,
+  ) {}
+
+  take(): boolean {
+    const free = !this.taken;
+    this.taken = true;
+    return free;
+  }
+}
+
+export function run(n: i64): string {
+  const seat = new Seat(n);
+  return `${seat.row} ${seat.take()} ${seat.take()}`;
+}
+```
+
+`protected` is not one of them, since only errors have classes made from them.
 
 ```ts reject plain-parameters
 class Seat {
-  constructor(readonly row: i64) {}
+  constructor(protected row: i64) {}
+
+  at(): i64 {
+    return this.row;
+  }
 }
 
 export function run(n: i64): i64 {
-  return new Seat(n).row;
+  return new Seat(n).at();
 }
 ```
 
 ```ts fix plain-parameters
 class Seat {
-  readonly row: i64;
-  constructor(row: i64) {
-    this.row = row;
+  constructor(private row: i64) {}
+
+  at(): i64 {
+    return this.row;
   }
 }
 
 export function run(n: i64): i64 {
-  return new Seat(n).row;
+  return new Seat(n).at();
 }
 ```
 
@@ -1595,41 +1651,56 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `start-with-a-value`
+### `set-before-read`
 
-A variable has a value from its declaration on.
+A `let` with a type may get its value later. It is read only where every way
+that leads there has set it, so nothing ever reads a value that is not there.
 
-```ts reject start-with-a-value
-export function run(n: i64): i64 {
-  let x: i64;
-  x = n;
-  return x;
+```ts reject set-before-read
+export function run(n: i64): string {
+  let size: string;
+  if (n > 10) {
+    size = "large";
+  }
+  return size;
 }
 ```
 
-```ts fix start-with-a-value
-export function run(n: i64): i64 {
-  const x: i64 = n;
-  return x;
+```ts fix set-before-read
+export function run(n: i64): string {
+  let size: string;
+  if (n > 10) {
+    size = "large";
+  } else {
+    size = "small";
+  }
+  return size;
 }
 ```
+
+A function that uses such a variable is made after it is set, or sets it itself. A
+`function` declaration may stand anywhere: it counts as made where it is first
+used.
 
 ### `only-let-changes`
 
-A parameter and a `const` keep their value. A value that changes is a `let`.
+A `const` keeps its value, and so does the error that a `catch` names. A value
+that changes is a `let` or a parameter. A parameter is the function's own: a
+change to it is not seen by the call that gave it.
 
 ```ts reject only-let-changes
 export function run(n: i64): i64 {
-  n += 1;
-  return n;
+  const left = n;
+  left -= 1;
+  return left;
 }
 ```
 
 ```ts fix only-let-changes
 export function run(n: i64): i64 {
-  let m = n;
-  m += 1;
-  return m;
+  let left = n;
+  left -= 1;
+  return left;
 }
 ```
 
@@ -4811,12 +4882,12 @@ each(xs, (x) => {
 
 A function **leaves its call** when it is stored anywhere but a local `const`,
 returned, put in a field or an array, handed to the host, or passed to a
-parameter that lets it leave. Then it copies the `const` variables and
-parameters it uses when it is made, and inside it they are readonly all the
-way down, as they are for a function the host keeps (see
+parameter that lets it leave. Then it copies the variables and parameters it
+uses when it is made, and inside it they are readonly all the way down, as they
+are for a function the host keeps (see
 [`no-change-captured`](#no-change-captured) and
-[`kept-reads-only`](#kept-reads-only)). It does not use a `let` variable
-([`capture-const`](#capture-const)), `this`
+[`kept-reads-only`](#kept-reads-only)). It does not use a variable or a
+parameter that changes later ([`capture-const`](#capture-const)), `this`
 ([`no-capture-this`](#no-capture-this)) or a local function that uses one
 ([`local-function-stays`](#local-function-stays)).
 
@@ -5153,9 +5224,9 @@ calls only the functions its own host gives (see
   `applyNow` does, or keep it and run it later, as `onPaid` does.
 - The function keeps a copy of each value it uses from around it, as the value
   is when the function is made. Every later run starts from those copies.
-- It uses only `const` variables and parameters from around it, and local
-  functions that use only those: not `let` variables or `this`. It does not
-  change what it uses:
+- It uses only variables and parameters from around it that do not change
+  after it is made, and local functions that use only those, and not `this`. It
+  does not change what it uses:
   inside it, every value it uses is readonly all the way down, so an array
   it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
   passes them on only to places declared that way. A host's parameters are
@@ -5356,8 +5427,8 @@ export function show(n: i64): i64 {
 ### `capture-const`
 
 A function that leaves its call, such as one the host keeps, sees its copies,
-never later changes to a `let` variable, so it only uses `const` variables and
-parameters. Copy the value into a `const` first.
+never later changes to a variable, so it only uses variables and parameters that
+do not change after it is made. Copy the value into a `const` first.
 
 ```ts reject capture-const
 declare function later(f: () => i64): void;
@@ -6543,6 +6614,10 @@ export function run(n: i64): i64 {
 - Every field gets a value: an initializer, or `this.f = ...` directly in the
   constructor body. The constructor reads a field only after it has its
   value, see [`field-set-before-read`](#field-set-before-read).
+- A field with an initializer may leave its type out, `count = 0`, see
+  [`write-types`](#write-types). A parameter of the constructor with `private`,
+  `public` or `readonly` before it is a field too, see
+  [`plain-parameters`](#plain-parameters).
 - A class has at most one constructor, and it has a body. Its parameters take
   defaults, `?` and `...rest` as a function's do.
 - Objects are made with `new Name(...)`, and methods are called as

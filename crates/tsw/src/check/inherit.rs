@@ -15,9 +15,10 @@ use super::accessors::{getter, setter};
 use super::arrows::Given;
 use super::class::{CtorParams, Members, constructor};
 use super::decl::{Job, Work};
+use super::field_types::field_param;
 use super::resolve::Alias;
 use super::rest::Args;
-use super::{C, Check, Defaults, Fill, Frame, fail};
+use super::{C, Check, Defaults, Fail, Fill, Frame, fail};
 
 pub(crate) const ERROR: &str = "Error";
 pub(crate) const JS_ERRORS: [&str; 7] = [
@@ -237,7 +238,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn field_again(
         &mut self,
-        p: &'s PropertyDefinition<'s>,
+        (c, p): (&'s Class<'s>, &'s PropertyDefinition<'s>),
         fields: &Fields,
         i: usize,
         private: bool,
@@ -252,10 +253,21 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let own = match &p.type_annotation {
-            Some(ta) => Some(self.resolve(&ta.type_annotation)?),
-            None => None,
+        let given = field_param(c, p);
+        let own = match (&p.type_annotation, given) {
+            (Some(ta), _) => Some(self.resolve(&ta.type_annotation)?),
+            (None, Some(prm)) => Some(self.param_type(prm)?),
+            (None, None) => None,
         };
+        if *ty == Ty::Void && (own.is_some() || fields.ro[i]) {
+            return fail(
+                p.span,
+                "write-types",
+                format!(
+                    "`{name}` takes its type from its value in the class it extends: write its type there"
+                ),
+            );
+        }
         if own.is_some_and(|t| t != *ty) || p.optional {
             return fail(
                 p.span,
@@ -266,7 +278,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        if p.value.is_none() {
+        if p.value.is_none() && given.is_none() {
             return fail(
                 p.span,
                 "field-needs-value",
@@ -365,28 +377,33 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
+    pub(crate) fn nothing_set(&mut self, ci: usize) -> Vec<usize> {
+        let st = self.t.classes[ci].st;
+        let own = |i: &usize| self.t.classes[ci].owner[*i] == ci;
+        let own = (0..self.t.fields(st).len()).filter(own);
+        let (out, must): (Vec<_>, Vec<_>) = own.partition(|i| self.t.left_out(st, *i));
+        let names = must.iter().map(|i| self.t.fields(st)[*i].0.clone());
+        let names = names.collect();
+        self.f().flow.unset(names);
+        out
+    }
+
     pub(crate) fn first_values(&mut self, ci: usize, c: &'s Class<'s>, body: &mut Vec<Stmt>) {
         let st = self.t.classes[ci].st;
-        let fields = self.t.structs[st].fields.clone();
-        let mut unset = vec![];
-        for (i, (n, t)) in fields.iter().enumerate() {
-            if self.t.classes[ci].owner[i] != ci {
-                continue;
-            }
-            if self.t.left_out(st, i) {
-                let none = Expr::new(Kind::Null, t.clone(), c.span);
-                body.push(set_field(self.me(c.span), i, none));
-            } else {
-                unset.push(n.clone());
-            }
+        let fields = self.t.fields(st).to_vec();
+        for i in self.nothing_set(ci) {
+            let none = Expr::new(Kind::Null, fields[i].1.clone(), c.span);
+            body.push(set_field(self.me(c.span), i, none));
         }
-        self.f().flow.unset(unset);
         for el in &c.body.body {
             if let ClassElement::PropertyDefinition(p) = el
                 && let (PropertyKey::StaticIdentifier(k), Some(v)) = (&p.key, &p.value)
                 && let Some(i) = fields.iter().position(|(n, _)| n == k.name.as_str())
             {
-                let r = self.expr_as(v, &fields[i].1);
+                let r = match &fields[i].1 {
+                    Ty::Void => Err(Fail::Told),
+                    ty => self.expr_as(v, ty),
+                };
                 if let Some(value) = self.told(r) {
                     let span = p.span;
                     let kind = StmtKind::Set(Place::Field(self.me(span), i), value);
@@ -404,7 +421,7 @@ impl<'s> Check<'s> {
         self.frames.push(fr);
         let this = self.new_local(self.class_ty(ci));
         self.f().this = Some(this);
-        let told = self.diags.len();
+        let failed = self.failed;
         let mut params = vec![this];
         let mut body = vec![];
         if let Some(m) = constructor(c) {
@@ -437,7 +454,7 @@ impl<'s> Check<'s> {
             body.push(self.init_call(args, c.span));
             self.first_values(ci, c, &mut body);
         }
-        if self.diags.len() == told {
+        if self.failed == failed {
             let r = self.all_set(c.span);
             self.told(r);
         }
