@@ -814,7 +814,7 @@ impl Gen<'_> {
         }
     }
 
-    fn changed(&mut self, t: Ty, d: u32) -> bool {
+    fn place(&mut self, t: Ty) -> Option<String> {
         let mine = |v: &&Var| v.mutable && v.ty == t;
         let vars: Vec<String> = self
             .vars
@@ -822,15 +822,19 @@ impl Gen<'_> {
             .filter(mine)
             .map(|v| v.name.clone())
             .collect();
-        let place = if t == Ty::I64 && !self.in_kept && !self.arrays.is_empty() && self.chance(30) {
+        if t == Ty::I64 && !self.in_kept && !self.arrays.is_empty() && self.chance(30) {
             let k = self.pick(self.arrays.len());
             let at = self.pick(3);
-            format!("{}[{at}]", self.arrays[k])
-        } else if vars.is_empty() {
+            return Some(format!("{}[{at}]", self.arrays[k]));
+        }
+        (!vars.is_empty()).then(|| vars[self.pick(vars.len())].clone())
+    }
+
+    fn changed(&mut self, t: Ty, d: u32) -> bool {
+        let Some(place) = self.place(t) else {
             return false;
-        } else {
-            vars[self.pick(vars.len())].clone()
         };
+        let there = if self.chance(20) { "!" } else { "" };
         let op = match (t, self.pick(8)) {
             (Ty::Bool, _) | (_, 0..=2) => "=",
             (_, 3) => "+=",
@@ -838,16 +842,22 @@ impl Gen<'_> {
             (_, 5) => "*=",
             (_, 6) => {
                 let step = if self.chance(50) { "++" } else { "--" };
-                let _ = write!(self.out, "{step}{place}");
+                let _ = write!(self.out, "{step}{place}{there}");
                 return true;
             }
             _ => {
                 let step = if self.chance(50) { "++" } else { "--" };
-                let _ = write!(self.out, "{place}{step}");
+                let _ = write!(self.out, "{place}{there}{step}");
                 return true;
             }
         };
-        let _ = write!(self.out, "({place} {op} ");
+        let there = if op == "=" { "" } else { there };
+        let _ = write!(self.out, "({place}{there} {op} ");
+        if self.chance(20)
+            && let Some(next) = self.place(t)
+        {
+            let _ = write!(self.out, "{next} = ");
+        }
         match op {
             "=" => self.expr(t, d + 1),
             _ => self.expr_at_once(t, d + 1),

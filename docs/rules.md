@@ -1398,6 +1398,10 @@ export function get(n: i64 | null): i64 {
 }
 ```
 
+A change that reads the old value may say with `!` that it is there, as any other
+use does: `row.count! += 1` and `counts[name]!++` stop the program at a `null`. A
+place that is only set needs no `!`, and `row.count! = 1` is an error.
+
 ### `object-spread`
 
 A spread copies the fields of an object. Fields written after it take the
@@ -1726,7 +1730,8 @@ An assignment inside a larger expression stands in parentheses of its own and
 gives the value that it set: `(x = value)`, `(total += n)`, `(row.name ??= "none")`.
 The parentheses show that the change is meant, so `if (x = 5)`, where `x === 5`
 was meant, is an error. In a loop it reads one value after another:
-`while ((row = next()) !== null)`.
+`while ((row = next()) !== null)`. Right after another assignment it needs none:
+`a = b = 1` sets both.
 
 ```ts reject assignment-in-parentheses
 export function run(n: i64): i64 {

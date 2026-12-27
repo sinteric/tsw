@@ -27,7 +27,10 @@ fn fixed(src: &str) -> String {
 #[test]
 fn a_change_without_its_own_parentheses_gets_them() {
     for (body, want) in [
-        ("let x = 0; n = x = 3;", "let x = 0; n = (x = 3);"),
+        (
+            "let x = 0; const y = x = n = 3;",
+            "let x = 0; const y = (x = n = 3);",
+        ),
         (
             "let x = 0; const y = x += n;",
             "let x = 0; const y = (x += n);",
@@ -53,6 +56,97 @@ fn a_change_without_its_own_parentheses_gets_them() {
         );
         assert_eq!(fixed(&in_run(body)), in_run(want), "{body}");
     }
+}
+
+#[test]
+fn one_change_right_after_another_needs_no_parentheses() {
+    for body in [
+        "let x = 0; n = x = 3;",
+        "let x = 0; let y = 0; n = x = y = 3;",
+        "const xs: i64[] = [1, 2]; let i = 0; xs[i] = xs[i + 1] = i = 1;",
+        "let s: string | null = null; let t = text; t = s ??= text;",
+        "let x = 0; n += x = 3;",
+        "let a = 0; let b = 0; a = b = 1.5; const c: number = a + b;",
+        "let p: [i64, i64] = [0, 0]; let a = 0; let b = 0; [a, b] = p = [1, 2];",
+    ] {
+        compile(&in_run(body)).unwrap_or_else(|e| panic!("{e}: {body}"));
+    }
+    for body in [
+        "let x = 0; n = 1 + x = 3;",
+        "let x = 0; n = n > 1 ? x = 3 : 4;",
+        "let x = 0; n = x || x = 3;",
+    ] {
+        assert!(compile(&in_run(body)).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn a_change_of_what_is_there_takes_its_mark() {
+    for body in [
+        "const xs: i64[] = [1, 2]; xs[0]!++; xs[1]! += 2; n = xs[0]!--;",
+        "const xs: (i64 | null)[] = [1, null]; xs[0]! *= 2;",
+        "const g: i64[][] = [[1]]; g[0]![0]! += 1; --(g[0]![0]!);",
+        "let k: i64 | null = n > 2 ? n : null; k! += 1; n = k ?? 0;",
+        "let k: i64 | null = n > 2 ? n : null; n = k! += 1;",
+        "const o: { m: i64 | null } = { m: n }; o.m! += 1; n = o.m ?? 0; n = o.m!--;",
+        "const r: Record<string, i64> = { a: 1 }; r[\"a\"]! += 1; r[text]!++;",
+        "let i = 0; const f = () => i; i! += 1; n = f();",
+    ] {
+        compile(&in_run(body)).unwrap_or_else(|e| panic!("{e}: {body}"));
+    }
+    for (body, rule) in [
+        ("const c = 1; c! += 2;", "only-let-changes"),
+        (
+            "const xs: readonly i64[] = [1]; xs[0]! += 1;",
+            "readonly-no-change",
+        ),
+        ("let k: i64 | null = null; k! += 1;", "never-null"),
+        (
+            "let k: i64 | null = n > 2 ? n : null; k! += 1; n = k;",
+            "index-is-nullable",
+        ),
+        (
+            "const o: { m: i64 | null } = { m: n > 2 ? n : null }; o.m! += 1; n = o.m;",
+            "index-is-nullable",
+        ),
+    ] {
+        let e = first(body);
+        assert_eq!(e.rule, Some(rule), "{}: {body}", e.msg);
+    }
+}
+
+#[test]
+fn a_place_that_is_only_set_needs_no_mark() {
+    for (body, want) in [
+        ("const xs: i64[] = [1]; xs[0]! = n;", "xs[0] = n;"),
+        ("const xs: i64[] = [1]; (xs[0]!) = n;", "(xs[0]) = n;"),
+        (
+            "const o: { m: i64 | null } = { m: null }; o.m! ??= n;",
+            "o.m ??= n;",
+        ),
+        (
+            "const xs: i64[] = [1, 2]; [xs[0]!, n] = [n, 1];",
+            "[xs[0], n] = [n, 1];",
+        ),
+    ] {
+        assert_eq!(first(body).rule, Some("never-null"), "{body}");
+        let text = fixed(&in_run(body));
+        assert!(text.contains(want), "{text}");
+    }
+}
+
+#[test]
+fn an_element_set_on_the_way_is_never_null_as_a_plain_one() {
+    for body in [
+        "const xs: i64[] = [1]; let x: i64 | null = null; let y = (x = xs[0]); y = null;",
+        "const xs: i64[] = [1]; let x: i64 | null = null; let y = xs[0]; y = (x = xs[0]); y = null;",
+    ] {
+        let e = first(body);
+        assert_eq!(e.rule, Some("null-with-a-type"), "{}: {body}", e.msg);
+        fixed(&in_run(body));
+    }
+    let same = "const xs: i64[] = [1]; let x: i64 | null = null; let y = xs[0]; y = (x = xs[0]); n = y ?? 0;";
+    compile(&in_run(same)).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]

@@ -4,7 +4,8 @@ use oxc_ast::AstKind;
 use oxc_ast::ast::{
     Argument, AssignmentTarget, BinaryOperator, CallExpression, Expression, FormalParameter,
     FormalParameters, Function, IdentifierReference, MethodDefinitionKind, ObjectProperty,
-    PropertyKey, TSType, TSTypeName, VariableDeclarationKind, VariableDeclarator,
+    PropertyKey, SimpleAssignmentTarget, TSType, TSTypeName, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -34,6 +35,7 @@ pub(crate) struct Sharing {
     pub(crate) generics: Vec<Span>,
     pub(crate) reaches_out: HashSet<u32>,
     pub(crate) match_loops: MatchLoops,
+    pub(crate) chained: HashSet<u32>,
 }
 
 enum Use {
@@ -137,6 +139,11 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     f.generics.extend(generic.map(|_| (g.span, s, false)));
                 }
             }
+            AstKind::AssignmentExpression(a) => {
+                if let Expression::AssignmentExpression(next) = &a.right {
+                    out.chained.insert(next.span.start);
+                }
+            }
             AstKind::ThisExpression(t) => f.this.push(t.span),
             AstKind::IdentifierReference(id) => {
                 if let Some(s) = sem.scoping().get_reference(id.reference_id()).symbol_id() {
@@ -168,13 +175,21 @@ fn all_sets(sem: &Semantic<'_>) -> Vec<Set> {
             declared,
         }));
     }
-    let of_field = |target: &AssignmentTarget<'_>| target.as_member_expression().is_some();
+    let of_field = |target: &SimpleAssignmentTarget<'_>| {
+        let inner = target
+            .get_expression()
+            .map(Expression::get_inner_expression);
+        target.as_member_expression().is_some()
+            || inner.is_some_and(Expression::is_member_expression)
+    };
     all.extend(sem.nodes().iter().filter_map(|n| {
         let at = match n.kind() {
-            AstKind::AssignmentExpression(a) if of_field(&a.left) => a.span.start,
-            AstKind::UpdateExpression(u) if u.argument.as_member_expression().is_some() => {
-                u.span.start
+            AstKind::AssignmentExpression(a)
+                if a.left.as_simple_assignment_target().is_some_and(of_field) =>
+            {
+                a.span.start
             }
+            AstKind::UpdateExpression(u) if of_field(&u.argument) => u.span.start,
             _ => return None,
         };
         Some(Set { at, declared: None })

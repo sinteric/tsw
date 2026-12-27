@@ -56,6 +56,22 @@ export function past(n: i64): i64 {
 export function over(n: u8): u8 {
   return n++;
 }
+
+export async function row(n: i64): Promise<string> {
+  const xs = [0, 0, 0];
+  let a = 0;
+  let last: Row = { name: "", n: 0, next: null };
+  const first = last;
+  xs[a++] = xs[a++] = a = await ask(n);
+  last = last.next = { name: `row ${n}`, n: await ask(a), next: null };
+  return `${xs.join()} ${a} ${first.next?.n ?? 0} ${last.name} ${last.n}`;
+}
+
+export function counted(name: string): i64 {
+  const counts: Record<string, i64> = { a: 1 };
+  counts[name]! += 2;
+  return counts[name] ?? 0;
+}
 "#;
 
 type Later = Vec<Kept<(i64,), String>>;
@@ -150,5 +166,40 @@ fn a_change_that_stops_names_its_place() {
         let site = trap.site.expect("it has a place");
         assert_eq!(&SRC[site.start..site.end], "n++", "{e:?}");
         assert_eq!(trap.stop, Stop::Guest(TrapKind::Overflow), "{e:?}");
+    }
+}
+
+#[test]
+fn changes_in_a_row_wait_with_the_rest() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let mut run: Run<String> = p.call_async("row", (3_i64,)).expect("starts");
+        for answer in [7_i64, 9] {
+            let Run::Waiting(task) = run else {
+                panic!("it asks twice");
+            };
+            p.compact().expect("compacts");
+            let ticket = task.waits()[0].ticket();
+            run = p.complete(ticket, task, answer).expect("goes on");
+        }
+        let Run::Done(got) = run else {
+            panic!("it has both answers");
+        };
+        assert_eq!(got, "7,7,0 7 9 row 3 9", "{e:?}");
+    }
+}
+
+#[test]
+fn a_change_of_what_is_not_there_names_its_place() {
+    for e in Engine::ALL {
+        let mut p = program(*e);
+        let there = p.call::<_, i64>("counted", ("a".to_owned(),));
+        assert_eq!(there.expect("runs"), 3, "{e:?}");
+        let Err(Error::Trap(trap)) = p.call::<_, i64>("counted", ("b".to_owned(),)) else {
+            panic!("a count that is not there stops the program");
+        };
+        let site = trap.site.expect("it has a place");
+        assert_eq!(&SRC[site.start..site.end], "counts[name]! += 2", "{e:?}");
+        assert_eq!(trap.stop, Stop::Guest(TrapKind::Assert), "{e:?}");
     }
 }
