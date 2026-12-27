@@ -8,11 +8,13 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Func, Host, ParamName, Shape};
 use crate::library::WITHIN;
+use crate::lower::makes_field;
 use crate::types::{Fields, FnSig, GenericMethod, Method, Ro, Ty};
 
 use super::accessors::{getter, plain, setter};
 use super::arrows::Given;
 use super::decl::{Job, Work};
+use super::field_types::field_param;
 use super::generators::method_name;
 use super::generic::GenFn;
 use super::infer::Code;
@@ -117,7 +119,7 @@ impl<'s> Check<'s> {
         self.implemented(ci, c)?;
         for el in &c.body.body {
             match el {
-                ClassElement::PropertyDefinition(p) => self.class_field(ci, p, &mut own)?,
+                ClassElement::PropertyDefinition(p) => self.class_field(ci, (c, p), &mut own)?,
                 ClassElement::MethodDefinition(_) => {}
                 ClassElement::StaticBlock(_) => {
                     unreachable!("the static members were moved out of the class")
@@ -144,19 +146,20 @@ impl<'s> Check<'s> {
         def.private = own.private;
         def.owner = own.owner;
         Rc::make_mut(&mut self.t.structs[st]).fill(own.fields);
+        self.types_later(ci, c);
         Ok(())
     }
 
     fn class_field(
         &mut self,
         ci: usize,
-        p: &'s PropertyDefinition<'s>,
+        (c, p): (&'s Class<'s>, &'s PropertyDefinition<'s>),
         own: &mut Members,
     ) -> C<()> {
         let name = field_name(p)?;
         let from = own.fields.find(name);
         if let Some(i) = from.filter(|i| own.owner[*i] != ci) {
-            self.field_again(p, &own.fields, i, own.private[i])?;
+            self.field_again((c, p), &own.fields, i, own.private[i])?;
             own.fields.ro[i] = p.readonly;
             own.owner[i] = ci;
             return Ok(());
@@ -168,19 +171,7 @@ impl<'s> Check<'s> {
                 "`override` is for a field that the class it extends has: drop it",
             );
         }
-        let Some(ta) = &p.type_annotation else {
-            return fail(
-                p.span,
-                "write-types",
-                "a class field needs a type: `name: T`",
-            );
-        };
-        let t = self.resolve(&ta.type_annotation)?;
-        let t = if p.optional {
-            self.left_out(t, name, p.span)?
-        } else {
-            t
-        };
+        let t = self.field_type(ci, (c, p), name)?;
         if from.is_some() {
             return fail(
                 p.span,
@@ -193,6 +184,33 @@ impl<'s> Check<'s> {
             .push(matches!(p.accessibility, Some(TSAccessibility::Private)));
         own.owner.push(ci);
         Ok(())
+    }
+
+    fn field_type(
+        &mut self,
+        ci: usize,
+        (c, p): (&'s Class<'s>, &'s PropertyDefinition<'s>),
+        name: &'s str,
+    ) -> C<Ty> {
+        if let Some(prm) = field_param(c, p) {
+            return self.param_type(prm);
+        }
+        let Some(ta) = &p.type_annotation else {
+            if let Some(v) = p.value.as_ref().filter(|_| !p.optional) {
+                self.field_values.insert((ci, name), v);
+                return Ok(Ty::Void);
+            }
+            return fail(
+                p.span,
+                "write-types",
+                format!("nothing says what `{name}` holds: write its type, `{name}: T`"),
+            );
+        };
+        let t = self.resolve(&ta.type_annotation)?;
+        if p.optional {
+            return self.left_out(t, name, p.span);
+        }
+        Ok(t)
     }
 
     pub(crate) fn class_members(&mut self, ci: usize, c: &'s Class<'s>) -> C<()> {
@@ -269,11 +287,11 @@ impl<'s> Check<'s> {
         let mut out = vec![];
         let mut ds = vec![];
         for prm in &m.value.params.items {
-            if prm.accessibility.is_some() || prm.readonly {
+            if makes_field(prm) {
                 return fail(
                     prm.span,
                     "plain-parameters",
-                    "parameter properties are not supported: declare the field and assign it",
+                    "a parameter that makes a field is one name with `private`, `public` or `readonly` before it: drop `protected` and `override`",
                 );
             }
             let t = self.param_type(prm)?;
@@ -460,7 +478,7 @@ impl<'s> Check<'s> {
             Some(m) => self.bind_given(&m.value.params, &given),
             None => (vec![], vec![]),
         };
-        let told = self.diags.len();
+        let failed = self.failed;
         let mut body = vec![];
         self.first_values(ci, c, &mut body);
         body.extend(first);
@@ -468,7 +486,7 @@ impl<'s> Check<'s> {
             let r = self.fn_body(&b.statements, Some(&Ty::Void), c.span);
             body.extend(self.told(r).map_or_else(Vec::new, |r| r.0));
         }
-        if self.diags.len() == told {
+        if self.failed == failed {
             let r = self.all_set(c.span);
             self.told(r);
         }

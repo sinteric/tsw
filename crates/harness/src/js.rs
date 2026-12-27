@@ -7,12 +7,13 @@ use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, ArrowFunctionExpression,
     AssignmentOperator, AssignmentTarget, BinaryExpression, BinaryOperator, CallExpression,
     ChainElement, ChainExpression, Class, ClassElement, ComputedMemberExpression, Declaration,
-    Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameters, Function,
-    LabelIdentifier, LogicalOperator, MethodDefinition, MethodDefinitionKind, ObjectExpression,
-    ObjectMethodKind, ObjectMethodProperty, ObjectPropertyKind, PrivateFieldExpression, Program,
-    PropertyKey, SimpleAssignmentTarget, Statement, StaticMemberExpression, SwitchStatement,
-    TSNamespaceDeclarationBody, TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator,
-    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+    Expression, ForStatement, ForStatementInit, ForStatementLeft, FormalParameter,
+    FormalParameters, Function, LabelIdentifier, LogicalOperator, MethodDefinition,
+    MethodDefinitionKind, ObjectExpression, ObjectMethodKind, ObjectMethodProperty,
+    ObjectPropertyKind, PrivateFieldExpression, Program, PropertyKey, SimpleAssignmentTarget,
+    Statement, StaticMemberExpression, SwitchStatement, TSNamespaceDeclarationBody,
+    TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator, UpdateOperator,
+    VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -119,6 +120,28 @@ pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
         }
     }
     out
+}
+
+fn field_given<'a>(p: &'a FormalParameter<'a>) -> Option<&'a str> {
+    let kept = p.accessibility.is_some() || p.readonly;
+    let name = p.pattern.get_binding_identifier().filter(|_| kept);
+    name.map(|b| b.name.as_str())
+}
+
+fn fields_given<'a>(c: &'a Class<'a>) -> impl Iterator<Item = &'a str> {
+    let methods = c.body.body.iter().filter_map(|el| match el {
+        ClassElement::MethodDefinition(m) => Some(m),
+        _ => None,
+    });
+    let params = methods.flat_map(|m| &m.value.params.items);
+    params.filter_map(field_given)
+}
+
+fn calls_super(s: &Statement) -> bool {
+    let Statement::ExpressionStatement(s) = s else {
+        return false;
+    };
+    matches!(&s.expression, Expression::CallExpression(c) if matches!(c.callee, Expression::Super(_)))
 }
 
 fn scalar(w: &Wit) -> Option<Scalar> {
@@ -305,6 +328,10 @@ impl Printer<'_> {
             self.expr(&h.expression)?;
         }
         self.w(" {\n");
+        for name in fields_given(c) {
+            self.w(name);
+            self.w(";\n");
+        }
         for el in &c.body.body {
             match el {
                 ClassElement::PropertyDefinition(p) => {
@@ -360,12 +387,25 @@ impl Printer<'_> {
             return Err("method without a body".into());
         };
         self.w(" {\n");
-        for s in &body.statements {
+        let own = f.params.items.iter().filter_map(field_given);
+        let mut own: Vec<&str> = own.collect();
+        let first = body.statements.iter().position(calls_super);
+        for (i, s) in body.statements.iter().enumerate() {
+            if first.is_none_or(|at| i > at) {
+                self.set_given(&mut own);
+            }
             self.stmt(s)?;
         }
+        self.set_given(&mut own);
         self.w("}\n");
         self.awaits = awaits;
         Ok(())
+    }
+
+    fn set_given(&mut self, own: &mut Vec<&str>) {
+        for name in own.drain(..) {
+            let _ = writeln!(self.out, "this.{name} = {name};");
+        }
     }
 
     fn object_method(&mut self, m: &ObjectMethodProperty) -> R {

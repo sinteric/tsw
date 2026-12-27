@@ -40,6 +40,7 @@ mod decl;
 mod destructure;
 mod equal;
 mod expr;
+mod field_types;
 mod fit;
 mod flow;
 mod formats;
@@ -151,6 +152,7 @@ pub(crate) struct Var {
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
     pub(crate) loose: bool,
+    pub(crate) empty: bool,
 }
 
 impl Var {
@@ -165,6 +167,7 @@ impl Var {
             ro_init: None,
             frozen: false,
             loose: false,
+            empty: false,
         }
     }
 }
@@ -334,6 +337,7 @@ pub(crate) struct Check<'s> {
     pub(crate) world: Option<&'s World>,
     pub(crate) t: Types,
     pub(crate) diags: Vec<CompileError>,
+    pub(crate) failed: usize,
     pub(crate) spaces: HashSet<&'s str>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
     pub(crate) alias_depth: usize,
@@ -372,6 +376,9 @@ pub(crate) struct Check<'s> {
     pub(crate) open_methods: HashMap<FuncId, (usize, usize)>,
     pub(crate) through: Vec<Through>,
     pub(crate) needs: Vec<FuncId>,
+    pub(crate) typing: Option<usize>,
+    pub(crate) field_values: HashMap<(usize, &'s str), &'s Expression<'s>>,
+    pub(crate) read_from: HashMap<Span, &'s Expression<'s>>,
     pub(crate) trials: usize,
     pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
@@ -451,6 +458,7 @@ impl<'s> Check<'s> {
             world: input.world,
             t: Types::start(),
             diags: vec![],
+            failed: 0,
             spaces: HashSet::new(),
             aliases: HashMap::new(),
             alias_depth: 0,
@@ -489,6 +497,9 @@ impl<'s> Check<'s> {
             open_methods: HashMap::new(),
             through: vec![],
             needs: vec![],
+            typing: None,
+            field_values: HashMap::new(),
+            read_from: HashMap::new(),
             trials: 0,
             local_defaults: HashMap::new(),
             gives: HashMap::new(),
@@ -551,6 +562,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn tell(&mut self, f: Fail) {
+        self.failed += 1;
         if let Fail::At(e) = f {
             let e = self.labelled(*e);
             let again = self

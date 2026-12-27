@@ -10,6 +10,7 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::cond::Test;
+use super::destructure::Holds;
 use super::flow::{Fact, Path, Root};
 use super::infer::Code;
 use super::widen::Origin;
@@ -23,6 +24,7 @@ pub(crate) struct NewVar {
     pub(crate) ro_init: Option<Span>,
     pub(crate) frozen: bool,
     pub(crate) loose: bool,
+    pub(crate) empty: bool,
 }
 
 impl NewVar {
@@ -35,6 +37,7 @@ impl NewVar {
             ro_init: None,
             frozen: false,
             loose: false,
+            empty: false,
         }
     }
 }
@@ -219,8 +222,13 @@ impl<'s> Check<'s> {
                 ro_init: new.ro_init,
                 frozen: new.frozen,
                 loose: new.loose,
+                empty: new.empty,
             },
         );
+    }
+
+    pub(crate) fn is_set(&self, b: &BindingIdentifier<'s>) -> bool {
+        self.sharing.last.contains_key(&b.span.start)
     }
 
     pub(crate) fn no_names(&mut self, p: &'s BindingPattern<'s>) {
@@ -253,7 +261,7 @@ impl<'s> Check<'s> {
             if let Ok(mutable) = mutable {
                 let r = match &d.id {
                     BindingPattern::BindingIdentifier(b) => self.one_var(d, b, mutable, out),
-                    _ => self.destructure(d, mutable, out),
+                    _ => self.destructure(d, Holds::of(mutable), out),
                 };
                 self.told(r);
             }
@@ -270,11 +278,7 @@ impl<'s> Check<'s> {
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let Some(init) = &d.init else {
-            return fail(
-                d.span,
-                "start-with-a-value",
-                "a variable needs an initial value",
-            );
+            return self.empty_var(d, b, out);
         };
         let written = match &d.type_annotation {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
@@ -332,6 +336,7 @@ impl<'s> Check<'s> {
             ro_init: (written.is_none() && ty.readonly()).then(|| init.span()),
             frozen: self.alias_frozen(init, &ty)?,
             loose: written.is_none() && self.loose(init, &x),
+            empty: false,
         };
         if written.is_none() {
             self.note_origin(b, Some(Origin::of(init)));
@@ -355,6 +360,31 @@ impl<'s> Check<'s> {
             };
             self.f().flow.learn(&path, f);
         }
+        Ok(())
+    }
+
+    fn empty_var(
+        &mut self,
+        d: &'s VariableDeclarator<'s>,
+        b: &'s BindingIdentifier<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let Some(ta) = &d.type_annotation else {
+            let n = b.name.as_str();
+            return fail(
+                d.span,
+                "write-types",
+                format!("a variable that gets its value later needs its type: `let {n}: T;`"),
+            );
+        };
+        let ty = self.resolve(&ta.type_annotation)?;
+        let new = NewVar {
+            mutable: true,
+            empty: true,
+            ..NewVar::constant()
+        };
+        let none = Expr::new(Kind::Null, ty.clone(), d.span);
+        self.let_value(none, &ty, b, &new, d.span, out);
         Ok(())
     }
 

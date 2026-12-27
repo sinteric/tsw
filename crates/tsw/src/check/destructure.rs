@@ -58,6 +58,22 @@ impl<'s> From<'s> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holds {
+    Always,
+    Changes,
+    Given,
+}
+
+impl Holds {
+    pub(crate) fn of(mutable: bool) -> Holds {
+        match mutable {
+            true => Holds::Changes,
+            false => Holds::Always,
+        }
+    }
+}
+
 struct Source<'s> {
     id: LocalId,
     ty: Ty,
@@ -94,15 +110,11 @@ impl<'s> Check<'s> {
     pub(crate) fn destructure(
         &mut self,
         d: &'s VariableDeclarator<'s>,
-        mutable: bool,
+        holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let Some(init) = &d.init else {
-            return fail(
-                d.span,
-                "start-with-a-value",
-                "a variable needs an initial value",
-            );
+            return fail(d.span, RULE, "a pattern takes a value apart: give it one");
         };
         if let (BindingPattern::ArrayPattern(ap), None, Some(vals)) =
             (&d.id, &d.type_annotation, literal_of(Some(init)))
@@ -112,7 +124,7 @@ impl<'s> Check<'s> {
             for ((el, x), v) in ap.elements.iter().zip(parts).zip(&vals) {
                 if let Some(p) = el.as_binding_pattern() {
                     let from = From::value(x, Some(Origin::of(v)));
-                    self.bind(p, from, mutable, out)?;
+                    self.bind(p, from, holds, out)?;
                 }
             }
             return Ok(());
@@ -122,7 +134,7 @@ impl<'s> Check<'s> {
             None => None,
         };
         let from = self.source_code(init, written.as_ref())?;
-        self.bind(&d.id, from, mutable, out)
+        self.bind(&d.id, from, holds, out)
     }
 
     fn source_code(&mut self, init: &'s Expression<'s>, written: Option<&Ty>) -> C<From<'s>> {
@@ -180,21 +192,26 @@ impl<'s> Check<'s> {
         &mut self,
         p: &'s BindingPattern<'s>,
         from: From<'s>,
-        mutable: bool,
+        holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let b = match p {
             BindingPattern::BindingIdentifier(b) => b,
-            BindingPattern::ObjectPattern(op) => return self.bind_fields(op, from, mutable, out),
-            BindingPattern::ArrayPattern(ap) => return self.bind_elements(ap, from, mutable, out),
+            BindingPattern::ObjectPattern(op) => return self.bind_fields(op, from, holds, out),
+            BindingPattern::ArrayPattern(ap) => return self.bind_elements(ap, from, holds, out),
             BindingPattern::AssignmentPattern(a) => {
                 let from = self.or_default(from, &a.right)?;
-                return self.bind(&a.left, from, mutable, out);
+                return self.bind(&a.left, from, holds, out);
             }
         };
         let From {
             x, frozen, origin, ..
         } = from;
+        let mutable = match holds {
+            Holds::Always => false,
+            Holds::Changes => true,
+            Holds::Given => self.is_set(b),
+        };
         let ty = match x.ty.clone() {
             Ty::NullLit => return null_needs_type(b.span),
             t if mutable => t.value(),
@@ -272,18 +289,18 @@ impl<'s> Check<'s> {
         &mut self,
         op: &'s ObjectPattern<'s>,
         from: From<'s>,
-        mutable: bool,
+        holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let src = self.source(from, out);
         for p in &op.properties {
             let part = self.field_of(&src, &p.key, p.span)?;
-            self.bind(&p.value, part, mutable, out)?;
+            self.bind(&p.value, part, holds, out)?;
         }
         if let Some(r) = &op.rest {
             let named = op.properties.iter().filter_map(|p| key_name(&p.key));
             let part = self.other_fields(&src, &named.collect::<Vec<_>>(), r.span)?;
-            self.bind(&r.argument, part, mutable, out)?;
+            self.bind(&r.argument, part, holds, out)?;
         }
         Ok(())
     }
@@ -292,7 +309,7 @@ impl<'s> Check<'s> {
         &mut self,
         ap: &'s ArrayPattern<'s>,
         from: From<'s>,
-        mutable: bool,
+        holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
         let src = self.source(from, out);
@@ -304,11 +321,11 @@ impl<'s> Check<'s> {
                 el => (el.to_binding_pattern(), None),
             };
             let part = self.element_of(&src, i, or, el.span())?;
-            self.bind(p, part, mutable, out)?;
+            self.bind(p, part, holds, out)?;
         }
         if let Some(r) = &ap.rest {
             let part = self.rest_of(&src, ap.elements.len(), r.span);
-            self.bind(&r.argument, part, mutable, out)?;
+            self.bind(&r.argument, part, holds, out)?;
         }
         Ok(())
     }
@@ -348,7 +365,10 @@ impl<'s> Check<'s> {
         };
         let x = self.member(src.whole(span), name, span)?;
         let path = src.part(name).filter(|_| !self.getters.contains(&span));
-        let origin = src.origin.as_ref().map(|o| o.field(name));
+        let origin = match self.value_of_field(&src.ty, name) {
+            Some(v) => Some(Origin::of(v)),
+            None => src.origin.as_ref().map(|o| o.field(name)),
+        };
         let x = match &path {
             Some(p) => self.narrowed(p, x, true),
             None => x,

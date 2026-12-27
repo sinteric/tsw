@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
-use oxc_ast::ast::{Function, Statement};
+use oxc_ast::ast::{BindingIdentifier, Function, Statement};
 use oxc_span::GetSpan;
 
 use crate::ir::Stmt;
 
 use super::infer::Code;
-use super::{C, Check, fail};
+use super::{C, Check, Name, fail};
 
 pub(crate) struct Order<'s> {
     at: Vec<(usize, &'s Function<'s>)>,
@@ -16,12 +16,45 @@ struct Placing<'s, 'a> {
     fns: HashMap<u32, &'s Function<'s>>,
     ends: &'a [(u32, u32)],
     needs: &'a HashMap<u32, Vec<u32>>,
+    uses: &'a HashMap<u32, Vec<u32>>,
+    first: HashMap<u32, usize>,
     placed: HashMap<u32, usize>,
     open: Vec<u32>,
     out: Vec<(usize, &'s Function<'s>)>,
 }
 
 impl<'s> Placing<'s, '_> {
+    fn statement(&self, at: u32) -> Option<usize> {
+        let i = self.ends.partition_point(|(_, to)| *to <= at);
+        (i < self.ends.len() && self.ends[i].0 <= at).then_some(i)
+    }
+
+    fn first_use(&mut self, name: u32) -> usize {
+        if let Some(at) = self.first.get(&name) {
+            return *at;
+        }
+        let f = self.fns[&name];
+        let own = self.statement(name).expect("it is one of the statements");
+        self.first.insert(name, own);
+        let mut first = None;
+        for at in self.uses.get(&f.span.start).into_iter().flatten() {
+            let Some(i) = self.statement(*at) else {
+                continue;
+            };
+            let user = self.fns.values().find(|g| g.span.start == self.ends[i].0);
+            let user = user.and_then(|g| g.id.as_ref()).map(|id| id.span.start);
+            let i = match user {
+                Some(n) if n == name => continue,
+                Some(n) => self.first_use(n),
+                None => i,
+            };
+            first = Some(first.map_or(i, |f: usize| f.min(i)));
+        }
+        let first = first.unwrap_or(own);
+        self.first.insert(name, first);
+        first
+    }
+
     fn place(&mut self, name: u32) -> C<usize> {
         if let Some(at) = self.placed.get(&name) {
             return Ok(*at);
@@ -35,7 +68,7 @@ impl<'s> Placing<'s, '_> {
             );
         }
         self.open.push(name);
-        let mut at = 0;
+        let mut at = self.first_use(name);
         for n in self.needs.get(&f.span.start).into_iter().flatten() {
             if *n == name {
                 continue;
@@ -43,8 +76,7 @@ impl<'s> Placing<'s, '_> {
             at = at.max(if self.fns.contains_key(n) {
                 self.place(*n)?
             } else {
-                let i = self.ends.iter().position(|(from, to)| from <= n && n < to);
-                i.map_or(0, |i| i + 1)
+                self.statement(*n).map_or(0, |i| i + 1)
             });
         }
         self.open.pop();
@@ -76,6 +108,8 @@ impl<'s> Check<'s> {
             fns,
             ends: &ends,
             needs: &sharing.needs,
+            uses: &sharing.uses,
+            first: HashMap::new(),
             placed: HashMap::new(),
             open: vec![],
             out: vec![],
@@ -103,12 +137,29 @@ impl<'s> Check<'s> {
                 continue;
             };
             let r = match f.body {
-                Some(_) => self.define_local(id, Code::Fn(f), None, out),
+                Some(_) => self.define_hoisted(id, f, out),
                 None => fail(f.span, "valid-syntax", "a function needs a body"),
             };
             if self.told(r).is_none() {
                 self.no_name(id);
             }
         }
+    }
+    fn define_hoisted(
+        &mut self,
+        id: &'s BindingIdentifier<'s>,
+        f: &'s Function<'s>,
+        out: &mut Vec<Stmt>,
+    ) -> C<()> {
+        let fr = self.f();
+        let set = fr.names.values().filter_map(|n| match n {
+            Name::Var(v) if v.last > 0 => Some(v.id),
+            _ => None,
+        });
+        let anywhere = fr.flow.with_values(set);
+        let flow = std::mem::replace(&mut fr.flow, anywhere);
+        let made = self.define_local(id, Code::Fn(f), None, out);
+        self.f().flow = flow;
+        made
     }
 }

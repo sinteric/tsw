@@ -20,6 +20,7 @@ struct FrameMark {
 
 pub(crate) struct Mark {
     pub(crate) diags: usize,
+    failed: usize,
     numbers: usize,
     widened: usize,
     made: usize,
@@ -43,6 +44,7 @@ impl Check<'_> {
     pub(crate) fn mark(&self) -> Mark {
         Mark {
             diags: self.diags.len(),
+            failed: self.failed,
             numbers: self.numbers.len(),
             widened: self.widened.len(),
             made: self.made.len(),
@@ -75,6 +77,7 @@ impl Check<'_> {
 
     pub(crate) fn undo(&mut self, m: &Mark) {
         self.diags.truncate(m.diags);
+        self.failed = m.failed;
         self.numbers.truncate(m.numbers);
         self.widened.truncate(m.widened);
         for made in self.made.drain(m.made..) {
@@ -98,6 +101,8 @@ impl Check<'_> {
             self.defaults.remove(&f);
             self.open.remove(&f);
         }
+        self.t.untyped.retain(|_, f| *f < m.funcs);
+        self.field_values.retain(|(c, _), _| *c < m.classes);
         self.through.retain(|t| t.func < m.funcs);
         self.open_methods.retain(|f, _| *f < m.funcs);
         self.done.truncate(m.funcs);
@@ -143,9 +148,9 @@ impl Check<'_> {
 impl<'s> Check<'s> {
     pub(crate) fn tried<T>(&mut self, f: impl FnOnce(&mut Self) -> C<T>) -> Option<T> {
         let m = self.mark();
-        let told = self.diags.len();
+        let failed = self.failed;
         match f(self) {
-            Ok(t) if self.diags.len() == told => Some(t),
+            Ok(t) if self.failed == failed => Some(t),
             _ if !self.needs.is_empty() => None,
             _ => {
                 self.undo(&m);

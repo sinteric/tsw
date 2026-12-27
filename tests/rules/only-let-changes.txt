@@ -1,1 +1,1 @@
-2:3: `n` is const or a parameter [only-let-changes]
+3:3: `left` keeps the value it starts with: change a `let` instead [only-let-changes]

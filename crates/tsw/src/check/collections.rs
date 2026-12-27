@@ -13,7 +13,7 @@ use crate::types::{Nil, Own, Seal, Ty};
 use super::arrays::is_array_method;
 use super::arrows::Given;
 use super::calls::{plain_call, takes};
-use super::destructure::From;
+use super::destructure::{From, Holds};
 use super::flow::Fact;
 use super::library::Called;
 use super::records::RECORDS;
@@ -486,7 +486,7 @@ impl<'s> Check<'s> {
             for ((name, part, _), frozen) in given.iter().zip(&frozen) {
                 let r = s.part_of(&own, part, at(), span).and_then(|x| {
                     let from = From::part(x, *frozen);
-                    s.bind(name, from, mutable, &mut body)
+                    s.bind(name, from, Holds::of(mutable), &mut body)
                 });
                 s.told(r);
                 s.no_names(name);

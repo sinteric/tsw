@@ -97,7 +97,7 @@ fn a_value_known_to_be_some_numbers_says_so() {
         ),
         (
             "const y = [p]; y.push(n);",
-            "7:23 known-literal: this list holds only 1 or 2, because it was made from those values: write its type where it is made, `const xs: i64[] = ...`",
+            "7:23 known-literal: only 1 or 2 fits here, because this place took its type from those values: write its type, with `i64`, where it is declared",
         ),
         (
             "if (p === 4) return 1;",

@@ -1,0 +1,1 @@
+6:10: `size` may be read here before it has a value: set it on every way that leads here, or give it a value where it is declared [set-before-read]

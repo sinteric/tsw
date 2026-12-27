@@ -14,7 +14,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ro, Ty};
 
 use super::arrows::Given;
-use super::destructure::From;
+use super::destructure::{From, Holds};
 use super::flow::Fact;
 use super::generic::{GenCx, GenDecl, GenFn, GenKind};
 use super::given::GIVEN;
@@ -28,7 +28,7 @@ use super::params::Params;
 use super::resolve::{Alias, is_lit_union};
 use super::sigs::host_rest;
 use super::stmt::NewVar;
-use super::{C, Check, Frame, Goal, fail, fail_fix};
+use super::{C, Check, Fail, Frame, Goal, fail, fail_fix};
 
 const NAMESPACE_RULE: &str = "namespace-for-host";
 const TOP_LEVEL: &str = "only functions, classes and types at top level";
@@ -63,6 +63,7 @@ impl Job<'_> {
         match &self.work {
             Work::Body { code, name, .. } => (Rc::clone(name), code.named_at()),
             Work::Ctor { c, .. } | Work::Init { c, .. } => ("constructor".into(), c.span),
+            Work::Fields { c, .. } => ("a field".into(), c.span),
             Work::Json(coder) => ("JSON".into(), coder.span),
         }
     }
@@ -70,7 +71,7 @@ impl Job<'_> {
     pub(crate) fn code_span(&self) -> Option<Span> {
         match &self.work {
             Work::Body { code, .. } => Some(code.span()),
-            Work::Ctor { c, .. } | Work::Init { c, .. } => Some(c.span),
+            Work::Ctor { c, .. } | Work::Init { c, .. } | Work::Fields { c, .. } => Some(c.span),
             Work::Json(_) => None,
         }
     }
@@ -93,6 +94,10 @@ pub(crate) enum Work<'s> {
         c: &'s Class<'s>,
     },
     Init {
+        class: usize,
+        c: &'s Class<'s>,
+    },
+    Fields {
         class: usize,
         c: &'s Class<'s>,
     },
@@ -662,6 +667,10 @@ impl<'s> Check<'s> {
                 Ok((made, Fact::bare(sig.ret.clone())))
             }
             Work::Init { class, c } => Ok((s.init(class, c, &sig), Fact::bare(Ty::Void))),
+            Work::Fields { class, c } => {
+                s.field_types(func, class, c);
+                Err(Fail::Told)
+            }
             Work::Json(coder) => {
                 let made = s.json_code(&coder, &sig)?;
                 Ok((made, Fact::bare(sig.ret.clone())))
@@ -679,6 +688,7 @@ impl<'s> Check<'s> {
     ) -> LocalId {
         let t = &given.fact;
         let id = self.new_local(t.ty.clone());
+        let named = pattern.get_binding_identifier().filter(|b| !self.is_set(b));
         let new = NewVar {
             known: t.known.clone(),
             loose: t.ty == Ty::I64
@@ -686,14 +696,14 @@ impl<'s> Check<'s> {
                 && given.from.as_ref().is_some_and(|o| self.loose_origin(o)),
             ..NewVar::constant()
         };
-        if let BindingPattern::BindingIdentifier(b) = pattern {
+        if let Some(b) = named {
             self.declare(b, id, &new);
             self.note_origin(b, given.from.clone());
             return id;
         }
         let x = Expr::new(Kind::Local(id), t.ty.clone(), pattern.span()).with(t.known.clone());
-        let from = From::value(x, given.from.clone());
-        let r = self.bind(pattern, from, false, first);
+        let from = From::value(x, given.from.clone().filter(|_| !typed));
+        let r = self.bind(pattern, from, Holds::Given, first);
         self.told(r);
         self.no_names(pattern);
         id

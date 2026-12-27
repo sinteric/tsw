@@ -417,6 +417,14 @@ impl StructDef {
         self.known = f.known;
     }
 
+    pub(crate) fn set_type(&mut self, i: usize, ty: Ty, known: Option<Known>) {
+        self.fields[i].1 = ty;
+        if known.is_some() {
+            self.known.resize(self.fields.len(), None);
+            self.known[i] = known;
+        }
+    }
+
     pub(crate) fn is(&self, f: &Fields) -> bool {
         self.shape == f.shape
             && self.fields == f.all

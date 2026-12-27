@@ -46,6 +46,7 @@ impl<'s> Check<'s> {
         let (target, now, path) = match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let v = self.changeable(id)?;
+                self.has_value(&v, id)?;
                 let path = Path {
                     root: Root::Local(v.id),
                     names: vec![],

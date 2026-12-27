@@ -137,6 +137,21 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn lookup(&mut self, id: &IdentifierReference<'s>) -> C<Option<Name>> {
+        let found = self.named(id)?;
+        if let Some(Name::Var(v)) = &found {
+            self.has_value(v, id)?;
+        }
+        Ok(found)
+    }
+
+    pub(crate) fn has_value(&self, v: &Var, id: &IdentifierReference<'s>) -> C<()> {
+        if v.empty && !self.fr().flow.is_filled(v.id) {
+            return read_early(&id.name, id.span);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn named(&mut self, id: &IdentifierReference<'s>) -> C<Option<Name>> {
         let Some(sym) = self.symbol(id) else {
             return Ok(None);
         };
@@ -954,6 +969,16 @@ fn refused<T>(e: &Expression<'_>) -> C<T> {
         ),
         _ => fail(span, "known-syntax", "expression not supported"),
     }
+}
+
+pub(crate) fn read_early<T>(name: &str, span: Span) -> C<T> {
+    fail(
+        span,
+        "set-before-read",
+        format!(
+            "`{name}` may be read here before it has a value: set it on every way that leads here, or give it a value where it is declared"
+        ),
+    )
 }
 
 impl Frame<'_> {

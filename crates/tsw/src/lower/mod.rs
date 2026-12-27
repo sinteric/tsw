@@ -6,11 +6,13 @@ use crate::compiler::R;
 mod methods;
 mod names;
 mod privates;
+mod properties;
 mod statics;
 mod yields;
 
 pub(crate) use methods::as_arrows;
 pub(crate) use names::spelled;
+pub(crate) use properties::{as_fields, makes_field};
 pub(crate) use statics::Statics;
 pub(crate) use yields::one_by_one;
 

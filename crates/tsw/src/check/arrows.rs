@@ -9,7 +9,7 @@ use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
-use super::flow::{Fact, Flow, Root};
+use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::{Body, Code};
@@ -108,7 +108,7 @@ impl<'s> Check<'s> {
         let closed = if arrow {
             self.fr().flow.closed(&self.fr().lets, code.span().start)
         } else {
-            Flow::start()
+            self.fr().flow.clone()
         };
         let fr = self.f();
         let flow = std::mem::replace(&mut fr.flow, closed);

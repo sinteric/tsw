@@ -10,6 +10,7 @@ use crate::ir::{Expr, FuncId, Kind, Shape, Stmt, StmtKind, Target, Wait};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
+use super::decl::Work;
 use super::flow::Fact;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, Returns, fail};
@@ -196,6 +197,7 @@ impl<'s> Check<'s> {
             *begun = true;
             let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
             let func = self.jobs[at].func;
+            self.t.asked();
             let done = self.run_job(at);
             let mut needs = std::mem::take(&mut self.needs);
             needs.extend(self.t.asked());
@@ -232,6 +234,7 @@ impl<'s> Check<'s> {
             let constant = self.consts.iter().flatten();
             let constant = constant
                 .map(|c| c.init.span())
+                .chain(self.field_values.values().map(|v| v.span()))
                 .any(|c| c.contains_inclusive(s));
             self.again |= constant || generic;
             here |= !constant;
@@ -264,13 +267,18 @@ impl<'s> Check<'s> {
         let job = self.open.remove(&f).expect("only an open function waits");
         let (name, span) = self.jobs[job].named();
         let inside = self.jobs[job].gcx.clone();
-        let r = self.in_gen(inside, |_| Self::needs_result::<()>(&name, span));
+        let r = self.in_gen(inside, |s| match s.jobs[job].work {
+            Work::Fields { class, c } => s.no_field_type(class, c),
+            _ => Self::needs_result(&name, span),
+        });
+        self.t.untyped.retain(|_, own| *own != f);
         self.told(r);
         self.t.unknown.insert(f);
     }
 
     fn finish(&mut self, func: FuncId, done: Option<(crate::ir::Func, Fact)>) {
         let open = self.open.remove(&func).is_some();
+        self.t.untyped.retain(|_, own| *own != func);
         let Some((done, gives)) = done else {
             if open {
                 self.t.unknown.insert(func);
@@ -356,11 +364,11 @@ impl<'s> Check<'s> {
         returns: Returns<'s>,
         span: Span,
     ) -> C<(Vec<Stmt>, Ty, Fact)> {
-        let told = self.diags.len();
+        let failed = self.failed;
         self.f().returns.push(returns);
         let mut body = self.stmts(ss);
         let r = self.f().returns.pop().expect("the entry pushed above");
-        if self.diags.len() > told || !self.needs.is_empty() {
+        if self.failed > failed || !self.needs.is_empty() {
             return Err(Fail::Told);
         }
         if r.steps && r.want.is_some() {
@@ -540,7 +548,7 @@ impl<'s> Check<'s> {
     }
 }
 
-fn no_element(t: &Ty) -> bool {
+pub(crate) fn no_element(t: &Ty) -> bool {
     match t {
         Ty::Null(t, _) => no_element(t),
         Ty::Array(el, ..) => **el == Ty::Never,

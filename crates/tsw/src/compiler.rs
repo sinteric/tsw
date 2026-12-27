@@ -419,6 +419,9 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
     } else {
         lower::spelled(&mut ret.program, text.spelling, &alloc);
     }
+    if src[..text.own].contains("constructor") {
+        lower::as_fields(&mut ret.program, &alloc);
+    }
     lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
     if src[..text.own].contains(library::YIELD) {
         lower::one_by_one(&mut ret.program, &alloc);
