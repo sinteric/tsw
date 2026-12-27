@@ -395,15 +395,18 @@ fn an_async_call_is_refused_now_or_later() {
         let got: String = done(p.call_async("loaded", (6_i64,)));
         assert_eq!(got, "6 Denied|6 is over 5 가", "{e:?}");
         let t: Task<String> = waiting(p.call_async("loaded", (3_i64,)));
-        let got = done(p.refuse(t, Thrown::new("no such row")));
+        let got = done(p.refuse(t.waits()[0].ticket(), t, Thrown::new("no such row")));
         assert_eq!(got, "3 Error|no such row", "{e:?}");
         let t: Task<String> = waiting(p.call_async("loaded", (4_i64,)));
-        let t = waiting(p.complete(t, row(4)));
-        assert_eq!(t.waiting_on(), "push", "{e:?}");
-        let (r, scope) = p.refuse_with(7_u8, t, Thrown::named("Full", ""));
+        let t = waiting(p.complete(t.waits()[0].ticket(), t, row(4)));
+        assert_eq!(t.waits()[0].import(), "push", "{e:?}");
+        let (r, scope) = p.refuse_with(7_u8, t.waits()[0].ticket(), t, Thrown::named("Full", ""));
         assert_eq!((done(r), scope), ("4 Full|".to_owned(), 7), "{e:?}");
         let t: Task<String> = waiting(p.call_async("open", (3_i64,)));
-        let t = thrown(p.refuse(t, Thrown::new("gone")).map(|_| ()));
+        let t = thrown(
+            p.refuse(t.waits()[0].ticket(), t, Thrown::new("gone"))
+                .map(|_| ()),
+        );
         assert_eq!(line_of(&t), "const r = await load(n);", "{e:?}");
         let got: String = done(p.call_async("open", (0_i64,)));
         assert_eq!(got, "row 0", "{e:?}");
@@ -424,11 +427,13 @@ fn an_async_function_of_the_host_is_refused() {
         let t = thrown(p.call_async::<_, i64>("wait", (8_i64,)).map(|_| ()));
         assert_eq!(t.message, "8 is over 5 가", "{e:?}");
         let t: Task<i64> = waiting(p.call_async("wait", (2_i64,)));
-        let r = p.refuse_in::<Lent, _>(&mut 1, t, Thrown::new("late"));
+        let r = p.refuse_in::<Lent, _>(&mut 1, t.waits()[0].ticket(), t, Thrown::new("late"));
         assert_eq!(thrown(r.map(|_| ())).message, "late", "{e:?}");
         let mut other = program(e);
         let t: Task<i64> = waiting(p.call_async("wait", (2_i64,)));
-        let r = other.refuse(t, Thrown::new("late")).map(|_| ());
+        let r = other
+            .refuse(t.waits()[0].ticket(), t, Thrown::new("late"))
+            .map(|_| ());
         assert!(matches!(r, Err(Error::Type(_))), "{e:?}: {r:?}");
     }
 }

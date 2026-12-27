@@ -186,7 +186,10 @@ fn a_missing_value_waits_and_is_kept() {
         let Run::Waiting(task) = run else {
             panic!("{e:?}: the first load waits");
         };
-        let Run::Done(v) = p.complete(task, todo(1)).expect("complete") else {
+        let Run::Done(v) = p
+            .complete(task.waits()[0].ticket(), task, todo(1))
+            .expect("complete")
+        else {
             panic!("{e:?}: the second load is answered at once");
         };
         assert_eq!(v, "- friday 2", "{e:?}");

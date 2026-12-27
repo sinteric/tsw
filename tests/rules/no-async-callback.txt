@@ -1,1 +1,1 @@
-10:21: `load` is async: an array callback runs to the end without waiting; loop with `for (const x of xs)` and write `const v = await load(x);` inside [no-async-callback]
+10:21: `load` is async: an array method does not wait for its callback; begin all the calls and wait for them with `await Promise.all(xs.map(load))`, or go one by one with `for (const x of xs)` and `await load(x)` inside [no-async-callback]

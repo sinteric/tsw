@@ -127,6 +127,17 @@ limit. The stop point depends only on the program, its input and the budget,
 so wasmi, wasmtime and a browser stop at the same place. An `await` ends the
 call, so the budget covers the work between two awaits.
 
+In a program with `Promise.all` one call waits on several answers of the host,
+and the module says which one it means with a number. It exports a mutable i64
+global `__answer` (`tsw::ANSWER_GLOBAL`), and only such a module has it. The
+host reads it first thing in an async import: 0 for a wait outside a
+`Promise.all`, and otherwise the number that this answer goes by. When the
+answer is there, the host sets `__answer` to its number after `__reset` and
+calls `<name>$resume`. In the `[result]<name>` import it reads `__answer` again
+and gives the answer of that number. An async import that has its answer at once
+does the same, and one that refuses at once in such a module says that it is
+ready and throws in its `[result]` import.
+
 - **The language** → [`docs/rules.md`](docs/rules.md). Every rule has a
   program the compiler rejects and the fixed program it accepts, and the rule
   tests compile both.
@@ -339,6 +350,18 @@ call, so the budget covers the work between two awaits.
     `check/labels.rs` checks labels and every `break` and `continue`: one with a
     label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
     labelled statement or one round of its loop.
+    `Promise.all` is `Wait::All`: `check/together.rs` checks the list or the
+    `map` of calls and makes each one a `Kind::Begin`, which starts an async
+    function and gives its frame as a `tsw$Call`; `lib/together.ts` holds the
+    calls of a group, the answers asked for and the queue of the calls that go
+    on next, in the order in which JavaScript runs them, and
+    `write/together.rs` starts, wakes and reads a frame. The outermost group
+    runs the queue until it is empty and then waits for the host. Every async
+    frame of such a program starts with the fields of a `tsw$Call`; a program
+    without `Promise.all` has none of this. A function that only passes a call
+    on (`Check::passes`) takes no turn in the queue. `lower/together.rs`
+    makes `(x) => load(x)` in the `map` an async arrow and puts a `Promise.all`
+    inside another one into an async function of its own.
     An `await` is `Kind::Await` in what the checker gives, wherever it stands.
     `waits.rs` then takes each async function apart, so that every wait is a
     statement of its own (`StmtKind::Wait`): what was worked out before one goes
@@ -464,7 +487,11 @@ call, so the budget covers the work between two awaits.
     write, and a `name_type` of anything but a record or an enum. The `Host<T>` instantiates a `Program<T>`
     from an `Output` (`instantiate`, with the `compile` feature) or from the module's bytes alone (`instantiate_wasm(&wasm, data)`, which reads the interface
     and the trap sites from the module's own sections), which calls exports by name or through a
-    checked `Export`, starts async exports and resumes them with `complete`
+    checked `Export`, starts async exports and resumes them with
+    `complete(ticket, task, value)`, where `Task::waits` lists what the task
+    waits for, each a `Waiting` with its `ticket()` and `import()`: one, or
+    several with `Promise.all`, answered in any order; a ticket that the task
+    does not wait for is `Error::Type`
     (a task resumes even when a resource it waits on was freed meanwhile, and
     a use of that handle after the `await` stops the program; a task the host
     drops never resumes, the one way to cancel a call that waits),
@@ -475,7 +502,7 @@ call, so the budget covers the work between two awaits.
     called inside it share it); `budget_left` reads what the last call left,
     `None` when no budget was set, and `set_budget(None)` lifts the limit.
     `Program::call_with(scope, name, args)`, `run_with(scope, &kept, args)`,
-    `call_async_with`, `start_with` and `complete_with(scope, task, value)`
+    `call_async_with`, `start_with` and `complete_with(scope, ticket, task, value)`
     move a value of the embedder's (`'static`, `Send` or not) into the
     program for that one call or stretch of an async call and give it back
     with the result, `(result, scope)`, also when the call fails; a host
@@ -618,7 +645,7 @@ call, so the budget covers the work between two awaits.
     `name`, its `message`, the `site` of its `throw` and, with `call_stack`,
     the `stack`. A host function throws in the program by returning one,
     `Err(Thrown::new(message).into())`, or `Thrown::named(name, message)` for
-    a name other than `Error`; `Program::refuse(task, thrown)`, with
+    a name other than `Error`; `Program::refuse(ticket, task, thrown)`, with
     `refuse_with` and `refuse_in`, does so at the `await` of a waiting task.
     `Cx::call` and `Cx::run` give an error of the function they ran as
     `Error::Thrown` too: returned from the host function in the same call it
@@ -699,6 +726,10 @@ call, so the budget covers the work between two awaits.
     and of maps, sets and dates crossing to and from the host against lists and
     texts, from `crates/bench/apps/crossing.ts`
     (`cargo run --release -p bench --bin crossing`),
+    and of calls that wait for the host one after another against
+    `Promise.all`, answered at once and later, from
+    `crates/bench/apps/together.ts`
+    (`cargo run --release -p bench --bin together`),
     each on wasmi and wasmtime.
     `cargo run --release -p bench --bin compile` times the compiler itself on
     the samples, the corpus and the bench apps, and on programs of 100, 1,000
@@ -771,7 +802,10 @@ that `crates/harness/package-lock.json` pins.
   through an interface next to objects written as literals
   (`crates/harness/src/generator/members.rs`), and one in sixteen with
   generators that go over each other, leave early, throw and wait
-  (`crates/harness/src/generator/steps.rs`);
+  (`crates/harness/src/generator/steps.rs`), and one in sixteen with async
+  functions that begin others in `Promise.all`, written, mapped and inside each
+  other, change what they share, throw and are refused
+  (`crates/harness/src/generator/together.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -918,6 +952,15 @@ that `crates/harness/package-lock.json` pins.
   compaction, in a kept function, the budget and the memory of one without an
   end, and the place of a stop and of an error in one.
   `tests/corpus/generator*.ts` run them against Node.
+- `crates/tsw/tests/together.rs`: the errors and the fix of `Promise.all`, a
+  place without a value and a module without it.
+  `crates/tsw-host/tests/together.rs`: on wasmi and on wasmtime, answers that
+  come in any order with a compaction between them, the first error in time, a
+  stop in one of the calls, a wrong ticket, several tasks that wait side by
+  side, the budget, resources and function values that begin calls, a kept
+  function and the memory of a loop. `tests/corpus/together.ts` runs it against
+  Node with the order of every step. In both test hosts the answers of a call
+  that waits on several come in the same mixed order.
 - `crates/tsw/tests/console.rs`: what `console` refuses, the imports it makes
   and a world with and without them. `crates/tsw-host/tests/console.rs`: on
   wasmi and on wasmtime, a host that keeps the lines, before and after an

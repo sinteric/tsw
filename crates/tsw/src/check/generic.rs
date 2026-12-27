@@ -10,7 +10,7 @@ use crate::files::unsealed;
 use crate::ir::Target;
 use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 
-use crate::library::{PREFIX, call_name, shown};
+use crate::library::{ALL, PREFIX, call_name, shown};
 
 use super::collections::walks;
 use super::equal::MISSING;
@@ -132,7 +132,11 @@ impl<'s> Check<'s> {
                 ..GenCx::default()
             });
         }
-        if let Some(t) = args.iter().find(|t| matches!(t, Ty::Void | Ty::NullLit)) {
+        let no_value = |t: &&Ty| match t {
+            Ty::Void => *n != ALL,
+            t => **t == Ty::NullLit,
+        };
+        if let Some(t) = args.iter().find(no_value) {
             return fail(
                 span,
                 "void-is-not-a-value",

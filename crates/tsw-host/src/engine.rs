@@ -7,6 +7,7 @@ use tsw::{Item, TrapKind, TrapSite, Wit};
 
 use crate::abi::{self, Memory};
 use crate::error::{Error, LiveError, Stop, Thrown, Trap};
+use crate::host::Waiting;
 use crate::scope::Lent;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,10 +57,11 @@ pub(crate) enum Global {
     Depth,
     Stack,
     Thrown,
+    Answer,
 }
 
 impl Global {
-    pub(crate) const ALL: [Global; 7] = [
+    pub(crate) const ALL: [Global; 8] = [
         Global::Site,
         Global::LiveLo,
         Global::LiveHi,
@@ -67,6 +69,7 @@ impl Global {
         Global::Depth,
         Global::Stack,
         Global::Thrown,
+        Global::Answer,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -78,6 +81,7 @@ impl Global {
             Global::Depth => tsw::DEPTH_GLOBAL,
             Global::Stack => tsw::STACK_GLOBAL,
             Global::Thrown => tsw::THROWN_GLOBAL,
+            Global::Answer => tsw::ANSWER_GLOBAL,
         }
     }
 }
@@ -401,7 +405,8 @@ impl Resources {
 
 pub(crate) struct Rt {
     pub(crate) answer: Option<Result<crate::abi::Stash, Thrown>>,
-    pub(crate) waiting: Option<(String, u64)>,
+    pub(crate) answers: HashMap<i64, Result<crate::abi::Stash, Thrown>>,
+    pub(crate) waiting: Vec<Waiting>,
     pub(crate) next_ticket: u64,
     pub(crate) pending: Vec<(u32, Arc<Block>)>,
     pub(crate) keep_lifted: bool,
@@ -425,7 +430,8 @@ impl Rt {
     fn new(max_nested: u32) -> Rt {
         Rt {
             answer: None,
-            waiting: None,
+            answers: HashMap::new(),
+            waiting: Vec::new(),
             next_ticket: 0,
             pending: Vec::new(),
             keep_lifted: false,

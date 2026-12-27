@@ -50,9 +50,15 @@ fn run_async(e: Engine, out: &tsw::Output) -> i64 {
         match run {
             Run::Done(v) => return v,
             Run::Waiting(task) => {
-                let v: i64 = if task.waiting_on() == "f" { 10 } else { 100 };
+                let v: i64 = if task.waits()[0].import() == "f" {
+                    10
+                } else {
+                    100
+                };
                 p.data_mut().pending.clear();
-                run = p.complete(task, v).expect("completes");
+                run = p
+                    .complete(task.waits()[0].ticket(), task, v)
+                    .expect("completes");
             }
         }
     }

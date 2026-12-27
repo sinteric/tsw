@@ -49,7 +49,9 @@ impl<'a> Visit<'a> for Walk<'a> {
 
     fn expr(&mut self, x: &'a Expr) {
         match &x.kind {
-            Kind::Call(f, _) | Kind::Closure(f) | Kind::Generator(f, _) => self.uses.funcs.push(*f),
+            Kind::Call(f, _) | Kind::Begin(f, _) | Kind::Closure(f) | Kind::Generator(f, _) => {
+                self.uses.funcs.push(*f)
+            }
             Kind::Host(h, _) => self.uses.hosts.push(*h),
             Kind::Each(e) => self.back(&e.back),
             Kind::Walk(w) => self.back(&w.back),

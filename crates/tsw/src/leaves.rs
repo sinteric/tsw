@@ -10,7 +10,7 @@ use oxc_semantic::{NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
-use crate::library::PREFIX;
+use crate::library::{ALL, PREFIX};
 use crate::syntax::unparen;
 
 #[derive(Clone, Copy)]
@@ -95,6 +95,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
             AstKind::ArrowFunctionExpression(a) => {
                 let (at, from) = w.climb(n.id(), a.span);
                 match judge(w.use_at(at, from), &leaves) {
+                    _ if w.called_at_once(at, from) => f.todo.push(a.span),
                     Judged::Stays => f.todo.push(a.span),
                     Judged::Leaves(s) => {
                         out.why.insert(a.span.start, s);
@@ -509,7 +510,7 @@ impl<'s> Walk<'_, 's> {
     fn use_at(&self, at: NodeId, from: Span) -> Use {
         match self.sem.nodes().parent_kind(at) {
             AstKind::CallExpression(c) => {
-                if c.callee.span() == from {
+                if self.called_at_once(at, from) {
                     return Use::Stay;
                 }
                 match arg_at(&c.arguments, from) {
@@ -539,11 +540,35 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
+    fn called_at_once(&self, at: NodeId, from: Span) -> bool {
+        match self.sem.nodes().parent_kind(at) {
+            AstKind::CallExpression(c) => c.callee.span() == from,
+            _ => false,
+        }
+    }
+
+    fn begins_all(&self, at: NodeId) -> bool {
+        let nodes = self.sem.nodes();
+        let each = nodes.parent_id(at);
+        let (outer, from) = self.climb(each, nodes.get_node(each).kind().span());
+        let AstKind::CallExpression(c) = nodes.parent_kind(outer) else {
+            return false;
+        };
+        let Expression::StaticMemberExpression(m) = unparen(&c.callee) else {
+            return false;
+        };
+        m.property.name == "all"
+            && is_named(&m.object, "Promise")
+            && arg_at(&c.arguments, from) == Some(0)
+    }
+
     fn call_use(&self, at: NodeId, c: &CallExpression<'_>, i: usize, from: Span) -> Use {
         let call = c.span;
         match unparen(&c.callee) {
             Expression::StaticMemberExpression(m) if is_array_method(m.property.name.as_str()) => {
-                if i == 0 {
+                if i == 0 && self.begins_all(at) {
+                    self.param_use(ALL, 1, call)
+                } else if i == 0 {
                     Use::Stay
                 } else {
                     Use::Leave(from)

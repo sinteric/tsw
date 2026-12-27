@@ -9,7 +9,6 @@ use crate::layout::N_HELPERS;
 use crate::types::{Ro, StructDef, Ty};
 
 use super::Out;
-use super::asyncs::frame_head;
 use super::shape::{MAX_FLAT_PARAMS, Sig, is_compound};
 
 #[derive(Clone)]
@@ -99,6 +98,14 @@ impl<'c> Out<'c> {
         self.place_fns();
         self.fix_constants();
         let jobs = self.jobs(exports);
+        if self.together.is_some() {
+            let waits = jobs.iter().filter_map(|job| match job {
+                Job::AsyncBody(f) => Some(*f),
+                _ => None,
+            });
+            let steps = |f: &FuncId| matches!(self.func(*f).shape, Shape::Steps(_));
+            self.woken = waits.filter(|f| !steps(f)).collect();
+        }
         for (next, job) in (self.fb + N_HELPERS..).zip(jobs) {
             match job {
                 Job::Body(f) | Job::AsyncStart(f) => self.fn_at[f].idx = next,
@@ -152,7 +159,7 @@ impl<'c> Out<'c> {
     }
 
     fn new_frame(&mut self, name: &str, ret: &Ty) -> usize {
-        let def = StructDef::of(format!("{name}$frame"), frame_head(ret));
+        let def = StructDef::of(format!("{name}$frame"), self.frame_head(ret));
         self.t.structs.push(Rc::new(def));
         self.t.structs.len() - 1
     }
@@ -269,7 +276,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn value_frame(&mut self, ret: &Ty) -> usize {
         let name = format!("$frame<{}>", self.t.name(ret));
-        self.own_struct(name, frame_head(ret))
+        self.own_struct(name, self.frame_head(ret))
     }
 
     pub(crate) fn own_struct(&mut self, name: String, fields: Vec<(String, Ty)>) -> usize {

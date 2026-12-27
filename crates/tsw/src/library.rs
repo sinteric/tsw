@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
@@ -17,6 +17,7 @@ const FILES: [&str; 15] = [
     include_str!("../lib/regex.ts"),
     include_str!("../lib/string.ts"),
     include_str!("../lib/temporal.ts"),
+    include_str!("../lib/together.ts"),
 ];
 pub(crate) const CHARACTERS: &str = "tsw$Array$from$text";
 
@@ -39,6 +40,19 @@ pub(crate) const DATES: [&str; 6] = [
     "Instant",
     "ZonedDateTime",
     "Duration",
+];
+const PROMISE: &str = "tsw$Promise$";
+pub(crate) const ALL: &str = "tsw$Promise$all";
+const TOGETHER: [&str; 9] = [
+    "tsw$asks",
+    "tsw$asked",
+    "tsw$called",
+    "tsw$waits",
+    "tsw$again",
+    "tsw$ended",
+    "tsw$broke",
+    "tsw$begunAt",
+    "tsw$Promise$_given",
 ];
 pub(crate) const YIELD: &str = "yield";
 pub(crate) const GENERATOR: &str = "Generator";
@@ -164,7 +178,7 @@ impl Library {
         for (i, text) in texts.iter().enumerate() {
             let name = declared(text);
             out.by_name.insert(name, i);
-            if name.matches('$').count() > 1 {
+            if name.matches('$').count() > 1 && !name.starts_with(PROMISE) {
                 out.by_word.entry(shown(name)).or_default().push(i);
             }
         }
@@ -201,6 +215,9 @@ impl Library {
         let record = out.by_name[RECORD];
         let uses: Vec<Use> = RECORDS.iter().map(|n| whole(out.by_name[n])).collect();
         out.parts[record].uses.extend(uses);
+        let all = out.by_name[ALL];
+        let uses: Vec<Use> = TOGETHER.iter().map(|n| whole(out.by_name[n])).collect();
+        out.parts[all].uses.extend(uses);
         out
     }
 
@@ -311,6 +328,13 @@ fn library() -> &'static Library {
     LIBRARY.get_or_init(Library::read)
 }
 
+pub(crate) fn waits_for_all(src: &str) -> bool {
+    src.split("Promise").skip(1).any(|s| {
+        let member = s.trim_start().strip_prefix('.');
+        member.is_some_and(|s| s.trim_start().starts_with("all"))
+    })
+}
+
 pub(crate) fn used_by(src: &str) -> String {
     let lib = library();
     let mut used = vec![false; lib.parts.len()];
@@ -319,6 +343,9 @@ pub(crate) fn used_by(src: &str) -> String {
         .collect();
     if src.contains("**") {
         todo.push(whole(lib.by_name[POWER]));
+    }
+    if waits_for_all(src) {
+        todo.push(whole(lib.by_name[ALL]));
     }
     if src.contains("console") {
         todo.push(whole(lib.by_name[SHOWN]));

@@ -1,6 +1,6 @@
 use wasmparser::{Parser, Payload};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 pub(crate) const SECTION: &str = "tsw.abi";
 

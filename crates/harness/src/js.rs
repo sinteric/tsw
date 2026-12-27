@@ -1127,7 +1127,40 @@ impl Printer<'_> {
         Ok(())
     }
 
+    fn together(&mut self, args: &[Argument]) -> R {
+        let list = args.first().and_then(Argument::as_expression);
+        match list.map(Expression::get_inner_expression) {
+            Some(Expression::ArrayExpression(l)) => {
+                self.w("__all([");
+                for x in &l.elements {
+                    self.w("() => ");
+                    let x = x.as_expression().ok_or("a call in each place")?;
+                    self.paren(x)?;
+                    self.w(", ");
+                }
+                self.w("])");
+            }
+            Some(Expression::CallExpression(each)) => {
+                let Expression::StaticMemberExpression(m) = &each.callee else {
+                    return Err("only `map` gives calls to wait for".into());
+                };
+                self.w("__all_of(");
+                self.expr(&m.object)?;
+                self.w(", ");
+                self.arg(each.arguments.first().ok_or("`map` takes a function")?)?;
+                self.w(")");
+            }
+            _ => return Err("`Promise.all` takes a list".into()),
+        }
+        Ok(())
+    }
+
     fn call(&mut self, c: &CallExpression) -> R {
+        if let Expression::StaticMemberExpression(m) = &c.callee
+            && is_named(&m.object, "Promise")
+        {
+            return self.together(&c.arguments);
+        }
         if let Expression::StaticMemberExpression(m) = &c.callee
             && is_named(&m.object, "Array")
         {

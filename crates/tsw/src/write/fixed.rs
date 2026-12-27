@@ -11,9 +11,9 @@ use crate::ir::{
 use crate::types::{Num, Ro, Ty};
 use crate::visit::{each_expr, each_stmt};
 
-use super::Out;
 use super::errors::HEAD;
 use super::nums::MAX_EXACT;
+use super::{Out, Together};
 
 pub(crate) const FIXED_ROOM: usize = 1 << 20;
 
@@ -67,7 +67,7 @@ fn add_calls(f: &Func, out: &mut Vec<FuncId>) {
     });
     each_expr(f, |x| {
         let back = match &x.kind {
-            Kind::Call(f, _) | Kind::Closure(f) => return out.push(*f),
+            Kind::Call(f, _) | Kind::Begin(f, _) | Kind::Closure(f) => return out.push(*f),
             Kind::Each(e) => &e.back,
             Kind::Walk(w) => &w.back,
             _ => return,
@@ -109,6 +109,7 @@ impl<'c> Out<'c> {
             }
         }
         calls.extend(self.t.wires.values().flat_map(|w| [w.out, w.into]));
+        calls.extend(self.together.iter().flat_map(Together::written));
         while let Some(k) = calls.pop() {
             let f = self.func(k);
             if own(f) && seen.insert(k) {

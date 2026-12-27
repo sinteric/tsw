@@ -98,14 +98,14 @@ fn host(e: Engine) -> Host<bool> {
 }
 
 fn answer(p: &mut Program<bool>, task: Task<String>, k: i64, texts: &mut i64) -> Run<String> {
-    let r = match task.waiting_on() {
+    let r = match task.waits()[0].import() {
         "text" => {
             *texts += 1;
-            p.complete(task, text(k + *texts - 1))
+            p.complete(task.waits()[0].ticket(), task, text(k + *texts - 1))
         }
-        "point" => p.complete(task, point(k)),
-        "maybe" => p.complete(task, maybe(k)),
-        "tick" => p.complete(task, ()),
+        "point" => p.complete(task.waits()[0].ticket(), task, point(k)),
+        "maybe" => p.complete(task.waits()[0].ticket(), task, maybe(k)),
+        "tick" => p.complete(task.waits()[0].ticket(), task, ()),
         o => panic!("waits on {o}"),
     };
     r.expect("completes")
@@ -144,7 +144,7 @@ fn an_answer_of_the_wrong_shape_is_refused() {
         let Ok(Run::Waiting(task)) = p.call_async::<(i64,), String>("run", (3,)) else {
             panic!("{e:?}: does not wait");
         };
-        let r = p.complete(task, 5_i64);
+        let r = p.complete(task.waits()[0].ticket(), task, 5_i64);
         assert!(matches!(r, Err(Error::Type(_))), "{e:?}: {:?}", r.err());
     }
 }

@@ -7,8 +7,8 @@ use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
 use crate::types::{Nil, Ty};
 
-use super::Check;
 use super::widen::number_of;
+use super::{Check, Name};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fact {
@@ -205,6 +205,16 @@ impl Flow {
         }
     }
 
+    pub(crate) fn if_reached(&self, set: impl Iterator<Item = LocalId>) -> Flow {
+        if self.live {
+            return self.clone();
+        }
+        Flow {
+            filled: set.collect(),
+            ..Flow::start()
+        }
+    }
+
     pub(crate) fn knows_nothing(&self) -> bool {
         self.facts.is_empty()
     }
@@ -240,14 +250,9 @@ impl Flow {
         self
     }
 
-    pub(crate) fn with_values(&self, set: impl Iterator<Item = LocalId>) -> Flow {
-        let filled = if self.live {
-            self.filled.clone()
-        } else {
-            set.collect()
-        };
+    pub(crate) fn only_values(self) -> Flow {
         Flow {
-            filled,
+            filled: self.filled,
             ..Flow::start()
         }
     }
@@ -357,6 +362,15 @@ impl Check<'_> {
         if *t == Ty::Never && self.in_instance() {
             *flow = Flow::dead();
         }
+    }
+
+    pub(crate) fn flow_if_reached(&self) -> Flow {
+        let fr = self.fr();
+        let set = fr.names.values().filter_map(|n| match n {
+            Name::Var(v) if v.last > 0 => Some(v.id),
+            _ => None,
+        });
+        fr.flow.if_reached(set)
     }
 
     pub(crate) fn in_instance(&self) -> bool {

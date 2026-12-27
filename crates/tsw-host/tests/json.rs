@@ -393,7 +393,9 @@ fn values_go_on_after_an_await() {
                     asked += 1;
                     p.compact().expect("compacts");
                     let text = format!("{{\"name\":\"{asked}\",\"kids\":[]}}");
-                    run = p.complete(task, text).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, text)
+                        .expect("resumes");
                 }
             }
         };

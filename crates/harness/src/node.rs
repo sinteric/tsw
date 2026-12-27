@@ -49,10 +49,17 @@ impl Node {
         })
     }
 
-    pub fn run(&mut self, js: &str, calls: &[(&str, &[Value])]) -> Result<Vec<Reply>, String> {
+    pub fn run(
+        &mut self,
+        js: &str,
+        calls: &[(&str, &[Value], bool)],
+    ) -> Result<Vec<Reply>, String> {
         let calls: Vec<Json> = calls
             .iter()
-            .map(|(f, args)| json!({ "f": f, "args": args.iter().map(arg).collect::<Vec<_>>() }))
+            .map(|(f, args, waits)| {
+                let args: Vec<Json> = args.iter().map(arg).collect();
+                json!({ "f": f, "args": args, "waits": waits })
+            })
             .collect();
         let req = json!({ "js": js, "calls": calls });
         writeln!(self.input, "{req}").map_err(|e| format!("node stdin: {e}"))?;

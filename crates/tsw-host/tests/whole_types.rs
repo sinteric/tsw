@@ -349,7 +349,10 @@ fn an_answer_that_comes_later_holds_them() {
             Run::Waiting(t) => t,
             Run::Done(x) => panic!("{x}"),
         };
-        let Run::Done(got) = p.complete(task, (at, row())).unwrap() else {
+        let Run::Done(got) = p
+            .complete(task.waits()[0].ticket(), task, (at, row()))
+            .unwrap()
+        else {
             panic!("{e:?}: still waits");
         };
         let want = "2026-07-01T00:00:00 America/New_York 가 1.5 true 2026-12-26 18";

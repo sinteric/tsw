@@ -185,7 +185,9 @@ fn matches_go_on_after_an_await() {
                 Run::Waiting(task) => {
                     asked += 1;
                     p.compact().expect("compacts");
-                    run = p.complete(task, asked * 10).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, asked * 10)
+                        .expect("resumes");
                 }
             }
         };

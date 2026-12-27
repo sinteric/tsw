@@ -247,6 +247,24 @@ fn promised<'s>(t: &'s TSType<'s>) -> Option<&'s TSType<'s>> {
     }
 }
 
+fn gives_void(gives: &TSType<'_>, params: &[&str], binds: &mut Binds) -> bool {
+    let place = params.iter().position(|p| is_param(gives, p));
+    let free = place.filter(|i| binds[*i].is_none());
+    if let Some(i) = free {
+        binds[i] = Some(Bound::held(Ty::Void));
+    }
+    free.is_some()
+}
+
+fn is_param(t: &TSType<'_>, p: &str) -> bool {
+    match bare(t) {
+        TSType::TSTypeReference(r) => {
+            matches!(&r.type_name, TSTypeName::IdentifierReference(id) if id.name == p)
+        }
+        _ => false,
+    }
+}
+
 fn open<'s>(params: &[&'s str], binds: &Binds, also: fn(&Bound) -> bool) -> Vec<&'s str> {
     let all = params.iter().zip(binds);
     all.filter(|(_, b)| b.as_ref().is_none_or(also))
@@ -566,7 +584,9 @@ impl<'s> Check<'s> {
         if ret == Ty::Never {
             return always_throws(code.span());
         }
-        self.unify(gives, &Fact::bare(ret), takes.names(), binds, code.span())?;
+        if !code.asy() || ret != Ty::Void || !gives_void(gives, takes.names(), binds) {
+            self.unify(gives, &Fact::bare(ret), takes.names(), binds, code.span())?;
+        }
         Ok(Some(x))
     }
 
@@ -609,12 +629,6 @@ impl<'s> Check<'s> {
         binds: &mut Binds,
         (args, early): (&Args<'s>, &mut Early),
     ) -> Option<Expr> {
-        let is_param = |t: &TSType<'_>, p: &str| match bare(t) {
-            TSType::TSTypeReference(r) => {
-                matches!(&r.type_name, TSTypeName::IdentifierReference(id) if id.name == p)
-            }
-            _ => false,
-        };
         let gives = &f.return_type.type_annotation;
         let p = takes.names().iter().position(|p| is_param(gives, p))?;
         let have = binds[p].as_ref().filter(|b| !b.held)?.ty.clone();
@@ -804,6 +818,9 @@ impl<'s> Check<'s> {
         let gives = &f.return_type.type_annotation;
         let gives = promised(gives).filter(|_| sig.asy).unwrap_or(gives);
         if sig.ret == Ty::Void {
+            if sig.asy {
+                gives_void(gives, params, binds);
+            }
             return Ok(());
         }
         self.unify(gives, &Fact::bare(sig.ret.clone()), params, binds, span)

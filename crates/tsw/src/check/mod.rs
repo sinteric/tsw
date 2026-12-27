@@ -87,6 +87,7 @@ mod switch;
 mod targs;
 mod temporal;
 mod through;
+mod together;
 mod tries;
 mod tuples;
 mod typeofs;
@@ -102,6 +103,8 @@ pub(crate) use given::GIVEN;
 
 pub(crate) use regex::{MATCH, PATTERN};
 use through::Through;
+use together::Begins;
+pub(crate) use together::Together;
 pub(crate) use typeofs::{WORDS, none_word};
 pub(crate) use values::kept_in_env;
 pub(crate) use widen::mixed;
@@ -375,6 +378,9 @@ pub(crate) struct Check<'s> {
     pub(crate) open: HashMap<FuncId, usize>,
     pub(crate) open_methods: HashMap<FuncId, (usize, usize)>,
     pub(crate) through: Vec<Through>,
+    pub(crate) together: Option<Together>,
+    pub(crate) passes: HashSet<FuncId>,
+    pub(crate) beginners: HashMap<Begins, FuncId>,
     pub(crate) needs: Vec<FuncId>,
     pub(crate) typing: Option<usize>,
     pub(crate) field_values: HashMap<(usize, &'s str), &'s Expression<'s>>,
@@ -397,6 +403,7 @@ pub(crate) struct Check<'s> {
     pub(crate) again: bool,
     pub(crate) widenings: Widenings,
     pub(crate) slot: Option<(Span, bool)>,
+    pub(crate) places: Option<(Span, Vec<bool>)>,
     pub(crate) heads: HashMap<(usize, u32), Flow>,
     pub(crate) refused_loops: HashSet<(usize, u32)>,
     pub(crate) frames: Vec<Frame<'s>>,
@@ -415,6 +422,8 @@ pub(crate) struct Checked {
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
     pub(crate) widenings: Widenings,
     pub(crate) regexes: Vec<Regex>,
+    pub(crate) together: Option<Together>,
+    pub(crate) passes: HashSet<ir::FuncId>,
 }
 
 pub(crate) struct Input<'s> {
@@ -496,6 +505,9 @@ impl<'s> Check<'s> {
             open: HashMap::new(),
             open_methods: HashMap::new(),
             through: vec![],
+            together: None,
+            passes: HashSet::new(),
+            beginners: HashMap::new(),
             needs: vec![],
             typing: None,
             field_values: HashMap::new(),
@@ -518,6 +530,7 @@ impl<'s> Check<'s> {
             again: false,
             widenings: Widenings::new(),
             slot: None,
+            places: None,
             heads: HashMap::new(),
             refused_loops: HashSet::new(),
             frames: vec![],
@@ -548,6 +561,8 @@ impl<'s> Check<'s> {
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
             widenings: std::mem::take(&mut self.widenings),
             regexes: std::mem::take(&mut self.regexes),
+            together: self.together,
+            passes: std::mem::take(&mut self.passes),
         };
         out.named = named::name_types(self, &out);
         Ok(out)

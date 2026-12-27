@@ -43,7 +43,7 @@ pub(crate) fn made_for(checked: &Checked, on: &Ty) -> Vec<FuncId> {
     all.into_iter().map(|m| m.func).collect()
 }
 
-fn head(fields: &[(String, Ty)]) -> Vec<(String, Ty)> {
+pub(crate) fn flat(fields: &[(String, Ty)]) -> Vec<(String, Ty)> {
     let mut out = vec![];
     for (name, ty) in fields {
         match ty {
@@ -59,7 +59,7 @@ fn head(fields: &[(String, Ty)]) -> Vec<(String, Ty)> {
 
 impl<'c> Out<'c> {
     pub(crate) fn steps_frame(&mut self, f: FuncId, st: usize) -> usize {
-        let fields = head(self.t.fields(st));
+        let fields = flat(self.t.fields(st));
         let name = format!("{}${f}$steps", self.func(f).name);
         self.t.structs.push(StructDef::of(name, fields).into());
         self.t.structs.len() - 1
@@ -75,8 +75,8 @@ impl<'c> Out<'c> {
 
     pub(crate) fn head_len(&self, f: &Func) -> u32 {
         match f.shape {
-            Shape::Steps(st) => head(self.t.fields(st)).len() as u32,
-            _ => 1 + f.ret.slots(),
+            Shape::Steps(st) => flat(self.t.fields(st)).len() as u32,
+            _ => self.result_off() / 8 + f.ret.slots(),
         }
     }
 

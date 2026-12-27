@@ -243,9 +243,9 @@ impl<'c> Out<'c> {
             let mut params = vec![Ty::Fn(fk)];
             params.extend(sig.params.iter().cloned());
             self.lower_args(&params);
+            self.asks();
             self.call_host(host.idx);
-            self.e(I::I32Eqz);
-            self.suspend_if(k);
+            self.suspend_unless_ready(k);
             self.e(I::Else);
         }
         push(self);
@@ -287,9 +287,7 @@ impl<'c> Out<'c> {
         self.e(I::LocalGet(fp));
         self.e(I::LocalGet(sub));
         self.e(I::I32Store(ma(slots.sub, 2)));
-        self.e(I::LocalGet(sub));
-        self.not_done();
-        self.suspend_if(k);
+        self.suspend_for(sub, k);
     }
 
     fn resume_value(&mut self, host: bool, slots: Slots, k: i64) {
@@ -301,14 +299,18 @@ impl<'c> Out<'c> {
             self.e(I::If(BlockType::Empty));
         }
         let type_index = self.type_idx(vec![ValType::I32], vec![]);
-        self.frame_i32(slots.sub);
-        self.frame_i32(slots.func);
-        self.e(I::I32Load(ma(4, 2)));
-        self.e(I::CallIndirect {
-            type_index,
-            table_index: 0,
+        self.go_on_in(slots.sub, |s| {
+            s.frame_i32(slots.sub);
+            s.frame_i32(slots.func);
+            s.e(I::I32Load(ma(4, 2)));
+            s.e(I::CallIndirect {
+                type_index,
+                table_index: 0,
+            });
         });
-        self.passed_on(self.throws.value(slots.ty));
+        let throws = self.throws.value(slots.ty);
+        self.passed_on(throws);
+        self.sub_failed(slots.sub, throws);
         self.frame_i32(slots.sub);
         self.not_done();
         self.wait_again_if(k);

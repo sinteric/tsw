@@ -153,6 +153,15 @@ pub(crate) enum Wait {
     Host(HostId, Vec<Expr>),
     Value(Expr, Vec<Expr>),
     Yield(Expr),
+    All(Box<Together>),
+    Group(Expr),
+}
+
+pub(crate) struct Together {
+    pub(crate) begin: Vec<Stmt>,
+    pub(crate) group: Expr,
+    pub(crate) ended: Expr,
+    pub(crate) gives: Expr,
 }
 
 pub(crate) enum Place {
@@ -314,6 +323,7 @@ pub(crate) enum Kind {
     TypeOf(Box<Expr>),
     ErrorText(Box<Expr>),
     Await(Box<Wait>),
+    Begin(FuncId, Vec<Expr>),
     Generator(FuncId, Vec<LocalId>),
 }
 
@@ -443,6 +453,12 @@ pub(crate) enum Lib {
     Found,
     Spend,
     Resume,
+    Turns,
+    Turn,
+    Answer,
+    Answered,
+    Wake,
+    Given,
     ToBits,
     FromBits,
     Bytes(ByteOp),

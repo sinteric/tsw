@@ -115,6 +115,7 @@ impl<'s> Check<'s> {
         for t in std::mem::take(&mut self.through) {
             let func = self.through_func(&t);
             self.done[t.func] = Some(func);
+            self.passes.insert(t.func);
         }
     }
 
@@ -179,7 +180,9 @@ impl<'s> Check<'s> {
             call if sig.asy => Kind::Await(Box::new(call)),
             Wait::Call(f, args) => Kind::Call(f, args),
             Wait::Value(f, args) => Kind::CallValue(Box::new(f), args),
-            Wait::Yield(_) => unreachable!("a call gives nothing over"),
+            Wait::Yield(_) | Wait::All(_) | Wait::Group(_) => {
+                unreachable!("a method is one call")
+            }
             Wait::Host(..) => unreachable!("a method is of the program"),
         };
         let x = Expr::new(kind, ret.clone(), NOWHERE);

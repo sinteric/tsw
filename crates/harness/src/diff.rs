@@ -202,9 +202,12 @@ impl Checker {
         let exports = exports(&out.interface);
         let calls =
             run_wasm(&mut prog, &exports, args_for, &mut report).map_err(|e| fail(e, &js))?;
-        let req: Vec<(&str, &[Value])> = calls
+        let req: Vec<(&str, &[Value], bool)> = calls
             .iter()
-            .map(|c| (c.export.name.as_str(), c.args.as_slice()))
+            .map(|c| {
+                let waits = c.mode == Mode::Suspend;
+                (c.export.name.as_str(), c.args.as_slice(), waits)
+            })
             .collect();
         let answers = self
             .node

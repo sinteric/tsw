@@ -21,7 +21,7 @@ pub use engine::Engine;
 pub use error::{Error, HostError, Stop, Thrown, Trap};
 pub use host::{
     Answer, Async, Cx, DEFAULT_NESTED, FnRet, GuestFn, Host, HostFn, IntoAsyncFunc, IntoFunc, Kept,
-    Res, Resource, Ticket,
+    Res, Resource, Ticket, Waiting,
 };
 pub use indexmap;
 pub use jiff;

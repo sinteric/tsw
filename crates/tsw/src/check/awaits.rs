@@ -10,8 +10,10 @@ use super::calls::{is_fn, no_type_args, plain_call};
 use super::flow::Fact;
 use super::rest::Args;
 use super::targs::{Around, Early};
+use super::together::adds_no_wait;
 use super::{C, Check, Fail, Name, fail, fail_fix};
 
+pub(crate) const ALL_OR_EACH: &str = "begin all the calls and wait for them with `await Promise.all(xs.map((x) => load(x)))`, or go one by one with `for (const x of xs)` and `await` inside";
 const AWAIT_IN_ASYNC: &str = "await-in-async";
 pub(crate) type Waited = (Wait, Fact);
 
@@ -27,6 +29,15 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn unawaited<T>(&self, span: Span, shown: &str, method: bool) -> C<T> {
+        if !self.can_wait() && self.fr().asy {
+            return fail(
+                span,
+                AWAIT_IN_ASYNC,
+                format!(
+                    "`{shown}` is async, and this function inside is not: make it `async`; an array method does not wait for its callback, so there {ALL_OR_EACH}"
+                ),
+            );
+        }
         if !self.can_wait() {
             return fail(
                 span,
@@ -106,15 +117,18 @@ impl<'s> Check<'s> {
             }
             _ => return direct_call(a.span),
         };
+        if let Some(all) = self.all_awaited(c)? {
+            return Ok(all);
+        }
         let args = Args::of(&c.arguments);
-        let (wait, Fact { ty: ret, known }) = self.waited(a, c, &args)?;
+        let (wait, Fact { ty: ret, known }) = self.waited(Some(a), c, &args)?;
         self.note_num(a.span, &ret);
         Ok(Expr::new(Kind::Await(Box::new(wait)), ret, a.span).with(known))
     }
 
-    fn waited(
+    pub(crate) fn waited(
         &mut self,
-        a: &'s AwaitExpression<'s>,
+        a: Option<&'s AwaitExpression<'s>>,
         c: &'s CallExpression<'s>,
         args: &Args<'s>,
     ) -> C<Waited> {
@@ -133,7 +147,7 @@ impl<'s> Check<'s> {
                         Some(key) => return self.wait_named(a, c, key, args),
                         None => {
                             let got = self.wait_generic(k, c, args)?;
-                            return got.map_or_else(|| not_async(a, c, n), Ok);
+                            return got.map_or_else(|| self.not_async(a, c, n), Ok);
                         }
                     },
                     Some(Name::Var(v)) => {
@@ -169,7 +183,7 @@ impl<'s> Check<'s> {
 
     fn wait_named(
         &mut self,
-        a: &'s AwaitExpression<'s>,
+        a: Option<&'s AwaitExpression<'s>>,
         c: &'s CallExpression<'s>,
         n: &'s str,
         args: &Args<'s>,
@@ -198,7 +212,7 @@ impl<'s> Check<'s> {
         let sig = self.target_sig(target);
         let n = shown(n);
         if !sig.asy {
-            return not_async(a, c, n);
+            return self.not_async(a, c, n);
         }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
@@ -208,7 +222,7 @@ impl<'s> Check<'s> {
 
     fn wait_member(
         &mut self,
-        a: &'s AwaitExpression<'s>,
+        a: Option<&'s AwaitExpression<'s>>,
         c: &'s CallExpression<'s>,
         m: &'s StaticMemberExpression<'s>,
         args: &Args<'s>,
@@ -221,7 +235,7 @@ impl<'s> Check<'s> {
         if let Some(k) = self.asked_method(&on.ty, method, m.span) {
             let (func, out, sig) = self.asked_call(c, m, (on, k), args)?;
             if !sig.asy {
-                return not_async(a, c, method);
+                return self.not_async(a, c, method);
             }
             return Ok((Wait::Call(func, out), Fact::bare(sig.ret.clone())));
         }
@@ -244,7 +258,7 @@ impl<'s> Check<'s> {
         let called = self.method_sig((c, m), &on.ty, args, None)?;
         let (target, sig, fills) = (called.target, called.sig, called.fills);
         if !sig.asy {
-            return not_async(a, c, method);
+            return self.not_async(a, c, method);
         }
         let gives = self.result_of(target)?;
         let shown = format!("`{method}`");
@@ -280,6 +294,23 @@ impl<'s> Check<'s> {
         let out = self.arguments(&shown, fills.as_ref(), ps, args, early, c.span)?;
         Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
     }
+
+    fn not_async<T>(
+        &self,
+        a: Option<&'s AwaitExpression<'s>>,
+        c: &'s CallExpression<'s>,
+        name: &str,
+    ) -> C<T> {
+        let Some(a) = a.filter(|a| !adds_no_wait(a)) else {
+            return self.not_begun(c, name);
+        };
+        fail_fix(
+            c.span,
+            "await-async-only",
+            format!("`{name}` is not async: call it without `await`"),
+            Some((Span::new(a.span.start, c.span.start), String::new())),
+        )
+    }
 }
 
 fn wait_on(target: Target, args: Vec<Expr>) -> Wait {
@@ -302,14 +333,5 @@ fn no_async_method<T>(on: &str, method: &str, span: Span) -> C<T> {
         span,
         "known-method",
         format!("{on} has no async method `{method}`"),
-    )
-}
-
-fn not_async<T>(a: &AwaitExpression<'_>, c: &CallExpression<'_>, name: &str) -> C<T> {
-    fail_fix(
-        c.span,
-        "await-async-only",
-        format!("`{name}` is not async: call it without `await`"),
-        Some((Span::new(a.span.start, c.span.start), String::new())),
     )
 }

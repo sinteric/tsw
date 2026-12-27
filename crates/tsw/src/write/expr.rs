@@ -87,6 +87,7 @@ impl<'c> Out<'c> {
             Kind::Each(each) => self.each(each, &x.ty),
             Kind::Walk(w) => self.walk(w),
             Kind::Lib(lib, args) => self.lib(*lib, args, x),
+            Kind::Begin(f, args) => self.begin(*f, args),
             Kind::Call(f, args) => {
                 if let Some(at) = self.fixed_at(*f) {
                     self.e(I::I32Const(at));
@@ -391,6 +392,9 @@ impl<'c> Out<'c> {
             Lib::Found => self.found(args),
             Lib::Spend => self.spend(),
             Lib::Resume => self.resume(&args[0]),
+            Lib::Turns | Lib::Turn | Lib::Answer | Lib::Answered => self.turns(lib, args),
+            Lib::Wake => self.wake(&args[0]),
+            Lib::Given => self.given_by(&args[0], &x.ty),
             Lib::ToBits => {
                 self.expr(&args[0]);
                 self.e(I::I64ReinterpretF64);

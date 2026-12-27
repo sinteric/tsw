@@ -424,6 +424,9 @@ interface PromiseConstructor {
   new <T>(
     run: (done: (value: T | PromiseLike<T>) => void, failed: (reason?: any) => void) => void,
   ): Promise<T>;
+  all<T extends readonly Promise<unknown>[] | []>(
+    calls: T,
+  ): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }>;
 }
 
 declare const Promise: PromiseConstructor;

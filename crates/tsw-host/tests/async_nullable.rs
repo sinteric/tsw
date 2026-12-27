@@ -245,19 +245,19 @@ fn guessed(k: i64) -> Val {
 }
 
 fn answer<R: tsw_host::Ret>(p: &mut Program<St>, task: Task<R>, k: i64) -> Run<R> {
-    let r = match task.waiting_on() {
-        "num" => p.complete(task, num(k)),
-        "rate" => p.complete(task, rate(k)),
-        "yes" => p.complete(task, yes(k)),
-        "mode" => p.complete(task, mode(k)),
-        "amount" => p.complete(task, amount(k)),
+    let r = match task.waits()[0].import() {
+        "num" => p.complete(task.waits()[0].ticket(), task, num(k)),
+        "rate" => p.complete(task.waits()[0].ticket(), task, rate(k)),
+        "yes" => p.complete(task.waits()[0].ticket(), task, yes(k)),
+        "mode" => p.complete(task.waits()[0].ticket(), task, mode(k)),
+        "amount" => p.complete(task.waits()[0].ticket(), task, amount(k)),
         "pick" => {
             let f = if has_file(k) {
                 Some(p.new_res(File { size: k * 10 }).expect("file"))
             } else {
                 None
             };
-            p.complete(task, f)
+            p.complete(task.waits()[0].ticket(), task, f)
         }
         "[method]Win.choose" => {
             let f = if has_file(k + 1) {
@@ -265,9 +265,9 @@ fn answer<R: tsw_host::Ret>(p: &mut Program<St>, task: Task<R>, k: i64) -> Run<R
             } else {
                 None
             };
-            p.complete(task, f)
+            p.complete(task.waits()[0].ticket(), task, f)
         }
-        "guess" => p.complete(task, Some(guessed(k))),
+        "guess" => p.complete(task.waits()[0].ticket(), task, Some(guessed(k))),
         o => panic!("waits on {o}"),
     };
     r.expect("completes")
@@ -376,14 +376,18 @@ fn an_answer_that_does_not_fit_the_nullable_result_is_refused() {
         let Ok(Run::Waiting(task)) = p.call_async::<(i64,), Option<i64>>("findNum", (2,)) else {
             panic!("{e:?}: does not wait");
         };
-        let r = p.complete(task, 5_i64);
+        let r = p.complete(task.waits()[0].ticket(), task, 5_i64);
         assert!(matches!(r, Err(Error::Type(_))), "{e:?}: {:?}", r.err());
         let Ok(Run::Waiting(task)) =
             p.call_async::<Vec<Val>, Option<Val>>("findGuess", vec![Val::S64(2)])
         else {
             panic!("{e:?}: does not wait");
         };
-        let r = p.complete(task, Some(Val::Option(Some(Box::new(Val::Bool(true))))));
+        let r = p.complete(
+            task.waits()[0].ticket(),
+            task,
+            Some(Val::Option(Some(Box::new(Val::Bool(true))))),
+        );
         assert!(matches!(r, Err(Error::Type(_))), "{e:?}: {:?}", r.err());
     }
 }

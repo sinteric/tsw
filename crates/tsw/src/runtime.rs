@@ -1,10 +1,10 @@
 use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::layout::{
-    F_ALLOC, F_FWD, F_GC, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UTF8, G_DEPTH, G_ERROR, G_FROM_HI,
-    G_FROM_LO, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RBASE,
-    G_RHI, G_RLO, G_RMODE, G_SITE, G_THROWN, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT, RET_AREA,
-    STR_HEAD, TID_FWD, TID_RAW, ma,
+    F_ALLOC, F_FWD, F_GC, F_RESET, F_RSCAN, F_SCAN, F_SIZE, F_UTF8, G_ERROR, G_FROM_HI, G_FROM_LO,
+    G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX, G_INBOX_LEN, G_LIVE_HI, G_LIVE_LO, G_RBASE, G_RHI,
+    G_RLO, G_RMODE, G_SITE, G_THROWN, G_TO, MAX_BYTES, MAX_UNITS, PACK_BIT, RET_AREA, STR_HEAD,
+    TID_FWD, TID_RAW, ma,
 };
 use crate::sites::TrapKind;
 
@@ -257,7 +257,7 @@ pub(crate) fn reloc_helpers(fb: u32, rscan: WFunction) -> Vec<WFunction> {
     out
 }
 
-fn reset_fn(call_stack: bool) -> WFunction {
+fn reset_fn(also: &[I<'static>]) -> WFunction {
     let mut b = vec![
         I::GlobalGet(G_HEAP_BASE),
         I::GlobalSet(G_HEAP),
@@ -272,9 +272,7 @@ fn reset_fn(call_stack: bool) -> WFunction {
         I::I32Const(0),
         I::GlobalSet(G_THROWN),
     ];
-    if call_stack {
-        b.extend([I::I32Const(0), I::GlobalSet(G_DEPTH)]);
-    }
+    b.extend_from_slice(also);
     b.push(I::End);
     build(0, b)
 }
@@ -542,12 +540,12 @@ pub(crate) fn helpers(
     fb: u32,
     scan: WFunction,
     rscan: WFunction,
-    call_stack: bool,
+    also_reset: &[I<'static>],
 ) -> Vec<WFunction> {
     let mut out = vec![
         alloc_fn(),
         reserve_fn(fb),
-        reset_fn(call_stack),
+        reset_fn(also_reset),
         fwd_fn(),
         scan,
         gc_fn(fb),

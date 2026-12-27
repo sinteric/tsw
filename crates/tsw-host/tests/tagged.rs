@@ -319,7 +319,7 @@ fn an_async_answer_is_a_tagged_union() {
             panic!("{e:?}: fetch did not wait");
         };
         match p
-            .complete(task, Length::Share { value: 0.5 })
+            .complete(task.waits()[0].ticket(), task, Length::Share { value: 0.5 })
             .expect("complete")
         {
             Run::Done(v) => assert_eq!(v, 50.0, "{e:?}"),

@@ -96,9 +96,12 @@ fn answered(p: &mut Program<Asked>, mut run: Run<String>) -> String {
                             n: 0,
                             tags: vec![name.to_owned(), "row".to_owned()],
                         };
-                        p.complete(task, row).expect("goes on")
+                        p.complete(task.waits()[0].ticket(), task, row)
+                            .expect("goes on")
                     }
-                    None => p.complete(task, word.len() as i64).expect("goes on"),
+                    None => p
+                        .complete(task.waits()[0].ticket(), task, word.len() as i64)
+                        .expect("goes on"),
                 };
             }
         }
@@ -131,11 +134,16 @@ fn a_host_that_refuses_in_the_middle_leaves_the_rest_undone() {
         let Run::Waiting(task) = run else {
             panic!("it waits");
         };
-        let Run::Waiting(task) = p.complete(task, 5_i64).expect("goes on") else {
+        let Run::Waiting(task) = p
+            .complete(task.waits()[0].ticket(), task, 5_i64)
+            .expect("goes on")
+        else {
             panic!("it waits again");
         };
         p.compact().expect("compacts");
-        let run = p.refuse(task, Thrown::new("closed")).expect("goes on");
+        let run = p
+            .refuse(task.waits()[0].ticket(), task, Thrown::new("closed"))
+            .expect("goes on");
         assert_eq!(answered(&mut p, run), "k1k1k1 1 closed 5", "{e:?}");
     }
 }
@@ -148,7 +156,8 @@ fn a_stop_after_a_wait_names_its_own_place() {
         let Run::Waiting(task) = run else {
             panic!("it waits");
         };
-        let Err(Error::Trap(trap)) = p.complete::<i64, i64>(task, 7) else {
+        let Err(Error::Trap(trap)) = p.complete::<i64, i64>(task.waits()[0].ticket(), task, 7)
+        else {
             panic!("an index past the end stops the program");
         };
         let site = trap.site.expect("it has a place");
@@ -173,7 +182,9 @@ fn a_loop_whose_test_waits_gets_the_budget_anew_after_each_wait() {
                 Run::Done(n) => break n,
                 Run::Waiting(task) => {
                     asked += 1;
-                    run = p.complete(task, 1_i64).expect("goes on");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, 1_i64)
+                        .expect("goes on");
                 }
             }
         };

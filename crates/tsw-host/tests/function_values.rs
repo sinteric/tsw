@@ -221,10 +221,14 @@ export async function go(): Promise<i64> {
             match r {
                 Run::Done(v) => break v,
                 Run::Waiting(task) => {
-                    assert_eq!(task.waiting_on(), "fetch", "{e:?}");
+                    assert_eq!(task.waits()[0].import(), "fetch", "{e:?}");
                     p.data_mut().pending.clear();
                     r = p
-                        .complete(task, answers.next().expect("two waits"))
+                        .complete(
+                            task.waits()[0].ticket(),
+                            task,
+                            answers.next().expect("two waits"),
+                        )
                         .expect("resumes");
                 }
             }
@@ -301,8 +305,10 @@ export function go(): void {
         let Run::Waiting(task) = p.start(&k, ()).expect("starts") else {
             panic!("{e:?}: done before its wait");
         };
-        assert_eq!(task.waiting_on(), "fetch", "{e:?}");
-        let got = p.complete(task, 41_i64).expect("resumes");
+        assert_eq!(task.waits()[0].import(), "fetch", "{e:?}");
+        let got = p
+            .complete(task.waits()[0].ticket(), task, 41_i64)
+            .expect("resumes");
         assert_eq!(got.done(), Some(42), "{e:?}");
     }
 }

@@ -139,7 +139,7 @@ fn resumes_async(p: &mut Program<St>) -> bool {
                 let Some((_, k)) = p.data_mut().tickets.pop() else {
                     return false;
                 };
-                match p.complete(task, k * 7) {
+                match p.complete(task.waits()[0].ticket(), task, k * 7) {
                     Ok(next) => run = next,
                     Err(_) => return false,
                 }

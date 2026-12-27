@@ -22,6 +22,7 @@ impl<'a> Visit<'a> for Look {
     fn expr(&mut self, x: &'a Expr) {
         self.changes |= match &x.kind {
             Kind::Call(..)
+            | Kind::Begin(..)
             | Kind::Host(..)
             | Kind::CallValue(..)
             | Kind::Inline(..)
@@ -34,6 +35,7 @@ impl<'a> Visit<'a> for Look {
                 | Lib::Resize
                 | Lib::Copy
                 | Lib::Resume
+                | Lib::Wake
                 | Lib::Forget,
                 _,
             ) => true,

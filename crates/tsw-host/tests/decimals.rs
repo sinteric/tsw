@@ -252,7 +252,10 @@ fn decimals_cross_as_values_and_async_answers() {
         else {
             panic!("{e:?}: fetch did not wait");
         };
-        match p.complete(task, dec("0.005")).expect("complete") {
+        match p
+            .complete(task.waits()[0].ticket(), task, dec("0.005"))
+            .expect("complete")
+        {
             Run::Done(v) => assert_eq!(v, "1.005", "{e:?}"),
             _ => panic!("{e:?}: fetch did not finish"),
         }

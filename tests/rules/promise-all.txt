@@ -1,0 +1,2 @@
+4:49: this waits before the others begin: leave out `await`, `Promise.all` waits for the call [promise-all]
+fix 4:49: `await ` -> ``

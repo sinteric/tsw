@@ -158,7 +158,10 @@ fn an_async_host_function_takes_a_left_out_argument() {
         let Run::Waiting(task) = run.expect("starts") else {
             panic!("the first call waits");
         };
-        let Run::Done(got) = p.complete(task, "x".to_owned()).expect("runs") else {
+        let Run::Done(got) = p
+            .complete(task.waits()[0].ticket(), task, "x".to_owned())
+            .expect("runs")
+        else {
             panic!("the second answer is given at once");
         };
         assert_eq!(got, "x Some(Sent)");

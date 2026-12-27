@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use wasmtime::{
     Caller, Config, Engine, Extern, Instance, Linker, Module, OptLevel, Store, Trap, Val, ValType,
     WasmTy,
@@ -88,8 +90,9 @@ impl Kept {
 struct Host {
     kept: Vec<(Kept, i32)>,
     ready: bool,
-    pending: Option<Pending>,
-    result: i64,
+    pending: Vec<(i64, Pending)>,
+    steps: usize,
+    answers: HashMap<i64, Given>,
     slots: Vec<Option<(Kind, i64)>>,
     free: Vec<i32>,
     owned: Vec<i32>,
@@ -97,9 +100,14 @@ struct Host {
     strict: bool,
     reported: Vec<i32>,
     anys: Vec<Shaped>,
-    reply: Option<Shaped>,
-    refused: Option<i64>,
     said: Vec<String>,
+}
+
+#[derive(Default)]
+struct Given {
+    value: i64,
+    refused: Option<i64>,
+    rows: Option<Shaped>,
 }
 
 #[derive(Debug)]
@@ -266,35 +274,62 @@ impl Host {
         self.reported.push(h);
     }
 
-    fn answer(&mut self, p: Pending) -> i64 {
+    fn answer(&mut self, place: i64, p: Pending) {
+        let mut given = Given::default();
         match p {
-            Pending::Num(k) => num(k),
+            Pending::Num(k) => given.value = num(k),
             Pending::Asked(k) => {
-                self.refused = is_refused(k).then_some(k);
-                num(k)
+                given.refused = is_refused(k).then_some(k);
+                given.value = num(k);
             }
-            Pending::Rate(r) => rate(r),
-            Pending::Res(kind, k) => i64::from(self.new_res(kind, k)),
-            Pending::Rows(n) => {
-                self.reply = Some(shaped::rows(n));
-                0
-            }
+            Pending::Rate(r) => given.value = rate(r),
+            Pending::Res(kind, k) => given.value = i64::from(self.new_res(kind, k)),
+            Pending::Rows(n) => given.rows = Some(shaped::rows(n)),
+        }
+        if self.answers.insert(place, given).is_some() {
+            self.misuse
+                .get_or_insert_with(|| format!("two answers for the call {place}"));
         }
     }
 
-    fn call(&mut self, p: Pending) -> i32 {
-        if self.ready {
-            self.result = self.answer(p);
-            1
-        } else {
-            if self.pending.is_some() {
-                self.misuse
-                    .get_or_insert_with(|| "two host calls pending in one task".into());
-            }
-            self.pending = Some(p);
-            0
+    fn answer_one(&mut self) -> Option<i64> {
+        if self.pending.is_empty() {
+            return None;
         }
+        let at = (self.steps * 7 + 3) % self.pending.len();
+        self.steps += 1;
+        let (place, p) = self.pending.remove(at);
+        self.answer(place, p);
+        Some(place)
     }
+}
+
+fn answer_place(c: &mut Caller<'_, Host>) -> i64 {
+    let g = c
+        .get_export(tsw::ANSWER_GLOBAL)
+        .and_then(Extern::into_global);
+    g.and_then(|g| g.get(&mut *c).i64()).unwrap_or(0)
+}
+
+fn asked(c: &mut Caller<'_, Host>, p: Pending) -> i32 {
+    let place = answer_place(c);
+    let host = c.data_mut();
+    if host.ready {
+        host.answer(place, p);
+        return 1;
+    }
+    host.pending.push((place, p));
+    0
+}
+
+fn given(c: &mut Caller<'_, Host>) -> Given {
+    let place = answer_place(c);
+    let host = c.data_mut();
+    host.answers.remove(&place).unwrap_or_else(|| {
+        host.misuse
+            .get_or_insert_with(|| format!("no answer for the call {place}"));
+        Given::default()
+    })
 }
 
 fn slot(h: i32) -> usize {
@@ -359,11 +394,11 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     l.func_wrap("host", "getRate", |_: Caller<'_, Host>, r: i64| rate(r))
         .map_err(e)?;
     l.func_wrap("host", "loadNum", |mut c: Caller<'_, Host>, k: i64| {
-        c.data_mut().call(Pending::Num(k))
+        asked(&mut c, Pending::Num(k))
     })
     .map_err(e)?;
     l.func_wrap("host", "fetchRate", |mut c: Caller<'_, Host>, r: i64| {
-        c.data_mut().call(Pending::Rate(r))
+        asked(&mut c, Pending::Rate(r))
     })
     .map_err(e)?;
     l.func_wrap(
@@ -379,23 +414,24 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     )
     .map_err(e)?;
     l.func_wrap("host", "askLater", |mut c: Caller<'_, Host>, k: i64| {
-        c.data_mut().call(Pending::Asked(k))
+        asked(&mut c, Pending::Asked(k))
     })
     .map_err(e)?;
     l.func_wrap(
         "host",
         "[result]askLater",
         |mut c: Caller<'_, Host>| -> wasmtime::Result<i64> {
-            if let Some(k) = c.data_mut().refused.take() {
+            let given = given(&mut c);
+            if let Some(k) = given.refused {
                 refuse(&mut c, k)?;
                 return Ok(0);
             }
-            Ok(c.data().result)
+            Ok(given.value)
         },
     )
     .map_err(e)?;
     for f in ["[result]loadNum", "[result]fetchRate"] {
-        l.func_wrap("host", f, |c: Caller<'_, Host>| c.data().result)
+        l.func_wrap("host", f, |mut c: Caller<'_, Host>| given(&mut c).value)
             .map_err(e)?;
     }
     for (kind, name, methods) in KINDS {
@@ -411,12 +447,14 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
             format!("fetch{name}")
         };
         l.func_wrap("host", &load, move |mut c: Caller<'_, Host>, k: i64| {
-            c.data_mut().call(Pending::Res(kind, k))
+            asked(&mut c, Pending::Res(kind, k))
         })
         .map_err(e)?;
-        l.func_wrap("host", &format!("[result]{load}"), |c: Caller<'_, Host>| {
-            i32::try_from(c.data().result).unwrap_or(0)
-        })
+        l.func_wrap(
+            "host",
+            &format!("[result]{load}"),
+            |mut c: Caller<'_, Host>| i32::try_from(given(&mut c).value).unwrap_or(0),
+        )
         .map_err(e)?;
         for m in methods {
             l.func_wrap(
@@ -672,7 +710,9 @@ impl Program {
             .map_err(|e| CallError::Harness(e.to_string()))?;
         let h = self.store.data_mut();
         h.ready = mode == Mode::Ready;
-        h.pending = None;
+        h.pending.clear();
+        h.answers.clear();
+        h.steps = 0;
         h.misuse = None;
         h.strict = false;
         h.reported.clear();
@@ -895,8 +935,10 @@ impl Program {
 
     fn run_kept_async(&mut self, at: (usize, Kept), round: usize) -> Result<Value, Fail> {
         self.reset()?;
-        let ready = self.store.data().ready;
-        self.store.data_mut().ready = round.is_multiple_of(2);
+        let h = self.store.data_mut();
+        h.pending.clear();
+        h.answers.clear();
+        let ready = std::mem::replace(&mut h.ready, round.is_multiple_of(2));
         let out = self.drive_kept_async(at, round);
         self.store.data_mut().ready = ready;
         out
@@ -915,17 +957,12 @@ impl Program {
                 let out = self.invoke(&format!("{start}$result"), &[Val::I32(fp)])?;
                 return self.value_of(&out, kind.ret());
             }
-            let Some(p) = self.store.data_mut().pending.take() else {
-                return Err(Fail::Harness(
-                    "a kept async function suspended without a pending host call".into(),
-                ));
-            };
             let (off, blob) = self.suspend(fp)?;
             self.compact(round.saturating_sub(1))?;
-            let v = self.store.data_mut().answer(p);
-            self.store.data_mut().result = v;
+            let place = self.next_answer()?;
             scramble = scramble.wrapping_add(0x5b);
             fp = self.restore(&blob, off, scramble)?;
+            self.set_place(place)?;
             self.invoke(&format!("{start}$resume"), &[Val::I32(fp)])?;
         }
     }
@@ -1111,6 +1148,17 @@ impl Program {
         }
     }
 
+    fn next_answer(&mut self) -> Result<i64, Fail> {
+        let place = self.store.data_mut().answer_one();
+        place.ok_or_else(|| Fail::Harness("suspended without a pending host call".into()))
+    }
+
+    fn set_place(&mut self, place: i64) -> Result<(), Fail> {
+        let g = self.inst.get_global(&mut self.store, tsw::ANSWER_GLOBAL);
+        g.map_or(Ok(()), |g| g.set(&mut self.store, Val::I64(place)))
+            .map_err(|e| Fail::Harness(e.to_string()))
+    }
+
     fn call_async(&mut self, ex: &Export, args: &[Value]) -> Result<Value, Fail> {
         self.reset()?;
         let a = self.vals_of(args)?;
@@ -1121,16 +1169,11 @@ impl Program {
                 let out = self.invoke(&format!("{}$result", ex.name), &[Val::I32(fp)])?;
                 return self.value_of(&out, ex.ret);
             }
-            let Some(p) = self.store.data_mut().pending.take() else {
-                return Err(Fail::Harness(
-                    "suspended without a pending host call".into(),
-                ));
-            };
             let (off, blob) = self.suspend(fp)?;
-            let v = self.store.data_mut().answer(p);
-            self.store.data_mut().result = v;
+            let place = self.next_answer()?;
             scramble = scramble.wrapping_add(0x5b);
             fp = self.restore(&blob, off, scramble)?;
+            self.set_place(place)?;
             self.invoke(&format!("{}$resume", ex.name), &[Val::I32(fp)])?;
         }
     }

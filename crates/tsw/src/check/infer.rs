@@ -12,6 +12,7 @@ use crate::types::{FnSig, Ty};
 
 use super::decl::Work;
 use super::flow::Fact;
+use super::together::adds_no_wait;
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, Returns, fail};
 
@@ -53,6 +54,13 @@ impl<'s> Code<'s> {
             Code::Fn(f) => f.r#async,
             Code::Arrow(f, _) => f.r#async,
         }
+    }
+
+    pub(crate) fn passes(self) -> bool {
+        let Code::Arrow(f, _) = self else {
+            return false;
+        };
+        matches!(f.body.as_expression(), Some(Expression::AwaitExpression(a)) if adds_no_wait(a))
     }
 
     pub(crate) fn generator(self) -> bool {

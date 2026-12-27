@@ -212,7 +212,9 @@ fn a_kept_function_and_an_await_keep_what_generics_made() {
                 Run::Waiting(task) => {
                     p.compact().expect("compacts");
                     let next = answers.next().expect("two questions");
-                    run = p.complete(task, next).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, next)
+                        .expect("resumes");
                 }
             }
         };
@@ -266,7 +268,9 @@ fn generic_methods_and_local_generics_live_past_their_call() {
                 Run::Waiting(task) => {
                     p.compact().expect("compacts");
                     let next = answers.next().expect("two questions");
-                    run = p.complete(task, next).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, next)
+                        .expect("resumes");
                 }
             }
         };

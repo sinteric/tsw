@@ -90,7 +90,7 @@ impl<'c> Out<'c> {
         if let (Some(fp), Some(x)) = (frame.map(|a| a.fp), x) {
             self.e(I::LocalGet(fp));
             self.expr(x);
-            self.store(&x.ty, 8);
+            self.store(&x.ty, self.result_off());
             self.leave(&Ty::Void);
             return;
         }

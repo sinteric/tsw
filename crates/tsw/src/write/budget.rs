@@ -20,19 +20,24 @@ struct UserBody {
 }
 
 impl Made {
-    pub(crate) fn of(code: &[I<'static>], locals: &[ValType], entry: Option<Span>) -> Made {
+    pub(crate) fn of(
+        code: &[I<'static>],
+        locals: &[ValType],
+        entry: Option<Span>,
+        wakes: usize,
+    ) -> Made {
         let mut calls = vec![];
-        let mut indirect = false;
+        let mut indirect = 0;
         for i in code {
             match i {
                 I::Call(f) => calls.push(*f),
-                I::CallIndirect { .. } => indirect = true,
+                I::CallIndirect { .. } => indirect += 1,
                 _ => {}
             }
         }
         Made {
             calls,
-            indirect,
+            indirect: indirect > wakes,
             user: entry.map(|span| UserBody {
                 span,
                 locals: locals.to_vec(),

@@ -172,7 +172,9 @@ fn a_kept_function_and_an_await_keep_the_object_that_a_key_reads() {
                 Run::Waiting(task) => {
                     p.compact().expect("compacts");
                     let next = answers.next().expect("three questions");
-                    run = p.complete(task, next).expect("resumes");
+                    run = p
+                        .complete(task.waits()[0].ticket(), task, next)
+                        .expect("resumes");
                 }
             }
         };

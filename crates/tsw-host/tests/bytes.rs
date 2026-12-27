@@ -210,7 +210,10 @@ fn bytes_live_on_in_a_kept_function_and_after_a_wait() {
             panic!("it waits");
         };
         p.compact().expect("compacts");
-        let Run::Done(got) = p.complete(task, ()).expect("resumes") else {
+        let Run::Done(got) = p
+            .complete(task.waits()[0].ticket(), task, ())
+            .expect("resumes")
+        else {
             panic!("it ends");
         };
         assert_eq!(got, "안녕 😀", "{e:?}");
