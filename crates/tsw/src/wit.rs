@@ -5,6 +5,7 @@ use crate::trees::Tree;
 use crate::world::{Names, WorldType};
 
 pub(crate) const WIT_DEPTH: usize = 64;
+pub(crate) const WIT_SIZE: usize = 1 << 22;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Wit {

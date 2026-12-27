@@ -6,7 +6,7 @@ use wasmparser::{BinaryReader, Parser, Payload};
 use crate::kinds::Kinds;
 use crate::trees::Tree;
 use crate::wit::{
-    Choices, DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, Wit,
+    Choices, DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, WIT_SIZE, Wit,
 };
 use crate::world::WorldType;
 
@@ -227,13 +227,22 @@ fn code(w: &Wit) -> u8 {
 
 struct Reader<'a> {
     r: BinaryReader<'a>,
-    tables: Vec<Arc<[Wit]>>,
+    tables: Vec<Table>,
+    in_table: bool,
+    read: usize,
+}
+
+struct Table {
+    defs: Arc<[Wit]>,
+    size: usize,
 }
 
 fn decode(data: &[u8]) -> Option<Interface> {
     let mut r = Reader {
         r: BinaryReader::new(data, 0),
         tables: vec![],
+        in_table: false,
+        read: 0,
     };
     if r.count()? != INTERFACE_FORMAT {
         return None;
@@ -261,6 +270,11 @@ fn decode(data: &[u8]) -> Option<Interface> {
 impl Reader<'_> {
     fn count(&mut self) -> Option<u32> {
         self.r.read_var_u32().ok()
+    }
+
+    fn grown(&mut self, by: usize) -> Option<()> {
+        self.read = self.read.saturating_add(by);
+        (self.read <= WIT_SIZE).then_some(())
     }
 }
 
@@ -338,21 +352,33 @@ fn read_all(r: &mut Reader<'_>, depth: usize) -> Option<Vec<Wit>> {
 fn read_tree(r: &mut Reader<'_>, depth: usize) -> Option<Tree> {
     let table = r.count()? as usize;
     if table == r.tables.len() {
-        r.tables.push(Arc::from([]));
+        r.tables.push(Table {
+            defs: Arc::from([]),
+            size: 0,
+        });
+        let before = r.read;
+        let around = std::mem::replace(&mut r.in_table, true);
         let defs = read_all(r, depth)?;
+        r.in_table = around;
         if !Tree::whole(&defs) {
             return None;
         }
-        r.tables[table] = defs.into();
+        r.tables[table] = Table {
+            defs: defs.into(),
+            size: r.read - before,
+        };
+    } else {
+        r.grown(r.tables.get(table)?.size)?;
     }
     let at = r.count()? as usize;
-    Tree::among(r.tables.get(table)?, at)
+    Tree::among(&r.tables[table].defs, at)
 }
 
 fn read_wit(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
     if depth > WIT_DEPTH {
         return None;
     }
+    r.grown(1)?;
     let inner = |r: &mut Reader<'_>| read_wit(r, depth + 1).map(Box::new);
     Some(match r.r.read_u8().ok()? {
         0 => Wit::S64,
@@ -405,7 +431,7 @@ fn read_wit(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
         27 => Wit::Date(DateKind::named(&text(r)?)?),
         29 => Wit::Union(Kinds::in_order(read_all(r, depth + 1)?)),
         30 => Wit::Tree(read_tree(r, depth + 1)?),
-        31 => Wit::Node(r.count()?),
+        31 if r.in_table => Wit::Node(r.count()?),
         _ => return None,
     })
 }

@@ -1,4 +1,4 @@
-use tsw::{DateKind, Field, FuncType, Interface, Item, MapKind, Wit, WorldType};
+use tsw::{DateKind, Field, FuncType, Interface, Item, Kinds, MapKind, Wit, WorldType};
 use wasm_encoder::{CustomSection, Encode, Section};
 
 const SRC: &str = r#"
@@ -38,6 +38,17 @@ fn named(ws: Vec<Wit>) -> Vec<Field> {
     ws.into_iter().enumerate().map(name).collect()
 }
 
+fn trees() -> Vec<Wit> {
+    let list = |w| Wit::List(Box::new(w));
+    let leaf = Wit::Record(vec![Field::new("up", Wit::Option(Box::new(Wit::Node(0))))]);
+    let part = Wit::Record(vec![
+        Field::new("leaf", Wit::Node(0)),
+        Field::new("blocks", list(Wit::Node(2))),
+    ]);
+    let block = Wit::Union(Kinds::new([Wit::String, Wit::Node(1)]));
+    Wit::close_all(&[leaf, part, block]).expect("whole types")
+}
+
 fn every_wit() -> Interface {
     let rec = Wit::Record(vec![
         Field::new("a", Wit::S32),
@@ -63,6 +74,10 @@ fn every_wit() -> Interface {
                     map(MapKind::Record),
                     map(MapKind::Partial),
                     Wit::Tuple(DateKind::ALL.map(Wit::Date).to_vec()),
+                    Wit::Union(Kinds::new([Wit::F64, Wit::String, rec.clone()])),
+                    trees()[0].clone(),
+                    trees()[1].clone(),
+                    Wit::Option(Box::new(trees()[2].clone())),
                 ]),
                 result: None,
                 is_async: true,
@@ -252,6 +267,35 @@ fn a_broken_section_reads_as_none() {
         d
     };
     let deep = nested(10_000);
+    let taking = |types: &[Vec<u8>]| {
+        let mut d = vec![format, 1];
+        "f".encode(&mut d);
+        types.len().encode(&mut d);
+        for t in types {
+            "x".encode(&mut d);
+            d.push(0);
+            d.extend(t);
+        }
+        d.extend([0, 0, 0, 0, 0]);
+        d
+    };
+    let own = |k: u8, more: &[u8]| {
+        let mut w = vec![30, k, 1, 22, 1 + u8::from(!more.is_empty()) * 2, 7, 31, 0];
+        w.extend(more);
+        w.push(0);
+        w
+    };
+    let doubled = |n: u8| -> Vec<Vec<u8>> {
+        let later = (1..n).map(|k| own(k, &[30, k - 1, 0, 30, k - 1, 0]));
+        std::iter::once(own(0, &[])).chain(later).collect()
+    };
+    for (what, types) in [
+        ("a tree", vec![own(0, &[])]),
+        ("trees that hold a few others", doubled(10)),
+    ] {
+        let read = tsw::read_interface(&with_section(&out.wasm, &taking(&types)));
+        assert!(read.is_some(), "{what}");
+    }
     for (what, data) in [
         ("cut short", cut),
         ("a byte after the end", extra),
@@ -259,6 +303,21 @@ fn a_broken_section_reads_as_none() {
         ("a count past the data", huge),
         ("lists nested past the limit", deep),
         ("no bytes", vec![]),
+        ("a type of a tree outside it", taking(&[vec![31, 0]])),
+        ("a tree that was never written", taking(&[vec![30, 1, 0]])),
+        (
+            "a tree past its last type",
+            taking(&[vec![30, 0, 1, 22, 1, 7, 31, 0, 1]]),
+        ),
+        (
+            "a type past the tree's last",
+            taking(&[vec![30, 0, 1, 22, 1, 7, 31, 1, 0]]),
+        ),
+        (
+            "a tree of no object",
+            taking(&[vec![30, 0, 1, 7, 31, 0, 0]]),
+        ),
+        ("trees that double what they hold", taking(&doubled(60))),
     ] {
         let wasm = with_section(&out.wasm, &data);
         assert_eq!(tsw::read_interface(&wasm), None, "{what}");

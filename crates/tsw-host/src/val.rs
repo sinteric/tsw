@@ -765,6 +765,70 @@ fn lower_fields(
 
 impl Val {
     pub fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        match w {
+            Wit::List(_) => r.list(w, Val::lift).map(Val::List),
+            Wit::Option(_) => {
+                let v = r.option(w, Val::lift)?;
+                Ok(Val::Option(v.map(Box::new)))
+            }
+            Wit::Record(_) => Val::lift_fields(r, w).map(Val::Record),
+            Wit::Tagged(..) => r.tagged(w, |k, w, r| {
+                let fs = Val::lift_fields(r, w)?;
+                Ok(Val::Tagged(k.to_owned(), fs))
+            }),
+            Wit::Tuple(_) => Val::lift_tuple(r, w),
+            Wit::Set(_) => Val::lift_set(r, w),
+            Wit::Map(..) => Val::lift_map(r, w),
+            Wit::Union(_) => r.union(w, |_, w, r| Val::lift(r, w)),
+            Wit::Tree(_) | Wit::Node(_) => r.tree(w, Val::lift),
+            Wit::Date(kind) => Val::lift_date(*kind, r, w),
+            _ => Val::lift_plain(r, w),
+        }
+    }
+
+    fn lift_fields(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Vec<(String, Val)>, Error> {
+        let mut out = Vec::new();
+        r.record(w, |name, w, r| {
+            let v = Val::lift(r, w)?;
+            out.push((name.to_owned(), v));
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    fn lift_tuple(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        let mut out = Vec::new();
+        r.tuple(w, |w, r| {
+            out.push(Val::lift(r, w)?);
+            Ok(())
+        })?;
+        Ok(Val::Tuple(out))
+    }
+
+    fn lift_set(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        let keys = r.set(w, Val::lift)?;
+        each_once(keys.iter())?;
+        Ok(Val::Set(keys))
+    }
+
+    fn lift_map(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        let entries = r.map(w, &mut Val::lift, &mut Val::lift)?;
+        each_once(entries.iter().map(|(k, _)| k))?;
+        Ok(Val::Map(entries))
+    }
+
+    fn lift_date(kind: DateKind, r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
+        Ok(match kind {
+            DateKind::PlainDate => Val::PlainDate(r.plain_date(w)?),
+            DateKind::PlainTime => Val::PlainTime(r.plain_time(w)?),
+            DateKind::PlainDateTime => Val::PlainDateTime(r.plain_date_time(w)?),
+            DateKind::Instant => Val::Instant(r.instant(w)?),
+            DateKind::ZonedDateTime => Val::ZonedDateTime(r.zoned_date_time(w)?),
+            DateKind::Duration => Val::Duration(r.duration(w)?.fieldwise()),
+        })
+    }
+
+    fn lift_plain(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Val, Error> {
         Ok(match w {
             Wit::S8 => Val::S8(r.s8(w)?),
             Wit::S16 => Val::S16(r.s16(w)?),
@@ -782,55 +846,43 @@ impl Val {
             Wit::Enum(..) => Val::Enum(r.case(w)?.to_owned()),
             Wit::Choice(c) if c.base() == Wit::S64 => Val::S64(r.s64(w)?),
             Wit::Choice(_) => Val::F64(r.f64(w)?),
-            Wit::String => Val::String(r.string(w)?),
-            Wit::List(_) => Val::List(r.list(w, Val::lift)?),
-            Wit::Record(_) => {
-                let mut out = Vec::new();
-                r.record(w, |name, w, r| {
-                    out.push((name.to_owned(), Val::lift(r, w)?));
-                    Ok(())
-                })?;
-                Val::Record(out)
-            }
-            Wit::Option(_) => Val::Option(r.option(w, Val::lift)?.map(Box::new)),
-            Wit::Tuple(_) => {
-                let mut out = Vec::new();
-                r.tuple(w, |w, r| {
-                    out.push(Val::lift(r, w)?);
-                    Ok(())
-                })?;
-                Val::Tuple(out)
-            }
-            Wit::Set(_) => {
-                let keys = r.set(w, Val::lift)?;
-                each_once(keys.iter())?;
-                Val::Set(keys)
-            }
-            Wit::Map(..) => {
-                let entries = r.map(w, &mut Val::lift, &mut Val::lift)?;
-                each_once(entries.iter().map(|(k, _)| k))?;
-                Val::Map(entries)
-            }
-            Wit::Date(DateKind::PlainDate) => Val::PlainDate(r.plain_date(w)?),
-            Wit::Date(DateKind::PlainTime) => Val::PlainTime(r.plain_time(w)?),
-            Wit::Date(DateKind::PlainDateTime) => Val::PlainDateTime(r.plain_date_time(w)?),
-            Wit::Date(DateKind::Instant) => Val::Instant(r.instant(w)?),
-            Wit::Date(DateKind::ZonedDateTime) => Val::ZonedDateTime(r.zoned_date_time(w)?),
-            Wit::Date(DateKind::Duration) => Val::Duration(r.duration(w)?.fieldwise()),
             Wit::Handle(_) => Val::Handle(r.handle(w)?),
             Wit::Func(_) => Val::Func(r.func(w)?),
-            Wit::Tagged(..) => r.tagged(w, |k, w, r| {
-                let Val::Record(fs) = Val::lift(r, w)? else {
-                    return Err(Error::ty("a case's fields are a record"));
-                };
-                Ok(Val::Tagged(k.to_owned(), fs))
-            })?,
-            Wit::Union(_) => r.union(w, |_, w, r| Val::lift(r, w))?,
-            Wit::Tree(_) | Wit::Node(_) => r.tree(w, Val::lift)?,
+            w => Val::String(r.string(w)?),
         })
     }
 
     pub fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
+        match (w, self) {
+            (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),
+            (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
+            (Wit::Record(fs), Val::Record(vs)) if known_fields(fs, vs) => {
+                lower_fields(fs, vs, w, wr)
+            }
+            (Wit::Tagged(_, _, cs), Val::Tagged(k, vs)) if let Some(fs) = case_for(cs, k, vs) => {
+                wr.tagged(w, k, |w, wr| lower_fields(fs, vs, w, wr))
+            }
+            (Wit::Tuple(ws), Val::Tuple(vs)) if ws.len() == vs.len() => {
+                let mut vs = vs.iter();
+                wr.tuple(w, |w, wr| vs.next().map_or(Ok(()), |v| v.lower(w, wr)))
+            }
+            (Wit::Set(_), Val::Set(vs)) if apart(vs.iter()) => wr.set(w, vs.iter(), Val::lower),
+            (Wit::Map(..), Val::Map(es)) if apart(es.iter().map(|(k, _)| k)) => wr.map(
+                w,
+                es.iter().map(|(k, v)| (k, v)),
+                &mut Val::lower,
+                &mut Val::lower,
+            ),
+            (Wit::Union(_), v) => {
+                let own = class_of(v);
+                wr.union(w, &|c| own == Some(c), |w, wr| v.lower(w, wr))
+            }
+            (Wit::Tree(_) | Wit::Node(_), v) => wr.tree(w, |w, wr| v.lower(w, wr)),
+            _ => self.lower_plain(w, wr),
+        }
+    }
+
+    fn lower_plain(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
         match (w, self) {
             (Wit::S8, Val::S8(x)) => wr.s8(w, *x),
             (Wit::S16, Val::S16(x)) => wr.s16(w, *x),
@@ -847,22 +899,6 @@ impl Val {
             (Wit::Places, Val::Places(n)) => wr.places(w, *n),
             (Wit::Enum(..), Val::Enum(x)) => wr.case(w, x),
             (Wit::String, Val::String(s)) => wr.string(w, s),
-            (Wit::List(_), Val::List(xs)) => wr.list(w, xs.iter(), Val::lower),
-            (Wit::Record(fs), Val::Record(vs)) if known_fields(fs, vs) => {
-                lower_fields(fs, vs, w, wr)
-            }
-            (Wit::Option(_), Val::Option(o)) => wr.option(w, o.as_deref(), Val::lower),
-            (Wit::Tuple(ws), Val::Tuple(vs)) if ws.len() == vs.len() => {
-                let mut vs = vs.iter();
-                wr.tuple(w, |w, wr| vs.next().map_or(Ok(()), |v| v.lower(w, wr)))
-            }
-            (Wit::Set(_), Val::Set(vs)) if apart(vs.iter()) => wr.set(w, vs.iter(), Val::lower),
-            (Wit::Map(..), Val::Map(es)) if apart(es.iter().map(|(k, _)| k)) => wr.map(
-                w,
-                es.iter().map(|(k, v)| (k, v)),
-                &mut Val::lower,
-                &mut Val::lower,
-            ),
             (Wit::Date(_), Val::PlainDate(d)) => wr.plain_date(w, *d),
             (Wit::Date(_), Val::PlainTime(t)) => wr.plain_time(w, *t),
             (Wit::Date(_), Val::PlainDateTime(t)) => wr.plain_date_time(w, *t),
@@ -871,19 +907,19 @@ impl Val {
             (Wit::Date(_), Val::Duration(s)) => wr.duration(w, &s.0),
             (Wit::Handle(_), Val::Handle(h)) => wr.handle(w, *h),
             (Wit::Func(_), Val::Func(f)) => wr.func(w, f),
-            (Wit::Tagged(_, _, cs), Val::Tagged(k, vs))
-                if let Some((_, fs)) = cs.iter().find(|(c, fs)| c == k && known_fields(fs, vs)) =>
-            {
-                wr.tagged(w, k, |w, wr| lower_fields(fs, vs, w, wr))
-            }
-            (Wit::Union(_), v) => {
-                let own = class_of(v);
-                wr.union(w, &|c| own == Some(c), |w, wr| v.lower(w, wr))
-            }
-            (Wit::Tree(_) | Wit::Node(_), v) => wr.tree(w, |w, wr| v.lower(w, wr)),
             _ => Err(Error::ty(format!("{self:?} does not fit {w:?}"))),
         }
     }
+}
+
+fn case_for<'c>(
+    cs: &'c [(String, Vec<Field>)],
+    kind: &str,
+    vs: &[(String, Val)],
+) -> Option<&'c [Field]> {
+    let mut all = cs.iter();
+    all.find(|(k, fs)| k == kind && known_fields(fs, vs))
+        .map(|(_, fs)| &fs[..])
 }
 
 fn names<'a>(xs: impl Iterator<Item = &'a String>) -> Option<HashSet<&'a str>> {
