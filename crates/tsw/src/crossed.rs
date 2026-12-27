@@ -6,7 +6,7 @@ pub(crate) struct Crossed<'t> {
     t: &'t Types,
     pub(crate) fns: Vec<usize>,
     pub(crate) owns: Vec<usize>,
-    seen: Vec<Ty>,
+    pub(crate) seen: Vec<Ty>,
 }
 
 pub(crate) fn fns_among<'t>(t: &'t Types, ts: impl IntoIterator<Item = &'t Ty>) -> Vec<usize> {
@@ -77,9 +77,10 @@ impl<'t> Crossed<'t> {
                 }
                 self.all(types.fields(*i).iter().map(|(_, t)| t));
             }
+            Ty::Mix(all) if self.first(t.plain()) => self.all(&**all),
             Ty::Union(u, _) | Ty::Cases(u, _, _) if self.first(Ty::Union(*u, Ro::Mut)) => {
                 for v in &types.unions[*u].variants {
-                    self.all(types.fields(*v).iter().map(|(_, t)| t));
+                    self.ty(&Ty::Struct(*v, Ro::Mut));
                 }
             }
             _ => {}

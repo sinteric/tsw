@@ -311,6 +311,13 @@ impl Ty {
         }
     }
 
+    pub(crate) fn whole(&self) -> Ty {
+        match self {
+            Ty::Cases(u, ..) => Ty::Union(*u, Ro::Mut),
+            t => t.plain(),
+        }
+    }
+
     pub(crate) fn readonly(&self) -> bool {
         match self {
             Ty::Struct(_, r) | Ty::Union(_, r) | Ty::Cases(_, _, r) => *r == Ro::Deep,

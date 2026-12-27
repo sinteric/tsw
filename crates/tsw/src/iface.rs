@@ -1,12 +1,16 @@
+use std::sync::Arc;
+
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
+use crate::kinds::Kinds;
+use crate::trees::Tree;
 use crate::wit::{
     Choices, DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, Wit,
 };
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 7;
+pub const INTERFACE_FORMAT: u32 = 8;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -55,168 +59,196 @@ pub fn write_interface(wasm: &[u8], iface: &Interface) -> Vec<u8> {
     out
 }
 
+#[derive(Default)]
+struct Writer {
+    out: Vec<u8>,
+    tables: Vec<Arc<[Wit]>>,
+}
+
 fn encode(iface: &Interface) -> Vec<u8> {
-    let mut out = Vec::new();
-    INTERFACE_FORMAT.encode(&mut out);
+    let mut w = Writer::default();
+    INTERFACE_FORMAT.encode(&mut w.out);
     for items in [&iface.imports, &iface.exports] {
-        count(items.len(), &mut out);
+        w.count(items.len());
         for it in items {
-            it.name.as_str().encode(&mut out);
-            func(&it.func, &mut out);
-            texts(&it.hosts, &mut out);
+            w.text(&it.name);
+            w.func(&it.func);
+            w.texts(&it.hosts);
         }
     }
-    count(iface.types.len(), &mut out);
+    w.count(iface.types.len());
     for t in &iface.types {
-        t.name.as_str().encode(&mut out);
-        texts(&t.type_params, &mut out);
-        wit(&t.ty, &mut out);
+        w.text(&t.name);
+        w.texts(&t.type_params);
+        w.wit(&t.ty);
     }
-    out
+    w.out
 }
 
-fn texts(all: &[String], out: &mut Vec<u8>) {
-    count(all.len(), out);
-    for t in all {
-        t.as_str().encode(out);
+impl Writer {
+    fn text(&mut self, t: &str) {
+        t.encode(&mut self.out);
     }
-}
 
-fn fields(fs: &[Field], out: &mut Vec<u8>) {
-    count(fs.len(), out);
-    for f in fs {
-        f.name.as_str().encode(out);
-        out.push(u8::from(f.is_optional()));
-        wit(&f.ty, out);
-    }
-}
-
-fn type_name(n: Option<&String>, out: &mut Vec<u8>) {
-    out.push(u8::from(n.is_some()));
-    if let Some(n) = n {
-        n.as_str().encode(out);
-    }
-}
-
-fn func(f: &FuncType, out: &mut Vec<u8>) {
-    fields(&f.params, out);
-    match &f.result {
-        Some(x) => {
-            out.push(1);
-            wit(x, out);
+    fn texts(&mut self, all: &[String]) {
+        self.count(all.len());
+        for t in all {
+            self.text(t);
         }
-        None => out.push(0),
     }
-    out.push(u8::from(f.is_async));
+
+    fn flag(&mut self, on: bool) {
+        self.out.push(u8::from(on));
+    }
+
+    fn fields(&mut self, fs: &[Field]) {
+        self.count(fs.len());
+        for f in fs {
+            self.text(&f.name);
+            self.flag(f.is_optional());
+            self.wit(&f.ty);
+        }
+    }
+
+    fn type_name(&mut self, n: Option<&String>) {
+        self.flag(n.is_some());
+        if let Some(n) = n {
+            self.text(n);
+        }
+    }
+
+    fn func(&mut self, f: &FuncType) {
+        self.fields(&f.params);
+        self.flag(f.result.is_some());
+        if let Some(x) = &f.result {
+            self.wit(x);
+        }
+        self.flag(f.is_async);
+    }
+
+    fn count(&mut self, n: usize) {
+        u32::try_from(n).unwrap_or(u32::MAX).encode(&mut self.out);
+    }
+
+    fn all(&mut self, ws: &[Wit]) {
+        self.count(ws.len());
+        for w in ws {
+            self.wit(w);
+        }
+    }
+
+    fn tree(&mut self, t: &Tree) {
+        let known = self.tables.iter().position(|d| Arc::ptr_eq(d, t.table()));
+        self.count(known.unwrap_or(self.tables.len()));
+        if known.is_none() {
+            self.tables.push(Arc::clone(t.table()));
+            self.all(t.defs());
+        }
+        self.count(t.at());
+    }
+
+    fn wit(&mut self, w: &Wit) {
+        self.out.push(code(w));
+        match w {
+            Wit::List(x) | Wit::Option(x) | Wit::Set(x) => self.wit(x),
+            Wit::Record(fs) => self.fields(fs),
+            Wit::Handle(n) => self.text(n),
+            Wit::Func(f) => self.func(f),
+            Wit::Enum(n, ms) => {
+                self.type_name(n.as_ref());
+                self.texts(ms);
+            }
+            Wit::Choice(c) => {
+                self.wit(&c.base());
+                self.count(c.values().len());
+                for v in c.values() {
+                    self.out.extend(v.to_bits().to_le_bytes());
+                }
+            }
+            Wit::Tuple(parts) => self.all(parts),
+            Wit::Map(_, k, v) => {
+                self.wit(k);
+                self.wit(v);
+            }
+            Wit::Date(kind) => self.text(kind.name()),
+            Wit::Tagged(n, tag, cs) => {
+                self.type_name(n.as_ref());
+                self.text(&tag.field);
+                self.flag(tag.bools);
+                self.count(cs.len());
+                for (k, fs) in cs {
+                    self.text(k);
+                    self.fields(fs);
+                }
+            }
+            Wit::Union(kinds) => self.all(kinds.members()),
+            Wit::Tree(t) => self.tree(t),
+            Wit::Node(i) => self.count(*i as usize),
+            _ => {}
+        }
+    }
 }
 
-fn count(n: usize, out: &mut Vec<u8>) {
-    u32::try_from(n).unwrap_or(u32::MAX).encode(out);
-}
-
-fn wit(w: &Wit, out: &mut Vec<u8>) {
+fn code(w: &Wit) -> u8 {
     match w {
-        Wit::S64 => out.push(0),
-        Wit::F64 => out.push(1),
-        Wit::S32 => out.push(2),
-        Wit::U32 => out.push(3),
-        Wit::F32 => out.push(4),
-        Wit::S8 => out.push(17),
-        Wit::S16 => out.push(18),
-        Wit::U8 => out.push(19),
-        Wit::U16 => out.push(20),
-        Wit::U64 => out.push(21),
-        Wit::Bool => out.push(5),
-        Wit::String => out.push(6),
-        Wit::List(x) => {
-            out.push(7);
-            wit(x, out);
-        }
-        Wit::Record(fs) => {
-            out.push(8);
-            fields(fs, out);
-        }
-        Wit::Option(x) => {
-            out.push(9);
-            wit(x, out);
-        }
-        Wit::Handle(n) => {
-            out.push(10);
-            n.as_str().encode(out);
-        }
-        Wit::Func(f) => {
-            out.push(11);
-            func(f, out);
-        }
-        Wit::Enum(n, ms) => {
-            out.push(12);
-            type_name(n.as_ref(), out);
-            texts(ms, out);
-        }
-        Wit::Choice(c) => {
-            out.push(28);
-            wit(&c.base(), out);
-            count(c.values().len(), out);
-            for v in c.values() {
-                out.extend(v.to_bits().to_le_bytes());
-            }
-        }
-        Wit::Decimal => out.push(15),
-        Wit::Places => out.push(16),
-        Wit::Tuple(parts) => {
-            out.push(22);
-            count(parts.len(), out);
-            for p in parts {
-                wit(p, out);
-            }
-        }
-        Wit::Map(kind, k, v) => {
-            out.push(match kind {
-                MapKind::Map => 23,
-                MapKind::Record => 24,
-                MapKind::Partial => 25,
-            });
-            wit(k, out);
-            wit(v, out);
-        }
-        Wit::Set(x) => {
-            out.push(26);
-            wit(x, out);
-        }
-        Wit::Date(kind) => {
-            out.push(27);
-            kind.name().encode(out);
-        }
-        Wit::Tagged(n, tag, cs) => {
-            out.push(14);
-            type_name(n.as_ref(), out);
-            tag.field.as_str().encode(out);
-            out.push(u8::from(tag.bools));
-            count(cs.len(), out);
-            for (k, fs) in cs {
-                k.as_str().encode(out);
-                fields(fs, out);
-            }
-        }
+        Wit::S64 => 0,
+        Wit::F64 => 1,
+        Wit::S32 => 2,
+        Wit::U32 => 3,
+        Wit::F32 => 4,
+        Wit::Bool => 5,
+        Wit::String => 6,
+        Wit::List(_) => 7,
+        Wit::Record(_) => 8,
+        Wit::Option(_) => 9,
+        Wit::Handle(_) => 10,
+        Wit::Func(_) => 11,
+        Wit::Enum(..) => 12,
+        Wit::Tagged(..) => 14,
+        Wit::Decimal => 15,
+        Wit::Places => 16,
+        Wit::S8 => 17,
+        Wit::S16 => 18,
+        Wit::U8 => 19,
+        Wit::U16 => 20,
+        Wit::U64 => 21,
+        Wit::Tuple(_) => 22,
+        Wit::Map(MapKind::Map, ..) => 23,
+        Wit::Map(MapKind::Record, ..) => 24,
+        Wit::Map(MapKind::Partial, ..) => 25,
+        Wit::Set(_) => 26,
+        Wit::Date(_) => 27,
+        Wit::Choice(_) => 28,
+        Wit::Union(_) => 29,
+        Wit::Tree(_) => 30,
+        Wit::Node(_) => 31,
     }
+}
+
+struct Reader<'a> {
+    r: BinaryReader<'a>,
+    tables: Vec<Arc<[Wit]>>,
 }
 
 fn decode(data: &[u8]) -> Option<Interface> {
-    let mut r = BinaryReader::new(data, 0);
-    if r.read_var_u32().ok()? != INTERFACE_FORMAT {
+    let mut r = Reader {
+        r: BinaryReader::new(data, 0),
+        tables: vec![],
+    };
+    if r.count()? != INTERFACE_FORMAT {
         return None;
     }
     let imports = items(&mut r)?;
     let exports = items(&mut r)?;
     let mut types = Vec::new();
-    for _ in 0..r.read_var_u32().ok()? {
+    for _ in 0..r.count()? {
         types.push(WorldType {
             name: text(&mut r)?,
             type_params: read_texts(&mut r)?,
             ty: read_wit(&mut r, 0)?,
         });
     }
-    if !r.eof() {
+    if !r.r.eof() {
         return None;
     }
     Some(Interface {
@@ -226,13 +258,19 @@ fn decode(data: &[u8]) -> Option<Interface> {
     })
 }
 
-fn text(r: &mut BinaryReader<'_>) -> Option<String> {
-    r.read_string().ok().map(str::to_owned)
+impl Reader<'_> {
+    fn count(&mut self) -> Option<u32> {
+        self.r.read_var_u32().ok()
+    }
 }
 
-fn items(r: &mut BinaryReader<'_>) -> Option<Vec<Item>> {
+fn text(r: &mut Reader<'_>) -> Option<String> {
+    r.r.read_string().ok().map(str::to_owned)
+}
+
+fn items(r: &mut Reader<'_>) -> Option<Vec<Item>> {
     let mut out = Vec::new();
-    for _ in 0..r.read_var_u32().ok()? {
+    for _ in 0..r.count()? {
         out.push(Item {
             name: text(r)?,
             func: read_func(r, 0)?,
@@ -242,17 +280,17 @@ fn items(r: &mut BinaryReader<'_>) -> Option<Vec<Item>> {
     Some(out)
 }
 
-fn read_texts(r: &mut BinaryReader<'_>) -> Option<Vec<String>> {
+fn read_texts(r: &mut Reader<'_>) -> Option<Vec<String>> {
     let mut out = Vec::new();
-    for _ in 0..r.read_var_u32().ok()? {
+    for _ in 0..r.count()? {
         out.push(text(r)?);
     }
     Some(out)
 }
 
-fn read_fields(r: &mut BinaryReader<'_>, depth: usize) -> Option<Vec<Field>> {
+fn read_fields(r: &mut Reader<'_>, depth: usize) -> Option<Vec<Field>> {
     let mut out = Vec::new();
-    for _ in 0..r.read_var_u32().ok()? {
+    for _ in 0..r.count()? {
         let n = text(r)?;
         out.push(match (flag(r)?, read_wit(r, depth)?) {
             (true, Wit::Option(inner)) => Field::optional(n, *inner),
@@ -263,19 +301,19 @@ fn read_fields(r: &mut BinaryReader<'_>, depth: usize) -> Option<Vec<Field>> {
     Some(out)
 }
 
-fn flag(r: &mut BinaryReader<'_>) -> Option<bool> {
-    match r.read_u8().ok()? {
+fn flag(r: &mut Reader<'_>) -> Option<bool> {
+    match r.r.read_u8().ok()? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
     }
 }
 
-fn read_type_name(r: &mut BinaryReader<'_>) -> Option<Option<String>> {
+fn read_type_name(r: &mut Reader<'_>) -> Option<Option<String>> {
     Some(if flag(r)? { Some(text(r)?) } else { None })
 }
 
-fn read_func(r: &mut BinaryReader<'_>, depth: usize) -> Option<FuncType> {
+fn read_func(r: &mut Reader<'_>, depth: usize) -> Option<FuncType> {
     let params = read_fields(r, depth)?;
     let result = if flag(r)? {
         Some(read_wit(r, depth)?)
@@ -289,12 +327,34 @@ fn read_func(r: &mut BinaryReader<'_>, depth: usize) -> Option<FuncType> {
     })
 }
 
-fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
+fn read_all(r: &mut Reader<'_>, depth: usize) -> Option<Vec<Wit>> {
+    let mut out = Vec::new();
+    for _ in 0..r.count()? {
+        out.push(read_wit(r, depth)?);
+    }
+    Some(out)
+}
+
+fn read_tree(r: &mut Reader<'_>, depth: usize) -> Option<Tree> {
+    let table = r.count()? as usize;
+    if table == r.tables.len() {
+        r.tables.push(Arc::from([]));
+        let defs = read_all(r, depth)?;
+        if !Tree::whole(&defs) {
+            return None;
+        }
+        r.tables[table] = defs.into();
+    }
+    let at = r.count()? as usize;
+    Tree::among(r.tables.get(table)?, at)
+}
+
+fn read_wit(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
     if depth > WIT_DEPTH {
         return None;
     }
-    let inner = |r: &mut BinaryReader<'_>| read_wit(r, depth + 1).map(Box::new);
-    Some(match r.read_u8().ok()? {
+    let inner = |r: &mut Reader<'_>| read_wit(r, depth + 1).map(Box::new);
+    Some(match r.r.read_u8().ok()? {
         0 => Wit::S64,
         1 => Wit::F64,
         2 => Wit::S32,
@@ -321,7 +381,7 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
             let field = text(r)?;
             let bools = flag(r)?;
             let mut cs = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
+            for _ in 0..r.count()? {
                 let k = text(r)?;
                 cs.push((k, read_fields(r, depth + 1)?));
             }
@@ -330,25 +390,22 @@ fn read_wit(r: &mut BinaryReader<'_>, depth: usize) -> Option<Wit> {
         28 => {
             let base = read_wit(r, depth + 1)?;
             let mut values = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                values.push(f64::from_bits(r.read_u64().ok()?));
+            for _ in 0..r.count()? {
+                values.push(f64::from_bits(r.r.read_u64().ok()?));
             }
             Wit::Choice(Choices::new(&base, values)?)
         }
         15 => Wit::Decimal,
         16 => Wit::Places,
-        22 => {
-            let mut parts = Vec::new();
-            for _ in 0..r.read_var_u32().ok()? {
-                parts.push(read_wit(r, depth + 1)?);
-            }
-            Wit::Tuple(parts)
-        }
+        22 => Wit::Tuple(read_all(r, depth + 1)?),
         23 => Wit::Map(MapKind::Map, inner(r)?, inner(r)?),
         24 => Wit::Map(MapKind::Record, inner(r)?, inner(r)?),
         25 => Wit::Map(MapKind::Partial, inner(r)?, inner(r)?),
         26 => Wit::Set(inner(r)?),
         27 => Wit::Date(DateKind::named(&text(r)?)?),
+        29 => Wit::Union(Kinds::in_order(read_all(r, depth + 1)?)),
+        30 => Wit::Tree(read_tree(r, depth + 1)?),
+        31 => Wit::Node(r.count()?),
         _ => return None,
     })
 }

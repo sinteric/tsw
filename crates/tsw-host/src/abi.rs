@@ -1,7 +1,9 @@
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{Field, HOST_FN, Wit, World};
+use tsw::{Class, Field, HOST_FN, MAX_DEEP, Tree, Wit, World};
 
 use crate::dates::date_parts;
 use crate::engine::{Block, HostCall};
@@ -84,13 +86,17 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
         }
         Wit::Tuple(ws) => ws.iter().for_each(|w| flat_each(w, out)),
         Wit::Date(kind) => date_parts(*kind).iter().for_each(|w| flat_each(w, out)),
-        Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) => out(RawTy::I32),
+        Wit::Bool | Wit::Handle(_) | Wit::Func(_) | Wit::Enum(..) | Wit::Tree(_) | Wit::Node(_) => {
+            out(RawTy::I32)
+        }
         Wit::Choice(c) => flat_each(&c.base(), out),
         Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
-            for t in joined(&payloads(cs)) {
-                out(t);
-            }
+            joined(&payloads(cs)).into_iter().for_each(out);
+        }
+        Wit::Union(kinds) => {
+            out(RawTy::I32);
+            joined(kinds.members()).into_iter().for_each(out);
         }
     }
 }
@@ -193,6 +199,7 @@ pub fn flat_len(w: &Wit) -> usize {
                 .max()
                 .unwrap_or(0)
         }
+        Wit::Union(kinds) => 1 + kinds.members().iter().map(flat_len).max().unwrap_or(0),
         Wit::S8
         | Wit::S16
         | Wit::S32
@@ -208,6 +215,8 @@ pub fn flat_len(w: &Wit) -> usize {
         | Wit::Func(_)
         | Wit::Places
         | Wit::Enum(..)
+        | Wit::Tree(_)
+        | Wit::Node(_)
         | Wit::Choice(_) => 1,
     }
 }
@@ -231,9 +240,13 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             let (s, a) = size_align(x);
             (align_to(align_to(1, a).saturating_add(s), a), a)
         }
-        Wit::Handle(_) | Wit::Func(_) => (4, 4),
+        Wit::Handle(_) | Wit::Func(_) | Wit::Tree(_) | Wit::Node(_) => (4, 4),
         Wit::Tagged(_, _, cs) => {
             let (_, _, s, a) = cases_layout(&payloads(cs));
+            (s, a)
+        }
+        Wit::Union(kinds) => {
+            let (_, _, s, a) = cases_layout(kinds.members());
             (s, a)
         }
     }
@@ -411,6 +424,38 @@ fn wrong_raw(want: &str, r: Raw) -> Error {
     Error::ty(format!("want {want}, got {r:?}"))
 }
 
+fn too_deep() -> Error {
+    Error::ty(format!(
+        "a value nested more than {MAX_DEEP} deep, or one that holds itself"
+    ))
+}
+
+fn def_of<'t>(tree: &'t Tree, w: &Wit) -> Result<&'t Wit, Error> {
+    match w {
+        Wit::Tree(_) => Ok(tree.def()),
+        Wit::Node(i) => usize::try_from(*i)
+            .ok()
+            .and_then(|i| tree.defs().get(i))
+            .ok_or_else(|| Error::ty(format!("no type {i} among the ones that hold each other"))),
+        w => Err(not_wit("a type that holds itself", w)),
+    }
+}
+
+fn class_in(tree: Option<&Tree>, w: &Wit) -> Option<Class> {
+    Class::of(w, tree.map_or(&[], Tree::defs))
+}
+
+fn closed<'w>(tree: Option<&Tree>, w: &'w Wit) -> Cow<'w, Wit> {
+    tree.map_or(Cow::Borrowed(w), |t| Cow::Owned(t.close(w)))
+}
+
+#[derive(Clone, Copy)]
+struct Reading<'s> {
+    tree: &'s Tree,
+    depth: u32,
+    bytes: &'s Cell<usize>,
+}
+
 enum Src<'s> {
     Flat(&'s [Raw]),
     Mem(u32),
@@ -419,6 +464,7 @@ enum Src<'s> {
 pub struct Reader<'g, 's> {
     g: &'g mut dyn Memory,
     src: Src<'s>,
+    on: Option<Reading<'s>>,
 }
 
 impl<'g, 's> Reader<'g, 's> {
@@ -426,6 +472,7 @@ impl<'g, 's> Reader<'g, 's> {
         Reader {
             g,
             src: Src::Flat(raw),
+            on: None,
         }
     }
 
@@ -433,11 +480,53 @@ impl<'g, 's> Reader<'g, 's> {
         Reader {
             g,
             src: Src::Mem(at),
+            on: None,
         }
     }
 
     fn at(&mut self, at: u32) -> Reader<'_, 's> {
-        Reader::mem(&mut *self.g, at)
+        Reader {
+            g: &mut *self.g,
+            src: Src::Mem(at),
+            on: self.on,
+        }
+    }
+
+    pub fn tree<X>(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(&mut Reader<'_, '_>, &Wit) -> Result<X, Error>,
+    ) -> Result<X, Error> {
+        let none = Cell::new(0);
+        let on = match (w, self.on) {
+            (Wit::Tree(tree), Some(on)) => Reading { tree, ..on },
+            (Wit::Tree(tree), None) => Reading {
+                tree,
+                depth: 0,
+                bytes: &none,
+            },
+            (_, Some(on)) => on,
+            (w, None) => return Err(not_wit("a type that holds itself", w)),
+        };
+        let def = def_of(on.tree, w)?;
+        if on.depth >= MAX_DEEP {
+            return Err(too_deep());
+        }
+        let size = size_align(def).0 as usize;
+        on.bytes.set(on.bytes.get().saturating_add(size));
+        if on.bytes.get() > self.g.memory().len() {
+            return Err(Error::ty("a value with more parts than the memory holds"));
+        }
+        let at = self.word()?;
+        let mut own = Reader {
+            g: &mut *self.g,
+            src: Src::Mem(at),
+            on: Some(Reading {
+                depth: on.depth + 1,
+                ..on
+            }),
+        };
+        f(&mut own, def)
     }
 
     fn raw(&mut self) -> Result<Raw, Error> {
@@ -652,7 +741,10 @@ impl<'g, 's> Reader<'g, 's> {
             return Err(not_wit("func", w));
         };
         let v = self.word()?;
-        let ty = Arc::new((**ft).clone());
+        let ty = match closed(self.on.map(|on| on.tree), w) {
+            Cow::Owned(Wit::Func(own)) => Arc::new(*own),
+            _ => Arc::new((**ft).clone()),
+        };
         if v & 3 == HOST_FN {
             let h = v >> 2;
             let f = self.g.host_fn(h).ok_or_else(|| {
@@ -746,8 +838,10 @@ impl<'g, 's> Reader<'g, 's> {
         w: &Wit,
         mut f: impl FnMut(&str, &Wit, &mut Reader<'_, '_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Wit::Record(fs) = w else {
-            return Err(not_wit("record", w));
+        let fs = match w {
+            Wit::Record(fs) => fs,
+            Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |r, w| r.record(w, f)),
+            w => return Err(not_wit("record", w)),
         };
         let mut names = fs.iter().map(|f| f.name.as_str());
         self.parts(fs.iter().map(|f| &f.ty), |w, r| {
@@ -778,10 +872,31 @@ impl<'g, 's> Reader<'g, 's> {
         w: &Wit,
         f: impl FnOnce(&str, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
     ) -> Result<X, Error> {
-        let Wit::Tagged(_, _, cs) = w else {
-            return Err(not_wit("tagged union", w));
+        let cs = match w {
+            Wit::Tagged(_, _, cs) => cs,
+            Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |r, w| r.tagged(w, f)),
+            w => return Err(not_wit("tagged union", w)),
         };
         self.case_in(&payloads(cs), |i, c, r| f(kind_of(cs, i)?, c, r))
+    }
+
+    pub fn union<X>(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(Class, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+    ) -> Result<X, Error> {
+        let tree = self.on.map(|on| on.tree);
+        if let Some(class) = class_in(tree, w) {
+            return self.inner(|r| f(class, w, r));
+        }
+        match w {
+            Wit::Tree(_) | Wit::Node(_) => self.tree(w, |r, w| r.union(w, f)),
+            Wit::Union(kinds) => self.case_in(kinds.members(), |_, c, r| {
+                let class = class_in(tree, c).ok_or_else(|| not_wit("one kind", c))?;
+                f(class, c, r)
+            }),
+            w => Err(not_wit("union", w)),
+        }
     }
 
     fn case_in<X>(
@@ -796,7 +911,7 @@ impl<'g, 's> Reader<'g, 's> {
                 let width = cs.iter().map(flat_len).max().unwrap_or(0);
                 let mut got = [Raw::I32(0); MAX_FLAT_PARAMS];
                 let Some(got) = got.get_mut(..width) else {
-                    return Err(Error::ty("a tagged union too wide to pass flat"));
+                    return Err(Error::ty("a union too wide to pass flat"));
                 };
                 for r in got.iter_mut() {
                     *r = self.raw()?;
@@ -808,7 +923,12 @@ impl<'g, 's> Reader<'g, 's> {
                     }
                     n += 1;
                 });
-                f(i, c, &mut Reader::flat(&mut *self.g, &got[..n.min(width)]))
+                let mut own = Reader {
+                    g: &mut *self.g,
+                    src: Src::Flat(&got[..n.min(width)]),
+                    on: self.on,
+                };
+                f(i, c, &mut own)
             }
             Src::Mem(p) => {
                 let (tn, off, _, _) = cases_layout(cs);
@@ -859,9 +979,16 @@ enum Dst<'a> {
     Mem(u32),
 }
 
+#[derive(Clone, Copy)]
+struct Writing<'a> {
+    tree: &'a Tree,
+    depth: u32,
+}
+
 pub struct Writer<'a> {
     g: &'a mut dyn Memory,
     dst: Dst<'a>,
+    on: Option<Writing<'a>>,
 }
 
 impl<'a> Writer<'a> {
@@ -869,6 +996,7 @@ impl<'a> Writer<'a> {
         Writer {
             g,
             dst: Dst::Flat(Sink::Grow(out)),
+            on: None,
         }
     }
 
@@ -876,6 +1004,7 @@ impl<'a> Writer<'a> {
         Writer {
             g,
             dst: Dst::Mem(at),
+            on: None,
         }
     }
 
@@ -883,11 +1012,47 @@ impl<'a> Writer<'a> {
         Writer {
             g,
             dst: Dst::Flat(Sink::Fill(out, 0)),
+            on: None,
         }
     }
 
     fn at(&mut self, at: u32) -> Writer<'_> {
-        Writer::mem(&mut *self.g, at)
+        Writer {
+            g: &mut *self.g,
+            dst: Dst::Mem(at),
+            on: self.on,
+        }
+    }
+
+    pub fn tree(
+        &mut self,
+        w: &Wit,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let on = match (w, self.on) {
+            (Wit::Tree(tree), on) => Writing {
+                tree,
+                depth: on.map_or(0, |on| on.depth),
+            },
+            (_, Some(on)) => on,
+            (w, None) => return Err(not_wit("a type that holds itself", w)),
+        };
+        let def = def_of(on.tree, w)?;
+        if on.depth >= MAX_DEEP {
+            return Err(too_deep());
+        }
+        let (size, align) = size_align(def);
+        let at = realloc(self.g, align, size)?;
+        let mut own = Writer {
+            g: &mut *self.g,
+            dst: Dst::Mem(at),
+            on: Some(Writing {
+                depth: on.depth + 1,
+                ..on
+            }),
+        };
+        f(def, &mut own)?;
+        self.word(at)
     }
 
     fn emit(&mut self, r: Raw, b: &[u8]) -> Result<(), Error> {
@@ -1070,7 +1235,8 @@ impl<'a> Writer<'a> {
     }
 
     pub fn func(&mut self, w: &Wit, f: &FuncRef) -> Result<(), Error> {
-        let Wit::Func(ft) = w else {
+        let own = closed(self.on.map(|on| on.tree), w);
+        let Wit::Func(ft) = &*own else {
             return Err(not_wit("func", w));
         };
         if **ft != *f.ty {
@@ -1079,7 +1245,11 @@ impl<'a> Writer<'a> {
                 f.ty, ft
             )));
         }
-        let v = match &f.at {
+        self.func_at(&f.at)
+    }
+
+    pub(crate) fn func_at(&mut self, at: &FnAt) -> Result<(), Error> {
+        let v = match at {
             FnAt::Host(c) => {
                 let h = self.g.give_fn(c)?;
                 if h > u32::MAX >> 2 {
@@ -1179,8 +1349,10 @@ impl<'a> Writer<'a> {
         w: &Wit,
         mut f: impl FnMut(&str, &Wit, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Wit::Record(fs) = w else {
-            return Err(not_wit("record", w));
+        let fs = match w {
+            Wit::Record(fs) => fs,
+            Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |w, wr| wr.record(w, f)),
+            w => return Err(not_wit("record", w)),
         };
         let mut names = fs.iter().map(|f| f.name.as_str());
         self.parts(fs.iter().map(|f| &f.ty), |w, wr| {
@@ -1212,8 +1384,10 @@ impl<'a> Writer<'a> {
         kind: &str,
         f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Wit::Tagged(_, _, cs) = w else {
-            return Err(not_wit("tagged union", w));
+        let cs = match w {
+            Wit::Tagged(_, _, cs) => cs,
+            Wit::Tree(_) | Wit::Node(_) => return self.tree(w, |w, wr| wr.tagged(w, kind, f)),
+            w => return Err(not_wit("tagged union", w)),
         };
         let i = cs
             .iter()
@@ -1221,6 +1395,32 @@ impl<'a> Writer<'a> {
             .ok_or_else(|| Error::ty(format!("\"{kind}\" is not a kind of {w:?}")))?;
         let i = u32::try_from(i).map_err(|_| Error::ty("too many cases"))?;
         self.case_in(&payloads(cs), i, f)
+    }
+
+    pub fn union(
+        &mut self,
+        w: &Wit,
+        takes: &dyn Fn(Class) -> bool,
+        f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let tree = self.on.map(|on| on.tree);
+        let own = |w: &Wit| class_in(tree, w).is_some_and(takes);
+        match w {
+            w if class_in(tree, w).is_some() => f(w, self),
+            Wit::Union(kinds) => {
+                let all = kinds.members();
+                let Some(at) = all.iter().position(own) else {
+                    return Err(Error::ty(format!("a value of no kind of {w:?}")));
+                };
+                if all[at + 1..].iter().any(own) {
+                    return f(w, self);
+                }
+                let at = u32::try_from(at).map_err(|_| Error::ty("too many cases"))?;
+                self.case_in(all, at, f)
+            }
+            Wit::Tree(_) | Wit::Node(_) => self.tree(w, |w, wr| wr.union(w, takes, f)),
+            w => Err(not_wit("union", w)),
+        }
     }
 
     fn case_in(
@@ -1307,6 +1507,7 @@ impl<'g, 's> Params<'g, 's> {
                 let mut r = Reader {
                     g: &mut *self.g,
                     src: Src::Flat(rest),
+                    on: None,
                 };
                 let x = f(&mut r, w)?;
                 if let Src::Flat(left) = r.src {

@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+
+use crate::kinds::Kinds;
+use crate::typenames::fill_name;
 use crate::wit::{Choices, DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
-use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType};
+use crate::world::{OPEN_EXPORTS, Way, World, WorldFunc, WorldResource, WorldType, wit_ts};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -77,6 +81,39 @@ fn cases(arms: Vec<Arm>, shown: &str, line: usize) -> Result<(Tag, Vec<Case>), S
         cases.push((k, fs));
     }
     Ok((tag.unwrap_or_default(), cases))
+}
+
+fn union(mut arms: Vec<Arm>, line: usize) -> Result<Wit, String> {
+    if arms.len() == 1 {
+        return Ok(arms.remove(0).alone());
+    }
+    let (tagged, rest): (Vec<Arm>, Vec<Arm>) =
+        arms.into_iter().partition(|a| matches!(a, Arm::Case(..)));
+    let is_text = |a: &Arm| matches!(a, Arm::Ty(Wit::Enum(None, _)));
+    let is_number = |a: &Arm| matches!(a, Arm::Ty(Wit::Choice(_)));
+    let (texts, rest): (Vec<Arm>, Vec<Arm>) = rest.into_iter().partition(is_text);
+    let (nums, rest): (Vec<Arm>, Vec<Arm>) = rest.into_iter().partition(is_number);
+    let mut all = vec![];
+    if tagged.len() > 1 {
+        let (tag, cases) = cases(tagged, "a union", line)?;
+        all.push(Wit::Tagged(None, tag, cases));
+    } else {
+        all.extend(tagged.into_iter().map(Arm::alone));
+    }
+    if !texts.is_empty() {
+        all.extend(literals(&texts).map(|ms| Wit::Enum(None, ms)));
+    }
+    if !nums.is_empty() {
+        all.extend(numbers(&nums).map(Wit::Choice));
+    }
+    all.extend(rest.into_iter().map(Arm::alone));
+    if all.len() == 1 {
+        return Ok(all.remove(0));
+    }
+    if all.iter().any(|w| matches!(w, Wit::Option(_))) {
+        return Err(format!("line {line}: `null` goes last in a union"));
+    }
+    Ok(Wit::Union(Kinds::new(all)))
 }
 
 struct Lexed {
@@ -157,6 +194,22 @@ fn lex(text: &str) -> Result<Lexed, String> {
     Ok(Lexed { toks })
 }
 
+#[derive(Clone, Copy)]
+struct Alias {
+    name_at: usize,
+    takes: usize,
+}
+
+struct Made {
+    name: String,
+    args: Vec<Wit>,
+    shown: String,
+    from: Option<usize>,
+    end: usize,
+}
+
+const MAX_WITHIN: usize = 16;
+
 struct Reader<'t> {
     text: &'t str,
     toks: Vec<(Tok, usize, usize)>,
@@ -164,7 +217,11 @@ struct Reader<'t> {
     world: World,
     depth: usize,
     way: Way,
-    locals: Vec<String>,
+    locals: Vec<(String, Wit)>,
+    aliases: HashMap<String, Alias>,
+    made: Vec<Made>,
+    defs: Vec<Wit>,
+    here: Option<usize>,
 }
 
 const PRIMS: [(&str, Wit); 14] = [
@@ -194,7 +251,12 @@ pub(crate) fn read(text: &str) -> Result<World, String> {
         depth: 0,
         way: Way::Neither,
         locals: vec![],
+        aliases: HashMap::new(),
+        made: vec![],
+        defs: vec![],
+        here: None,
     };
+    r.find_aliases();
     while r.at < r.toks.len() {
         r.item()?;
     }
@@ -344,24 +406,48 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn find_aliases(&mut self) {
+        let mut within = 0usize;
+        for at in 0..self.toks.len() {
+            match &self.toks[at].0 {
+                Tok::Punct('{' | '(' | '[') => within += 1,
+                Tok::Punct('}' | ')' | ']') => within = within.saturating_sub(1),
+                Tok::Word(w) if w == "type" && within == 0 => {
+                    let Some(Tok::Word(name)) = self.toks.get(at + 1).map(|t| &t.0) else {
+                        continue;
+                    };
+                    let name = name.clone();
+                    self.at = at + 2;
+                    let takes = self.type_params().map_or(0, |ps| ps.len());
+                    let alias = Alias {
+                        name_at: at + 1,
+                        takes,
+                    };
+                    self.aliases.entry(name).or_insert(alias);
+                }
+                _ => {}
+            }
+        }
+        self.at = 0;
+    }
+
     fn alias(&mut self) -> Result<(), String> {
         self.word("type")?;
-        let line = self.line();
+        let (at, line) = (self.at, self.line());
         let n = self.name()?;
         let type_params = self.type_params()?;
-        self.punct('=')?;
-        self.locals.clone_from(&type_params);
-        let w = self.alias_body(&n, &type_params, line);
-        self.locals.clear();
-        let w = w?;
-        self.punct(';')?;
-        if self.world.named_type(&n).is_some() {
+        if self.aliases.get(&n).is_none_or(|a| a.name_at != at) {
             return Err(format!("line {line}: `{n}` is declared twice"));
         }
+        let own = type_params.iter().map(|p| Wit::Handle(p.clone())).collect();
+        let made = self.instance(&n, own, line)?;
+        self.make_all()?;
+        self.at = self.made[made].end;
+        self.punct(';')?;
         let t = WorldType {
+            ty: self.close(&Wit::Node(made as u32), line)?,
             name: n,
             type_params,
-            ty: w,
         };
         if let Some(p) = t.unused_param() {
             return Err(format!(
@@ -373,38 +459,131 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn alias_body(&mut self, n: &str, type_params: &[String], line: usize) -> Result<Wit, String> {
-        if !matches!(
-            self.peek(),
-            Some(Tok::Text(_) | Tok::Num(_) | Tok::Punct('{'))
-        ) {
-            return self.fail("a record `{ ... }`, cases in quotes or numbers");
+    fn instance(&mut self, name: &str, args: Vec<Wit>, line: usize) -> Result<usize, String> {
+        let known = self.made.iter();
+        if let Some(at) = known
+            .zip(0..)
+            .find_map(|(m, at)| (m.name == name && m.args == args).then_some(at))
+        {
+            return Ok(at);
         }
-        let mut arms = self.arms()?;
+        let mut within = 0;
+        let mut from = self.here;
+        while let Some(at) = from {
+            within += usize::from(self.made[at].name == name);
+            from = self.made[at].from;
+        }
+        if within > MAX_WITHIN {
+            return Err(format!(
+                "line {line}: `{name}` holds itself with other type arguments each time, so it has no end"
+            ));
+        }
+        let shown = if args.is_empty() {
+            name.to_owned()
+        } else {
+            let all: Vec<String> = args.iter().map(|w| self.shown(w)).collect();
+            format!("{name}<{}>", all.join(", "))
+        };
+        self.made.push(Made {
+            name: name.to_owned(),
+            args,
+            shown,
+            from: self.here,
+            end: 0,
+        });
+        self.defs.push(Wit::Union(Kinds::new([])));
+        Ok(self.made.len() - 1)
+    }
+
+    fn make_all(&mut self) -> Result<(), String> {
+        let (at, depth) = (self.at, std::mem::take(&mut self.depth));
+        while let Some(next) = self.made.iter().position(|m| m.end == 0) {
+            self.make(next)?;
+        }
+        (self.at, self.depth) = (at, depth);
+        Ok(())
+    }
+
+    fn make(&mut self, k: usize) -> Result<(), String> {
+        let alias = self.aliases[&self.made[k].name];
+        self.at = alias.name_at;
+        let line = self.line();
+        let n = self.name()?;
+        let type_params = self.type_params()?;
+        self.punct('=')?;
+        let args = self.made[k].args.clone();
+        self.locals = type_params.into_iter().zip(args).collect();
+        self.here = Some(k);
+        let shown = self.made[k].shown.clone();
+        let body = self.moving(Way::Neither, |r| r.alias_body(&n, shown, line));
+        self.locals.clear();
+        self.here = None;
+        self.defs[k] = body?;
+        self.made[k].end = self.at;
+        Ok(())
+    }
+
+    fn named_nodes(&self, w: &Wit) -> Wit {
+        match w {
+            Wit::Node(i) => Wit::Handle(self.made[*i as usize].shown.clone()),
+            w => w.each(&mut |w| self.named_nodes(w)),
+        }
+    }
+
+    fn shown(&self, w: &Wit) -> String {
+        wit_ts(&self.named_nodes(w), self.world.names())
+    }
+
+    fn close(&mut self, w: &Wit, line: usize) -> Result<Wit, String> {
+        self.make_all()?;
+        let Some(whole) = w.with_defs(&self.defs) else {
+            return Err(format!(
+                "line {line}: {} holds itself with no object between",
+                self.shown(w)
+            ));
+        };
+        if let Some(kinds) = whole.unclear_union() {
+            let kinds = wit_ts(&Wit::Union(kinds.clone()), self.world.names());
+            return Err(format!(
+                "line {line}: nothing tells the kinds of `{kinds}` apart: a union takes one kind of each, text, number, boolean, list, object, .., or cases that one field tells apart"
+            ));
+        }
+        Ok(whole)
+    }
+
+    fn close_func(&mut self, f: &mut WorldFunc, line: usize) -> Result<(), String> {
+        for p in &mut f.params {
+            p.ty = self.close(&p.ty, line)?;
+        }
+        if let Some(w) = &mut f.result {
+            *w = self.close(w, line)?;
+        }
+        Ok(())
+    }
+
+    fn alias_body(&mut self, n: &str, shown: String, line: usize) -> Result<Wit, String> {
+        let arms = self.arms()?;
+        if self.is_punct('|') {
+            return Err(format!(
+                "line {line}: `{n}` names a type without `null`: write `{n} | null` where it is used"
+            ));
+        }
         if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
             let (tag, cases) = cases(arms, &format!("`{n}`"), line)?;
-            let name = if type_params.is_empty() {
-                n.to_owned()
-            } else {
-                format!("{n}<{}>", type_params.join(", "))
-            };
-            return Ok(Wit::Tagged(Some(name), tag, cases));
+            return Ok(Wit::Tagged(Some(shown), tag, cases));
         }
         if let Some(members) = literals(&arms) {
-            if !type_params.is_empty() {
+            if !self.locals.is_empty() {
                 return Err(format!(
                     "line {line}: `{n}` is a set of names and takes no type parameters"
                 ));
             }
-            return Ok(Wit::Enum(Some(n.to_owned()), members));
+            return Ok(Wit::Enum(Some(shown), members));
         }
-        if let Some(c) = numbers(&arms) {
-            return Ok(Wit::Choice(c));
-        }
-        match arms.pop() {
-            Some(Arm::Ty(w @ Wit::Record(_))) if arms.is_empty() => Ok(w),
+        match union(arms, line)? {
+            w @ (Wit::Record(_) | Wit::Choice(_) | Wit::Union(_)) => Ok(w),
             _ => Err(format!(
-                "line {line}: `{n}` names a record, a set of texts in quotes, a set of numbers or a union of cases that one field tells apart"
+                "line {line}: `{n}` names a record, a set of texts in quotes, a set of numbers, a union of cases that one field tells apart or a union of kinds, `string | f64`"
             )),
         }
     }
@@ -545,18 +724,21 @@ impl Reader<'_> {
     }
 
     fn sig(&mut self, way: Way) -> Result<WorldFunc, String> {
+        let line = self.line();
         let name = self.name()?;
         let type_params = self.type_params()?;
         let params = self.moving(way, Self::params)?;
         self.punct(':')?;
         let (result, is_async) = self.moving(way.back(), Self::result)?;
-        Ok(WorldFunc {
+        let mut f = WorldFunc {
             name,
             type_params,
             params,
             result,
             is_async,
-        })
+        };
+        self.close_func(&mut f, line)?;
+        Ok(f)
     }
 
     fn params(&mut self) -> Result<Vec<Field>, String> {
@@ -644,19 +826,8 @@ impl Reader<'_> {
         }
         self.nest()?;
         let line = self.line();
-        let mut arms = self.arms()?;
-        let mut w = if arms.len() == 1 {
-            arms.remove(0).alone()
-        } else if let Some(members) = literals(&arms) {
-            Wit::Enum(None, members)
-        } else if let Some(c) = numbers(&arms) {
-            Wit::Choice(c)
-        } else if arms.iter().all(|a| matches!(a, Arm::Case(..))) {
-            let (tag, cases) = cases(arms, "a union", line)?;
-            Wit::Tagged(None, tag, cases)
-        } else {
-            return self.fail("a tagged union with `kind` instead of a union of types");
-        };
+        let arms = self.arms()?;
+        let mut w = union(arms, line)?;
         while self.is_punct('|') {
             self.at += 1;
             if !self.is_word("null") {
@@ -836,43 +1007,59 @@ impl Reader<'_> {
         if let Some((_, w)) = PRIMS.iter().find(|(p, _)| *p == n) {
             return Ok(w.clone());
         }
-        if self.locals.contains(&n) {
-            return Ok(Wit::Handle(n));
+        if let Some((_, w)) = self.locals.iter().find(|(p, _)| *p == n) {
+            return Ok(w.clone());
         }
         let line = self.line();
-        let generic = self
-            .world
-            .named_type(&n)
-            .filter(|t| !t.type_params.is_empty())
-            .cloned();
-        if let Some(t) = generic {
+        let Some(alias) = self.aliases.get(&n).copied() else {
             if !self.is_punct('<') {
-                return Err(format!(
-                    "line {line}: `{n}` takes {} type arguments: write `{n}<...>`",
-                    t.type_params.len()
-                ));
-            }
-            self.at += 1;
-            let mut args = vec![self.ty()?];
-            while self.is_punct(',') {
-                self.at += 1;
-                args.push(self.ty()?);
-            }
-            self.punct('>')?;
-            return t
-                .instance(&args, &self.world.types)
-                .map_err(|e| format!("line {line}: {e}"));
-        }
-        if self.is_punct('<') {
-            if self.world.named_type(&n).is_some() {
-                return Err(format!("line {line}: `{n}` takes no type arguments"));
+                return Ok(Wit::Handle(n));
             }
             let end = self.close_angle()?;
-            return Ok(Wit::Handle(self.text[start..end].to_owned()));
+            return Ok(self.generic_handle(&self.text[start..end]));
+        };
+        if !self.is_punct('<') {
+            if alias.takes > 0 {
+                return Err(format!(
+                    "line {line}: `{n}` takes {} type arguments: write `{n}<...>`",
+                    alias.takes
+                ));
+            }
+            let own = self.world.named_type(&n).map(|t| t.ty.clone());
+            return match own {
+                Some(w) => Ok(w),
+                None => Ok(Wit::Node(self.instance(&n, vec![], line)? as u32)),
+            };
         }
-        Ok(self
-            .world
-            .named_type(&n)
-            .map_or_else(|| Wit::Handle(n.clone()), |t| t.ty.clone()))
+        if alias.takes == 0 {
+            return Err(format!("line {line}: `{n}` takes no type arguments"));
+        }
+        self.at += 1;
+        let mut args = vec![self.ty()?];
+        while self.is_punct(',') {
+            self.at += 1;
+            args.push(self.ty()?);
+        }
+        self.punct('>')?;
+        if args.len() != alias.takes {
+            return Err(format!(
+                "line {line}: `{n}` takes {} type arguments, and {} are given",
+                alias.takes,
+                args.len()
+            ));
+        }
+        Ok(Wit::Node(self.instance(&n, args, line)? as u32))
+    }
+
+    fn generic_handle(&self, name: &str) -> Wit {
+        let shown: Vec<(&str, String)> = self
+            .locals
+            .iter()
+            .map(|(p, w)| (p.as_str(), self.shown(w)))
+            .collect();
+        Wit::Handle(fill_name(name, |word| {
+            let given = shown.iter().find(|(p, _)| *p == word);
+            given.map(|(_, w)| w.as_str())
+        }))
     }
 }

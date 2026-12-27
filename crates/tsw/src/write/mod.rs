@@ -18,6 +18,7 @@ use crate::widenings::Widenings;
 use crate::wit::Interface;
 
 mod abi;
+mod across;
 mod arrays;
 mod asyncs;
 mod budget;
@@ -57,6 +58,7 @@ mod together;
 mod values;
 mod wires;
 
+use across::{Trees, unused_tree};
 use asyncs::AsyncOut;
 use budget::Made;
 use crossing::Crossing;
@@ -106,6 +108,7 @@ pub(crate) struct Out<'c> {
     pub(crate) crossing: Rc<Crossing>,
     pub(crate) call_hosts: HashMap<usize, HostAt>,
     pub(crate) call_fns: HashMap<usize, u32>,
+    pub(crate) trees: Trees,
     pub(crate) keep_idx: Option<u32>,
     pub(crate) fb: u32,
     pub(crate) fn_at: Vec<FnAt>,
@@ -201,6 +204,7 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         crossing: Rc::new(crossing),
         call_hosts: HashMap::new(),
         call_fns: HashMap::new(),
+        trees: Trees::default(),
         keep_idx: None,
         fb: 0,
         fn_at: vec![],
@@ -281,6 +285,12 @@ impl<'c> Out<'c> {
             made,
         } = built;
         self.spend_on_entry(base, lifts_from, made, &mut bodies);
+        let trees_from = types.len();
+        for _ in 0..self.trees.count() {
+            let (t, b) = unused_tree();
+            types.push(t);
+            bodies.push(b);
+        }
         let mut next = base + types.len() as u32;
         for (n, t, b) in self.call_exports() {
             types.push(t);
@@ -306,6 +316,9 @@ impl<'c> Out<'c> {
             bodies.push(b);
             ex.1 = next;
             next += 1;
+        }
+        for (at, body) in self.tree_fns() {
+            bodies[trees_from + at] = body;
         }
         self.finish(types, bodies, exports, base + lifts_from as u32)
     }

@@ -7,6 +7,7 @@ mod engine;
 mod engine_glue;
 mod error;
 mod host;
+mod own_wit;
 mod program;
 mod scope;
 mod val;
@@ -25,14 +26,16 @@ pub use host::{
 };
 pub use indexmap;
 pub use jiff;
+pub use own_wit::{own_name, own_wit, ts_name};
 pub use program::{Export, Program, Run, Task};
 pub use rust_decimal::Decimal;
 pub use scope::Scope;
 pub use tsw::{
-    ABI_VERSION, Choices, DateKind, Field, FuncType, MapKind, Tag, TrapKind, Wit, WorldFunc,
+    ABI_VERSION, Choices, Class, DateKind, Field, FuncType, Kinds, MAX_DEEP, MapKind, Tag,
+    TrapKind, Tree, Wit, WorldFunc,
 };
-pub use tsw_host_derive::{Enum, Record, Tagged};
+pub use tsw_host_derive::{Enum, Record, Tagged, Union};
 pub use val::{
-    Args, FuncRef, Generic, MAX_PLACES, Places, Ret, Val, Value, name_type, optional_field, ts_name,
+    Args, FuncRef, Generic, MAX_PLACES, Places, Ret, Val, Value, name_type, optional_field,
 };
 pub use world::{Methods, Space};

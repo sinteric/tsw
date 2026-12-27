@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{Field, FuncType, Interface, TrapSite, Wit, WorldExport, type_args};
+use tsw::{Class, Field, FuncType, Interface, TrapSite, Tree, Wit, WorldExport, type_args};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -152,37 +152,46 @@ macro_rules! into_func {
     };
 }
 
-fn named_in(params: &[Field], result: Option<&Wit>) -> Vec<(String, Wit)> {
-    fn walk(w: &Wit, out: &mut Vec<(String, Wit)>) {
+struct Naming {
+    seen: Vec<Tree>,
+    out: Vec<(String, Wit)>,
+}
+
+impl Naming {
+    fn walk(&mut self, w: &Wit) {
         match w {
-            Wit::Enum(Some(n), _) => crate::val::name_type(out, n, w.clone()),
-            Wit::Tagged(n, _, cs) => {
-                if let Some(n) = n {
-                    crate::val::name_type(out, n, w.clone());
+            Wit::Tree(t) => {
+                if self.seen.iter().any(|s| s.same_table(t)) {
+                    return;
                 }
-                cs.iter()
-                    .flat_map(|(_, fs)| fs)
-                    .for_each(|f| walk(&f.ty, out));
+                self.seen.push(t.clone());
+                for t in t.all() {
+                    self.named(t.def(), &Wit::Tree(t.clone()));
+                    t.def().parts().into_iter().for_each(|w| self.walk(w));
+                }
             }
-            Wit::List(t) | Wit::Option(t) => walk(t, out),
-            Wit::Record(fs) => fs.iter().for_each(|f| walk(&f.ty, out)),
-            Wit::Func(f) => f
-                .params
-                .iter()
-                .map(|p| &p.ty)
-                .chain(&f.result)
-                .for_each(|t| walk(t, out)),
-            _ => {}
+            w => {
+                self.named(w, w);
+                w.parts().into_iter().for_each(|w| self.walk(w));
+            }
         }
     }
-    let mut out = Vec::new();
-    for p in params {
-        walk(&p.ty, &mut out);
+
+    fn named(&mut self, def: &Wit, whole: &Wit) {
+        if let Wit::Enum(Some(n), _) | Wit::Tagged(Some(n), ..) = def {
+            crate::val::name_type(&mut self.out, n, whole.clone());
+        }
     }
-    if let Some(r) = result {
-        walk(r, &mut out);
-    }
-    out
+}
+
+fn named_in(params: &[Field], result: Option<&Wit>) -> Vec<(String, Wit)> {
+    let mut all = Naming {
+        seen: vec![],
+        out: vec![],
+    };
+    let types = params.iter().map(|p| &p.ty).chain(result);
+    types.for_each(|w| all.walk(w));
+    all.out
 }
 
 impl<T: 'static> Registered<T> {
@@ -316,6 +325,10 @@ impl<R: Resource> Value for Res<R> {
         Wit::Handle(R::name())
     }
 
+    fn takes(class: Class) -> bool {
+        class == Class::Handle
+    }
+
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
         Ok(Res {
             h: r.handle(w)?,
@@ -364,7 +377,7 @@ pub(crate) fn freed<T>(g: &mut dyn Guest<T>, name: &str, h: u32) -> Error {
     )
 }
 
-pub trait FnRet {
+pub trait FnRet: 'static {
     const ASYNC: bool;
     const AT_RUN_TIME: bool;
 
@@ -473,6 +486,10 @@ impl<A: Args, R: FnRet> Value for GuestFn<A, R> {
         Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
+    fn takes(class: Class) -> bool {
+        class == Class::Func
+    }
+
     fn named(out: &mut Vec<(String, Wit)>) {
         A::named(out);
         R::named(out);
@@ -542,6 +559,10 @@ impl<A: Args, R: FnRet> Value for HostFn<A, R> {
         Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
+    fn takes(class: Class) -> bool {
+        class == Class::Func
+    }
+
     fn named(out: &mut Vec<(String, Wit)>) {
         A::named(out);
         R::named(out);
@@ -560,16 +581,10 @@ impl<A: Args, R: FnRet> Value for HostFn<A, R> {
     }
 
     fn lower(&self, w: &Wit, wr: &mut Writer<'_>) -> Result<(), Error> {
-        let Wit::Func(ft) = w else {
+        if !matches!(w, Wit::Func(_)) {
             return Err(Error::ty(format!("a function where {w:?} goes")));
-        };
-        wr.func(
-            w,
-            &FuncRef {
-                ty: Arc::new((**ft).clone()),
-                at: FnAt::Host(Arc::clone(&self.call)),
-            },
-        )
+        }
+        wr.func_at(&FnAt::Host(Arc::clone(&self.call)))
     }
 }
 
@@ -612,6 +627,10 @@ impl<A: Args, R: FnRet> Value for Kept<A, R> {
 
     fn wit() -> Wit {
         Wit::Func(Box::new(fn_type::<A, R>()))
+    }
+
+    fn takes(class: Class) -> bool {
+        class == Class::Func
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {

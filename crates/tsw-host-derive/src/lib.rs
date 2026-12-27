@@ -96,6 +96,32 @@ fn stand_ins(input: &DeriveInput) -> syn::Result<Option<Tokens>> {
     Ok(Some(quote! { #ty<#(#args),*> }))
 }
 
+fn full_name(input: &DeriveInput, tyname: &str) -> Tokens {
+    let params: Vec<_> = input.generics.type_params().map(|p| &p.ident).collect();
+    if params.is_empty() {
+        return quote! { ::std::string::String::from(#tyname) };
+    }
+    quote! {
+        ::std::format!(
+            "{}<{}>",
+            #tyname,
+            [#(::tsw_host::ts_name::<#params>()),*].join(", ")
+        )
+    }
+}
+
+fn naming(input: &DeriveInput, tyname: &str, held: &[&syn::Type]) -> syn::Result<Tokens> {
+    let template = stand_ins(input)?.unwrap_or_else(|| quote! { Self });
+    Ok(quote! {
+        fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
+            ::tsw_host::own_name::<Self>(__out, |__out| {
+                #(<#held as ::tsw_host::Value>::named(__out);)*
+                ::tsw_host::name_type(__out, #tyname, <#template as ::tsw_host::Value>::wit());
+            });
+        }
+    })
+}
+
 #[proc_macro_derive(Record, attributes(tsw))]
 pub fn record(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -125,27 +151,23 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let vars: Vec<_> = idents.iter().map(|i| format_ident!("__f_{}", i)).collect();
     let ty = &input.ident;
     let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
-    let own = match stand_ins(input)? {
-        None => {
-            quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
-        }
-        Some(t) => {
-            quote! { ::tsw_host::name_type(__out, #tyname, <#t as ::tsw_host::Value>::wit()); }
-        }
-    };
+    let own = naming(input, &tyname, &tys)?;
+    let name = full_name(input, &tyname);
     let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
         impl #imp ::tsw_host::Value for #ty #tyg #wh {
             fn wit() -> ::tsw_host::Wit {
-                ::tsw_host::Wit::Record(::std::vec![
-                    #(#wits),*
-                ])
+                ::tsw_host::own_wit::<Self>(
+                    || #name,
+                    || ::tsw_host::Wit::Record(::std::vec![#(#wits),*]),
+                )
             }
 
-            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
-                #(<#tys as ::tsw_host::Value>::named(__out);)*
-                #own
+            fn takes(__class: ::tsw_host::Class) -> bool {
+                __class == ::tsw_host::Class::Shape
             }
+
+            #own
 
             fn lift(
                 __r: &mut ::tsw_host::abi::Reader<'_, '_>,
@@ -216,6 +238,10 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                     ::std::option::Option::Some(::std::string::String::from(#tyname)),
                     ::std::vec![#(::std::string::String::from(#names)),*],
                 )
+            }
+
+            fn takes(__class: ::tsw_host::Class) -> bool {
+                __class == ::tsw_host::Class::Text
             }
 
             fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
@@ -398,7 +424,6 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
     let Data::Enum(e) = &input.data else {
         return Err(syn::Error::new_spanned(input, "Tagged needs an enum"));
     };
-    let template = stand_ins(input)?;
     let (tag, name) = tag_and_name(&input.attrs)?;
     let cases = e
         .variants
@@ -430,48 +455,30 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
         .collect();
     let lifts = cases.iter().map(|c| tagged_lift(ty, c));
     let lowers = cases.iter().map(|c| tagged_lower(ty, c));
-    let params: Vec<_> = input
-        .generics
-        .type_params()
-        .map(|p| p.ident.clone())
-        .collect();
-    let name = if params.is_empty() {
-        quote! { ::std::string::String::from(#tyname) }
-    } else {
-        quote! {
-            ::std::format!(
-                "{}<{}>",
-                #tyname,
-                [#(::tsw_host::ts_name::<#params>()),*].join(", ")
-            )
-        }
-    };
-    let own = match &template {
-        None => {
-            quote! { ::tsw_host::name_type(__out, #tyname, <Self as ::tsw_host::Value>::wit()); }
-        }
-        Some(t) => {
-            quote! { ::tsw_host::name_type(__out, #tyname, <#t as ::tsw_host::Value>::wit()); }
-        }
-    };
+    let name = full_name(input, &tyname);
+    let own = naming(input, &tyname, &all_tys)?;
     let (imp, tyg, wh) = input.generics.split_for_impl();
     Ok(quote! {
         impl #imp ::tsw_host::Value for #ty #tyg #wh {
             fn wit() -> ::tsw_host::Wit {
-                ::tsw_host::Wit::Tagged(
-                    ::std::option::Option::Some(#name),
-                    ::tsw_host::Tag {
-                        field: ::std::string::String::from(#tag),
-                        bools: #bools,
-                    },
-                    ::std::vec![#(#wits),*],
+                ::tsw_host::own_wit::<Self>(
+                    || #name,
+                    || ::tsw_host::Wit::Tagged(
+                        ::std::option::Option::Some(#name),
+                        ::tsw_host::Tag {
+                            field: ::std::string::String::from(#tag),
+                            bools: #bools,
+                        },
+                        ::std::vec![#(#wits),*],
+                    ),
                 )
             }
 
-            fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
-                #(<#all_tys as ::tsw_host::Value>::named(__out);)*
-                #own
+            fn takes(__class: ::tsw_host::Class) -> bool {
+                __class == ::tsw_host::Class::Shape
             }
+
+            #own
 
             fn lift(
                 __r: &mut ::tsw_host::abi::Reader<'_, '_>,
@@ -492,6 +499,97 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
             ) -> ::std::result::Result<(), ::tsw_host::Error> {
                 match self {
                     #(#lowers)*
+                }
+            }
+        }
+    })
+}
+
+#[proc_macro_derive(Union, attributes(tsw))]
+pub fn union(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    union_impl(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+fn union_kinds(input: &DeriveInput) -> syn::Result<Vec<(&syn::Ident, &syn::Type)>> {
+    let Data::Enum(e) = &input.data else {
+        return Err(syn::Error::new_spanned(input, "Union needs an enum"));
+    };
+    let kinds = e.variants.iter().map(|v| match &v.fields {
+        Fields::Unnamed(fs) if fs.unnamed.len() == 1 => Ok((&v.ident, &fs.unnamed[0].ty)),
+        _ => Err(syn::Error::new_spanned(
+            v,
+            "a Union case holds one value, as `Text(String)` does",
+        )),
+    });
+    kinds.collect()
+}
+
+fn union_impl(input: &DeriveInput) -> syn::Result<Tokens> {
+    let kinds = union_kinds(input)?;
+    if kinds.len() < 2 {
+        return Err(syn::Error::new_spanned(
+            input,
+            "a Union has two cases or more",
+        ));
+    }
+    let ty = &input.ident;
+    let tyname = renamed(&input.attrs)?.unwrap_or_else(|| ty.to_string());
+    let (idents, tys): (Vec<_>, Vec<_>) = kinds.into_iter().unzip();
+    let own = naming(input, &tyname, &tys)?;
+    let name = full_name(input, &tyname);
+    let (imp, tyg, wh) = input.generics.split_for_impl();
+    Ok(quote! {
+        impl #imp ::tsw_host::Value for #ty #tyg #wh {
+            const ANY_KIND: bool = #(<#tys as ::tsw_host::Value>::ANY_KIND)||*;
+
+            fn wit() -> ::tsw_host::Wit {
+                ::tsw_host::own_wit::<Self>(
+                    || #name,
+                    || ::tsw_host::Wit::Union(::tsw_host::Kinds::new([
+                        #(<#tys as ::tsw_host::Value>::wit()),*
+                    ])),
+                )
+            }
+
+            fn takes(__class: ::tsw_host::Class) -> bool {
+                #(<#tys as ::tsw_host::Value>::takes(__class))||*
+            }
+
+            #own
+
+            fn lift(
+                __r: &mut ::tsw_host::abi::Reader<'_, '_>,
+                __w: &::tsw_host::Wit,
+            ) -> ::std::result::Result<Self, ::tsw_host::Error> {
+                __r.union(__w, |__class, __w, __r| {
+                    #(if !<#tys as ::tsw_host::Value>::ANY_KIND
+                        && <#tys as ::tsw_host::Value>::takes(__class)
+                    {
+                        return <#tys as ::tsw_host::Value>::lift(__r, __w).map(#ty::#idents);
+                    })*
+                    #(if <#tys as ::tsw_host::Value>::ANY_KIND {
+                        return <#tys as ::tsw_host::Value>::lift(__r, __w).map(#ty::#idents);
+                    })*
+                    ::std::result::Result::Err(::tsw_host::Error::Type(
+                        ::std::format!("no case of {} takes {:?}", #tyname, __w),
+                    ))
+                })
+            }
+
+            fn lower(
+                &self,
+                __w: &::tsw_host::Wit,
+                __wr: &mut ::tsw_host::abi::Writer<'_>,
+            ) -> ::std::result::Result<(), ::tsw_host::Error> {
+                match self {
+                    #(#ty::#idents(__x) => __wr.union(
+                        __w,
+                        &<#tys as ::tsw_host::Value>::takes,
+                        |__w, __wr| <#tys as ::tsw_host::Value>::lower(__x, __w, __wr),
+                    ),)*
                 }
             }
         }

@@ -1,7 +1,7 @@
 use crate::check::Checked;
 use crate::ir::ParamName;
 use crate::types::Ty;
-use crate::wit::{FuncType, Interface, Item, param_name};
+use crate::wit::{Field, FuncType, Interface, Item, Wit, param_name};
 
 use super::Out;
 use super::reach::Reach;
@@ -11,9 +11,14 @@ impl Out<'_> {
         let named = names.iter().zip(params);
         FuncType {
             params: named
-                .filter_map(|(n, t)| self.t.wit_field(&n.name, t, n.optional))
+                .filter_map(|(n, t)| {
+                    Some(match self.t.final_wit(t)? {
+                        Wit::Option(w) if n.optional => Field::optional(&n.name, *w),
+                        w => Field::new(&n.name, w),
+                    })
+                })
                 .collect(),
-            result: self.t.wit(ret),
+            result: self.t.final_wit(ret),
             is_async,
         }
     }

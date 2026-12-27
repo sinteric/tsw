@@ -1,7 +1,9 @@
 mod decls;
 mod iface;
+mod kinds;
 mod sites;
 mod templates;
+mod trees;
 mod typenames;
 mod version;
 mod wit;
@@ -86,11 +88,13 @@ mod worldcheck;
 mod write;
 
 pub use iface::{INTERFACE_FORMAT, read_interface, write_interface};
+pub use kinds::{Class, Kinds};
 pub use sites::{
     ANSWER_GLOBAL, BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS,
     THROW, THROWN_GLOBAL, Thrown, TrapKind, TrapSite, call_stack, lookup_site, site_kind,
     site_number, stack_sites, strip_sites, thrown, trap_site, trap_sites,
 };
+pub use trees::{MAX_DEEP, Pairs, Tree};
 pub use typenames::{fill_name, list_name, type_args};
 pub use version::{ABI_VERSION, abi_version};
 pub use wit::{

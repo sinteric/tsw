@@ -25,10 +25,11 @@ pub enum TrapKind {
     Memory,
     Thrown,
     Whole,
+    Deep,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 11] = [
+    const ALL: [TrapKind; 12] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -40,6 +41,7 @@ impl TrapKind {
         TrapKind::Memory,
         TrapKind::Thrown,
         TrapKind::Whole,
+        TrapKind::Deep,
     ];
 
     pub fn message(self) -> &'static str {
@@ -55,6 +57,9 @@ impl TrapKind {
             TrapKind::Memory => "the program used up the memory the host allows",
             TrapKind::Thrown => "an error that nothing caught",
             TrapKind::Whole => "a place in a list or a text, or a count, is not a whole number",
+            TrapKind::Deep => {
+                "a value for the host is nested more than 128 deep, or it holds itself"
+            }
         }
     }
 

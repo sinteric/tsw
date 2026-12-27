@@ -6,6 +6,7 @@ use crate::files::unsealed;
 use crate::ir::FuncId;
 use crate::known::{Known, Value};
 use crate::mixes::{boxes, every_kind};
+use crate::to_wit::Wits;
 use crate::typenames::list_name;
 use crate::types::{
     ClassDef, FnSig, LitSet, Nil, Own, ParamDef, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
@@ -28,6 +29,7 @@ pub(crate) struct Types {
     pub(crate) fns: Vec<Rc<FnSig>>,
     pub(crate) error: usize,
     pub(crate) wires: HashMap<usize, Rc<Wire>>,
+    pub(crate) wits: RefCell<Wits>,
     pub(crate) params: RefCell<Vec<ParamDef>>,
     held_by: HashMap<usize, Vec<usize>>,
     split_at: HashMap<(usize, String, String), usize>,

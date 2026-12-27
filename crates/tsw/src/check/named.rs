@@ -67,6 +67,12 @@ impl<'s> Naming<'_, 's> {
                 let fields = types.fields(*i).iter().map(|(_, t)| t);
                 self.shape(Ty::Struct(*i, Ro::Mut), &types.structs[*i].name, fields);
             }
+            Ty::Union(u, _) | Ty::Cases(u, ..) if types.unions[*u].tag.is_empty() => {
+                let def = &types.unions[*u];
+                let made = def.variants.iter().map(|st| Ty::Struct(*st, Ro::Mut));
+                let made: Vec<Ty> = made.collect();
+                self.shape(Ty::Union(*u, Ro::Mut), &def.name, &made);
+            }
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
                 let def = &types.unions[*u];
                 let fields = def.variants.iter().flat_map(|v| types.fields(*v));
@@ -76,16 +82,21 @@ impl<'s> Naming<'_, 's> {
             Ty::Lits(i) if types.lits[*i].name.is_some() => {
                 self.shape(t.clone(), &types.lits_name(*i), []);
             }
-            Ty::Nums(..) => {
-                if let Some(name) = self.number_alias(t) {
-                    self.shape(t.clone(), name, []);
+            Ty::Nums(..) | Ty::Mix(_) if !self.seen.contains(&t.plain()) => {
+                let t = t.plain();
+                match self.alias_of(&t) {
+                    Some(name) => self.shape(t.clone(), name, &types.parts(&t)),
+                    None => {
+                        self.seen.insert(t.clone());
+                        self.all(&types.parts(&t));
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    fn number_alias(&mut self, t: &Ty) -> Option<&'s str> {
+    fn alias_of(&mut self, t: &Ty) -> Option<&'s str> {
         let own = self.cx.library_from;
         let aliases = self.cx.aliases.iter();
         let mut written: Vec<(u32, &'s str, &'s TSType<'s>)> = aliases
@@ -98,7 +109,7 @@ impl<'s> Naming<'_, 's> {
         written.sort_by_key(|(at, ..)| *at);
         let mut names = written.into_iter();
         names
-            .find(|(.., w)| self.cx.resolve(w).is_ok_and(|w| w == *t))
+            .find(|(.., w)| self.cx.resolve(w).is_ok_and(|w| w.plain() == *t))
             .map(|(_, name, _)| name)
     }
 
@@ -111,7 +122,10 @@ impl<'s> Naming<'_, 's> {
         let (name, made) = if let Some((generic, _)) = self.cx.inst_args.get(&t) {
             (*generic, self.template(generic))
         } else if is_name(&plain) {
-            let made = self.types.wit(&t).map(|w| WorldType::plain(&plain, w));
+            let made = self
+                .types
+                .final_wit(&t)
+                .map(|w| WorldType::plain(&plain, w));
             (name, made)
         } else {
             return;
@@ -141,7 +155,7 @@ impl<'s> Naming<'_, 's> {
             type_params: params.names.iter().map(|p| (*p).to_owned()).collect(),
             ty: self.cx.t.wit(&made)?,
         };
-        (matches!(t.ty, Wit::Tagged(..)) || t.unused_param().is_none()).then_some(t)
+        (matches!(*t.ty.opened(), Wit::Tagged(..)) || t.unused_param().is_none()).then_some(t)
     }
 }
 
