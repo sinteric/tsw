@@ -54,7 +54,7 @@ pub(crate) fn null_side<'s>(b: &'s BinaryExpression<'s>) -> Option<&'s Expressio
     }
 }
 
-fn is_undefined(e: &Expression<'_>) -> bool {
+pub(crate) fn is_undefined(e: &Expression<'_>) -> bool {
     matches!(unparen(e), Expression::Identifier(id) if id.name == "undefined")
 }
 

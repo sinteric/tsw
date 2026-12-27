@@ -7,10 +7,10 @@ use crate::syntax::unparen;
 use crate::types::Ty;
 
 use super::cond::Test;
-use super::equal::{MISSING, Pair};
+use super::equal::{MISSING, Pair, is_undefined};
 use super::flow::{Fact, Flow, Owner, Path, owner};
 use super::typeofs::{WORDS, typeof_on};
-use super::{Body, C, Check, LoopFlow, fail};
+use super::{Body, C, Check, LoopFlow, fail, fail_fix};
 
 enum On<'s> {
     Lits {
@@ -30,6 +30,13 @@ enum On<'s> {
 }
 
 type Arms = (Vec<Arm>, Option<Vec<Stmt>>);
+
+fn names(sw: &SwitchStatement<'_>, member: &str) -> bool {
+    sw.cases.iter().any(|c| match c.test.as_ref().map(unparen) {
+        Some(Expression::StringLiteral(l)) => l.value == member,
+        _ => false,
+    })
+}
 
 impl<'s> Check<'s> {
     fn switched(&mut self, sw: &'s SwitchStatement<'s>) -> C<(Expr, On<'s>)> {
@@ -303,6 +310,21 @@ impl<'s> Check<'s> {
         Ok((arms, rest))
     }
 
+    fn undefined_case<T>(&self, sw: &SwitchStatement<'_>, on: &Ty, at: Span) -> C<T> {
+        let others = match on.there() {
+            Ty::Lits(set) => self.t.lits[*set].members.iter().all(|m| names(sw, m)),
+            _ => false,
+        };
+        let case = sw.cases.last().filter(|c| c.span.contains_inclusive(at));
+        let case = case.filter(|_| others && sw.cases.iter().all(|c| c.test.is_some()));
+        fail_fix(
+            at,
+            "no-undefined",
+            "`undefined` is not written here: name the other values and leave a missing one to `default`, or test for it with `== null` before the `switch`",
+            case.map(|c| (Span::new(c.span.start, at.end), "default".to_owned())),
+        )
+    }
+
     fn case_test(
         &mut self,
         sw: &'s SwitchStatement<'s>,
@@ -340,6 +362,9 @@ impl<'s> Check<'s> {
                 );
             }
             return self.is_null_test(&sw.discriminant, now, true, t.span());
+        }
+        if is_undefined(t) {
+            return self.undefined_case(sw, &now.ty, t.span());
         }
         let hint = now.ty.clone();
         let r = self.expr(t, Some(&hint))?;

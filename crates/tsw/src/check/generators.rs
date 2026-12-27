@@ -7,6 +7,7 @@ use crate::ir::{Expr, Finally, Func, Kind, LocalId, Shape, Stmt, StmtKind, Wait}
 use crate::library::GENERATOR;
 use crate::types::{FnSig, Num, Own, Ty};
 
+use super::chosen::RULE;
 use super::flow::Fact;
 use super::infer::Code;
 use super::{C, Check, Returns, fail, fail_fix};
@@ -146,7 +147,7 @@ impl<'s> Check<'s> {
         }
         fail(
             span,
-            "statement-does-something",
+            RULE,
             "a generator runs only when it is asked for a value, so this does nothing: loop over it, `for (const x of ...)`",
         )
     }

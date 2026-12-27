@@ -31,3 +31,13 @@ export function run(n: i64) {
 export const other = (n: i64): i64 => xsum([n, 2, 3]);
 function xsum(xs: i64[]) { return xs.reduce((a, b) => a + b, 0); }
 export const third = (n: i64) => { const fs = xsum([n]); return fs; };
+
+type Spot = { y: i64 | null };
+
+export function emptyInAConditional(n: i64): string {
+  const spots: Spot[] = [{ y: n }, { y: null }, { y: n + 1 }];
+  const known = spots.flatMap((s) => (s.y === null ? [] : [s.y]));
+  const words = n > 1 ? [] : ["one", "two"];
+  const later = n > 1 ? ["many"] : [];
+  return `${known.join(",")} ${words.length} ${later.join("")}`;
+}

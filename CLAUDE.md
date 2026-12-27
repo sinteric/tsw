@@ -367,6 +367,8 @@ ready and throws in its `[result]` import.
     or the whole program when they are in a module constant.
     `check/nested.rs` says where a `function` inside a function is made: before
     the statement that first uses it, after what it uses is declared.
+    `check/chosen.rs` says what to write for `a && f();`, `a ? f() : g();` and an
+    object that is made and left.
     `check/labels.rs` checks labels and every `break` and `continue`: one with a
     label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
     labelled statement or one round of its loop.
@@ -852,7 +854,8 @@ that `crates/harness/package-lock.json` pins.
   `tests/ordinary/`, each written by an AI model from its request in
   `tests/ordinary/requests.md` and not changed since. All pass `tsc --strict`
   with JavaScript's library. `COMPILE` names those that tsw compiles as they
-  are, and those must pass `tsc` with tsw's library too and match Node when
+  are and `COMPILE_ONCE_FIXED` those that it compiles once the fixes of its
+  errors are applied, and both must pass `tsc` with tsw's library too and match Node when
   `tests/ordinary/runs/<name>.ts` calls them; a host function that the run file
   defines itself takes the place of the program's `declare`; the test prints
   the first error of each of the others.

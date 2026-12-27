@@ -30,6 +30,7 @@ mod bytes;
 mod calls;
 mod casts;
 mod chain;
+mod chosen;
 mod class;
 mod collections;
 mod cond;

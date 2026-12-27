@@ -20,7 +20,7 @@ use super::generic::GenFn;
 use super::infer::Code;
 use super::left_out::{no_abstract, one_signature_each};
 use super::named::param_names;
-use super::{C, Check, Fill, Frame, fail};
+use super::{C, Check, Fill, Frame, fail, fail_fix};
 
 pub(crate) type CtorParams<'s> = (Vec<Ty>, Vec<Fill<'s>>);
 
@@ -487,7 +487,7 @@ impl<'s> Check<'s> {
             body.extend(self.told(r).map_or_else(Vec::new, |r| r.0));
         }
         if self.failed == failed {
-            let r = self.all_set(c.span);
+            let r = self.all_set(c);
             self.told(r);
         }
         let fr = self.frames.pop().expect("the frame pushed above");
@@ -504,19 +504,30 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn all_set(&self, span: Span) -> C<()> {
+    fn starts_null(&self, c: &Class<'_>, st: usize, name: &str) -> Option<(Span, String)> {
+        let ty = self.t.fields(st).iter().find(|(n, _)| n == name)?;
+        let own = c.body.body.iter().find_map(|el| match el {
+            ClassElement::PropertyDefinition(p) if p.key.static_name()? == name => Some(p),
+            _ => None,
+        })?;
+        let end = own.type_annotation.as_ref()?.span.end;
+        ty.1.nil().map(|_| (Span::empty(end), " = null".to_owned()))
+    }
+
+    pub(crate) fn all_set(&self, c: &Class<'_>) -> C<()> {
         let fr = self.fr();
         let Some(n) = fr.flow.first_unset().filter(|_| fr.flow.live) else {
             return Ok(());
         };
         let st = self.t.classes[fr.class.expect("a constructor has a class")].st;
-        fail(
-            span,
+        fail_fix(
+            c.span,
             "field-needs-value",
             format!(
                 "field `{n}` of {} is never set: give it a value or assign `this.{n} = ...` in the constructor",
                 self.t.structs[st].name
             ),
+            self.starts_null(c, st, n),
         )
     }
 }

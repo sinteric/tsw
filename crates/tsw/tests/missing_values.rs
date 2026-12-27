@@ -29,6 +29,7 @@ const fn fixed(
 }
 
 const TYPES: &str = "type P = { n: i64; q: P | null; due?: string; max?: i64 };
+type W = { k: \"a\" | \"b\" };
 type Q = { n: i64 };
 declare function loadNum(n: i64): Promise<i64>;
 class A {
@@ -92,6 +93,22 @@ fn a_missing_value_is_not_tested_as_null() {
             "function f(p: P): i64 { switch (p.max) { case null: return 1; default: return 2; } }",
             "missing-is-not-null",
             "leave it to `default`",
+        ),
+        fixed(
+            "function f(p: W | null): i64 { switch (p?.k) { case \"a\": case \"b\": return 1; case undefined: return 2; } }",
+            "no-undefined",
+            "leave a missing one to `default`",
+            "function f(p: W | null): i64 { switch (p?.k) { case \"a\": case \"b\": return 1; default: return 2; } }",
+        ),
+        refused(
+            "function f(p: W | null): i64 { switch (p?.k) { case \"a\": return 1; case undefined: return 2; } return 3; }",
+            "no-undefined",
+            "name the other values",
+        ),
+        refused(
+            "function f(p: W | null): i64 { switch (p?.k) { case undefined: return 2; case \"a\": case \"b\": return 1; } }",
+            "no-undefined",
+            "name the other values",
         ),
         refused(
             "function f(p: P): boolean { return p.q?.q === p.q; }",
@@ -343,5 +360,69 @@ fn a_test_of_a_constant_holds_as_for_a_local_one() {
     ] {
         let want: Vec<&str> = want.into_iter().collect();
         assert_eq!(rules(body), want, "{body}");
+    }
+}
+
+#[test]
+fn undefined_is_written_as_null() {
+    check(&[
+        fixed(
+            "function f(n: i64): string | undefined { return n > 0 ? \"a\" : null; }",
+            "no-undefined",
+            "use `T | null`",
+            "function f(n: i64): string | null { return n > 0 ? \"a\" : null; }",
+        ),
+        fixed(
+            "function f(n: i64): undefined | string | null { return null; }",
+            "no-undefined",
+            "use `T | null`",
+            "function f(n: i64): string | null { return null; }",
+        ),
+        fixed(
+            "function f(n: i64): string | null | undefined { return null; }",
+            "no-undefined",
+            "use `T | null`",
+            "function f(n: i64): string | null { return null; }",
+        ),
+        fixed(
+            "function f(n: i64): string | null { return undefined; }",
+            "no-undefined",
+            "use `null`",
+            "function f(n: i64): string | null { return null; }",
+        ),
+        fixed(
+            "class Box { #word: string | null; get(): string | null { return this.#word; } }",
+            "field-needs-value",
+            "is never set",
+            "class Box { #word: string | null = null; get(): string | null { return this.#word; } }",
+        ),
+        refused(
+            "class Box { word: string; } function f(b: Box): string { return b.word; }",
+            "field-needs-value",
+            "is never set",
+        ),
+    ]);
+}
+
+#[test]
+fn a_place_in_a_list_says_how_to_read_what_is_always_there() {
+    let hint = "or `xs[n]!` when it is always there";
+    let cases = [
+        "function f(xs: string[], n: i64): string { return xs[n]; }",
+        "function f(xs: { a: i64 }[], n: i64): i64 { return xs[n].a; }",
+        "function f(xs: string[], n: i64): string { return xs[n].trim(); }",
+        "function f(xs: string[], n: i64): i64 { return xs[n].length; }",
+    ];
+    for c in cases {
+        let e = tsw::compile(c).err().expect("the program is refused");
+        assert!(e.msg.contains(hint), "{e}");
+    }
+    let cases = [
+        "function f(p: { a: string | null }): string { return p.a; }",
+        "function f(xs: i64[][], n: i64): i64 { return xs[n][0] ?? 0; }",
+    ];
+    for c in cases {
+        let e = tsw::compile(c).err().expect("the program is refused");
+        assert!(!e.msg.contains("always there"), "{e}");
     }
 }
