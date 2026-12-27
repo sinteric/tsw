@@ -428,7 +428,10 @@ impl<'s> Check<'s> {
                 }
                 return Ok(());
             }
-            x @ Expression::AwaitExpression(_) => self.expr(x, None)?,
+            x @ Expression::AwaitExpression(a) => {
+                self.note_places(a, vec![]);
+                self.expr(x, None)?
+            }
             Expression::CallExpression(c) if matches!(c.callee, Expression::Super(_)) => {
                 return self.super_call(c, out);
             }

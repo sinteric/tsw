@@ -129,6 +129,13 @@ impl<'s> Check<'s> {
             }
             return Ok(());
         }
+        if let (BindingPattern::ArrayPattern(ap), Expression::AwaitExpression(a)) =
+            (&d.id, unparen(init))
+            && ap.rest.is_none()
+        {
+            let named = |el: &ArrayPatternElement<'_>| !el.is_elision();
+            self.note_places(a, ap.elements.iter().map(named).collect());
+        }
         let written = match &d.type_annotation {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
             None => None,

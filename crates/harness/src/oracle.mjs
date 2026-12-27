@@ -935,7 +935,7 @@ function __together(begin) {
       first ??= { e };
     };
     try { begin(calls); } catch (e) { broke(e); }
-    if (__stopped) return;
+    if (__stopped) { calls.forEach((c) => c.catch(broke)); return; }
     const gives = [];
     let left = calls.length;
     const ended = () => { if (first === null) ok(gives); else no(first.e); };

@@ -95,6 +95,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
             AstKind::ArrowFunctionExpression(a) => {
                 let (at, from) = w.climb(n.id(), a.span);
                 match judge(w.use_at(at, from), &leaves) {
+                    _ if w.called_at_once(at, from) => f.todo.push(a.span),
                     Judged::Stays => f.todo.push(a.span),
                     Judged::Leaves(s) => {
                         out.why.insert(a.span.start, s);
@@ -509,7 +510,7 @@ impl<'s> Walk<'_, 's> {
     fn use_at(&self, at: NodeId, from: Span) -> Use {
         match self.sem.nodes().parent_kind(at) {
             AstKind::CallExpression(c) => {
-                if c.callee.span() == from {
+                if self.called_at_once(at, from) {
                     return Use::Stay;
                 }
                 match arg_at(&c.arguments, from) {
@@ -536,6 +537,13 @@ impl<'s> Walk<'_, 's> {
                 Use::Stay
             }
             _ => Use::Leave(from),
+        }
+    }
+
+    fn called_at_once(&self, at: NodeId, from: Span) -> bool {
+        match self.sem.nodes().parent_kind(at) {
+            AstKind::CallExpression(c) => c.callee.span() == from,
+            _ => false,
         }
     }
 

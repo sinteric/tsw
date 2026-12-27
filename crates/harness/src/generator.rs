@@ -14,6 +14,7 @@ mod patterns;
 mod records;
 mod steps;
 mod texts;
+mod together;
 
 pub use dates::generate_dates;
 pub use json::generate_json;
@@ -25,6 +26,7 @@ pub use patterns::generate_patterns;
 pub use records::generate_records;
 pub use steps::generate_steps;
 pub use texts::generate_texts;
+pub use together::generate_together;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {

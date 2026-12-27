@@ -121,12 +121,19 @@ impl<'s> Check<'s> {
         };
         self.uses_together(c.span)?;
         let (begun, ty) = match unparen(list) {
-            Expression::ArrayExpression(l) => self.each_written(l, c.span)?,
+            Expression::ArrayExpression(l) => {
+                let named = self.places.take().filter(|(at, _)| *at == c.span);
+                self.each_written(l, named.map(|(_, places)| places), c.span)?
+            }
             Expression::CallExpression(each) => self.each_mapped(each)?,
             x => return fail(x.span(), RULE, format!("no list holds a promise: {FORMS}")),
         };
         let wait = Wait::All(Box::new(begun));
         Ok(Some(Expr::new(Kind::Await(Box::new(wait)), ty, c.span)))
+    }
+
+    pub(crate) fn note_places(&mut self, a: &AwaitExpression<'_>, places: Vec<bool>) {
+        self.places = Some((a.argument.without_parentheses().span(), places));
     }
 
     fn uses_together(&mut self, span: Span) -> C<()> {
@@ -184,7 +191,12 @@ impl<'s> Check<'s> {
         Expr::new(Kind::Local(id), self.fr().locals[id].ty.clone(), span)
     }
 
-    fn each_written(&mut self, l: &'s ArrayExpression<'s>, span: Span) -> C<(Begun, Ty)> {
+    fn each_written(
+        &mut self,
+        l: &'s ArrayExpression<'s>,
+        named: Option<Vec<bool>>,
+        span: Span,
+    ) -> C<(Begun, Ty)> {
         let g = self.group(span)?;
         let mut body = vec![];
         let mut gives = vec![];
@@ -223,7 +235,7 @@ impl<'s> Check<'s> {
                 span,
             ),
         ];
-        let value = self.each_given(g, gives, span)?;
+        let value = self.each_given(g, gives, named, span)?;
         let ty = value.ty.clone();
         Ok((self.begun_all(begin, g, value, span)?, ty))
     }
@@ -238,20 +250,41 @@ impl<'s> Check<'s> {
         })
     }
 
-    fn each_given(&mut self, g: LocalId, gives: Vec<(Ty, Span)>, span: Span) -> C<Expr> {
-        if gives.iter().all(|(t, _)| *t == Ty::Void) {
+    fn each_given(
+        &mut self,
+        g: LocalId,
+        gives: Vec<(Ty, Span)>,
+        named: Option<Vec<bool>>,
+        span: Span,
+    ) -> C<Expr> {
+        let unused = named.as_ref().is_some_and(|n| !n.contains(&true));
+        if unused || gives.iter().all(|(t, _)| *t == Ty::Void) {
             return Ok(Expr::new(Kind::Null, Ty::Void, span));
         }
-        if let Some((_, at)) = gives.iter().find(|(t, _)| *t == Ty::Void) {
+        let read = |i: usize| match &named {
+            Some(n) => n.get(i).copied().unwrap_or(false),
+            None => true,
+        };
+        let empty = |(i, (t, _)): (usize, &(Ty, Span))| *t == Ty::Void && read(i);
+        if let Some(i) = gives.iter().enumerate().position(empty) {
             return fail(
-                *at,
+                gives[i].1,
                 RULE,
-                "this call gives nothing and the others give values, so the list would have a hole here: wait for the ones that give nothing in a `Promise.all` of their own",
+                "this call gives nothing, so no name stands for it: take the values apart and leave its place empty, `const [a, , c] = await Promise.all([...])`",
             );
         }
-        let st = self.tuple_of(gives.iter().map(|(t, _)| t.clone()));
+        let held = |t: &Ty| match t {
+            Ty::Void => Ty::Bool,
+            t => t.clone(),
+        };
+        let st = self.tuple_of(gives.iter().map(|(t, _)| held(t)));
         let mut parts = vec![];
         for (i, (ty, at)) in gives.into_iter().enumerate() {
+            if ty == Ty::Void {
+                let none = Expr::new(Kind::Bool(false), Ty::Bool, at);
+                parts.push(Part::Field(i, none));
+                continue;
+            }
             let place = Expr::new(Kind::Int(i as i128), Ty::I64, at);
             let call = self.part_called("tsw$begunAt", vec![self.in_local(g, at), place], at)?;
             parts.push(Part::Field(i, given(call, ty)));
