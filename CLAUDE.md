@@ -408,7 +408,9 @@ ready and throws in its `[result]` import.
     `check/assign.rs` checks every change of a place. `Gives` says whether a
     larger expression asks for its value, the new one of `(x = 1)` and `++x` or
     the old one of `x++`; the parts of the place then go into locals first, and
-    the whole is a `Kind::After`, statements to run and then a value.
+    the whole is a `Kind::After`, statements to run and then a value. One that
+    stands right after another, `a = b = 1`, is in `Sharing::chained` and needs no
+    parentheses of its own. `Change::sure` is the `!` of `xs[0]! += 1`.
     `match_loops.rs` finds the loops over the matches of a pattern with `g` that
     `tsw fix` writes with `matchAll`. `check/echoes.rs` drops an error about a
     value that may be `null` where an earlier test of it has an error of its own.
@@ -931,11 +933,12 @@ that `crates/harness/package-lock.json` pins.
   programs use them too.
 - `crates/tsw/tests/assigned_values.rs`: a change inside a larger expression
   without its own parentheses, a test that sets, what the value of a change may
-  be, the fix of a loop of `exec`, and no second error after a test that fails.
+  be, one right after another, a place marked `!`, the fix of a loop of `exec`,
+  and no second error after a test that fails.
   `crates/tsw-host/tests/assigned_values.rs`: on wasmi and on wasmtime, such
   changes in a kept function and around an `await` with a compaction, the memory
   of a loop that sets in its test and the place of a stop.
-  `tests/corpus/assigned_values*.ts` run them against Node, and generated
+  `tests/corpus/assigned_values*.ts` and `tests/corpus/changes_in_a_row.ts` run them against Node, and generated
   programs have them in every kind of expression.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
   one, and the errors of a type that cannot be made.

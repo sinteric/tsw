@@ -154,6 +154,45 @@ fn scalar(w: &Wit) -> Option<Scalar> {
     })
 }
 
+enum Spot<'e, 's> {
+    Name(&'e str),
+    Field(&'e Expression<'s>, String),
+    Element(&'e ComputedMemberExpression<'s>),
+}
+
+fn spot<'e, 's>(target: &'e SimpleAssignmentTarget<'s>) -> Result<(Spot<'e, 's>, bool), String> {
+    use SimpleAssignmentTarget as T;
+    let place = match target {
+        T::AssignmentTargetIdentifier(id) => Some(Spot::Name(&id.name)),
+        T::StaticMemberExpression(m) => Some(Spot::Field(&m.object, m.property.name.to_string())),
+        T::PrivateFieldExpression(p) => Some(Spot::Field(&p.object, private(p))),
+        T::ComputedMemberExpression(c) => Some(Spot::Element(c)),
+        T::TSNonNullExpression(x) => match x.expression.get_inner_expression() {
+            Expression::Identifier(id) => Some(Spot::Name(&id.name)),
+            Expression::StaticMemberExpression(m) => {
+                Some(Spot::Field(&m.object, m.property.name.to_string()))
+            }
+            Expression::PrivateFieldExpression(p) => Some(Spot::Field(&p.object, private(p))),
+            Expression::ComputedMemberExpression(c) => Some(Spot::Element(c)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let sure = matches!(target, T::TSNonNullExpression(_));
+    let place = place.ok_or_else(|| {
+        let at = target.span();
+        format!("cannot print assignment target at {at:?}")
+    })?;
+    Ok((place, sure))
+}
+
+fn there(now: &str, sure: bool) -> String {
+    match sure {
+        true => format!("__there({now})"),
+        false => now.to_owned(),
+    }
+}
+
 fn private(p: &PrivateFieldExpression) -> String {
     format!("#{}", p.field.name)
 }
@@ -746,88 +785,60 @@ impl Printer<'_> {
         rhs: Option<&Expression>,
         ty: &str,
     ) -> R {
-        match target {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                let _ = write!(self.out, "{} = {helper}({}", id.name, id.name);
+        let (spot, sure) = spot(target)?;
+        let x = self.name();
+        match spot {
+            Spot::Name(n) => {
+                let _ = write!(self.out, "{n} = {helper}({}", there(n, sure));
                 self.rhs(rhs, ty)
             }
-            SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                self.update_field(&m.object, &m.property.name, helper, rhs, ty)
+            Spot::Field(object, name) => {
+                let field = format!("{x}.{name}");
+                let now = there(&field, sure);
+                let _ = write!(self.out, "(({x}) => {field} = {helper}({now}");
+                self.rhs(rhs, ty)?;
+                self.w(")(");
+                self.expr(object)?;
+                self.w(")");
+                Ok(())
             }
-            SimpleAssignmentTarget::PrivateFieldExpression(p) => {
-                self.update_field(&p.object, &private(p), helper, rhs, ty)
-            }
-            SimpleAssignmentTarget::ComputedMemberExpression(c) => {
-                let x = self.name();
+            Spot::Element(c) => {
                 self.w("__upd(");
                 self.expr(&c.object)?;
                 self.w(", ");
                 self.expr(&c.expression)?;
-                let _ = write!(self.out, ", ({x}) => {helper}({x}");
+                let _ = write!(self.out, ", ({x}) => {helper}({}", there(&x, sure));
                 self.rhs(rhs, ty)?;
                 self.w(")");
                 Ok(())
             }
-            other => Err(format!(
-                "cannot print assignment target at {:?}",
-                other.span()
-            )),
         }
     }
 
     fn old_value(&mut self, u: &UpdateExpression) -> R {
         let (f, t) = (step(u), self.typed(u.span));
+        let (spot, sure) = spot(&u.argument)?;
         let v = self.name();
-        let new = format!("{f}({v}{t})");
-        let field = |s: &mut Self, object: &Expression, name: &str| {
-            let o = s.name();
-            let set = format!("(({o}) => (({v}) => ({o}.{name} = {new}, {v}))({o}.{name}))(");
-            s.w(&set);
-            s.expr(object)?;
-            s.w(")");
-            Ok(())
-        };
-        match &u.argument {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                let n = &id.name;
+        let new = format!("{f}({}{t})", there(&v, sure));
+        match spot {
+            Spot::Name(n) => {
                 let _ = write!(self.out, "(({v}) => ({n} = {new}, {v}))({n})");
-                Ok(())
             }
-            SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                field(self, &m.object, &m.property.name)
+            Spot::Field(object, name) => {
+                let o = self.name();
+                let set = format!("(({o}) => (({v}) => ({o}.{name} = {new}, {v}))({o}.{name}))(");
+                self.w(&set);
+                self.expr(object)?;
+                self.w(")");
             }
-            SimpleAssignmentTarget::PrivateFieldExpression(p) => {
-                field(self, &p.object, &private(p))
-            }
-            SimpleAssignmentTarget::ComputedMemberExpression(c) => {
+            Spot::Element(c) => {
                 self.w("__upd(");
                 self.expr(&c.object)?;
                 self.w(", ");
                 self.expr(&c.expression)?;
                 let _ = write!(self.out, ", ({v}) => {new}, true)");
-                Ok(())
             }
-            other => Err(format!(
-                "cannot print assignment target at {:?}",
-                other.span()
-            )),
         }
-    }
-
-    fn update_field(
-        &mut self,
-        object: &Expression,
-        name: &str,
-        helper: &str,
-        rhs: Option<&Expression>,
-        ty: &str,
-    ) -> R {
-        let o = self.name();
-        let _ = write!(self.out, "(({o}) => {o}.{name} = {helper}({o}.{name}");
-        self.rhs(rhs, ty)?;
-        self.w(")(");
-        self.expr(object)?;
-        self.w(")");
         Ok(())
     }
 

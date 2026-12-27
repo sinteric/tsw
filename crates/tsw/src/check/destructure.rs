@@ -11,7 +11,7 @@ use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Fields, Nil, Ro, Shape, Ty};
 
-use super::assign::Change;
+use super::assign::{Change, from_element};
 use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
@@ -226,7 +226,7 @@ impl<'s> Check<'s> {
         };
         let new = NewVar {
             mutable,
-            read: matches!(x.kind, Kind::Index(..)),
+            read: from_element(&x),
             known: x.known.clone().filter(|k| !(mutable && k.fresh)),
             frozen: frozen && super::kept_in_env(&ty),
             loose: x.loose

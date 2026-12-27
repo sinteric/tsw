@@ -106,6 +106,9 @@ impl<'s> Check<'s> {
                 e => self.expr(e, exp),
             },
             Expression::UpdateExpression(u) => self.update_value(u),
+            Expression::AssignmentExpression(a) if self.sharing.chained.contains(&a.span.start) => {
+                self.assign_value(a)
+            }
             Expression::AssignmentExpression(a) => self.bare_assignment(a),
             Expression::NumericLiteral(n) => self.number(n, exp, false, n.span),
             Expression::BooleanLiteral(b) => {

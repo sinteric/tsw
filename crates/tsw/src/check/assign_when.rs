@@ -63,6 +63,7 @@ impl<'s> Check<'s> {
                 let spot = self.index_spot(c, true)?;
                 self.spot_target(spot, at, out)?
             }
+            SimpleAssignmentTarget::TSNonNullExpression(x) => return self.no_need_of_sure(x),
             other => return fail(other.span(), "known-syntax", "cannot assign to this"),
         };
         if when != When::Nothing {
@@ -88,7 +89,12 @@ impl<'s> Check<'s> {
             }
             Target::Spot(spot) => {
                 let (op, rhs) = (None, Rhs::Code(&a.right));
-                let by = Change { op, rhs, gives };
+                let by = Change {
+                    op,
+                    rhs,
+                    gives,
+                    sure: false,
+                };
                 (None, self.change_spot(*spot, by, a.span, &mut then)?)
             }
         };
