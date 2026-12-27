@@ -466,7 +466,7 @@ impl<'s> Check<'s> {
             self.first_values(ci, c, &mut body);
         }
         if self.failed == failed {
-            let r = self.all_set(c.span);
+            let r = self.all_set(c);
             self.told(r);
         }
         let fr = self.frames.pop().expect("the frame pushed above");

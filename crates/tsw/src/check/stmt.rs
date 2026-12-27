@@ -9,6 +9,7 @@ use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::Ty;
 
+use super::chosen::alone;
 use super::cond::Test;
 use super::destructure::Holds;
 use super::flow::{Fact, Path, Root};
@@ -117,6 +118,7 @@ impl<'s> Check<'s> {
             Statement::EmptyStatement(_) | Statement::FunctionDeclaration(_) => return Ok(()),
             Statement::VariableDeclaration(v) => return self.var_decl(v, out),
             Statement::ExpressionStatement(es) => {
+                self.chooses(es)?;
                 out.extend(self.expr_stmt(&es.expression)?);
                 return Ok(());
             }
@@ -466,13 +468,8 @@ impl<'s> Check<'s> {
                     "`delete` is not allowed: an object keeps its fields. Give the field a type with `| null` and set it to `null`",
                 );
             }
-            other => {
-                return fail(
-                    other.span(),
-                    "statement-does-something",
-                    "this expression does nothing as a statement",
-                );
-            }
+            x @ Expression::NewExpression(n) => self.made_alone(n, x)?,
+            other => return alone(other.span()),
         };
         self.not_ignored(&x.ty, e.span())?;
         self.not_unasked(&x, e.span())?;

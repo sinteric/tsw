@@ -17,6 +17,30 @@ const COMPILE: &[&str] = &[
     "word-stats",
 ];
 
+const COMPILE_ONCE_FIXED: &[&str] = &[
+    "approval-flow",
+    "cart",
+    "inbox-screen",
+    "price-table",
+    "rate-limit",
+    "stock-count",
+];
+
+const MOST_FIXES: usize = 50;
+
+fn fixed(src: &str) -> Result<String, String> {
+    let mut text = src.to_owned();
+    for _ in 0..MOST_FIXES {
+        let Err(e) = tsw::compile(&text) else {
+            return Ok(text);
+        };
+        let fix = e.all().find_map(|e| e.fix.as_ref());
+        let fix = fix.ok_or_else(|| e.to_string())?;
+        text = fix.apply(&text).expect("a fix fits its text");
+    }
+    Err(format!("more than {MOST_FIXES} fixes"))
+}
+
 fn programs() -> BTreeMap<String, String> {
     std::fs::read_dir(root().join("tests/ordinary"))
         .expect("tests/ordinary exists")
@@ -43,22 +67,34 @@ fn every_request_has_a_program() {
 #[test]
 fn ordinary_programs_that_compile() {
     let programs = programs();
-    let mut passed = vec![];
+    let (mut passed, mut repaired) = (vec![], vec![]);
+    let mut sources = vec![];
     for (name, src) in &programs {
-        match tsw::compile(src) {
-            Ok(_) => passed.push(name.as_str()),
-            Err(e) => eprintln!("{name}: {e}"),
-        }
+        let text = match fixed(src) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                continue;
+            }
+        };
+        let to = if text == *src {
+            &mut passed
+        } else {
+            &mut repaired
+        };
+        to.push(name.as_str());
+        sources.push(Source::single(name.as_str(), text));
     }
-    eprintln!("{} of {} compile", passed.len(), programs.len());
-    assert_eq!(
-        passed, COMPILE,
-        "the ordinary programs that compile changed: update COMPILE when more do"
+    let (now, more) = (passed.len(), repaired.len());
+    eprintln!(
+        "{now} of {} compile, {more} more once fixed",
+        programs.len()
     );
-    let sources: Vec<Source> = passed
-        .iter()
-        .map(|n| Source::single(*n, programs[*n].as_str()))
-        .collect();
+    assert_eq!(
+        (&passed[..], &repaired[..]),
+        (COMPILE, COMPILE_ONCE_FIXED),
+        "the ordinary programs that compile changed: update the lists when more do"
+    );
     assert_eq!(tsc(&sources).expect("tsc runs"), []);
 }
 
@@ -76,10 +112,11 @@ fn with_hosts_of(program: &str, run: &str) -> String {
 fn ordinary_programs_match_node() {
     let programs = programs();
     let mut c = Checker::new().expect("Node runs");
-    for name in COMPILE {
+    for name in COMPILE.iter().chain(COMPILE_ONCE_FIXED) {
         let run = root().join(format!("tests/ordinary/runs/{name}.ts"));
         let run = std::fs::read_to_string(run).expect("a program that compiles has a run");
-        let src = format!("{}{run}", with_hosts_of(&programs[*name], &run));
+        let program = fixed(&programs[*name]).unwrap_or_else(|m| panic!("{name}: {m}"));
+        let src = format!("{}{run}", with_hosts_of(&program, &run));
         let got = c.check(&src).unwrap_or_else(|m| panic!("{name}: {m}"));
         assert!(got.calls > 0, "{name} runs");
     }

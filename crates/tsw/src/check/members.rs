@@ -7,7 +7,7 @@ use crate::library::shown;
 use crate::syntax::unparen;
 use crate::types::{Nil, Ro, Ty};
 
-use super::accessors::plain;
+use super::accessors::{always_there, plain};
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::regex::PATTERN;
@@ -43,7 +43,11 @@ impl<'s> Check<'s> {
         let ids = match ot {
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) => self.t.members(ot),
             t if self.holds_unknown(t) => return self.unknown_member(name, span),
-            Ty::Null(..) => return self.maybe_null(ot, span),
+            Ty::Null(..) => {
+                let on = self.text(span).strip_suffix(name);
+                let on = on.and_then(|on| on.strip_suffix('.')).unwrap_or_default();
+                return self.null_part(ot, span, on);
+            }
             Ty::Mix(..) => return self.parts_at(ot, name, span),
             _ => return self.no_field(ot, name, span),
         };
@@ -142,6 +146,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn maybe_null<T>(&self, t: &Ty, span: Span) -> C<T> {
+        self.null_part(t, span, self.text(span))
+    }
+
+    fn null_part<T>(&self, t: &Ty, span: Span, on: &str) -> C<T> {
         if self.holds_unknown(t) {
             return self.one_part_first(t, span);
         }
@@ -149,10 +157,11 @@ impl<'s> Check<'s> {
             span,
             "index-is-nullable",
             format!(
-                "{} may be {}: {}",
+                "{} may be {}: {}{}",
                 self.name(t),
                 nothing(t),
-                self.how_to_check(t, span)
+                self.how_to_check(t, span),
+                always_there(on)
             ),
         )
     }
@@ -417,7 +426,7 @@ impl<'s> Check<'s> {
     pub(crate) fn indexed(&self, t: &Ty, span: Span) -> C<Fact> {
         match t {
             Ty::Array(..) => Ok(Fact::element(t)),
-            Ty::Null(..) => self.maybe_null(t, span),
+            Ty::Null(..) => self.null_part(t, span, ""),
             Ty::Str | Ty::Lits(_) => fail(
                 span,
                 "index-arrays",

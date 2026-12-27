@@ -285,3 +285,46 @@ function h() {
 ";
     assert!(tsw::compile(src).is_ok());
 }
+
+fn repaired(body: &str) -> Result<String, String> {
+    let before = "class Seen { n: i64 = 0; }
+class Add { constructor(s: Seen) { s.n += 1; } }
+function f(n: i64, s: Seen): void { ";
+    let src = format!("{before}{body} }}\n");
+    let e = tsw::compile(&src).err().ok_or("it compiles")?;
+    assert_eq!(e.rule, Some("statement-does-something"), "{body}: {e}");
+    let new = e.fix.ok_or(e.msg)?.apply(&src).expect("the fix applies");
+    if let Err(e) = tsw::compile(&new) {
+        panic!("{new}: {e}");
+    }
+    let new = new.strip_prefix(before).expect("the start stays");
+    Ok(new.trim_end_matches(" }\n").to_owned())
+}
+
+#[test]
+fn a_choice_as_a_statement_becomes_an_if() {
+    let cases = [
+        ("n > 1 && (s.n = 2);", "if (n > 1) s.n = 2;"),
+        (
+            "(n > 1 || n < 0) && f(1, s);",
+            "if (n > 1 || n < 0) f(1, s);",
+        ),
+        ("n > 1 || f(1, s)", "if (!(n > 1)) f(1, s);"),
+        (
+            "n > 1 ? f(1, s) : (s.n = 3);",
+            "if (n > 1) f(1, s); else s.n = 3;",
+        ),
+        ("new RangeError(\"n\");", "throw new RangeError(\"n\");"),
+    ];
+    for (body, want) in cases {
+        assert_eq!(repaired(body).as_deref(), Ok(want));
+    }
+    let inner = repaired("if (n > 0) n > 1 && f(1, s); else f(2, s);");
+    let says = inner.expect_err("an `else` would go to the new `if`");
+    assert!(says.contains("write `if (n > 1) f(1, s);`"), "{says}");
+    assert!(
+        repaired("new Map<string, i64>();").is_err(),
+        "nothing uses it"
+    );
+    assert_eq!(repaired("new Add(s);"), Err("it compiles".to_owned()));
+}

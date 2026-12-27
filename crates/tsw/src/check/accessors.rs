@@ -154,6 +154,13 @@ impl<'s> Check<'s> {
     }
 }
 
+pub(crate) fn always_there(text: &str) -> String {
+    if !text.ends_with(']') || text.starts_with('[') || text.contains(char::is_whitespace) {
+        return String::new();
+    }
+    format!(", or `{text}!` when it is always there, which stops the program if it is not")
+}
+
 pub(crate) fn set_call(on: Expr, func: FuncId, x: Expr, span: Span) -> StmtKind {
     StmtKind::Expr(Expr::new(Kind::Call(func, vec![on, x]), Ty::Void, span))
 }

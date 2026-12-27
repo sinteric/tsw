@@ -7,6 +7,7 @@ use crate::mixes::unfolded;
 use crate::syntax::{float_lit, unparen};
 use crate::types::{Nil, Num, Ty};
 
+use super::accessors::always_there;
 use super::equal::MISSING;
 use super::flow::Fact;
 use super::unknown::is_unknown;
@@ -187,7 +188,11 @@ impl<'s> Check<'s> {
             (t, w) if is_unknown(t) => (super::parts::RULE, self.unknown_as(w, self.text(span))),
             (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
                 "index-is-nullable",
-                format!(" ({}, or use `??`)", self.how_to_check(t, span)),
+                format!(
+                    " ({}, or use `??`{})",
+                    self.how_to_check(t, span),
+                    always_there(self.text(span))
+                ),
             ),
             (Ty::Num(Num::I64), Ty::Num(k)) => (
                 "no-mixed-numbers",

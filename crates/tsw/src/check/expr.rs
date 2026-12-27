@@ -60,6 +60,10 @@ pub(crate) fn peel(x: Expr) -> Expr {
 
 const NULL_LEFT: &str = "`null ??` always gives its right side: write that alone";
 
+fn empty_list(e: &Expression<'_>) -> bool {
+    matches!(unparen(e), Expression::ArrayExpression(a) if a.elements.is_empty())
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let x = self.expr_in(e, exp)?;
@@ -278,12 +282,19 @@ impl<'s> Check<'s> {
         let n = id.name.as_str();
         if n == "undefined" {
             let missing = exp.is_some_and(|t| t.nil() == Some(Nil::Missing));
-            let msg = if missing {
-                "`undefined` is not written: leave the value out, or give it a type with `| null` and use `null`"
-            } else {
-                "`undefined` does not exist here: use `null`"
-            };
-            return fail(id.span, "no-undefined", msg);
+            if missing {
+                return fail(
+                    id.span,
+                    "no-undefined",
+                    "`undefined` is not written: leave the value out, or give it a type with `| null` and use `null`",
+                );
+            }
+            return fail_fix(
+                id.span,
+                "no-undefined",
+                "`undefined` does not exist here: use `null`",
+                Some((id.span, "null".to_owned())),
+            );
         }
         self.no_local_rest(id)?;
         match self.lookup(id)? {
@@ -517,7 +528,8 @@ impl<'s> Check<'s> {
 
     fn either(&mut self, c: &'s ConditionalExpression<'s>, hint: Option<&Ty>) -> C<Expr> {
         let Test { x: test, yes, no } = self.cond(&c.test)?;
-        let swap = flexible(self.src, &c.consequent) && !flexible(self.src, &c.alternate);
+        let later = |e: &Expression<'_>| empty_list(e) || flexible(self.src, e);
+        let swap = later(&c.consequent) && !later(&c.alternate);
         let ((first, f1), (second, f2)) = if swap {
             ((&c.alternate, no), (&c.consequent, yes))
         } else {

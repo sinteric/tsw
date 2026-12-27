@@ -47,12 +47,20 @@ pub(crate) fn too_deep_msg() -> String {
     )
 }
 
-fn no_undefined<T>(span: Span) -> C<T> {
-    fail(
-        span,
-        "no-undefined",
-        "`undefined` does not exist here: use `T | null`",
-    )
+const NO_UNDEFINED: (&str, &str) = (
+    "no-undefined",
+    "`undefined` does not exist here: use `T | null`",
+);
+
+fn undefined_part<T>(all: &[TSType<'_>], at: usize) -> C<T> {
+    let span = all[at].span();
+    let null = all.iter().any(|m| matches!(m, TSType::TSNullKeyword(_)));
+    let fix = match (null, at) {
+        (false, _) => (span, "null".to_owned()),
+        (true, 0) => (Span::new(span.start, all[1].span().start), String::new()),
+        (true, _) => (Span::new(all[at - 1].span().end, span.end), String::new()),
+    };
+    fail_fix(span, NO_UNDEFINED.0, NO_UNDEFINED.1, Some(fix))
 }
 
 impl<'s> Check<'s> {
@@ -104,12 +112,13 @@ impl<'s> Check<'s> {
     }
 
     fn resolve_union(&mut self, u: &'s TSUnionType<'s>, whole: &'s TSType<'s>) -> C<Ty> {
+        let undefined = |m: &TSType<'_>| matches!(m, TSType::TSUndefinedKeyword(_));
+        if let Some(at) = u.types.iter().position(undefined) {
+            return undefined_part(&u.types, at);
+        }
         let (all, null) = parts_of(whole);
-        if let Some(k) = all
-            .iter()
-            .find(|m| matches!(m, TSType::TSUndefinedKeyword(_)))
-        {
-            return no_undefined(k.span());
+        if let Some(k) = all.iter().find(|m| undefined(m)) {
+            return fail(k.span(), NO_UNDEFINED.0, NO_UNDEFINED.1);
         }
         let ty = match &all[..] {
             [] => return fail(u.span, "null-with-a-type", "`null` alone is not a type"),
@@ -260,7 +269,9 @@ impl<'s> Check<'s> {
                     "`never` is only the type of a parameter or of what a function returns",
                 );
             }
-            TSType::TSUndefinedKeyword(k) => return no_undefined(k.span),
+            TSType::TSUndefinedKeyword(k) => {
+                return fail(k.span, NO_UNDEFINED.0, NO_UNDEFINED.1);
+            }
             TSType::TSNullKeyword(k) => {
                 return fail(
                     k.span,

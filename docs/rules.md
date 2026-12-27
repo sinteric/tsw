@@ -1735,7 +1735,10 @@ export function run(n: i64): i64 {
 
 ### `statement-does-something`
 
-A value that nothing uses is a mistake.
+A value that nothing uses is a mistake. `ready && save();` and
+`ready ? save() : wait();` are written as an `if`, which `tsw fix` does. An
+object of the program's own class can be made and left, since its constructor may
+do something.
 
 ```ts reject statement-does-something
 export function run(n: i64): i64 {
@@ -2220,7 +2223,9 @@ export function first(n: i64): string {
 ### `no-undefined`
 
 A program never writes `undefined`: `null` stands for "no value", and
-`== null` finds a value that is missing too.
+`== null` finds a value that is missing too. `tsw fix` writes `null` in
+its place in a type, a value and a test. A `switch` names the values that are
+there and leaves a missing one to `default`.
 
 ```ts reject no-undefined
 export function first(n: i64): i64 {
@@ -7300,6 +7305,9 @@ export function f(): i64 {
 ```
 
 ### `field-needs-value`
+
+A field whose type takes `null` still says so, `note: string | null = null`,
+and `tsw fix` adds it.
 
 ```ts reject field-needs-value
 class Box {
