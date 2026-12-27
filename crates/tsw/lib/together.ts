@@ -215,7 +215,11 @@ function tsw$Promise$all<T, R>(
 }
 
 function tsw$Promise$_given<R>(g: tsw$Together): R[] {
-  return g.calls.map((c) => tsw$gave<R>(c));
+  const all: R[] = [];
+  for (const c of g.calls) {
+    all.push(tsw$gave<R>(c));
+  }
+  return all;
 }
 
 function tsw$begunAt(g: tsw$Together, i: i64): tsw$Call {

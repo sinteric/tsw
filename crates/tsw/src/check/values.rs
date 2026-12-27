@@ -216,7 +216,8 @@ impl<'s> Check<'s> {
             },
             asy: false,
         });
-        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) {
+        let sig = Rc::clone(&self.t.fns[own]);
+        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) && !self.goes_through(&sig, &ft) {
             return fail(
                 at,
                 "type-mismatch",
@@ -275,9 +276,9 @@ impl<'s> Check<'s> {
         self.no_local_rest(id)?;
         match self.lookup(id)? {
             Some(Name::Lam(j)) => {
-                let k = self.lam_fn_ty(j, Some(k), id.span)?;
-                self.lam_value(j, k, self.ref_way(id.span), id.span)
-                    .map(Some)
+                let own = self.lam_fn_ty(j, Some(k), id.span)?;
+                let x = self.lam_value(j, own, self.ref_way(id.span), id.span)?;
+                Ok(Some(self.adapted(x, &Ty::Fn(k))))
             }
             Some(Name::Gen(_)) => generic_value(n, id.span),
             Some(_) => Ok(None),
@@ -438,15 +439,6 @@ impl<'s> Check<'s> {
                 },
             );
         }
-        if host && ft.asy {
-            return fail(
-                at,
-                "function-value-type",
-                format!(
-                    "`{n}` is an async host function: make a function value that awaits it, `async (x) => await {n}(x)`"
-                ),
-            );
-        }
         if host && takes_fn {
             return fail(
                 at,
@@ -470,6 +462,12 @@ impl<'s> Check<'s> {
             return *f;
         }
         let sig = Rc::clone(&self.t.fns[k]);
+        if let (Target::Host(h), true) = (target, sig.asy) {
+            let func = self.asked_as(n, h, k, span);
+            self.named.insert((target, k), func);
+            self.made.push(Made::Named((target, k)));
+            return func;
+        }
         let func = self.reserve(Rc::clone(&sig));
         self.done[func] = Some(Func {
             name: n.to_owned(),

@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
+use oxc_span::Span;
+
 use crate::ir::{
-    Capture, Expr, Func, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt, StmtKind, Wait,
+    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt, StmtKind, Wait,
 };
 use crate::types::{FnSig, Ty};
 use crate::waits::waits;
@@ -15,6 +17,18 @@ impl Check<'_> {
             && own.asy == want.asy
             && params.all(|(own, given)| self.t.taken_as(given, own))
             && self.t.taken_as(&own.ret, &want.ret)
+    }
+
+    pub(crate) fn adapted(&mut self, f: Expr, want: &Ty) -> Expr {
+        let (Ty::Fn(own), Ty::Fn(k)) = (&f.ty, want) else {
+            return f;
+        };
+        let (own, k) = (*own, *k);
+        let (sig, asked) = (Rc::clone(&self.t.fns[own]), Rc::clone(&self.t.fns[k]));
+        if self.t.assignable(&f.ty, want) || !self.goes_through(&sig, &asked) {
+            return f;
+        }
+        self.passed_through(f, k)
     }
 
     pub(crate) fn passed_through(&mut self, f: Expr, k: usize) -> Expr {
@@ -64,6 +78,39 @@ impl Check<'_> {
         });
         self.passes.insert(func);
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
+    }
+
+    pub(crate) fn asked_as(&mut self, n: &str, h: HostId, k: usize, span: Span) -> FuncId {
+        let sig = Rc::clone(&self.t.fns[k]);
+        let func = self.reserve(Rc::clone(&sig));
+        let params = sig.params.iter().enumerate();
+        let args = params.map(|(i, ty)| Expr::new(Kind::Local(i), ty.clone(), span));
+        let wait = Wait::Host(h, args.collect());
+        let x = Expr::new(Kind::Await(Box::new(wait)), sig.ret.clone(), span);
+        let kind = match sig.ret {
+            Ty::Void => StmtKind::Expr(x),
+            _ => StmtKind::Return(Some(x)),
+        };
+        let plain = |ty: &Ty| Local {
+            ty: ty.clone(),
+            cell: false,
+        };
+        self.done[func] = Some(Func {
+            name: n.to_owned(),
+            span,
+            shape: Shape::Value {
+                ty: k,
+                caps: vec![],
+            },
+            params: (0..sig.params.len()).collect(),
+            locals: sig.params.iter().map(plain).collect(),
+            lams: vec![],
+            ret: sig.ret.clone(),
+            asy: true,
+            body: vec![Stmt { kind, span }],
+        });
+        self.passes.insert(func);
+        func
     }
 
     pub(crate) fn waited_first(&mut self, f: Expr) -> (Expr, Option<(LocalId, Expr)>) {
