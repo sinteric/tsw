@@ -145,7 +145,9 @@ impl<'s> Check<'s> {
 
     fn truth(&mut self, e: &'s Expression<'s>, x: Expr) -> C<Test> {
         let path = self.path_of(e)?;
-        Ok(self.truth_at(path.as_ref(), Some(e), x))
+        let mut t = self.truth_at(path.as_ref(), Some(e), x);
+        self.learn_guard(e, &t.x, (&mut t.yes, &mut t.no))?;
+        Ok(t)
     }
 
     pub(crate) fn truth_at(

@@ -114,6 +114,7 @@ pub(crate) fn named_by_language(name: &str) -> bool {
 
 const LANGUAGE: &[&str] = &[
     "Array",
+    "Boolean",
     "Error",
     "Exclude",
     "Extract",
@@ -130,6 +131,7 @@ const LANGUAGE: &[&str] = &[
     "Pick",
     "Places",
     "Promise",
+    "RangeError",
     "Readonly",
     "ReadonlyArray",
     "ReadonlyMap",
@@ -140,6 +142,7 @@ const LANGUAGE: &[&str] = &[
     "Required",
     "Set",
     "Temporal",
+    "TypeError",
     "console",
     "f32",
     "f64",
@@ -160,7 +163,7 @@ mod tests {
     const FOR_TSC: &[&str] = &[
         "ArrayConstructor",
         "Awaited",
-        "Boolean",
+        "BooleanConstructor",
         "CallableFunction",
         "ErrorConstructor",
         "Function",
@@ -177,12 +180,14 @@ mod tests {
         "ObjectConstructor",
         "PromiseConstructor",
         "PromiseLike",
+        "RangeErrorConstructor",
         "RegExpMatchArray",
         "SetConstructor",
         "StringConstructor",
         "Symbol",
         "SymbolConstructor",
         "TemplateStringsArray",
+        "TypeErrorConstructor",
         "placesBrand",
     ];
 

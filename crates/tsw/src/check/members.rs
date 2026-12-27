@@ -11,6 +11,7 @@ use super::accessors::plain;
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::regex::PATTERN;
+use super::resolve::Alias;
 use super::rest::Args;
 use super::targs::Early;
 use super::{C, Check, fail, fail_fix};
@@ -385,7 +386,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn list_place(&mut self, at: &'s Expression<'s>) -> C<Expr> {
-        let x = self.expr_as(at, &Ty::I64)?;
+        let x = self.place_as(at)?;
         let from = match &x.kind {
             Kind::Fit(from) => &from.ty,
             _ => &x.ty,
@@ -463,7 +464,7 @@ impl<'s> Check<'s> {
                     id.span,
                     "known-name",
                     format!(
-                        "`Error` is the one class of errors here: write `new Error(...)` instead of `{name}`, or make a class of your own from it"
+                        "the classes of errors are `Error`, `RangeError` and `TypeError`: write one of them instead of `{name}`, or make a class of your own from one"
                     ),
                     Some((id.span, ERROR.to_owned())),
                 );
@@ -505,8 +506,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_named(&self, name: &str) -> Option<usize> {
-        let mut structs = self.t.structs.iter();
-        structs.position(|s| s.name == name && s.cls.is_some())
+        match self.aliases.get(name) {
+            Some(Alias::Made(Ty::Struct(st, _))) if self.t.structs[*st].cls.is_some() => Some(*st),
+            _ => None,
+        }
     }
 }
 

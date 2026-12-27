@@ -90,12 +90,12 @@ impl<'c> Out<'c> {
         own
     }
 
-    fn walk_open(&mut self, list: List, el: &Ty) -> Walk {
+    fn walk_open(&mut self, list: List, from: i32, el: &Ty) -> Walk {
         let i = self.tmp(ValType::I32);
         let x = self.new_local(el);
         let at = self.tmp(ValType::I64);
         for op in [
-            I::I32Const(0),
+            I::I32Const(from),
             I::LocalSet(i),
             I::Block(BlockType::Empty),
             I::Loop(BlockType::Empty),
@@ -172,8 +172,9 @@ impl<'c> Out<'c> {
             n: self.count_of(at),
             shrinks: back_may_change_lists(each),
         };
-        let acc = first.unwrap_or_else(|| self.start_each(each.op, list.n, el, ty));
-        let w = self.walk_open(list, el);
+        let from = i32::from(each.op == EachOp::Reduce && first.is_none());
+        let acc = first.unwrap_or_else(|| self.start_each(each.op, &list, el, ty));
+        let w = self.walk_open(list, from, el);
         self.spend();
         let i64 = Ty::I64;
         let given = [(w.x, el), (w.at, &i64)];
@@ -197,7 +198,7 @@ impl<'c> Out<'c> {
             }
             EachOp::Filter => {
                 self.invoke(&each.back, held, &given);
-                self.keep_if(acc, w.x, el);
+                self.keep_if(acc, w.x, el, element(ty));
             }
             op => {
                 self.invoke(&each.back, held, &given);
@@ -213,14 +214,15 @@ impl<'c> Out<'c> {
         self.get_vals(acc, ty);
     }
 
-    fn start_each(&mut self, op: EachOp, n: u32, el: &Ty, ty: &Ty) -> u32 {
+    fn start_each(&mut self, op: EachOp, list: &List, el: &Ty, ty: &Ty) -> u32 {
+        let n = list.n;
         let made = match op {
             EachOp::Map => Some(self.new_array(element(ty), n, n)),
             EachOp::Filter => {
                 let zero = self.tmp(ValType::I32);
                 self.e(I::I32Const(0));
                 self.e(I::LocalSet(zero));
-                Some(self.new_array(el, zero, n))
+                Some(self.new_array(element(ty), zero, n))
             }
             _ => None,
         };
@@ -230,6 +232,16 @@ impl<'c> Out<'c> {
         match op {
             EachOp::Every => self.e(I::I32Const(1)),
             EachOp::FindIndex => self.e(I::I64Const(-1)),
+            EachOp::Reduce => {
+                self.e(I::LocalGet(n));
+                self.stop_if_zero();
+                let zero = self.tmp(ValType::I32);
+                self.e(I::I32Const(0));
+                self.e(I::LocalSet(zero));
+                self.slot_addr(list.at, zero, el);
+                self.load(el, 0);
+                self.coerce(el, ty);
+            }
             _ => {
                 for v in ty.vals() {
                     self.zero(v);
@@ -241,15 +253,16 @@ impl<'c> Out<'c> {
         acc
     }
 
-    fn keep_if(&mut self, acc: u32, x: u32, el: &Ty) {
+    fn keep_if(&mut self, acc: u32, x: u32, el: &Ty, to: &Ty) {
         let len = self.tmp(ValType::I32);
         self.e(I::If(BlockType::Empty));
         self.e(I::LocalGet(acc));
         self.e(I::I32Load(ma(0, 2)));
         self.e(I::LocalSet(len));
-        self.slot_addr(acc, len, el);
+        self.slot_addr(acc, len, to);
         self.get_vals(x, el);
-        self.store(el, 0);
+        self.cast(el, to);
+        self.store(to, 0);
         self.add_len(acc);
         self.e(I::End);
     }
@@ -264,7 +277,12 @@ impl<'c> Out<'c> {
             EachOp::Every => self.e(I::I32Const(0)),
             EachOp::Find => {
                 self.get_vals(w.x, el);
-                self.coerce(el, ty);
+                if self.t.assignable(el, ty) {
+                    self.coerce(el, ty);
+                } else {
+                    self.cast(el, ty.there());
+                    self.coerce(ty.there(), ty);
+                }
             }
             _ => self.e(I::LocalGet(w.at)),
         }

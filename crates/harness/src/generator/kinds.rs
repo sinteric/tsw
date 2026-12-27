@@ -41,6 +41,12 @@ struct Kind {
     json: bool,
 }
 
+impl Kind {
+    fn told(&self) -> bool {
+        !matches!(self.sort, Sort::Plain | Sort::Money)
+    }
+}
+
 const KINDS: [Kind; 20] = [
     Kind {
         sort: Sort::Text,
@@ -298,6 +304,7 @@ impl Gen<'_> {
         let kept: Vec<Kind> = kept.into_iter().filter(|k| !k.fixed.is_empty()).collect();
         self.constant = kept.iter().any(|k| k.sort != Sort::Nothing);
         let own = self.kinds.clone();
+        self.guards(k, &own);
         self.shows(&format!("show{k}(v: V{k})"), "v", own);
         if !self.constant {
             return;
@@ -314,6 +321,29 @@ impl Gen<'_> {
         let (name, ty) = (format!("ONE{k}"), tys.join(" | "));
         let _ = write!(self.out, "const {name}: {ty} = {one};\n\n");
         self.shows(&format!("only{k}()"), &name, kept);
+    }
+
+    fn guards(&mut self, k: usize, own: &[Kind]) {
+        for (i, kind) in own.iter().enumerate().filter(|(_, kind)| kind.told()) {
+            let (ty, test) = (kind.ty, kind.test.replace('@', "v"));
+            let body = match self.pick(3) {
+                0 => format!("if ({test}) return true;\n  return false;"),
+                1 => format!("const is = {test};\n  return is;"),
+                _ => format!("return {test};"),
+            };
+            let _ = write!(
+                self.out,
+                "function is{k}x{i}(v: V{k}): v is {ty} {{\n  {body}\n}}\n\n"
+            );
+        }
+    }
+
+    fn asks(&mut self, k: usize, kind: Kind, on: &str) -> String {
+        let at = self.kinds.iter().position(|x| x.ty == kind.ty);
+        match at {
+            Some(i) if self.pick(3) == 0 => format!("is{k}x{i}({on})"),
+            _ => kind.test.replace('@', on),
+        }
     }
 
     fn shows(&mut self, head: &str, on: &str, mut left: Vec<Kind>) {
@@ -509,9 +539,10 @@ impl Gen<'_> {
         }
         let (whole, part) = (self.name("w"), self.name("p"));
         self.line(d, &format!("const {whole}: V{k} = v;"));
-        let tested = !matches!(kind.sort, Sort::Plain | Sort::Money) && self.pick(8) != 0;
+        let tested = kind.told() && self.pick(8) != 0;
         if tested {
-            self.line(d, &format!("if ({}) {{", kind.test.replace('@', "v")));
+            let test = self.asks(k, kind, "v");
+            self.line(d, &format!("if ({test}) {{"));
         }
         let within = d + usize::from(tested);
         self.line(within, &format!("const {part} = {whole} as {};", kind.ty));
@@ -532,14 +563,15 @@ impl Gen<'_> {
         }
         let shown = kind.shown.replace('@', "v");
         let v = self.either(n);
+        let test = self.asks(k, kind, "v");
         if self.pick(2) == 0 {
-            self.line(d, &format!("if ({}) {{", kind.test.replace('@', "v")));
+            self.line(d, &format!("if ({test}) {{"));
             self.line(d + 1, &format!("out += {shown};"));
             self.line(d + 1, &format!("v = {v};"));
             self.line(d, "} else {");
             self.line(d + 1, &format!("out += show{k}(v);"));
         } else {
-            self.line(d, &format!("if (!({})) {{", kind.test.replace('@', "v")));
+            self.line(d, &format!("if (!({test})) {{"));
             self.line(d + 1, &format!("v = {v};"));
             self.line(d, "} else {");
             self.line(d + 1, &format!("out += {shown};"));
@@ -577,14 +609,22 @@ impl Gen<'_> {
             return;
         }
         let kind = self.one();
-        if matches!(kind.sort, Sort::Plain | Sort::Money) {
+        if !kind.told() {
             return;
         }
-        let test = kind.test.replace('@', "x");
-        self.line(
-            d,
-            &format!("out += all.filter((x) => {test}).map(show{k}).join(\"&\");"),
-        );
+        let test = self.asks(k, kind, "x");
+        let kept = format!("all.filter((x) => {test})");
+        let shown = match self.pick(3) {
+            _ if kind.sort == Sort::Nothing => format!("{kept}.map(show{k})"),
+            0 => format!("{kept}.map(show{k})"),
+            1 => format!("{kept}.map((x) => {})", kind.shown.replace('@', "x")),
+            _ => {
+                let kept = kept.replace("filter", "find");
+                let shown = kind.shown.replace('@', "x");
+                format!("[{kept}].map((x) => (x === null ? \"-\" : {shown}))")
+            }
+        };
+        self.line(d, &format!("out += {shown}.join(\"&\");"));
     }
 }
 

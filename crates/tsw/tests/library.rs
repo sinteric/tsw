@@ -343,7 +343,7 @@ fn powers_and_the_functions_of_math_say_what_they_take() {
             "no-mixed-numbers",
             "`**` gives a number",
         ),
-        ("return n >>> 1;", "known-operator", "not supported"),
+        ("return n >>> 1;", "known-operator", "`>>` on a `u32`"),
     ] {
         refused(rule, &number(code), says);
     }

@@ -99,7 +99,7 @@ pub use world::{World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 
 #[cfg(feature = "compile")]
 pub use compiler::{
-    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, WidenAt, compile,
+    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, TurnAt, compile,
     compile_files, compile_files_for, compile_files_with, compile_for, compile_with,
 };
 #[cfg(feature = "compile")]
@@ -107,3 +107,5 @@ pub(crate) use compiler::{
     R, deep_stack, err_rule, err_rule_fix, in_prelude, line_col, locate, semantic_message,
     syntax_message,
 };
+#[cfg(feature = "compile")]
+pub use widenings::Turn;

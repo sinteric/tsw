@@ -43,6 +43,7 @@ impl<'c> Out<'c> {
             | Kind::Compare(..)
             | Kind::IsNull(..)
             | Kind::NotNull(_)
+            | Kind::Sure(_)
             | Kind::Truthy(_)
             | Kind::Short(_)
             | Kind::Safe(_)
@@ -283,7 +284,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn is_nothing(&mut self, t: &Ty, check: bool) {
+    pub(crate) fn is_nothing(&mut self, t: &Ty, check: bool) {
         if check {
             self.e(I::I32Eqz);
             self.stop_if_zero();
@@ -395,6 +396,10 @@ impl<'c> Out<'c> {
             Lib::Turns | Lib::Turn | Lib::Answer | Lib::Answered => self.turns(lib, args),
             Lib::Wake => self.wake(&args[0]),
             Lib::Given => self.given_by(&args[0], &x.ty),
+            Lib::Whole => {
+                self.expr(&args[0]);
+                self.as_whole(args[0].ty.num().expect("a number is made whole"));
+            }
             Lib::ToBits => {
                 self.expr(&args[0]);
                 self.e(I::I64ReinterpretF64);

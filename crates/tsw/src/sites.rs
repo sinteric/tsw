@@ -24,10 +24,11 @@ pub enum TrapKind {
     Budget,
     Memory,
     Thrown,
+    Whole,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 10] = [
+    const ALL: [TrapKind; 11] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -38,6 +39,7 @@ impl TrapKind {
         TrapKind::Budget,
         TrapKind::Memory,
         TrapKind::Thrown,
+        TrapKind::Whole,
     ];
 
     pub fn message(self) -> &'static str {
@@ -52,6 +54,7 @@ impl TrapKind {
             TrapKind::Budget => "the call used up the budget the host set",
             TrapKind::Memory => "the program used up the memory the host allows",
             TrapKind::Thrown => "an error that nothing caught",
+            TrapKind::Whole => "a place in a list or a text, or a count, is not a whole number",
         }
     }
 

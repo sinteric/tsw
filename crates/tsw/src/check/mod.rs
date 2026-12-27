@@ -50,6 +50,7 @@ pub(crate) mod generators;
 mod generic;
 mod generic_local;
 mod given;
+mod guards;
 mod held;
 mod infer;
 mod inherit;
@@ -102,6 +103,7 @@ mod wires;
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;
 
+pub(crate) use records::sole_index;
 pub(crate) use regex::{MATCH, PATTERN};
 use through::Through;
 use together::Begins;
@@ -211,6 +213,7 @@ pub(crate) struct LocalFn<'s> {
     pub(crate) defaults: Defaults<'s>,
     pub(crate) ret: Fact,
     pub(crate) written_ret: bool,
+    pub(crate) guard: Option<guards::Guard>,
     pub(crate) code: infer::Code<'s>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) flow: Flow,
@@ -234,6 +237,7 @@ pub(crate) struct Returns<'s> {
     pub(crate) from: Vec<Origin<'s>>,
     pub(crate) last: Option<usize>,
     pub(crate) steps: bool,
+    pub(crate) told: Option<guards::Told<'s>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -361,6 +365,7 @@ pub(crate) struct Check<'s> {
     pub(crate) fns: HashMap<&'s str, FuncId>,
     pub(crate) sigs: Vec<Rc<FnSig>>,
     pub(crate) defaults: HashMap<FuncId, Defaults<'s>>,
+    pub(crate) guards: HashMap<FuncId, guards::Guard>,
     pub(crate) host_fns: HashMap<&'s str, HostId>,
     pub(crate) hosts: Vec<ir::Host>,
     pub(crate) gcx: GenCx<'s>,
@@ -403,6 +408,7 @@ pub(crate) struct Check<'s> {
     pub(crate) widened: Vec<Span>,
     pub(crate) again: bool,
     pub(crate) widenings: Widenings,
+    pub(crate) counts_in: Vec<Span>,
     pub(crate) slot: Option<(Span, bool)>,
     pub(crate) places: Option<(Span, Vec<bool>)>,
     pub(crate) heads: HashMap<(usize, u32), Flow>,
@@ -488,6 +494,7 @@ impl<'s> Check<'s> {
             fns: HashMap::new(),
             sigs: vec![],
             defaults: HashMap::new(),
+            guards: HashMap::new(),
             host_fns: HashMap::new(),
             hosts: vec![],
             gcx: GenCx::default(),
@@ -530,6 +537,7 @@ impl<'s> Check<'s> {
             widened: vec![],
             again: false,
             widenings: Widenings::new(),
+            counts_in: vec![],
             slot: None,
             places: None,
             heads: HashMap::new(),

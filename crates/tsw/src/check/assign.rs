@@ -72,7 +72,7 @@ impl<'s> Check<'s> {
             return fail(
                 a.span,
                 "known-operator",
-                "this assignment operator is not supported",
+                "`>>>=` is not part of the language: `>>=` on a `u32` or a `u64` fills with zeros",
             );
         };
         let target = match &a.left {

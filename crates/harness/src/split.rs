@@ -213,6 +213,10 @@ fn edited(src: &str, mut edits: Vec<(Span, String)>) -> String {
 
 fn uses(sem: &Semantic<'_>, symbol: SymbolId, name: &str, to: &str) -> Vec<(Span, String)> {
     let all = sem.scoping().get_resolved_references(symbol);
+    let all = all.filter(|r| {
+        let within = sem.nodes().parent_kind(r.node_id());
+        !(["f32", "f64"].contains(&name) && matches!(within, AstKind::TSTypeReference(_)))
+    });
     let edits = all.map(|r| {
         let node = sem.nodes().get_node(r.node_id());
         let short = matches!(

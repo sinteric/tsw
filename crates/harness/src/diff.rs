@@ -159,8 +159,8 @@ impl Checker {
         };
         let out = tsw::compile_with(src, &crate::options())
             .map_err(|e| fail(format!("compile error: {e}"), ""))?;
-        let js = to_js(src, &out.numbers, &out.widened)
-            .map_err(|e| fail(format!("printer: {e}"), ""))?;
+        let js =
+            to_js(src, &out.numbers, &out.turned).map_err(|e| fail(format!("printer: {e}"), ""))?;
         self.compare(out, js, args_for, &fail)
     }
 

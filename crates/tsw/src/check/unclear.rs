@@ -2,7 +2,7 @@ use oxc_ast::ast::{
     AssignmentExpression, ChainElement, Expression, LogicalExpression, LogicalOperator,
     UnaryExpression,
 };
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 
 use crate::ir::Expr;
 use crate::known::Value;
@@ -110,6 +110,22 @@ impl<'s> Check<'s> {
                 self.name(&x.ty)
             ),
             Some((at, fix)),
+        )
+    }
+
+    pub(crate) fn clear_boolean(&self, x: &Expr, at: Span) -> C<()> {
+        let Some((said, _)) = self.unclear(x) else {
+            return Ok(());
+        };
+        let there = format!("(x) => x {}", not_null(&x.ty));
+        fail_fix(
+            at,
+            RULE,
+            format!(
+                "these are {}, and `Boolean` would drop {said} too: write `{there}`",
+                self.name(&x.ty)
+            ),
+            Some((at, there)),
         )
     }
 

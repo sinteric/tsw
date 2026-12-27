@@ -39,7 +39,7 @@ impl<'s> Check<'s> {
             (true, Some(t)) => t,
             (true, None) => return self.needs_promise(rt.type_annotation.span()),
             (false, Some(_)) => return self.needs_async(rt.span, code),
-            (false, None) => self.result_type(&rt.type_annotation)?,
+            (false, None) => self.told_type(rt)?,
         };
         Ok((FnSig { params, ret, asy }, false))
     }

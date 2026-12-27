@@ -1,5 +1,6 @@
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
+use oxc_ast::ast::Program;
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
@@ -8,6 +9,7 @@ use oxc_span::{SourceType, Span};
 use crate::files::Spelling;
 use crate::lower::Statics;
 use crate::sites::TrapSite;
+use crate::widenings::Turn;
 use crate::wit::{Interface, Wit};
 use crate::world::World;
 use crate::worldcheck::Given;
@@ -97,16 +99,16 @@ pub struct NumberAt {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WidenAt {
+pub struct TurnAt {
     pub start: u32,
     pub end: u32,
-    pub fields: Vec<String>,
+    pub turn: Turn,
 }
 
 pub struct Output {
     pub wasm: Vec<u8>,
     pub numbers: Vec<NumberAt>,
-    pub widened: Vec<WidenAt>,
+    pub turned: Vec<TurnAt>,
     pub interface: Interface,
     pub modules: Vec<Module>,
     pub sites: Vec<TrapSite>,
@@ -115,7 +117,7 @@ pub struct Output {
 pub struct Module {
     pub path: String,
     pub numbers: Vec<NumberAt>,
-    pub widened: Vec<WidenAt>,
+    pub turned: Vec<TurnAt>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -190,13 +192,13 @@ impl Prelude {
             n.start -= bytes as u32;
             n.end -= bytes as u32;
         }
-        for w in &mut out.widened {
+        for w in &mut out.turned {
             w.start -= bytes as u32;
             w.end -= bytes as u32;
         }
         for m in &mut out.modules {
             m.numbers.clone_from(&out.numbers);
-            m.widened.clone_from(&out.widened);
+            m.turned.clone_from(&out.turned);
         }
         for s in &mut out.sites {
             s.start -= bytes;
@@ -260,7 +262,7 @@ pub fn compile_files_with(
         .map(|u| Module {
             path: u.path.clone(),
             numbers: vec![],
-            widened: vec![],
+            turned: vec![],
         })
         .collect();
     let unit = |start: u32| {
@@ -276,16 +278,16 @@ pub fn compile_files_with(
             wit: n.wit.clone(),
         });
     }
-    for w in &out.widened {
+    for w in &out.turned {
         let (i, base) = unit(w.start);
-        modules[i].widened.push(WidenAt {
+        modules[i].turned.push(TurnAt {
             start: w.start - base,
             end: w.end - base,
-            fields: w.fields.clone(),
+            turn: w.turn.clone(),
         });
     }
     out.numbers = modules.last().map_or_else(Vec::new, |m| m.numbers.clone());
-    out.widened = modules.last().map_or_else(Vec::new, |m| m.widened.clone());
+    out.turned = modules.last().map_or_else(Vec::new, |m| m.turned.clone());
     out.modules = modules;
     b.relocate_sites(&mut out.sites);
     Ok(with_sites(out))
@@ -397,6 +399,35 @@ fn error_at(src: &str, at: Option<Span>, msg: String, rule: Option<&'static str>
     }
 }
 
+fn lowered<'a>(
+    program: &mut Program<'a>,
+    text: &Text<'_>,
+    alloc: &'a Allocator,
+) -> Result<(), CompileError> {
+    let own = &text.whole[..text.own];
+    if lower::needed(own) {
+        let statics = as_written(text)?;
+        lower::spelled(program, text.spelling, alloc);
+        lower::lower(program, &statics, alloc).map_err(|e| text.at(e))?;
+    } else {
+        lower::spelled(program, text.spelling, alloc);
+    }
+    if own.contains("interface") {
+        lower::as_records(program, alloc);
+    }
+    if own.contains("constructor") {
+        lower::as_fields(program, alloc);
+    }
+    lower::as_arrows(program, alloc).map_err(|e| text.at(e))?;
+    if own.contains(library::YIELD) {
+        lower::one_by_one(program, alloc);
+    }
+    if library::waits_for_all(own) {
+        lower::as_waits(program, alloc);
+    }
+    Ok(())
+}
+
 fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileError> {
     let src = text.whole.as_str();
     let at = |e| text.at(e);
@@ -408,23 +439,7 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
     if let Some(w) = opts.world {
         worldcheck::hosts_fit(&ret.program, text.prelude as u32, w).map_err(at)?;
     }
-    if lower::needed(&src[..text.own]) {
-        let statics = as_written(text)?;
-        lower::spelled(&mut ret.program, text.spelling, &alloc);
-        lower::lower(&mut ret.program, &statics, &alloc).map_err(at)?;
-    } else {
-        lower::spelled(&mut ret.program, text.spelling, &alloc);
-    }
-    if src[..text.own].contains("constructor") {
-        lower::as_fields(&mut ret.program, &alloc);
-    }
-    lower::as_arrows(&mut ret.program, &alloc).map_err(at)?;
-    if src[..text.own].contains(library::YIELD) {
-        lower::one_by_one(&mut ret.program, &alloc);
-    }
-    if library::waits_for_all(&src[..text.own]) {
-        lower::as_waits(&mut ret.program, &alloc);
-    }
+    lowered(&mut ret.program, text, &alloc)?;
     let sem = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_build_nodes(true)
@@ -461,13 +476,13 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         sites,
         widenings,
     } = write::write(&checked, src, text.own as u32, opts.call_stack).map_err(at)?;
-    let widened: Vec<WidenAt> = widenings
+    let turned: Vec<TurnAt> = widenings
         .into_iter()
         .filter(|w| w.end as usize <= text.own)
-        .map(|w| WidenAt {
+        .map(|w| TurnAt {
             start: w.start,
             end: w.end,
-            fields: w.fields,
+            turn: w.turn,
         })
         .collect();
     wasmparser::Validator::new()
@@ -486,14 +501,14 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
     let modules = vec![Module {
         path: String::new(),
         numbers: numbers.clone(),
-        widened: widened.clone(),
+        turned: turned.clone(),
     }];
     Ok(Output {
         sites,
         interface,
         modules,
         numbers,
-        widened,
+        turned,
         wasm,
     })
 }

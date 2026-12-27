@@ -5,11 +5,12 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind};
+use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind, Target};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::awaits::ALL_OR_EACH;
+use super::cond::Test;
 use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
@@ -19,6 +20,25 @@ use super::stmt::NewVar;
 use super::targs::{Early, always_throws};
 use super::widen::Origin;
 use super::{C, Check, Fail, Goal, LocalFn, Name, Returns, Var, fail};
+
+pub(crate) struct Handed {
+    pub(crate) back: Back,
+    pub(crate) gives: Fact,
+    pub(crate) keeps: Option<Fact>,
+}
+
+struct Inlined {
+    lam: Rc<Lam>,
+    gives: Fact,
+    keeps: Option<Fact>,
+}
+
+struct Answered {
+    body: LamBody,
+    ret: Ty,
+    gives: Fact,
+    keeps: Option<Fact>,
+}
 
 #[derive(Clone)]
 pub(crate) struct Given<'s> {
@@ -103,7 +123,7 @@ impl<'s> Check<'s> {
         given: &[Given<'s>],
         want: Option<Ty>,
         goal: Goal,
-    ) -> C<(Rc<Lam>, Fact)> {
+    ) -> C<Inlined> {
         let from = self.fr().sets.len();
         let arrow = matches!(code, Code::Arrow(..));
         let closed = if arrow {
@@ -121,7 +141,8 @@ impl<'s> Check<'s> {
         fr.bare = bare || !arrow;
         fr.inline += 1;
         let (params, first) = self.bind_given(code.params(), given);
-        let made = self.inline_body(code, first, want, goal);
+        let on = self.plain_first(code, &params);
+        let made = self.inline_body(code, (first, on), want, goal);
         let fr = self.f();
         fr.flow = flow;
         fr.loops = loops;
@@ -133,31 +154,56 @@ impl<'s> Check<'s> {
             let root = self.fr().sets[i];
             self.forgotten(root);
         }
-        let (body, ret, gives) = made?;
-        Ok((Rc::new(Lam { params, ret, body }), gives))
+        let Answered {
+            body,
+            ret,
+            gives,
+            keeps,
+        } = made?;
+        Ok(Inlined {
+            lam: Rc::new(Lam { params, ret, body }),
+            gives,
+            keeps,
+        })
     }
 
     fn inline_body(
         &mut self,
         code: Code<'s>,
-        mut first: Vec<Stmt>,
+        (mut first, on): (Vec<Stmt>, Option<LocalId>),
         want: Option<Ty>,
         goal: Goal,
-    ) -> C<(LamBody, Ty, Fact)> {
+    ) -> C<Answered> {
+        let bare = |body, ret, gives| Answered {
+            body,
+            ret,
+            gives,
+            keeps: None,
+        };
         let e = match code.body() {
             Body::Block(ss) => {
                 let (body, ret, gives) = self.inline_block(code, ss, want, goal)?;
                 first.extend(body);
-                return Ok((LamBody::Block(first), ret, gives));
+                return Ok(bare(LamBody::Block(first), ret, gives));
             }
             Body::Value(e) => e,
         };
         if goal == Goal::Nothing {
             first.extend(self.expr_stmt(e)?);
-            return Ok((LamBody::Block(first), Ty::Void, Fact::bare(Ty::Void)));
+            return Ok(bare(LamBody::Block(first), Ty::Void, Fact::bare(Ty::Void)));
         }
-        let (x, ty, gives) = match goal {
-            Goal::Test => (self.tested(e)?, Ty::Bool, Fact::bare(Ty::Bool)),
+        let mut keeps = None;
+        let told = self.told_in(code)?;
+        let (x, ret, gives) = match (goal, told) {
+            (_, Some(told)) => (self.told_answer(e, &told)?, Ty::Bool, Fact::bare(Ty::Bool)),
+            (Goal::Test, None) => {
+                let Test { x, yes, no } = self.cond(e)?;
+                if code.ret().is_none() && !matches!(x.kind, Kind::Truthy(_)) {
+                    keeps = self.keeps_by_test(on, &yes, &no);
+                }
+                self.f().flow = self.join(yes, no);
+                (x, Ty::Bool, Fact::bare(Ty::Bool))
+            }
             _ => self.arrow_value(e, want)?,
         };
         let body = if first.is_empty() {
@@ -167,7 +213,18 @@ impl<'s> Check<'s> {
             first.push(Stmt { kind, span });
             LamBody::Block(first)
         };
-        Ok((body, ty, gives))
+        Ok(Answered {
+            body,
+            ret,
+            gives,
+            keeps,
+        })
+    }
+
+    fn plain_first(&self, code: Code<'s>, params: &[LocalId]) -> Option<LocalId> {
+        let first = code.params().items.first()?;
+        let b = first.pattern.get_binding_identifier()?;
+        params.first().copied().filter(|_| !self.is_set(b))
     }
 
     fn arrow_value(&mut self, e: &'s Expression<'s>, want: Option<Ty>) -> C<(Expr, Ty, Fact)> {
@@ -207,6 +264,7 @@ impl<'s> Check<'s> {
         let returns = Returns {
             lam: true,
             goal,
+            told: self.told_in(code)?,
             ..self.returns(want.as_ref(), matches!(code, Code::Arrow(..)))
         };
         self.body_of(body, returns, code.span())
@@ -267,10 +325,11 @@ impl<'s> Check<'s> {
         let params = self.local_params(code, ft.as_deref())?;
         let defaults = self.fn_defaults(code, &params)?;
         let want = match (code.ret(), &ft) {
-            (Some(rt), _) => Some(self.result_type(&rt.type_annotation)?),
+            (Some(rt), _) => Some(self.told_type(rt)?),
             (None, Some(ft)) => Some(ft.ret.clone()),
             (None, None) => None,
         };
+        let guard = self.guard_of(code, &params)?;
         let from = self.fr().sets.len();
         let fr = self.f();
         let k = fr.fns.len();
@@ -281,6 +340,7 @@ impl<'s> Check<'s> {
             defaults,
             ret: Fact::bare(want.clone().unwrap_or(Ty::Void)),
             written_ret: want.is_some(),
+            guard,
             code,
             sets: vec![],
             flow,
@@ -290,7 +350,7 @@ impl<'s> Check<'s> {
             _ => Goal::Value,
         };
         let given: Vec<Given<'s>> = params.into_iter().map(Given::bare).collect();
-        let (lam, gives) = self.inline(code, &given, want, goal)?;
+        let Inlined { lam, gives, .. } = self.inline(code, &given, want, goal)?;
         let fr = self.f();
         let sets = fr.sets[from..].to_vec();
         let at = fr.lams.len();
@@ -360,7 +420,13 @@ impl<'s> Check<'s> {
         want: Option<&Ty>,
         goal: Goal,
         span: Span,
-    ) -> C<(Back, Fact)> {
+    ) -> C<Handed> {
+        if goal == Goal::Test
+            && let Some(made) = self.by_boolean(e, &given[0].fact)?
+        {
+            return Ok(made);
+        }
+        let mut keeps = None;
         let (back, ret) = match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
                 let code = Code::Arrow(f, None);
@@ -370,18 +436,25 @@ impl<'s> Check<'s> {
                 self.arrow_form(code)?;
                 let ps = self.given_params(f, given)?;
                 let rt = match &f.return_type {
-                    Some(rt) => Some(self.result_type(&rt.type_annotation)?),
+                    Some(rt) => Some(self.told_type(rt)?),
                     None => want.cloned(),
                 };
                 let goal = match (&rt, goal) {
                     (Some(t), Goal::Test) if *t != Ty::Bool => Goal::Value,
                     _ => goal,
                 };
-                let (lam, ret) = self.inline(code, &ps, rt, goal)?;
-                if ret.ty == Ty::Never {
+                let types: Vec<Ty> = ps.iter().map(|p| p.fact.ty.clone()).collect();
+                let guard = self.guard_of(code, &types)?;
+                let made = self.inline(code, &ps, rt, goal)?;
+                if made.gives.ty == Ty::Never {
                     return always_throws(f.span);
                 }
-                return Ok((Back::Inline(lam), ret));
+                let told = self.guard_keeps(guard.as_ref(), &ps[0].fact);
+                return Ok(Handed {
+                    back: Back::Inline(made.lam),
+                    gives: made.gives,
+                    keeps: told.or(made.keeps),
+                });
             }
             Expression::Identifier(id) => match self.no_local_rest(id).and(self.lookup(id))? {
                 Some(Name::Bad) => return Err(Fail::Told),
@@ -390,6 +463,7 @@ impl<'s> Check<'s> {
                     let def = self.ready_local(k);
                     self.passes(&def.params, given, ("this function", "but gets"), span)?;
                     let lam = Rc::clone(&self.fr().lams[def.lam]);
+                    keeps = self.guard_keeps(def.guard.as_ref(), &given[0].fact);
                     (Back::Inline(lam), def.ret)
                 }
                 Some(Name::Var(v)) => {
@@ -403,7 +477,13 @@ impl<'s> Check<'s> {
                     }
                     self.value_back(x, e, given, span)?
                 }
-                None => self.named_back(id.name.as_str(), id.span, given, span)?,
+                None => {
+                    let named = self.named_back(id.name.as_str(), id.span, given, span)?;
+                    if let Back::Named(Target::Func(f)) = &named.0 {
+                        keeps = self.guard_keeps(self.guards.get(f), &given[0].fact);
+                    }
+                    named
+                }
             },
             Expression::FunctionExpression(f) => {
                 return no_function_here(f, "write the callback as an arrow function: `x => ...`");
@@ -415,9 +495,17 @@ impl<'s> Check<'s> {
         };
         if goal == Goal::Nothing {
             self.not_ignored(&ret.ty, span)?;
-            return Ok((back, Fact::bare(Ty::Void)));
+            return Ok(Handed {
+                back,
+                gives: Fact::bare(Ty::Void),
+                keeps,
+            });
         }
-        Ok((back, ret))
+        Ok(Handed {
+            back,
+            gives: ret,
+            keeps,
+        })
     }
 
     fn value_back(

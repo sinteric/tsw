@@ -15,6 +15,7 @@ impl Out<'_> {
         }
         match (from, to) {
             (Ty::Null(a, _), Ty::Null(b, _)) => self.where_there(a, to, |s| s.cast(a, b)),
+            (Ty::Null(a, _), Ty::NullLit) => self.is_nothing(a, true),
             (Ty::Null(..), b) => {
                 self.there(from);
                 self.cast(from.there(), b);

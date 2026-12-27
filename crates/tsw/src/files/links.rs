@@ -258,7 +258,10 @@ impl Links {
             let free = f.free.iter().map(|u| (u.span, &u.name));
             let places = f.places.iter().map(|(at, name)| (*at, name));
             for (at, name) in tops.chain(free).chain(places) {
-                if let Some(id) = self.names[unit.file].get(name) {
+                let Some(id) = self.names[unit.file].get(name) else {
+                    continue;
+                };
+                if self.top(*id).sort.is_type() || !f.in_types.contains(&at.start) {
                     put(at, *id);
                 }
             }

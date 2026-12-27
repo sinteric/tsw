@@ -1,1 +1,1 @@
-1:25: `any` is not allowed [no-any]
+1:25: `any` switches the checks off: write the type that the value has, a union, `string | f64`, or a type parameter, `<T>(x: T)` [no-any]

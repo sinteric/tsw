@@ -7,6 +7,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Func, FuncId, Kind, Place, Shape, Stmt, StmtKind};
+use crate::library::{ERRORS, PREFIX};
 use crate::syntax::unparen;
 use crate::types::{Fields, FnSig, GenericMethod, Method, Nil, Ro, Ty};
 use crate::typetab::{ERROR_MESSAGE, ERROR_NAME, ERROR_SITE};
@@ -21,13 +22,11 @@ use super::rest::Args;
 use super::{C, Check, Defaults, Fail, Fill, Frame, fail};
 
 pub(crate) const ERROR: &str = "Error";
-pub(crate) const JS_ERRORS: [&str; 7] = [
+pub(crate) const JS_ERRORS: [&str; 5] = [
     "AggregateError",
     "EvalError",
-    "RangeError",
     "ReferenceError",
     "SyntaxError",
-    "TypeError",
     "URIError",
 ];
 const EXTENDS: &str = "no-extends";
@@ -76,6 +75,21 @@ impl<'s> Check<'s> {
         self.t.error = class;
         self.aliases
             .insert(ERROR, Alias::Made(Ty::Struct(st, Ro::Mut)));
+    }
+
+    pub(crate) fn note_errors(&mut self) {
+        for name in ERRORS {
+            let own = format!("{PREFIX}{name}");
+            let Some(Alias::Made(ty)) = self.aliases.get(own.as_str()).cloned() else {
+                continue;
+            };
+            if let Ty::Struct(st, _) = ty {
+                name.clone_into(&mut Rc::make_mut(&mut self.t.structs[st]).name);
+            }
+            if self.free_name(name) {
+                self.aliases.insert(name, Alias::Made(ty));
+            }
+        }
     }
 
     pub(crate) fn error_members(&mut self) {
@@ -132,10 +146,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn class_at_name(&self, name: &str) -> Option<usize> {
-        match self.aliases.get(name) {
-            Some(Alias::Made(Ty::Struct(st, _))) => self.t.structs[*st].cls,
-            _ => None,
-        }
+        self.t.structs[self.class_named(name)?].cls
     }
 
     pub(crate) fn made_with(

@@ -117,7 +117,8 @@ impl<'s> Check<'s> {
         let known = fact.as_ref().and_then(|f| f.known.clone());
         let x = match fact {
             Some(f) if f.ty != l.ty && !matches!(f.ty, Ty::NullLit | Ty::Never) => {
-                Expr::new(Kind::Narrow(Box::new(whole), l.cell), f.ty, span)
+                let check = l.cell || parent.flow.is_told(path.root);
+                Expr::new(Kind::Narrow(Box::new(whole), check), f.ty, span)
             }
             _ => whole,
         };

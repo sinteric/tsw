@@ -166,6 +166,17 @@ function tsw$Array$reduceRight<T, U>(xs: readonly T[], step: (total: U, value: T
   return total;
 }
 
+function tsw$Array$reduceRight$first<T>(xs: readonly T[], step: (total: T, value: T, index: i64) => T): T {
+  assert(xs.length > 0);
+  let total = tsw$at(xs, xs.length - 1);
+  for (let i = xs.length - 2; i >= 0; i--) {
+    if (i < xs.length) {
+      total = step(total, tsw$at(xs, i), i);
+    }
+  }
+  return total;
+}
+
 function tsw$Array$lastIndexOf<T>(xs: readonly T[], value: T, from?: i64): i64 {
   const n = xs.length;
   let i = n - 1;

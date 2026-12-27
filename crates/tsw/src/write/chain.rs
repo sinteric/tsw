@@ -48,6 +48,11 @@ impl<'c> Out<'c> {
                 self.expr(a);
                 self.there(&a.ty);
             }
+            Kind::Sure(a) => {
+                self.expr(a);
+                self.drop_vals(&a.ty);
+                self.e(I::I32Const(1));
+            }
             Kind::Truthy(a) => {
                 self.expr(a);
                 self.truthy(&a.ty);

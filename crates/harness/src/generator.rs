@@ -1314,6 +1314,12 @@ impl Gen<'_> {
                     self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
                     self.w(")");
                 }
+                if self.chance(25) {
+                    self.w(".concat([1]).reduce(");
+                    self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
+                    self.w(")");
+                    return;
+                }
                 self.w(".reduce(");
                 self.lambda(&[Ty::I64, Ty::I64], Ty::I64, d);
                 self.w(", ");

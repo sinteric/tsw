@@ -7,7 +7,7 @@ use crate::ir::{Back, Bit, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
-use super::arrows::Given;
+use super::arrows::{Given, Handed};
 use super::calls::{Counted, plain_call};
 use super::flow::Fact;
 use super::rest::Args;
@@ -66,6 +66,11 @@ impl<'s> Check<'s> {
             && let Some(value) = all.plain.first()
         {
             self.fills_apart(&el, value, None)?;
+        }
+        if method == "reduceRight" && all.counted().is_ok_and(|a| a.len() == 1) {
+            let name = self.library_fn("Array$reduceRight", "first");
+            let name = name.expect("a program that names `reduceRight` holds it");
+            return self.library_named(name, (on, m), c, all, exp);
         }
         if by_library(method, all) {
             return self.library_method("Array", (on, m), c, all, exp);
@@ -211,7 +216,7 @@ impl<'s> Check<'s> {
         let ty = Fact::element(&on.ty).list();
         let mut out = vec![on];
         for a in args {
-            out.push(self.expr_as(a, &Ty::I64)?);
+            out.push(self.place_as(a)?);
         }
         Ok(Expr::new(Kind::Lib(Lib::Slice, out), ty, span))
     }
@@ -279,7 +284,13 @@ impl<'s> Check<'s> {
         };
         let from = Origin::of(code).element();
         let given = [Given::new(el.clone(), from), Given::bare(Ty::I64)];
-        let (back, got) = self.back(f, &given, want.as_ref(), goal, span)?;
+        let Handed {
+            back,
+            gives: got,
+            keeps,
+        } = self.back(f, &given, want.as_ref(), goal, span)?;
+        let kept = keeps.filter(|f| !matches!(f.ty, Ty::NullLit | Ty::Never));
+        let el = kept.unwrap_or(el);
         let mut known = None;
         let ty = match op {
             EachOp::ForEach => Ty::Void,
@@ -355,7 +366,9 @@ impl<'s> Check<'s> {
             }
         }
         let one = Given::new(el.clone(), Origin::of(&m.object).element());
-        let (back, got) = self.back(f, &[one.clone(), one], None, Goal::Value, span)?;
+        let Handed {
+            back, gives: got, ..
+        } = self.back(f, &[one.clone(), one], None, Goal::Value, span)?;
         if got.ty.num().is_none() {
             return fail(
                 f.span(),
@@ -386,12 +399,16 @@ impl<'s> Check<'s> {
         exp: Option<&Ty>,
         span: Span,
     ) -> C<Expr> {
-        let [f, start] = *args else {
-            return fail(
-                span,
-                "reduce-start",
-                "reduce takes a function and a start value: `xs.reduce((sum, x) => sum + x, 0)`",
-            );
+        let (f, start) = match *args {
+            [f, start] => (f, start),
+            [f] => return self.reduce_all((list, code), f, span),
+            _ => {
+                return fail(
+                    span,
+                    "argument-count",
+                    "reduce takes a function and a start value: `xs.reduce((sum, x) => sum + x, 0)`",
+                );
+            }
         };
         let exp = match exp {
             Some(Ty::Null(t, _)) if !matches!(unparen(start), Expression::NullLiteral(_)) => {
@@ -440,6 +457,43 @@ impl<'s> Check<'s> {
         Ok(reduced(list, back, x, span))
     }
 
+    fn reduce_all(
+        &mut self,
+        (list, code): (Expr, &'s Expression<'s>),
+        f: &'s Expression<'s>,
+        span: Span,
+    ) -> C<Expr> {
+        let from = Origin::of(code).element();
+        let el = Given::new(Fact::element(&list.ty), from.clone());
+        let ty = el.fact.ty.clone();
+        let sum = Given::new(Fact::bare(ty.clone()), from.clone());
+        let given = [sum, el, Given::bare(Ty::I64)];
+        let known = self.tried(|s| s.back(f, &given, Some(&ty), Goal::Value, span));
+        let own = known.or_else(|| self.tried(|s| s.back(f, &given, None, Goal::Value, span)));
+        let made = match own {
+            Some(made) => made,
+            None => self.back(f, &given, Some(&ty), Goal::Value, span)?,
+        };
+        if !self.t.stored_alike(&made.gives.ty, &ty) && !self.widen(&from, &ty, &made.gives.ty) {
+            return fail(
+                span,
+                "reduce-start",
+                format!(
+                    "without a start value the first element is the start, so the function gives {}, and this one gives {}: write a start value after the function",
+                    self.name(&ty),
+                    self.name(&made.gives.ty)
+                ),
+            );
+        }
+        let each = Each {
+            op: EachOp::Reduce,
+            list,
+            back: made.back,
+            start: None,
+        };
+        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span))
+    }
+
     fn whole_reduce(
         &mut self,
         f: &'s Expression<'s>,
@@ -470,7 +524,9 @@ impl<'s> Check<'s> {
         span: Span,
     ) -> Option<Back> {
         let given = Self::reduce_given((x, start), el);
-        let (back, got) = self.tried(|s| s.back(f, &given, None, Goal::Value, span))?;
+        let Handed {
+            back, gives: got, ..
+        } = self.tried(|s| s.back(f, &given, None, Goal::Value, span))?;
         self.widen(&Origin::of(start), &x.ty, &got.ty)
             .then_some(back)
     }
@@ -487,7 +543,9 @@ impl<'s> Check<'s> {
             return fail(x.span, "null-with-a-type", "the start value needs a type");
         }
         let given = Self::reduce_given((x, start), el);
-        let (back, got) = self.back(f, &given, Some(ty), Goal::Value, span)?;
+        let Handed {
+            back, gives: got, ..
+        } = self.back(f, &given, Some(ty), Goal::Value, span)?;
         if !self.t.stored_alike(&got.ty, ty) {
             return fail(
                 span,

@@ -20,3 +20,8 @@ export class Box {
 export function again(n: i64): i64 {
   return n < 1 ? 0 : 1 + again(n - 1);
 }
+
+export function f32(n: i64): string {
+  const half: f32 = toF32(n) / 2.0;
+  return `${half}`;
+}

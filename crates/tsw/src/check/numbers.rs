@@ -193,7 +193,7 @@ impl<'s> Check<'s> {
                 "`places` takes one i64, a count of digits, and gives `Places | null`",
             );
         };
-        let x = self.expr_as(a, &Ty::I64)?;
+        let x = self.place_as(a)?;
         let kind = Kind::Lib(Lib::Places, vec![x]);
         Ok(Expr::new(kind, Ty::Places.or_null(), c.span))
     }

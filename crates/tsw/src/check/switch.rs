@@ -322,7 +322,8 @@ impl<'s> Check<'s> {
         now.kind = if now.ty == value.ty {
             held.kind
         } else {
-            Kind::Narrow(Box::new(held), false)
+            let check = matches!(now.kind, Kind::Narrow(_, true));
+            Kind::Narrow(Box::new(held), check)
         };
         if let Expression::NullLiteral(_) = unparen(t) {
             if now.ty.may_be_missing() {
