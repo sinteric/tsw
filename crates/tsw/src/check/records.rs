@@ -8,7 +8,7 @@ use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
 use crate::syntax::unparen;
 use crate::types::{Nil, Own, Ro, Ty};
 
-use super::assign::{Spot, To};
+use super::assign::{Gives, Spot, To};
 use super::calls::plain_call;
 use super::consts::not_constant;
 use super::flow::{Fact, Path};
@@ -329,7 +329,13 @@ impl<'s> Check<'s> {
         Ok(StmtKind::Expr(set))
     }
 
-    pub(crate) fn no_bump<T>(&self, spot: &Spot<'s>, (op, by): (&str, &str), span: Span) -> C<T> {
+    pub(crate) fn no_bump<T>(
+        &self,
+        spot: &Spot<'s>,
+        (op, by): (&str, &str),
+        gives: Gives,
+        span: Span,
+    ) -> C<T> {
         let To::Place(Place::Index(on, key)) = &spot.place else {
             unreachable!("a record is changed by its key")
         };
@@ -342,7 +348,21 @@ impl<'s> Check<'s> {
             Ty::Str => "\"\"",
             _ => "0",
         };
+        if gives == Gives::Old {
+            return fail(
+                span,
+                "index-is-nullable",
+                format!(
+                    "`{place}` may not be there yet: read it first, `const now = {place} ?? {start};`, and then set it"
+                ),
+            );
+        }
         let whole = format!("{place} = ({place} ?? {start}) {op} {by}");
+        let whole = match self.src[..span.start as usize].ends_with('(') || gives == Gives::Nothing
+        {
+            true => whole,
+            false => format!("({whole})"),
+        };
         fail_fix(
             span,
             "index-is-nullable",

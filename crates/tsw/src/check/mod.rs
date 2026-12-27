@@ -41,6 +41,7 @@ mod crossing;
 mod decimal;
 mod decl;
 mod destructure;
+mod echoes;
 mod equal;
 mod expr;
 mod field_types;
@@ -358,6 +359,7 @@ pub(crate) struct Check<'s> {
     pub(crate) t: Types,
     pub(crate) this_type: Option<Ty>,
     pub(crate) diags: Vec<CompileError>,
+    doubts: Vec<echoes::Doubt>,
     pub(crate) failed: usize,
     pub(crate) spaces: HashSet<&'s str>,
     pub(crate) aliases: HashMap<&'s str, Alias<'s>>,
@@ -488,6 +490,7 @@ impl<'s> Check<'s> {
             world: input.world,
             t: Types::start(),
             diags: vec![],
+            doubts: vec![],
             failed: 0,
             spaces: HashSet::new(),
             aliases: HashMap::new(),
@@ -567,7 +570,7 @@ impl<'s> Check<'s> {
 
     fn checked(mut self, exports: Vec<ir::Export>) -> Result<Checked, Vec<CompileError>> {
         if !self.diags.is_empty() {
-            self.diags.sort_by_key(|e| e.col);
+            self.drop_echoes();
             return Err(self.diags);
         }
         let mut out = Checked {

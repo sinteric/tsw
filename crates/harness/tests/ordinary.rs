@@ -22,6 +22,7 @@ const COMPILE_ONCE_FIXED: &[&str] = &[
     "approval-flow",
     "cart",
     "inbox-screen",
+    "markdown-lite",
     "price-table",
     "ranking",
     "rate-limit",

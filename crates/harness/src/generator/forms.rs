@@ -7,7 +7,7 @@ pub(super) type Inside = ([bool; 3], Vec<(String, bool)>);
 impl Gen<'_> {
     pub(super) fn form(&mut self, ret: Ty) {
         let nested = self.depth < 3;
-        match self.pick(12) {
+        match self.pick(13) {
             0 if nested && self.loops < 2 => self.do_while(ret),
             1 if nested => self.switch(ret),
             2 | 3 if nested && self.inside < 2 => self.local(),
@@ -17,6 +17,7 @@ impl Gen<'_> {
             8 | 9 if nested => self.try_stmt(ret),
             10 => self.throw_when(),
             11 => self.jump(),
+            12 if self.inside < 2 => self.taken(),
             _ => self.elements(),
         }
     }
@@ -375,6 +376,42 @@ impl Gen<'_> {
         self.w(", ");
         self.fresh_value(b.1);
         self.w("];\n");
+    }
+
+    fn taken(&mut self) {
+        let list = match self.readable() {
+            0 => "3, 0, 101".to_owned(),
+            _ => format!("...{}", self.some_array()),
+        };
+        let (f, q, x) = (self.name("t"), self.name("q"), self.name("x"));
+        let take = if self.chance(50) { "pop" } else { "shift" };
+        let most = self.pick(5);
+        let _ = writeln!(self.out, "const {f} = ({q}: i64[]): i64 => {{");
+        self.depth += 1;
+        self.indent();
+        let _ = writeln!(self.out, "let {x}: i64 | null;");
+        self.indent();
+        self.w("let sum = 0;\n");
+        self.indent();
+        let _ = writeln!(
+            self.out,
+            "while (({x} = {q}.{take}()) !== null && sum++ < {most}) sum += {x} % 100;"
+        );
+        self.indent();
+        let _ = write!(self.out, "return sum + ({x} ??= ");
+        self.expr_at_once(Ty::I64, 2);
+        let _ = writeln!(self.out, ") % 100 + {x} % 10;");
+        self.depth -= 1;
+        self.indent();
+        self.w("};\n");
+        self.indent();
+        let n = self.name("n");
+        let _ = writeln!(self.out, "let {n} = {f}([{list}]);");
+        self.vars.push(Var {
+            name: n,
+            ty: Ty::I64,
+            mutable: true,
+        });
     }
 
     fn elements(&mut self) {

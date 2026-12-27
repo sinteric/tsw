@@ -296,6 +296,12 @@ impl Lift<'_> {
                 });
                 id.map_or(Kind::Null, Kind::Local)
             }
+            Kind::After(ss, x) => {
+                for s in ss {
+                    self.stmt(s, early);
+                }
+                return self.lift(*x, early);
+            }
             Kind::Chain(first, steps) => self.chain(*first, steps, &ty, early),
             Kind::All(parts) => self.tests(parts, true, span, early),
             Kind::Any(parts) => self.tests(parts, false, span, early),

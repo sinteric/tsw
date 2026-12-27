@@ -477,20 +477,21 @@ function __get(a, i) {
 function __set(a, i, v) {
   if (typeof i === "string") {
     a[i] = v;
-    return;
+    return v;
   }
   if (!__inRange(a, i)) __trap("index out of range");
   a[Number(i)] = v;
+  return v;
 }
 function __asks(a, i, op) {
   const now = __get(a, i);
   return op === "??=" ? now == null : op === "||=" ? !now : now;
 }
 function __set_when(f, a, i, op) {
-  if (__asks(a, i, op)) __set(a, i, f());
+  return __asks(a, i, op) ? __set(a, i, f()) : __get(a, i);
 }
 async function __set_when_later(f, a, i, op) {
-  if (__asks(a, i, op)) __set(a, i, await f());
+  return __asks(a, i, op) ? __set(a, i, await f()) : __get(a, i);
 }
 function __at(a, i) {
   return {
@@ -499,14 +500,12 @@ function __at(a, i) {
     },
   };
 }
-function __upd(a, i, f) {
-  if (typeof i === "string") {
-    a[i] = f(a[i]);
-    return;
-  }
-  if (!__inRange(a, i)) __trap("index out of range");
-  const j = Number(i);
-  a[j] = f(a[j]);
+function __upd(a, i, f, before) {
+  if (typeof i !== "string" && !__inRange(a, i)) __trap("index out of range");
+  const j = typeof i === "string" ? i : Number(i);
+  const old = a[j];
+  a[j] = f(old);
+  return before ? old : a[j];
 }
 function __place(x) {
   if (!Number.isInteger(x) || x < -(2 ** 63) || x >= 2 ** 63) __trap("not a whole number");

@@ -9,6 +9,7 @@ use crate::known::{Known, Value};
 use crate::syntax::unparen;
 use crate::types::{Nil, Ty};
 
+use super::assign::Gives;
 use super::chosen::alone;
 use super::cond::Test;
 use super::destructure::Holds;
@@ -85,8 +86,11 @@ impl<'s> Check<'s> {
             if self.never_runs() {
                 continue;
             }
+            let doubts = self.doubts.len();
             let r = self.stmt(s, &mut out);
             self.told(r);
+            let end = ss.last().map_or(0, |s| s.span().end);
+            self.doubt_until(doubts, end);
         }
         self.define_locals(&later, ss.len(), &mut out);
         out
@@ -101,6 +105,9 @@ impl<'s> Check<'s> {
 
     pub(crate) fn test(&mut self, e: &'s Expression<'s>) -> Test {
         let r = self.cond(e);
+        if r.is_err() {
+            self.doubt(e.span());
+        }
         self.told(r).unwrap_or_else(|| {
             let flow = self.fr().flow.clone();
             let x = Expr::new(Kind::Bool(true), Ty::Bool, e.span());
@@ -432,8 +439,12 @@ impl<'s> Check<'s> {
 
     fn expr_stmt_into(&mut self, e: &'s Expression<'s>, out: &mut Vec<Stmt>) -> C<()> {
         let x = match unparen(e) {
-            Expression::AssignmentExpression(a) => return self.assign(a, out),
-            Expression::UpdateExpression(u) => return self.update(u, out),
+            Expression::AssignmentExpression(a) => {
+                return self.assign(a, Gives::Nothing, out).map(|_| ());
+            }
+            Expression::UpdateExpression(u) => {
+                return self.update(u, Gives::Nothing, out).map(|_| ());
+            }
             Expression::SequenceExpression(s) => {
                 for x in &s.expressions {
                     self.expr_stmt_into(x, out)?;

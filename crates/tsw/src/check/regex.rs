@@ -336,7 +336,7 @@ impl<'s> Check<'s> {
             .as_ref()
             .is_some_and(|all| all.iter().any(|r| r.global))
         {
-            return self.remembers(m, args);
+            return self.remembers(m, c, args);
         }
         let form = match known {
             None => "given",
@@ -365,23 +365,43 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn remembers<T>(&self, m: &'s StaticMemberExpression<'s>, args: &Args<'s>) -> C<T> {
+    fn remembers<T>(
+        &self,
+        m: &'s StaticMemberExpression<'s>,
+        c: &'s CallExpression<'s>,
+        args: &Args<'s>,
+    ) -> C<T> {
         let method = m.property.name.as_str();
         let at = unparen(&m.object).span();
         let text = args.plain.first().map_or("text", |a| self.text(a.span()));
-        let fix = without_g(self.text(at)).map(|t| (at, t));
-        let way = match method {
-            "test" => String::new(),
-            _ => format!(
-                ", or go through every match with `for (const m of {text}.matchAll({}))`",
-                self.text(at)
-            ),
+        let every = format!(
+            "go through every match with `for (const m of {text}.matchAll({}))`",
+            self.text(at)
+        );
+        let in_loop = self.sharing.match_loops.get(&c.span.start);
+        let (way, fix) = match in_loop {
+            Some(each) => {
+                let fix = each.map(|e| {
+                    let [to, text, pattern] = [e.to, e.text, e.pattern].map(|s| self.text(s));
+                    let new = format!("for (const {to} of {text}.matchAll({pattern})) ");
+                    (e.head, new)
+                });
+                (every, fix)
+            }
+            None => {
+                let fix = without_g(self.text(at)).map(|t| (at, t));
+                let way = match method {
+                    "test" => "leave `g` out".to_owned(),
+                    _ => format!("leave `g` out, or {every}"),
+                };
+                (way, fix)
+            }
         };
         fail_fix(
             m.span,
             MEMORY_RULE,
             format!(
-                "with the flag `g`, JavaScript's `{method}` goes on from where the last call stopped, so the same call gives another answer the next time: leave `g` out{way}"
+                "with the flag `g`, JavaScript's `{method}` goes on from where the last call stopped, so the same call gives another answer the next time: {way}"
             ),
             fix,
         )

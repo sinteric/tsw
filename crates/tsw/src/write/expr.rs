@@ -1,6 +1,6 @@
 use wasm_encoder::{BlockType, Ieee32, Ieee64, Instruction as I, ValType};
 
-use crate::ir::{Expr, Kind, Lam, LamBody, Lib, MathOp};
+use crate::ir::{Expr, FuncId, Kind, Lam, LamBody, Lib, MathOp, Stmt};
 use crate::layout::{F_SLEN, ma};
 use crate::mixes::unfolded;
 use crate::sites::TrapKind;
@@ -90,15 +90,7 @@ impl<'c> Out<'c> {
             Kind::Walk(w) => self.walk(w),
             Kind::Lib(lib, args) => self.lib(*lib, args, x),
             Kind::Begin(f, args) => self.begin(*f, args),
-            Kind::Call(f, args) => {
-                if let Some(at) = self.fixed_at(*f) {
-                    self.e(I::I32Const(at));
-                    return;
-                }
-                self.exprs(args);
-                self.e(I::Call(self.fn_at[*f].idx));
-                self.after_call(self.throws.func(*f), &self.func(*f).ret);
-            }
+            Kind::Call(f, args) => self.call(*f, args),
             Kind::Host(h, args) => {
                 self.exprs(args);
                 let host = &self.hosts[*h];
@@ -124,8 +116,26 @@ impl<'c> Out<'c> {
             }
             Kind::TypeOf(on) => self.typeof_word(on),
             Kind::ErrorText(on) => self.error_text(on),
+            Kind::After(ss, x) => self.after(ss, x),
             Kind::Await(_) => unreachable!("an await is a statement when it is written"),
         }
+    }
+
+    fn call(&mut self, f: FuncId, args: &'c [Expr]) {
+        if let Some(at) = self.fixed_at(f) {
+            self.e(I::I32Const(at));
+            return;
+        }
+        self.exprs(args);
+        self.e(I::Call(self.fn_at[f].idx));
+        self.after_call(self.throws.func(f), &self.func(f).ret);
+    }
+
+    fn after(&mut self, first: &'c [Stmt], x: &'c Expr) {
+        let guarded = std::mem::replace(&mut self.guarded, true);
+        self.stmts(first);
+        self.expr(x);
+        self.guarded = guarded;
     }
 
     fn constant(&mut self, x: &Expr) {

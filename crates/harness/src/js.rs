@@ -12,8 +12,8 @@ use oxc_ast::ast::{
     MethodDefinitionKind, ObjectExpression, ObjectMethodKind, ObjectMethodProperty,
     ObjectPropertyKind, PrivateFieldExpression, Program, PropertyKey, SimpleAssignmentTarget,
     Statement, StaticMemberExpression, SwitchStatement, TSNamespaceDeclarationBody,
-    TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator, UpdateOperator,
-    VariableDeclaration, VariableDeclarationKind,
+    TemplateLiteral, TryStatement, UnaryExpression, UnaryOperator, UpdateExpression,
+    UpdateOperator, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
@@ -638,13 +638,8 @@ impl Printer<'_> {
                 self.assign(a.operator, &a.left, &a.right, &t)
             }
             Expression::UpdateExpression(u) => {
-                let f = if u.operator == UpdateOperator::Increment {
-                    "__inc"
-                } else {
-                    "__dec"
-                };
                 let t = self.typed(u.span);
-                self.update_target(&u.argument, f, None, &t)
+                self.update_target(&u.argument, step(u), None, &t)
             }
             Expression::SequenceExpression(s) => {
                 for (k, x) in s.expressions.iter().enumerate() {
@@ -771,6 +766,45 @@ impl Printer<'_> {
                 let _ = write!(self.out, ", ({x}) => {helper}({x}");
                 self.rhs(rhs, ty)?;
                 self.w(")");
+                Ok(())
+            }
+            other => Err(format!(
+                "cannot print assignment target at {:?}",
+                other.span()
+            )),
+        }
+    }
+
+    fn old_value(&mut self, u: &UpdateExpression) -> R {
+        let (f, t) = (step(u), self.typed(u.span));
+        let v = self.name();
+        let new = format!("{f}({v}{t})");
+        let field = |s: &mut Self, object: &Expression, name: &str| {
+            let o = s.name();
+            let set = format!("(({o}) => (({v}) => ({o}.{name} = {new}, {v}))({o}.{name}))(");
+            s.w(&set);
+            s.expr(object)?;
+            s.w(")");
+            Ok(())
+        };
+        match &u.argument {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                let n = &id.name;
+                let _ = write!(self.out, "(({v}) => ({n} = {new}, {v}))({n})");
+                Ok(())
+            }
+            SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                field(self, &m.object, &m.property.name)
+            }
+            SimpleAssignmentTarget::PrivateFieldExpression(p) => {
+                field(self, &p.object, &private(p))
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(c) => {
+                self.w("__upd(");
+                self.expr(&c.object)?;
+                self.w(", ");
+                self.expr(&c.expression)?;
+                let _ = write!(self.out, ", ({v}) => {new}, true)");
                 Ok(())
             }
             other => Err(format!(
@@ -969,6 +1003,7 @@ impl Printer<'_> {
             Expression::ObjectExpression(o) => self.object(o)?,
             Expression::ArrowFunctionExpression(f) => self.arrow(f)?,
             Expression::ArrayExpression(a) => self.array(a)?,
+            Expression::UpdateExpression(u) if !u.prefix => self.old_value(u)?,
             Expression::AssignmentExpression(_) | Expression::UpdateExpression(_) => {
                 self.w("(");
                 self.expr_stmt(e)?;
@@ -1502,6 +1537,13 @@ const STRING_METHODS: [&str; 29] = [
     "localeCompare",
     "fill",
 ];
+
+fn step(u: &UpdateExpression) -> &'static str {
+    match u.operator {
+        UpdateOperator::Increment => "__inc",
+        UpdateOperator::Decrement => "__dec",
+    }
+}
 
 fn binary_helper(op: BinaryOperator) -> Option<&'static str> {
     match op {

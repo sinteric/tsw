@@ -17,13 +17,43 @@ use super::keyed::{changing, written_key};
 use super::widen::Origin;
 use super::{C, Check, Fail, Name, Var, fail, fail_fix};
 
+pub(crate) const RULE: &str = "assignment-in-parentheses";
+
 pub(crate) enum Rhs<'s> {
     One,
     Code(&'s Expression<'s>),
     Made(Expr),
 }
 
-type Change<'s> = (Option<B>, Rhs<'s>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gives {
+    Nothing,
+    New,
+    Old,
+}
+
+pub(crate) struct Change<'s> {
+    pub(crate) op: Option<B>,
+    pub(crate) rhs: Rhs<'s>,
+    pub(crate) gives: Gives,
+}
+
+impl<'s> Change<'s> {
+    pub(crate) fn made(x: Expr) -> Change<'s> {
+        Change {
+            op: None,
+            rhs: Rhs::Made(x),
+            gives: Gives::Nothing,
+        }
+    }
+}
+
+struct Next {
+    now: Option<Expr>,
+    old: Option<Expr>,
+}
+
+pub(crate) type Given = C<Option<Expr>>;
 
 pub(crate) enum To<'s> {
     Place(Place),
@@ -64,9 +94,58 @@ fn operator(op: AssignmentOperator) -> Option<Option<B>> {
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn assign(&mut self, a: &'s AssignmentExpression<'s>, out: &mut Vec<Stmt>) -> C<()> {
+    pub(crate) fn assign_value(&mut self, a: &'s AssignmentExpression<'s>) -> C<Expr> {
+        let mut first = vec![];
+        let x = self.assign(a, Gives::New, &mut first)?;
+        Ok(after(first, x, a.span))
+    }
+
+    pub(crate) fn bare_assignment<T>(&self, a: &'s AssignmentExpression<'s>) -> C<T> {
+        let new = format!("({})", self.text(a.span));
+        fail_fix(
+            a.span,
+            RULE,
+            format!("a change inside a larger expression stands in its own parentheses: `{new}`"),
+            Some((a.span, new)),
+        )
+    }
+
+    pub(crate) fn assigned_test<T>(&self, a: &'s AssignmentExpression<'s>) -> C<T> {
+        if a.operator != AssignmentOperator::Assign {
+            return self.bare_assignment(a);
+        }
+        let (to, by) = (self.text(a.left.span()), self.text(a.right.span()));
+        let one = match &a.right {
+            Expression::BinaryExpression(_)
+            | Expression::LogicalExpression(_)
+            | Expression::ConditionalExpression(_)
+            | Expression::AssignmentExpression(_) => format!("({by})"),
+            _ => by.to_owned(),
+        };
+        fail(
+            a.span,
+            RULE,
+            format!(
+                "this sets `{to}`, it does not compare: write `{to} === {one}` to compare, or `({to} = {by})` to set it and test the value"
+            ),
+        )
+    }
+
+    pub(crate) fn update_value(&mut self, u: &'s UpdateExpression<'s>) -> C<Expr> {
+        let gives = if u.prefix { Gives::New } else { Gives::Old };
+        let mut first = vec![];
+        let x = self.update(u, gives, &mut first)?;
+        Ok(after(first, x, u.span))
+    }
+
+    pub(crate) fn assign(
+        &mut self,
+        a: &'s AssignmentExpression<'s>,
+        gives: Gives,
+        out: &mut Vec<Stmt>,
+    ) -> Given {
         if let Some(when) = When::of(a.operator) {
-            return self.assign_when(a, when, out);
+            return self.assign_when(a, when, gives, out);
         }
         let Some(op) = operator(a.operator) else {
             return fail(
@@ -79,7 +158,14 @@ impl<'s> Check<'s> {
             AssignmentTarget::AssignmentTargetIdentifier(_)
             | AssignmentTarget::StaticMemberExpression(_)
             | AssignmentTarget::ComputedMemberExpression(_) => a.left.to_simple_assignment_target(),
-            _ if op.is_none() => return self.assign_parts(a, out),
+            _ if gives != Gives::Nothing => {
+                return fail(
+                    a.span,
+                    RULE,
+                    "a pattern sets its parts and gives no value: write it as a statement of its own",
+                );
+            }
+            _ if op.is_none() => return self.assign_parts(a, out).map(|()| None),
             _ => {
                 return fail(a.span, "valid-syntax", "a pattern takes `=` alone");
             }
@@ -87,16 +173,27 @@ impl<'s> Check<'s> {
         if op.is_none() {
             self.note_slot(&a.right, false);
         }
-        self.change(target, (op, Rhs::Code(&a.right)), a.span, out)
+        let rhs = Rhs::Code(&a.right);
+        self.change(target, Change { op, rhs, gives }, a.span, out)
     }
 
-    pub(crate) fn update(&mut self, u: &'s UpdateExpression<'s>, out: &mut Vec<Stmt>) -> C<()> {
+    pub(crate) fn update(
+        &mut self,
+        u: &'s UpdateExpression<'s>,
+        gives: Gives,
+        out: &mut Vec<Stmt>,
+    ) -> Given {
         let op = if u.operator == UpdateOperator::Increment {
             B::Addition
         } else {
             B::Subtraction
         };
-        self.change(&u.argument, (Some(op), Rhs::One), u.span, out)
+        let by = Change {
+            op: Some(op),
+            rhs: Rhs::One,
+            gives,
+        };
+        self.change(&u.argument, by, u.span, out)
     }
 
     pub(crate) fn change(
@@ -105,7 +202,7 @@ impl<'s> Check<'s> {
         by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
+    ) -> Given {
         match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 self.change_local(id, by, span, out)
@@ -190,30 +287,39 @@ impl<'s> Check<'s> {
     pub(crate) fn change_local(
         &mut self,
         id: &'s IdentifierReference<'s>,
-        (op, rhs): Change<'s>,
+        by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
+    ) -> Given {
         let v = self.changeable(id)?;
-        let made = self.next_value(&v, id, (op, rhs), span);
+        let gives = by.gives;
+        let made = self.next_value((&v, id), by, span, out);
         if made.is_err() {
             self.f().flow.fill(v.id);
         }
-        match made? {
-            Some(x) => self.set_local(&v, x, span, out),
-            None => Ok(()),
+        let Next { now, old } = made?;
+        match now {
+            Some(x) => self.set_local(&v, x, span, out)?,
+            None if gives == Gives::New => return Ok(Some(self.assumed(&Ty::F64, span))),
+            None => {}
         }
+        Ok(match gives {
+            Gives::Nothing => None,
+            Gives::New => Some(self.var_value(&v, span)),
+            Gives::Old => old,
+        })
     }
 
     fn next_value(
         &mut self,
-        v: &Var,
-        id: &'s IdentifierReference<'s>,
-        (op, rhs): Change<'s>,
+        (v, id): (&Var, &'s IdentifierReference<'s>),
+        Change { op, rhs, gives }: Change<'s>,
         span: Span,
-    ) -> C<Option<Expr>> {
+        out: &mut Vec<Stmt>,
+    ) -> C<Next> {
         let declared = self.local_ty(v.id).clone();
         let from = self.origin_of(self.symbol(id));
+        let mut old = None;
         let x = match op {
             None => match rhs {
                 Rhs::Code(r) => self.put_code(from, r, &Fact::bare(declared))?,
@@ -225,16 +331,22 @@ impl<'s> Check<'s> {
             },
             Some(op) => {
                 self.has_value(v, id)?;
-                let now = self.var_value(v, id.span);
+                let mut now = self.var_value(v, id.span);
+                let loose = now.loose;
+                if gives == Gives::Old {
+                    let [first, again] = self.kept(now, out);
+                    now = first;
+                    old = Some(again);
+                }
                 let ty = now.ty.clone();
-                let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
-                    return Ok(None);
+                let Some(right) = self.operand((op, &ty), rhs, from, loose, span)? else {
+                    return Ok(Next { now: None, old });
                 };
                 let x = self.stepped(now, op, right, span)?;
                 self.fit(x, &declared, span)?
             }
         };
-        Ok(Some(x))
+        Ok(Next { now: Some(x), old })
     }
 
     fn stepped(&mut self, now: Expr, op: B, right: Expr, span: Span) -> C<Expr> {
@@ -376,14 +488,15 @@ impl<'s> Check<'s> {
         &mut self,
         (place, from): (To<'s>, Option<Origin<'s>>),
         to: &Fact,
-        (op, rhs): Change<'s>,
+        by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<Option<Fact>> {
+    ) -> C<(Option<Fact>, Option<Expr>)> {
         let t = &to.ty;
-        let (kind, own) = match op {
+        let mut given = None;
+        let (kind, own) = match by.op {
             None => {
-                let x = match rhs {
+                let x = match by.rhs {
                     Rhs::Code(r) => self.put_code(from, r, to)?,
                     Rhs::Made(x) => {
                         let at = x.span;
@@ -393,6 +506,16 @@ impl<'s> Check<'s> {
                     Rhs::One => unreachable!("`++` has an operator"),
                 };
                 let own = self.assigned(t, &x);
+                let x = if by.gives == Gives::New {
+                    let [x, again] = self.kept(x, out);
+                    given = Some(match &own {
+                        Some(f) => self.seen_as(again, f, false),
+                        None => again,
+                    });
+                    x
+                } else {
+                    x
+                };
                 let set = match place {
                     To::Place(Place::Index(on, key)) if self.t.record(&on.ty).is_some() => {
                         self.record_set((on, key), x)?
@@ -407,11 +530,12 @@ impl<'s> Check<'s> {
                     return self.outside(k, t, span);
                 }
                 if let (_, Some(_)) = t.clone().opened() {
-                    return self.lits_mismatch(&Ty::I64, None, t, span).map(|()| None);
+                    self.lits_mismatch(&Ty::I64, None, t, span)?;
+                    return Ok((None, None));
                 }
                 let loose = from.as_ref().is_some_and(|from| self.loose_origin(from));
-                let Some(x) = self.operand((op, t), rhs, from, loose, span)? else {
-                    return Ok(None);
+                let Some(x) = self.operand((op, t), by.rhs, from, loose, span)? else {
+                    return Ok((None, None));
                 };
                 keeps_changes(&x)?;
                 let To::Place(place) = place else {
@@ -421,7 +545,7 @@ impl<'s> Check<'s> {
             }
         };
         out.push(Stmt { kind, span });
-        Ok(own)
+        Ok((own, given))
     }
 
     fn change_field(
@@ -430,8 +554,8 @@ impl<'s> Check<'s> {
         by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
-        let spot = self.field_spot(m, by.0.is_some())?;
+    ) -> Given {
+        let spot = self.field_spot(m, by.op.is_some())?;
         self.change_spot(spot, by, span, out)
     }
 
@@ -441,9 +565,29 @@ impl<'s> Check<'s> {
         by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
-        let spot = self.index_spot(c, by.0.is_some())?;
+    ) -> Given {
+        let spot = self.index_spot(c, by.op.is_some())?;
         self.change_spot(spot, by, span, out)
+    }
+
+    fn read_first(&self, spot: &Spot<'s>, by: &Change<'s>, span: Span) -> C<bool> {
+        let Some(op) = by.op else {
+            return Ok(false);
+        };
+        let there = spot.path.as_ref().and_then(|p| self.fr().flow.get(p));
+        let there = there.is_some_and(|f| f.ty.nil().is_none());
+        let entry = self.is_entry(&spot.place);
+        if entry && !there {
+            let what = match by.rhs {
+                Rhs::Code(e) => self.text(e.span()),
+                _ => "1",
+            };
+            return self.no_bump(spot, (op.as_str(), what), by.gives, span);
+        }
+        Ok(op == B::Exponential
+            || by.gives != Gives::Nothing
+            || matches!(spot.place, To::Setter { .. })
+            || there && (entry || spot.to.ty.nil().is_some()))
     }
 
     pub(crate) fn change_spot(
@@ -452,47 +596,41 @@ impl<'s> Check<'s> {
         by: Change<'s>,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
-        let there = spot.path.as_ref().and_then(|p| self.fr().flow.get(p));
-        let there = there.is_some_and(|f| f.ty.nil().is_none());
-        let entry = self.is_entry(&spot.place);
-        let set = matches!(spot.place, To::Setter { .. });
-        if let (Some(op), rhs) = &by
-            && entry
-            && !there
-        {
-            let by = match rhs {
-                Rhs::Code(e) => self.text(e.span()),
-                _ => "1",
-            };
-            return self.no_bump(&spot, (op.as_str(), by), span);
-        }
-        let (spot, by) = match by {
-            (Some(op), rhs)
-                if op == B::Exponential
-                    || set
-                    || there && (entry || spot.to.ty.nil().is_some()) =>
-            {
+    ) -> Given {
+        let gives = by.gives;
+        let mut old = None;
+        let (spot, by) = match by.op {
+            Some(op) if self.read_first(&spot, &by, span)? => {
                 let (spot, now) = self.kept_spot(spot, span, out)?;
-                let now = match &now.ty {
+                let mut now = match &now.ty {
                     Ty::Null(t, _) if spot.to.ty.nil().is_none() => {
                         let ty = (**t).clone();
                         Expr::new(Kind::NotNull(Box::new(now)), ty, span)
                     }
                     _ => now,
                 };
+                let loose = now.loose;
+                if gives == Gives::Old {
+                    let [first, again] = self.kept(now, out);
+                    now = first;
+                    old = Some(again);
+                }
                 let ty = now.ty.clone();
                 let from = spot.from.clone();
-                let Some(right) = self.operand((op, &ty), rhs, from, now.loose, span)? else {
-                    return Ok(());
+                let Some(right) = self.operand((op, &ty), by.rhs, from, loose, span)? else {
+                    let none = self.assumed(&Ty::F64, span);
+                    return Ok((gives != Gives::Nothing).then_some(none));
                 };
                 keeps_changes(&right)?;
-                let x = self.stepped(now, op, right, span)?;
-                (spot, (None, Rhs::Made(x)))
+                let rhs = Rhs::Made(self.stepped(now, op, right, span)?);
+                let op = None;
+                (spot, Change { op, rhs, gives })
             }
-            by => (spot, by),
+            None if gives == Gives::New => (self.held_spot(spot, out), by),
+            _ => (spot, by),
         };
-        let own = self.change_place((spot.place, spot.from), &spot.to, by, span, out)?;
+        let place = (spot.place, spot.from);
+        let (own, given) = self.change_place(place, &spot.to, by, span, out)?;
         let flow = &mut self.f().flow;
         if let Some(name) = spot.of_this {
             flow.set_field(name);
@@ -508,7 +646,7 @@ impl<'s> Check<'s> {
             self.f().flow.forget(p);
             self.changed(p.root);
         }
-        Ok(())
+        Ok(given.or(old))
     }
 
     pub(crate) fn field_spot(
@@ -678,6 +816,13 @@ impl<'s> Check<'s> {
         }
         self.private_ok(ot, name, span)
     }
+}
+
+pub(crate) fn after(first: Vec<Stmt>, x: Option<Expr>, span: Span) -> Expr {
+    let x = x.expect("the caller asks for the value");
+    let (ty, known, loose) = (x.ty.clone(), x.known.clone(), x.loose);
+    let made = Expr::new(Kind::After(first, Box::new(x)), ty, span).with(known);
+    Expr { loose, ..made }
 }
 
 fn keeps_changes(x: &Expr) -> C<()> {

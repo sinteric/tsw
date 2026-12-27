@@ -11,6 +11,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
 use crate::library::{ALL, PREFIX};
+use crate::match_loops::{MatchLoops, match_loops};
 use crate::syntax::unparen;
 
 #[derive(Clone, Copy)]
@@ -32,6 +33,7 @@ pub(crate) struct Sharing {
     pub(crate) uses: HashMap<u32, Vec<u32>>,
     pub(crate) generics: Vec<Span>,
     pub(crate) reaches_out: HashSet<u32>,
+    pub(crate) match_loops: MatchLoops,
 }
 
 enum Use {
@@ -88,6 +90,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     let mut out = Sharing {
         last: last_sets(sem),
         sets: all_sets(sem),
+        match_loops: match_loops(sem),
         ..Sharing::default()
     };
     for n in sem.nodes().iter() {

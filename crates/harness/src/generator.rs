@@ -82,6 +82,7 @@ struct Gen<'b> {
     in_finally: bool,
     labels: Vec<(String, bool)>,
     in_async: bool,
+    in_kept: bool,
     hands: bool,
     inside: u32,
     first: String,
@@ -181,6 +182,7 @@ pub fn generate(bytes: &[u8]) -> String {
         in_finally: false,
         labels: vec![],
         in_async: false,
+        in_kept: false,
         hands: false,
         inside: 0,
         first: String::new(),
@@ -802,11 +804,56 @@ impl Gen<'_> {
         if self.in_async && self.chance(12) {
             return self.awaited(t, d);
         }
+        if self.chance(10) && self.changed(t, d) {
+            return;
+        }
         match t {
             Ty::I64 => self.int_expr(d),
             Ty::F64 => self.float_expr(d),
             Ty::Bool => self.bool_expr(d),
         }
+    }
+
+    fn changed(&mut self, t: Ty, d: u32) -> bool {
+        let mine = |v: &&Var| v.mutable && v.ty == t;
+        let vars: Vec<String> = self
+            .vars
+            .iter()
+            .filter(mine)
+            .map(|v| v.name.clone())
+            .collect();
+        let place = if t == Ty::I64 && !self.in_kept && !self.arrays.is_empty() && self.chance(30) {
+            let k = self.pick(self.arrays.len());
+            let at = self.pick(3);
+            format!("{}[{at}]", self.arrays[k])
+        } else if vars.is_empty() {
+            return false;
+        } else {
+            vars[self.pick(vars.len())].clone()
+        };
+        let op = match (t, self.pick(8)) {
+            (Ty::Bool, _) | (_, 0..=2) => "=",
+            (_, 3) => "+=",
+            (_, 4) => "-=",
+            (_, 5) => "*=",
+            (_, 6) => {
+                let step = if self.chance(50) { "++" } else { "--" };
+                let _ = write!(self.out, "{step}{place}");
+                return true;
+            }
+            _ => {
+                let step = if self.chance(50) { "++" } else { "--" };
+                let _ = write!(self.out, "{place}{step}");
+                return true;
+            }
+        };
+        let _ = write!(self.out, "({place} {op} ");
+        match op {
+            "=" => self.expr(t, d + 1),
+            _ => self.expr_at_once(t, d + 1),
+        }
+        self.w(")");
+        true
     }
 
     fn expr_at_once(&mut self, t: Ty, d: u32) {
@@ -1261,7 +1308,9 @@ impl Gen<'_> {
         let funcs = self.funcs.clone();
         self.funcs.retain(|f| !f.local);
         self.vars.retain(|v| !v.mutable && !v.name.starts_with('i'));
+        let within = std::mem::replace(&mut self.in_kept, true);
         self.lambda(params, Ty::I64, d);
+        self.in_kept = within;
         self.vars = saved;
         self.funcs = funcs;
     }

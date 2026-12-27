@@ -320,7 +320,7 @@ impl<'s> Check<'s> {
             .iter()
             .map(|b| b.as_ref().map(|b| b.ty.clone()))
             .collect();
-        let mut arrows = vec![];
+        let (mut arrows, mut skipped) = (vec![], false);
         for (k, (a, spread)) in args.after(0).enumerate() {
             let at = k + usize::from(takes.around.on.is_some());
             let Some(pat) = takes.pats.at(at, spread) else {
@@ -345,6 +345,7 @@ impl<'s> Check<'s> {
                 continue;
             }
             if skip_arg(a) {
+                skipped = true;
                 continue;
             }
             if let Some((i, texts)) = self.listed_texts(takes, pat, a) {
@@ -377,7 +378,8 @@ impl<'s> Check<'s> {
             self.unify(pat, &fact, takes.names(), &mut binds, a.span())?;
             early[k] = Some(got);
         }
-        self.take_placed(takes, &mut binds, placed);
+        let told = !skipped && arrows.is_empty();
+        self.take_placed(takes, &mut binds, (placed, told));
         for (k, f, code) in arrows {
             early[k] = self.arrow_types(takes, (f, code), &mut binds, &near)?;
             if early[k].is_none() {
@@ -534,7 +536,11 @@ impl<'s> Check<'s> {
         placed
     }
 
-    fn take_placed(&self, takes: &Takes<'_, 's>, binds: &mut Binds, placed: Binds) {
+    fn take_placed(&self, takes: &Takes<'_, 's>, binds: &mut Binds, (placed, told): (Binds, bool)) {
+        let itself = match takes.gives {
+            Gives::Type(t) if told => param_named(t, takes.names()),
+            _ => None,
+        };
         for (i, (b, p)) in binds.iter_mut().zip(placed).enumerate() {
             if b.is_some() && takes.keeps[i] {
                 continue;
@@ -544,7 +550,8 @@ impl<'s> Check<'s> {
             };
             let gives_way = b.as_ref().is_none_or(|b| {
                 let whole = *p.ty.there() == Ty::F64 && b.ty.there().int().is_some();
-                !b.held && (whole || self.t.assignable(&b.ty, &p.ty))
+                let only_null = itself == Some(i) && b.ty == *p.ty.there();
+                !b.held && !only_null && (whole || self.t.assignable(&b.ty, &p.ty))
             });
             if gives_way {
                 *b = Some(Bound::held(p.ty));
