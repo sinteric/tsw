@@ -182,6 +182,12 @@ impl<'c> Out<'c> {
                     v => present(v.clone(), t),
                 })
             }
+            (Kind::Lib(Lib::Whole, on), _) => {
+                let (from, bits) = (on[0].num()?, self.fixed_bits(&on[0])?);
+                let to = folds::converted(from, Num::I64, bits)?;
+                let back = folds::converted(Num::I64, from, to)?;
+                Fixed::Bits((back == bits).then_some(to)?)
+            }
             (Kind::Lib(Lib::Rank, on), _) => Fixed::Bits(self.fixed_rank(&on[0])? as u64),
             (Kind::Lib(Lib::At, on), _) => {
                 let i = usize::try_from(self.fixed_bits(&on[1])?).ok()?;

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -53,8 +55,15 @@ pub(super) struct Through {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sort {
     Type,
+    Class,
     Generic,
     Value,
+}
+
+impl Sort {
+    pub(super) fn is_type(self) -> bool {
+        matches!(self, Sort::Type | Sort::Class)
+    }
 }
 
 pub(super) struct Top {
@@ -73,6 +82,7 @@ pub(super) struct File {
     pub(super) tops: Vec<Top>,
     pub(super) places: Vec<(Span, String)>,
     pub(super) free: Vec<Use>,
+    pub(super) in_types: HashSet<u32>,
     pub(super) through: Vec<Through>,
     pub(super) blanks: Vec<Span>,
 }
@@ -116,6 +126,7 @@ fn sort_of(d: &Declaration<'_>) -> Sort {
         Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
             Sort::Type
         }
+        Declaration::ClassDeclaration(_) => Sort::Class,
         Declaration::FunctionDeclaration(f) if f.type_parameters.is_some() => Sort::Generic,
         _ => Sort::Value,
     }
@@ -366,12 +377,13 @@ fn through_uses(
     Ok(out)
 }
 
-type Outer = (Vec<(Span, String)>, Vec<Use>);
+type Outer = (Vec<(Span, String)>, Vec<Use>, HashSet<u32>);
 
 fn outer_names(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Outer, CompileError> {
     let scoping = sem.scoping();
     let mut places = vec![];
     let mut free = vec![];
+    let mut in_types = HashSet::new();
     for n in sem.nodes().iter() {
         let (name, span, symbol) = match n.kind() {
             AstKind::ImportExpression(e) => {
@@ -383,6 +395,9 @@ fn outer_names(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Outer, CompileError> 
             }
             AstKind::IdentifierReference(id) => {
                 let r = scoping.get_reference(id.reference_id());
+                if let AstKind::TSTypeReference(_) = sem.nodes().parent_kind(n.id()) {
+                    in_types.insert(id.span.start);
+                }
                 if r.symbol_id().is_none() {
                     free.push(Use::plain(id.name.as_str(), id.span));
                 }
@@ -395,7 +410,7 @@ fn outer_names(sem: &Semantic<'_>, bad: Bad<'_>) -> Result<Outer, CompileError> 
             places.push((span, name.to_owned()));
         }
     }
-    Ok((places, free))
+    Ok((places, free, in_types))
 }
 
 pub(super) fn scan(path: &str, src: String) -> Result<File, CompileError> {
@@ -470,7 +485,7 @@ fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
             }
         }
     }
-    let (places, free) = outer_names(&sem.semantic, &bad)?;
+    let (places, free, in_types) = outer_names(&sem.semantic, &bad)?;
     if let Some((u, word)) = free.iter().find_map(|u| {
         let (_, word) = types_only.iter().find(|(name, _)| *name == u.name)?;
         Some((u, *word))
@@ -495,6 +510,7 @@ fn scan_here(path: &str, src: String) -> Result<File, CompileError> {
         tops,
         places,
         free,
+        in_types,
         through,
         blanks,
     })

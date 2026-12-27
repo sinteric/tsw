@@ -390,7 +390,7 @@ impl<'s> Check<'s> {
             asked.push(Given::new(Fact::of(&x), Origin::of(code).element()));
             given.push(x);
         }
-        let (back, _) = self.back(f, &asked, None, Goal::Nothing, span)?;
+        let back = self.back(f, &asked, None, Goal::Nothing, span)?.back;
         let walked = Walked {
             held,
             walk,

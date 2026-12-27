@@ -321,8 +321,17 @@ impl<'s> Check<'s> {
                 if code.generator() {
                     return self.steps_body(code, ss, want);
                 }
-                let returns = self.returns(want, matches!(code, Code::Arrow(..)));
-                self.body_of(ss, Returns { goal, ..returns }, code.span())
+                let returns = Returns {
+                    goal,
+                    told: self.told_in(code)?,
+                    ..self.returns(want, matches!(code, Code::Arrow(..)))
+                };
+                self.body_of(ss, returns, code.span())
+            }
+            Body::Value(e) if let Some(told) = self.told_in(code)? => {
+                let kind = StmtKind::Return(Some(self.told_answer(e, &told)?));
+                let span = e.span();
+                Ok((vec![Stmt { kind, span }], Ty::Bool, Fact::bare(Ty::Bool)))
             }
             Body::Value(e) if goal == Goal::Test => {
                 let kind = StmtKind::Return(Some(self.tested(e)?));

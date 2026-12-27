@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILES: [&str; 16] = [
+const FILES: [&str; 17] = [
     include_str!("../lib/array.ts"),
     include_str!("../lib/bytes.ts"),
     include_str!("../lib/calendar.ts"),
     include_str!("../lib/collections.ts"),
     include_str!("../lib/console.ts"),
+    include_str!("../lib/errors.ts"),
     include_str!("../lib/float.ts"),
     include_str!("../lib/json.ts"),
     include_str!("../lib/math.ts"),
@@ -41,6 +42,7 @@ pub(crate) const DATES: [&str; 6] = [
     "ZonedDateTime",
     "Duration",
 ];
+pub(crate) const ERRORS: [&str; 2] = ["RangeError", "TypeError"];
 const PROMISE: &str = "tsw$Promise$";
 pub(crate) const ALL: &str = "tsw$Promise$all";
 const TOGETHER: [&str; 9] = [
@@ -256,7 +258,7 @@ impl Library {
         if !w.member && w.text == PARSE_F64 {
             return vec![whole(self.by_name[READ_F64])];
         }
-        if !w.member && BYTES.contains(&w.text) {
+        if !w.member && (BYTES.contains(&w.text) || ERRORS.contains(&w.text)) {
             return vec![whole(self.by_name[format!("{PREFIX}{}", w.text).as_str()])];
         }
         if !w.member && w.text == PARSE {

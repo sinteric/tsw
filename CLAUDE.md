@@ -25,7 +25,8 @@ module exports a mutable i32 global `__site` (`tsw::SITE_GLOBAL`), set before
 every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number conversion, assertion, stopped
-inside a call, budget used up, memory used up, an error that nothing caught). A site's value is its place
+inside a call, budget used up, memory used up, an error that nothing caught, a place or a
+count that is not a whole number). A site's value is its place
 in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
 low four bits name the kind even in a module without the section, and a stop
 with no source place, like memory used up, has place 0 and its kind.
@@ -171,7 +172,13 @@ ready and throws in its `[result]` import.
     call's arguments and gathers those of a `...rest` parameter into a list.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
-    `check/inherit.rs` checks classes that extend `Error`.
+    `check/inherit.rs` checks classes that extend `Error`, and gives the names
+    `RangeError` and `TypeError` to the classes of `lib/errors.ts`, which the
+    dates throw too. `check/guards.rs` checks functions whose result is
+    `x is T`: a `return` that may be wrong is checked while the program runs
+    (`Kind::Sure`), and a value that a guard said no to is checked where it is
+    read (`Flow::told`). It also finds what `filter` and `find` keep from the
+    test they are given, `Boolean` among them.
     A program in several files becomes one text first: `files/scan.rs` reads
     what a file declares, imports and exports again, `files/links.rs` finds
     each name through the files (`Links`) and checks it, and `files/mod.rs` puts
@@ -185,6 +192,8 @@ ready and throws in its `[result]` import.
     writes it, `Row`, `Mine`, `m.Row`, or `Row (in a.ts)` when the file sees
     another `Row` (`Links::shown`), and a place inside a message counts from
     its own file (`Check::at`).
+    `lower/indexed.rs` makes an `interface` that has only an index signature a
+    type alias of it.
     `lower/` changes the parsed text of a class before the names in it are
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
@@ -681,9 +690,10 @@ ready and throws in its `[result]` import.
     `i64` from the compiler's `Output::numbers` (each a `tsw::NumberAt`:
     the expression's start and end and its WIT type), and with a conversion
     at each whole number that becomes a `number` by itself, from
-    `Output::widened` (each a `tsw::WidenAt`: the expression's start and end,
-    and the names of the fields when a spread copies whole numbers into
-    `number` fields),
+    `Output::turned` (each a `tsw::TurnAt`: the expression's start and end, and
+    its `Turn`, a whole number that becomes a `number`, the names of the fields
+    when a spread copies whole numbers into `number` fields, or a `number` used
+    as a place or a count, which stops unless it is whole),
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs. `harness::canon` is wasmtime
     glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
@@ -910,6 +920,14 @@ that `crates/harness/package-lock.json` pins.
   made with `as` is made once. `tests/corpus/casts.ts`,
   `tests/corpus/constant_casts.ts` and `tests/corpus/satisfies.ts` run them
   against Node, and generated programs use `as` on their unions.
+- `crates/tsw/tests/type_guards.rs`: the errors of functions that return
+  `x is T`, what `filter`, `find` and `reduce` without a start give, and a
+  `number` where only a whole number goes. `crates/tsw-host/tests/type_guards.rs`:
+  on wasmi and on wasmtime, a guard whose yes or no is wrong, a place or a count
+  that is not whole and `reduce` of an empty list stop the program at their
+  line, and a `RangeError` reaches the host. `tests/corpus/type_guards.ts`,
+  `tests/corpus/number_places.ts`, `tests/corpus/error_kinds.ts` and
+  `tests/corpus/own_error_kinds.ts` run them against Node.
 - `crates/tsw/tests/class_members.rs`: the errors of `#name`s, getters and
   setters, static members and a private constructor, and the fix of a static
   field. `tests/corpus/private_names.ts`, `tests/corpus/accessors.ts` and
@@ -1357,7 +1375,7 @@ The Node side follows the language, not JavaScript: values of every integer
 type are BigInt, `+ - *`, unary `-`, `<<` and `idiv` trap outside the
 type's range, an `f32` is a Number rounded with `Math.fround` after each
 operation and written with the fewest digits that read back as it, a BigInt
-becomes a Number only where `Output::widened` says so and traps past 2^53,
+becomes a Number only where `Output::turned` says so and traps past 2^53,
 mixing two number types anywhere else is an error, and an index write out of range traps.
 A program's `Error` is a class of its own there, so its `catch` sees only
 errors the program throws and a trap passes through every `catch` and

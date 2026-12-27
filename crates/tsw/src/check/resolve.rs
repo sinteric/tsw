@@ -67,7 +67,13 @@ impl<'s> Check<'s> {
             {
                 return self.single_num(n, true, l.span);
             }
-            _ => return fail(l.span, "known-type-form", "this type form is not supported"),
+            _ => {
+                return fail(
+                    l.span,
+                    "known-type-form",
+                    "a type names a text, a number, `true` or `false`: write `i64` for a whole number, or `string`",
+                );
+            }
         };
         let Some(v) = s.value.as_str() else {
             return fail(s.span, "whole-characters", LONE);
@@ -244,7 +250,13 @@ impl<'s> Check<'s> {
             TSType::TSStringKeyword(_) => Ty::Str,
             TSType::TSVoidKeyword(_) => Ty::Void,
             TSType::TSNumberKeyword(_) => Ty::F64,
-            TSType::TSAnyKeyword(k) => return fail(k.span, "no-any", "`any` is not allowed"),
+            TSType::TSAnyKeyword(k) => {
+                return fail(
+                    k.span,
+                    "no-any",
+                    "`any` switches the checks off: write the type that the value has, a union, `string | f64`, or a type parameter, `<T>(x: T)`",
+                );
+            }
             TSType::TSUnknownKeyword(_) => Ty::Unknown,
             TSType::TSNeverKeyword(k) => {
                 return fail(
@@ -584,10 +596,39 @@ fn bad_form(t: &TSType<'_>) -> C<Ty> {
             "no-mapped-types",
             "mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out",
         ),
-        other => fail(
-            other.span(),
-            "known-type-form",
-            "this type form is not supported",
-        ),
+        other => fail(other.span(), "known-type-form", instead_of(other)),
+    }
+}
+
+fn instead_of(t: &TSType<'_>) -> &'static str {
+    match t {
+        TSType::TSIntersectionType(_) => {
+            "`A & B` is not part of the language: write one type with the fields of both, or `interface C extends A { ... }`"
+        }
+        TSType::TSTypePredicate(_) => {
+            "`x is T` is the result of a function that is called by its name: a function type says `boolean`"
+        }
+        TSType::TSTemplateLiteralType(_) => {
+            "a type is not put together from text: write `string`, or the texts it may be, `\"a\" | \"b\"`"
+        }
+        TSType::TSObjectKeyword(_) => {
+            "`object` does not say what the value holds: write its fields, `{ name: string }`, or `Record<string, T>` for keys that come while the program runs"
+        }
+        TSType::TSBigIntKeyword(_) => {
+            "there is no `bigint`: write `i64`, a whole number of 64 bits"
+        }
+        TSType::TSSymbolKeyword(_) => {
+            "there are no symbols: write a `string`, or the names it may be, `\"a\" | \"b\"`"
+        }
+        TSType::TSImportType(_) => {
+            "import the type by name at the top of the file, `import type { T } from \"./file.ts\"`"
+        }
+        TSType::TSThisType(_) => "`this` is no type here: write the name of the class",
+        TSType::TSConstructorType(_) => {
+            "a class is not a value here: take a function that makes the object, `() => T`"
+        }
+        _ => {
+            "write a name, `T[]`, `[A, B]`, `(x: A) => B`, `{ name: T }`, or a union of them: this form of a type is not part of the language"
+        }
     }
 }

@@ -46,6 +46,24 @@ interface ErrorConstructor {
 
 declare const Error: ErrorConstructor;
 
+interface RangeError extends Error {}
+
+interface RangeErrorConstructor extends ErrorConstructor {
+  new (message?: string): RangeError;
+  readonly prototype: RangeError;
+}
+
+declare const RangeError: RangeErrorConstructor;
+
+interface TypeError extends Error {}
+
+interface TypeErrorConstructor extends ErrorConstructor {
+  new (message?: string): TypeError;
+  readonly prototype: TypeError;
+}
+
+declare const TypeError: TypeErrorConstructor;
+
 declare function drop(resource: object): void;
 
 declare const placesBrand: unique symbol;
@@ -204,14 +222,19 @@ interface ReadonlyArray<T> {
   forEach(visit: (value: T, index: i64) => void): void;
   map<U>(change: (value: T, index: i64) => U): U[];
   flatMap<U>(change: (value: T, index: i64) => readonly U[]): U[];
+  filter<U extends T>(keep: (value: T, index: i64) => value is U): U[];
+  filter(keep: BooleanConstructor): NonNullable<T>[];
   filter(keep: (value: T, index: i64) => unknown): T[];
   some(test: (value: T, index: i64) => unknown): boolean;
   every(test: (value: T, index: i64) => unknown): boolean;
+  find<U extends T>(test: (value: T, index: i64) => value is U): U | null;
   find(test: (value: T, index: i64) => unknown): T | null;
   findIndex(test: (value: T, index: i64) => unknown): i64;
   findLast(test: (value: T, index: i64) => unknown): T | null;
   findLastIndex(test: (value: T, index: i64) => unknown): i64;
+  reduce(step: (total: T, value: T, index: i64) => T): T;
   reduce<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
+  reduceRight(step: (total: T, value: T, index: i64) => T): T;
   reduceRight<U>(step: (total: U, value: T, index: i64) => U, start: U): U;
 }
 
@@ -362,6 +385,12 @@ interface ObjectConstructor {
 }
 
 declare const Object: ObjectConstructor;
+
+interface BooleanConstructor {
+  (value: unknown): boolean;
+}
+
+declare const Boolean: BooleanConstructor;
 
 interface Boolean {
   toString(): string;

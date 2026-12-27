@@ -70,7 +70,7 @@ pub(crate) fn reject_op(b: &BinaryExpression<'_>) -> C<()> {
         B::ShiftRightZeroFill => fail(
             b.span,
             "known-operator",
-            "this operator is not supported yet",
+            "`>>>` is not part of the language: `>>` on a `u32` or a `u64` fills with zeros",
         ),
         _ => Ok(()),
     }

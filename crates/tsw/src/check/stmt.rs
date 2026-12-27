@@ -71,6 +71,7 @@ impl<'s> Check<'s> {
             from: vec![],
             last: None,
             steps: false,
+            told: None,
         }
     }
 
@@ -200,6 +201,9 @@ impl<'s> Check<'s> {
                 "void function returns a value"
             };
             return fail(a.span(), "void-is-not-a-value", msg);
+        }
+        if let Some(told) = self.fr().returns.last().and_then(|r| r.told.clone()) {
+            return self.told_answer(a, &told).map(Some);
         }
         if goal == Goal::Test {
             return self.tested(a).map(Some);

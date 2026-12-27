@@ -126,8 +126,8 @@ pub(crate) fn to_modules(
             modules,
         };
         let (imports, exports) = (links.imports(&program)?, links.exports(&program)?);
-        let body = print(&program, &src, &m.numbers, &m.widened)
-            .map_err(|e| format!("{}: {e}", m.path))?;
+        let body =
+            print(&program, &src, &m.numbers, &m.turned).map_err(|e| format!("{}: {e}", m.path))?;
         let _ = writeln!(
             out,
             "const $file{i} = (() => {{\n{imports}{body}\nreturn {{ {exports} }};\n}})();"

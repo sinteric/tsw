@@ -87,7 +87,13 @@ impl<'s> Check<'s> {
         }
         args.iter()
             .zip(want)
-            .map(|(a, t)| self.expr_as(a, t))
+            .map(|(a, t)| {
+                if *t == Ty::I64 {
+                    self.place_as(a)
+                } else {
+                    self.expr_as(a, t)
+                }
+            })
             .collect()
     }
 

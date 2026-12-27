@@ -195,6 +195,7 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::Flip(a)
         | Kind::IsNull(a, _)
         | Kind::NotNull(a)
+        | Kind::Sure(a)
         | Kind::Truthy(a)
         | Kind::ToNum(a)
         | Kind::IsA(a, _)

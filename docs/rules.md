@@ -133,6 +133,12 @@ below the code's `###` heading, and their errors carry the code above.
   `a[i] ?? 0`. An array of a number type keeps each element at its own size,
   so a `u8[]` holds one byte per element. An index and `a.length` are `i64`. `a[i] = x` and `a[i] += x` stop the program when `i` is out
   of range.
+- A place in a list or a text and a count take a `number` too:
+  `xs[Math.floor(n / 2)]`, `s.slice(0, x)`, `" ".repeat(x)` and
+  `Array.from({ length: x }, f)`. One that is not a whole number, such as
+  `1.5` or `NaN`, stops the program there, where JavaScript cuts it or finds
+  nothing. Anywhere else a `number` becomes a whole one with `toI64`, see
+  [`no-mixed-numbers`](#no-mixed-numbers).
 - `xs.includes(x)` tells whether an array holds `x`, and `xs.indexOf(x)`
   gives its first position as `i64`, or `-1`; `xs.lastIndexOf(x)` gives the
   last. They compare numbers, strings,
@@ -263,7 +269,8 @@ export function three(): string {
 
 A `number` never becomes a whole number by itself, since that would drop the
 part after the point. Convert it with `toI64`, or with the conversion to the
-other type.
+other type. A place in a list or a text and a count need no conversion, since
+the program stops there when the `number` is not whole.
 
 ```ts reject no-mixed-numbers
 export function count(x: number): i64 {
@@ -732,8 +739,9 @@ export function run(n: i64): i64 {
 
 ### `no-any`
 
-`any` switches the checks off, so a value has a type of its own. `unknown` is
-the type of a caught error, see [Errors](#errors).
+`any` switches the checks off, so a value has a type of its own: a union for
+one of several kinds, or a type parameter for any type. `unknown` is the type
+of a caught error, see [Errors](#errors).
 
 ```ts reject no-any
 export function show(x: any): string {
@@ -3152,7 +3160,8 @@ export async function run(n: i64): Promise<i64> {
 ## Records
 
 - `Record<string, i64>` holds a value for each key that the program puts in,
-  and `{ [name: string]: i64 }` is another way to write it. `r[key]` and
+  and `{ [name: string]: i64 }` and `interface Hours { [name: string]: i64 }`
+  are other ways to write it. `r[key]` and
   `r.name` are `i64 | null`, `null` when the key is not there. `r[key] = v`
   puts a value in, `delete r[key]` takes one out, and
   `Object.hasOwn(r, key)` asks for a key. A record has only the keys that were
@@ -3615,6 +3624,69 @@ function count(rows: readonly (string | i64)[]): i64 {
 
 export function run(): i64 {
   return count(["a"]);
+}
+```
+
+## Type guards
+
+- A function whose result is `x is Row`, for a parameter `x`, returns a
+  boolean, and its caller knows by the answer what it gave: `x` is a `Row`
+  after `if (isRow(x))`, and one of the other types where the answer was no. A
+  method, a local function and an arrow function can be one too.
+- TypeScript trusts such a function. tsw checks it: where the function
+  returns `true` for a value that is no `Row`, the program stops at that
+  `return`. A function that says no to a value that is a `Row` after all, as
+  one that also asks for a name does, stops nothing by itself. The program then
+  stops where it uses that value as one of the other types.
+- The guard is called by its name for its caller to learn from it. A function
+  type, a method of an object type and a host function give a `boolean`.
+
+```ts example
+type Row = { name: string; size: i64 };
+type Size = "small" | "large";
+
+function isSize(text: string): text is Size {
+  return text === "small" || text === "large";
+}
+
+function isNamed(row: Row | null): row is Row {
+  return row !== null && row.name !== "";
+}
+
+export function run(text: string): string {
+  const size: Size = isSize(text) ? text : "small";
+  const all = [{ name: text, size: 1 }, null, { name: "b", size: 2 }];
+  const rows: Row[] = all.filter(isNamed);
+  return `${size} ${rows.map((r) => r.name).join()}`;
+}
+```
+
+### `type-guards`
+
+A type guard says of one of its own parameters that it is a part of the type
+written for it. It does not change that parameter, and it answers: `asserts x`
+and `this is T` are left out.
+
+```ts reject type-guards
+function check(x: string | null): asserts x is string {
+  assert(x !== null);
+}
+
+export function size(n: i64): i64 {
+  const text = n > 0 ? "text" : null;
+  check(text);
+  return text.length;
+}
+```
+
+```ts fix type-guards
+function isText(x: string | null): x is string {
+  return x !== null;
+}
+
+export function size(n: i64): i64 {
+  const text = n > 0 ? "text" : null;
+  return isText(text) ? text.length : 0;
 }
 ```
 
@@ -4973,6 +5045,14 @@ if (late(open[0] ?? first)) { ... }
   `reduce`. The function gets the element and its index as `i64`; `reduce`'s
   gets the running value first. The element's type comes from the array, so
   `t => ...` needs no type.
+- `filter`, `find` and `findLast` give the type that the test asked for, as in
+  TypeScript: `rows.filter((r) => r !== null)` of a `(Row | null)[]` is a
+  `Row[]`, and so is `rows.filter(isRow)` with a function that returns
+  `r is Row`, see [Type guards](#type-guards). `rows.filter(Boolean)` keeps
+  what is true as a condition, and gives a `Row[]` too.
+- `reduce` and `reduceRight` without a start value start from the first or the
+  last element. An empty list has none, and stops the program, where
+  JavaScript throws.
 - `return` leaves the function, not the loop.
 - A top-level function's name or a function value works too: `xs.map(double)`.
 - A local value or parameter with the name of a top-level function hides
@@ -5128,19 +5208,21 @@ export function isEven(n: i64): boolean {
 
 ### `reduce-start`
 
-`reduce` always starts from a value, so an empty array has an answer.
+Without a start value `reduce` starts from the first element, so its function
+gives a value of the element's type. For a result of another type, write the
+value it starts from.
 
 ```ts reject reduce-start
-export function sum(n: i64): i64 {
-  const xs: i64[] = [n, n + 1];
-  return xs.reduce((a, b) => a + b);
+export function letters(word: string): i64 {
+  const words = [word, "list"];
+  return words.reduce((n, w) => n.length + w.length);
 }
 ```
 
 ```ts fix reduce-start
-export function sum(n: i64): i64 {
-  const xs: i64[] = [n, n + 1];
-  return xs.reduce((a, b) => a + b, 0);
+export function letters(word: string): i64 {
+  const words = [word, "list"];
+  return words.reduce((n, w) => n + w.length, 0);
 }
 ```
 
@@ -6440,6 +6522,10 @@ export function run(n: i64): i64 {
 - Only an `Error` is thrown, or an object of a class made from it. An `Error`
   has a `message` and a `name`, both strings; `new Error()` has an empty
   message. `stack` and `cause` are not there.
+- `RangeError` and `TypeError` are classes made from `Error`, for a value out
+  of its range and for one of the wrong kind. A date that is none throws a
+  `RangeError`. The other error classes of JavaScript are not there: write
+  `Error` or a class of your own.
 - `class NotFound extends Error { ... }` adds fields and methods. Its
   constructor calls `super(message)` once, as a statement of its own, before
   it uses `this`; without a constructor it takes what the class it extends

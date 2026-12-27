@@ -8,6 +8,12 @@ const __MAX = 2n ** 63n - 1n;
 class __Trap extends Error {}
 class __Mixed extends Error {}
 class __Error extends Error {}
+const __Range = RangeError;
+const __Type = TypeError;
+const __RangeError = class RangeError extends __Error { name = "RangeError"; };
+const __TypeError = class TypeError extends __Error { name = "TypeError"; };
+globalThis.RangeError = __RangeError;
+globalThis.TypeError = __TypeError;
 let __stopped = false;
 function __trap(m) { __stopped = true; throw new __Trap(m); }
 function __caught(e) {
@@ -153,11 +159,9 @@ function __timed(f, name) {
   try {
     return __dated(f(), name);
   } catch (e) {
-    const empty = e instanceof TypeError && e.message.startsWith("No valid fields");
-    if (!empty && !(e instanceof RangeError)) throw e;
-    const made = new __Error("\0");
-    made.name = e.name;
-    throw made;
+    if (e instanceof __Type && e.message.startsWith("No valid fields")) throw new __TypeError("\0");
+    if (e instanceof __Range) throw new __RangeError("\0");
+    throw e;
   }
 }
 function __dates(real, now, zone) {
@@ -282,7 +286,12 @@ function __arr(o, m, args) {
     case "every": return o.every(g);
     case "find": { const r = o.find(g); return r === undefined ? null : r; }
     case "findIndex": return BigInt(o.findIndex(g));
-    case "reduce": return o.reduce((a, x, i) => f(a, x, BigInt(i)), args[1]);
+    case "reduce": case "reduceRight": {
+      const step = (a, x, i) => f(a, x, BigInt(i));
+      if (args.length > 1) return o[m](step, args[1]);
+      if (o.length === 0) __trap("no first element to start with");
+      return o[m](step);
+    }
     case "sort": return o.sort((a, b) => __order(f(a, b)));
     case "toSorted": return o.toSorted((a, b) => __order(f(a, b)));
     case "at": return __none(o.at(Number(f)));
@@ -307,7 +316,6 @@ function __arr(o, m, args) {
     case "flatMap": return o.flatMap(g);
     case "findLast": return __none(o.findLast(g));
     case "findLastIndex": return BigInt(o.findLastIndex(g));
-    case "reduceRight": return o.reduceRight((a, x, i) => f(a, x, BigInt(i)), args[1]);
   }
   throw new Error("no array method " + m);
 }
@@ -485,6 +493,10 @@ function __upd(a, i, f) {
   if (!__inRange(a, i)) __trap("index out of range");
   const j = Number(i);
   a[j] = f(a[j]);
+}
+function __place(x) {
+  if (!Number.isInteger(x) || x < -(2 ** 63) || x >= 2 ** 63) __trap("not a whole number");
+  return BigInt(x);
 }
 function idiv(a, b, t) {
   __int(a, b, "idiv");
@@ -1076,7 +1088,7 @@ function __out(v) {
 function __fail(e) {
   if (e instanceof __Error) return { t: "thrown", m: e.name + ": " + e.message };
   if (e instanceof __Trap) return { t: "trap", m: e.message };
-  if (e instanceof RangeError) return { t: "trap", m: e.message };
+  if (e instanceof __Range) return { t: "trap", m: e.message };
   return { t: "error", m: String(e && e.stack || e) };
 }
 function __invoke(f, args, suspends) {
@@ -1146,7 +1158,9 @@ async function run(req) {
   try {
     vm.runInContext(PRELUDE, ctx);
     if (req.js.includes("Temporal")) {
-      temporal ??= new vm.Script(readFileSync(process.env.TSW_TEMPORAL, "utf8"));
+      temporal ??= new vm.Script(
+        `(function (RangeError, TypeError) {${readFileSync(process.env.TSW_TEMPORAL, "utf8")}\n})(__Range, __Type)`,
+      );
       temporal.runInContext(ctx);
       vm.runInContext(`globalThis.Temporal = __dates(Temporal, ${NOW}n, "${ZONE}")`, ctx);
     }

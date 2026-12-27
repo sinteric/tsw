@@ -387,6 +387,9 @@ impl<'s> Check<'s> {
                     };
                     Some(match tag.take_if(|(at, _)| *at == f.value.span()) {
                         Some((at, x)) => self.fit(x, &want, at)?,
+                        None if *want.there() == Ty::I64 && self.counts_in.contains(&span) => {
+                            self.count_as(f.value, &want)?
+                        }
                         None => {
                             let known = self.t.field_known(st, p).cloned();
                             self.elem_as(f.value, &Fact { ty: want, known })?

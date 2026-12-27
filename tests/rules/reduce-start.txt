@@ -1,1 +1,1 @@
-3:10: reduce takes a function and a start value: `xs.reduce((sum, x) => sum + x, 0)` [reduce-start]
+3:10: without a start value the first element is the start, so the function gives string, and this one gives i64: write a start value after the function [reduce-start]

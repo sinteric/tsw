@@ -1,4 +1,5 @@
 import * as words from "./words.ts";
+import { f32 } from "./words.ts";
 
 type Shown = { rows: string[]; size: i64; first: string };
 
@@ -24,4 +25,9 @@ export function deep(n: i64): i64 {
 export function kept(n: i64): i64 {
   const words = [n, 2];
   return words.length;
+}
+
+export function halves(n: i64): string {
+  const one: f32 = 1.5;
+  return `${f32(n)} ${one}`;
 }

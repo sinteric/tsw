@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ir::{Expr, Kind, Moved, Part};
+use crate::ir::{Expr, Kind, Lib, Moved, Part};
 use crate::types::Ty;
 use crate::typetab::Types;
 use crate::visit::each_part;
@@ -9,7 +9,14 @@ use crate::visit::each_part;
 pub(crate) struct Widening {
     pub(crate) start: u32,
     pub(crate) end: u32,
-    pub(crate) fields: Vec<String>,
+    pub(crate) turn: Turn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Turn {
+    Number,
+    Fields(Vec<String>),
+    Whole,
 }
 
 pub(crate) type Widenings = BTreeSet<Widening>;
@@ -37,21 +44,22 @@ fn copied(t: &Types, from: &Ty, to: &Ty, pairs: &[Moved]) -> Vec<String> {
 }
 
 pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
-    let mut add = |from: &Expr, fields: Vec<String>| {
+    let mut add = |from: &Expr, turn: Turn| {
         out.insert(Widening {
             start: from.span.start,
             end: from.span.end,
-            fields,
+            turn,
         });
     };
     match &x.kind {
-        Kind::Fit(from) if whole(&from.ty) && number(&x.ty) => add(from, vec![]),
+        Kind::Fit(from) if whole(&from.ty) && number(&x.ty) => add(from, Turn::Number),
+        Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),
         Kind::Object(parts) => {
             for p in parts {
                 let Part::Some(from, pairs) = p else { continue };
                 let fields = copied(t, &from.ty, &x.ty, pairs);
                 if !fields.is_empty() {
-                    add(from, fields);
+                    add(from, Turn::Fields(fields));
                 }
             }
         }

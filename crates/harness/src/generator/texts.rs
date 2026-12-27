@@ -135,10 +135,10 @@ impl Gen<'_> {
                 let (part, to) = (self.part(), self.found());
                 format!("{on}.{m}({part}, {to})")
             }
-            3 => format!("({on}[{}] ?? {})", self.count(d - 1), self.part()),
-            4 => format!("({on}.at({}) ?? {})", self.count(d - 1), self.part()),
-            5 => format!("{on}.charAt({})", self.count(d - 1)),
-            6 => format!("{on}.slice({}, {})", self.place(), self.count(d - 1)),
+            3 => format!("({on}[{}] ?? {})", self.spot(d - 1), self.part()),
+            4 => format!("({on}.at({}) ?? {})", self.spot(d - 1), self.part()),
+            5 => format!("{on}.charAt({})", self.spot(d - 1)),
+            6 => format!("{on}.slice({}, {})", self.spot(0), self.spot(d - 1)),
             7 => format!("[...{on}].toReversed().join({})", self.part()),
             8 => {
                 let (by, n, join) = (self.part(), self.place(), self.part());
@@ -199,6 +199,16 @@ impl Gen<'_> {
         }
     }
 
+    fn spot(&mut self, d: u32) -> String {
+        let at = self.count(d);
+        match self.pick(40) {
+            0 => format!("({at} * 0.5)"),
+            1..=5 => format!("({at} * 1.0)"),
+            6..=8 => format!("({at} * -1.0)"),
+            _ => at,
+        }
+    }
+
     fn code(&mut self) -> String {
         let codes = [
             "0x41", "0xe9", "0xac00", "0x1f600", "0xffff", "0x7f", "0x800",
@@ -214,7 +224,7 @@ impl Gen<'_> {
         let on = self.text(d - 1);
         match self.pick(9) {
             0 => format!("{on}.length"),
-            1 => format!("{on}.indexOf({}, {})", self.part(), self.place()),
+            1 => format!("{on}.indexOf({}, {})", self.part(), self.spot(0)),
             2 => format!("{on}.lastIndexOf({}, {})", self.part(), self.place()),
             3 => format!("{on}.lastIndexOf({})", self.part()),
             4 => format!("({on}.charCodeAt({}) ?? -1)", self.place()),

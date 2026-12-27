@@ -62,7 +62,7 @@ impl<'s> Check<'s> {
                         format!("`{method}` takes {what}"),
                     );
                 }
-                let count = self.expr_as(count, &Ty::I64)?;
+                let count = self.place_as(count)?;
                 let (name, ty) = match (method, on.ty.num()) {
                     ("toString", Some(Num::U64)) => ("toString$unsigned", Ty::Num(Num::U64)),
                     ("toString", Some(n)) if !n.is_float() => ("toString$whole", Ty::I64),

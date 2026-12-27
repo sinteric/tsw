@@ -315,6 +315,24 @@ impl Out<'_> {
         }
     }
 
+    pub(crate) fn as_whole(&mut self, from: Num) {
+        if from == Num::F32 {
+            self.e(I::F64PromoteF32);
+        }
+        let from = self.tmp(ValType::F64);
+        let to = self.tmp(ValType::I64);
+        self.e(I::LocalTee(from));
+        self.marked(TrapKind::Whole, I::I64TruncF64S);
+        self.e(I::LocalTee(to));
+        self.e(I::F64ConvertI64S);
+        self.e(I::LocalGet(from));
+        self.e(I::F64Ne);
+        self.e(I::If(BlockType::Empty));
+        self.trap(TrapKind::Whole);
+        self.e(I::End);
+        self.e(I::LocalGet(to));
+    }
+
     pub(crate) fn num_convert(&mut self, from: Num, to: Num) {
         if from == to {
             return;

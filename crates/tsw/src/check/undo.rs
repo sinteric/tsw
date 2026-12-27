@@ -99,6 +99,7 @@ impl Check<'_> {
         self.jobs.truncate(m.jobs);
         for f in m.funcs..self.done.len() {
             self.defaults.remove(&f);
+            self.guards.remove(&f);
             self.open.remove(&f);
         }
         self.t.untyped.retain(|_, f| *f < m.funcs);

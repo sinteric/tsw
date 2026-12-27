@@ -123,6 +123,7 @@ type Facts = BTreeMap<Root, Vec<(Vec<String>, Fact)>>;
 pub(crate) struct Flow {
     pub(crate) live: bool,
     facts: Facts,
+    told: BTreeSet<Root>,
     unset: Vec<String>,
     filled: BTreeSet<LocalId>,
 }
@@ -157,8 +158,17 @@ impl Flow {
         at.push((names.collect(), f.opened()));
     }
 
+    pub(crate) fn told(&mut self, root: Root) {
+        self.told.insert(root);
+    }
+
+    pub(crate) fn is_told(&self, root: Root) -> bool {
+        self.told.contains(&root)
+    }
+
     pub(crate) fn forget(&mut self, p: &Path<'_>) {
         if p.names.is_empty() {
+            self.told.remove(&p.root);
             self.facts.remove(&p.root);
             return;
         }
@@ -171,6 +181,7 @@ impl Flow {
     }
 
     pub(crate) fn forget_root(&mut self, root: LocalId) {
+        self.told.remove(&Root::Local(root));
         self.facts.remove(&Root::Local(root));
     }
 
@@ -200,6 +211,7 @@ impl Flow {
         Flow {
             live: true,
             facts,
+            told: self.told.clone(),
             unset: self.unset.clone(),
             filled: self.filled.clone(),
         }
@@ -231,6 +243,7 @@ impl Flow {
         facts.retain(|_, at| !at.is_empty());
         Flow {
             facts,
+            told: self.told.clone(),
             ..Flow::start()
         }
     }
@@ -245,6 +258,7 @@ impl Flow {
                 }
             }
         }
+        self.told.extend(&after.told);
         self.unset.retain(|n| after.unset.contains(n));
         self.filled.extend(&after.filled);
         self
@@ -420,6 +434,7 @@ impl Check<'_> {
         Flow {
             live: true,
             facts,
+            told: &a.told | &b.told,
             unset,
             filled: &a.filled & &b.filled,
         }

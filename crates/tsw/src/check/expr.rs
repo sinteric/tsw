@@ -245,6 +245,7 @@ impl<'s> Check<'s> {
         let Some(f) = self.fr().flow.get(p) else {
             return x;
         };
+        let check = check || self.fr().flow.is_told(p.root);
         let known = f.known.clone().or_else(|| x.known.clone());
         let known = known.map(|k| Known {
             sure: k.sure && !check,

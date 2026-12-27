@@ -17,7 +17,7 @@ use oxc_ast::ast::{
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
-use tsw::{Interface, NumberAt, WidenAt, Wit};
+use tsw::{Interface, NumberAt, Turn, TurnAt, Wit};
 
 mod json;
 mod modules;
@@ -55,20 +55,20 @@ fn tag(w: &Wit) -> &'static str {
     }
 }
 
-pub fn to_js(src: &str, numbers: &[NumberAt], widened: &[WidenAt]) -> Result<String, String> {
+pub fn to_js(src: &str, numbers: &[NumberAt], turned: &[TurnAt]) -> Result<String, String> {
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
     if let Some(d) = ret.diagnostics.first() {
         return Err(format!("syntax: {}", d.message));
     }
-    print(&ret.program, src, numbers, widened)
+    print(&ret.program, src, numbers, turned)
 }
 
 fn print(
     program: &Program,
     src: &str,
     numbers: &[NumberAt],
-    widened: &[WidenAt],
+    turned: &[TurnAt],
 ) -> Result<String, String> {
     let mut p = Printer {
         src,
@@ -76,7 +76,7 @@ fn print(
             .iter()
             .map(|n| ((n.start, n.end), tag(&n.wit)))
             .collect(),
-        widened: widened.iter().map(|w| ((w.start, w.end), w)).collect(),
+        turned: turned.iter().map(|w| ((w.start, w.end), w)).collect(),
         out: String::new(),
         fresh: 0,
         global: false,
@@ -161,7 +161,7 @@ fn private(p: &PrivateFieldExpression) -> String {
 struct Printer<'s> {
     src: &'s str,
     numbers: HashMap<(u32, u32), &'static str>,
-    widened: HashMap<(u32, u32), &'s WidenAt>,
+    turned: HashMap<(u32, u32), &'s TurnAt>,
     out: String,
     fresh: u32,
     global: bool,
@@ -866,13 +866,21 @@ impl Printer<'_> {
 
     fn expr(&mut self, e: &Expression) -> R {
         let at = e.span();
-        let Some(w) = self.widened.get(&(at.start, at.end)).copied() else {
+        let Some(w) = self.turned.get(&(at.start, at.end)).copied() else {
             return self.plain(e);
         };
         let picked = matches!(e, Expression::ComputedMemberExpression(_));
-        self.w(if picked { "__real(" } else { "__wide(" });
+        self.w(match &w.turn {
+            Turn::Whole => "__place(",
+            _ if picked => "__real(",
+            _ => "__wide(",
+        });
         self.plain(e)?;
-        for f in &w.fields {
+        let fields = match &w.turn {
+            Turn::Fields(fields) => &fields[..],
+            _ => &[],
+        };
+        for f in fields {
             self.w(", ");
             self.w(&json_string(f));
         }

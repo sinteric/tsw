@@ -176,6 +176,7 @@ impl<'s> Check<'s> {
             let r = one.and_then(|()| self.collect(st, &mut d));
             self.told(r);
         }
+        d.uclasses.sort_by_key(|c| !self.in_library(c.span));
         self.register(&d);
         if !self.diags.is_empty() {
             return None;
@@ -407,6 +408,7 @@ impl<'s> Check<'s> {
                 self.made_type(name, ty);
             }
         }
+        self.note_errors();
         self.note_dates();
         self.note_patterns();
     }
@@ -665,8 +667,11 @@ impl<'s> Check<'s> {
         open: bool,
         this: Option<usize>,
     ) -> FuncId {
+        let guard = self.guard_of(code, &sig.params);
+        let guard = self.told(guard).flatten();
         let func = self.reserve(Rc::new(sig));
         self.note_defaults(func, self.fills_in(code));
+        self.guards.extend(guard.map(|g| (func, g)));
         if open {
             self.open.insert(func, self.jobs.len());
         }

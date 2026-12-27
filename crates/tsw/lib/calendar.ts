@@ -1,7 +1,3 @@
-class tsw$RangeError extends Error {
-  name = "RangeError";
-}
-
 type tsw$PlainDate = { readonly year: i64; readonly month: i64; readonly day: i64 };
 
 type tsw$PlainTime = { readonly ns: i64 };
@@ -217,10 +213,6 @@ const tsw$LAST = 100000000;
 
 function tsw$wrong(message: string): never {
   throw new tsw$RangeError(message);
-}
-
-class tsw$TypeError extends Error {
-  name = "TypeError";
 }
 
 function tsw$given(some: boolean, one: string): void {

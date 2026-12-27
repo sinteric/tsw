@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use oxc_ast::ast::{
     BindingPattern, CallExpression, Expression, IdentifierReference, NewExpression,
     StaticMemberExpression, TSTypeParameterInstantiation,
@@ -18,6 +20,7 @@ use super::expr::spreads_arrays;
 use super::flow::Fact;
 use super::infer::Code;
 use super::json::Way;
+use super::params::param_named;
 use super::rest::Args;
 use super::targs::Around;
 use super::together::given;
@@ -115,6 +118,24 @@ impl<'s> Check<'s> {
                 *x = Some(self.test_value(code, *k)?);
             }
         }
+        let declared = self.gfns[name].code.params();
+        let names = Rc::clone(&self.gfns[name].params.names);
+        let mut inside = vec![];
+        for (i, a) in args.plain.iter().enumerate() {
+            let Some(p) = declared.items.get(i + own) else {
+                break;
+            };
+            let t = p.type_annotation.as_ref().map(|t| &t.type_annotation);
+            match (unparen(a), t) {
+                (_, Some(t)) if self.text(t.span()) == Num::I64.name() => {
+                    early[i] = Some(self.place_as(a)?);
+                }
+                (Expression::ObjectExpression(o), Some(t)) if param_named(t, &names).is_none() => {
+                    inside.push(o.span);
+                }
+                _ => {}
+            }
+        }
         if let Some((on, object)) = &on
             && self.changes(&sig.params[0])
         {
@@ -123,7 +144,10 @@ impl<'s> Check<'s> {
         }
         let fills = self.fills_of(target).map(|f| f[own..].into());
         let shown = format!("`{}`", call_name(name));
-        let rest = match self.arguments(&shown, fills.as_ref(), &given, args, early, span) {
+        let was = std::mem::replace(&mut self.counts_in, inside);
+        let rest = self.arguments(&shown, fills.as_ref(), &given, args, early, span);
+        self.counts_in = was;
+        let rest = match rest {
             Ok(rest) => rest,
             Err(f) => match &on {
                 Some((on, object))

@@ -215,6 +215,9 @@ impl<'s> Check<'s> {
             name if gives_element(name) => {
                 Some((&m.object, with(Step::Element, path, &mut buf).to_vec()))
             }
+            "reduce" | "reduceRight" if c.arguments.len() == 1 => {
+                Some((&m.object, with(Step::Element, path, &mut buf).to_vec()))
+            }
             "map" => made_in(arg(0)?, path),
             _ => None,
         }

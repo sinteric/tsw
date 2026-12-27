@@ -588,6 +588,7 @@ fn parts_of(kind: &mut Kind) -> Vec<&mut Expr> {
         | Kind::Flip(a)
         | Kind::IsNull(a, _)
         | Kind::NotNull(a)
+        | Kind::Sure(a)
         | Kind::Truthy(a)
         | Kind::ToNum(a)
         | Kind::IsA(a, _)

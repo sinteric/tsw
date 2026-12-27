@@ -266,7 +266,7 @@ fn never_is_what_a_function_returns() {
 #[test]
 fn javascript_error_classes_become_error() {
     assert_eq!(
-        fixed(&body("throw new TypeError(\"a\");")),
+        fixed(&body("throw new SyntaxError(\"a\");")),
         body("throw new Error(\"a\");")
     );
     assert_eq!(

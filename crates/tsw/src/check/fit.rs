@@ -1,7 +1,7 @@
 use oxc_ast::ast::{BinaryOperator, Expression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, Kind};
+use crate::ir::{Expr, Kind, Lib};
 use crate::known::{Known, Value};
 use crate::syntax::{float_lit, unparen};
 use crate::types::{Nil, Num, Ty};
@@ -17,6 +17,10 @@ impl<'s> Check<'s> {
             return self.as_like(e, kind, want);
         }
         let got = self.expr(e, Some(want))?;
+        self.fitted(got, e, want)
+    }
+
+    fn fitted(&mut self, got: Expr, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
         if self.t.open(want) {
             return self.own_type(got);
         }
@@ -33,6 +37,37 @@ impl<'s> Check<'s> {
             (Ty::F64, Some(k)) => self.not_whole(e, k),
             _ => done,
         }
+    }
+
+    pub(crate) fn place_as(&mut self, e: &'s Expression<'s>) -> C<Expr> {
+        self.count_as(e, &Ty::I64)
+    }
+
+    pub(crate) fn count_as(&mut self, e: &'s Expression<'s>, want: &Ty) -> C<Expr> {
+        let got = self.expr(e, Some(want))?;
+        let float = got.ty.num().is_some_and(Num::is_float);
+        if !float || self.divides_whole(e) {
+            return self.fitted(got, e, want);
+        }
+        let known = got.known.iter().flat_map(|k| k.vals.iter());
+        let part = |v: &Value| matches!(v, Value::Num(v) if f64::from_bits(*v).fract() != 0.0);
+        if float_lit(self.src, unparen(e)) || known.clone().any(part) {
+            return self.not_whole(e, Num::I64);
+        }
+        let span = got.span;
+        let whole = Expr::new(Kind::Lib(Lib::Whole, vec![got]), Ty::I64, span);
+        Ok(self.convert(whole, want))
+    }
+
+    fn divides_whole(&mut self, e: &'s Expression<'s>) -> bool {
+        let Expression::BinaryExpression(b) = unparen(e) else {
+            return false;
+        };
+        let mut whole = |e: &'s Expression<'s>| {
+            let x = self.tried(|s| s.expr(e, None));
+            x.is_some_and(|x| x.ty.int().is_some())
+        };
+        b.operator == BinaryOperator::Division && whole(&b.left) && whole(&b.right)
     }
 
     fn not_whole<T>(&self, e: &'s Expression<'s>, k: Num) -> C<T> {
