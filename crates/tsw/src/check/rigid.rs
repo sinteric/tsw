@@ -6,6 +6,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::CompileError;
 use crate::ir::{Expr, Kind};
+use crate::mixes::unfolded;
 use crate::syntax::unparen;
 use crate::types::{Rigid, Ty};
 
@@ -14,6 +15,7 @@ use super::generic::{GenCx, GenKind};
 use super::keyed::written_key;
 use super::objlit::key_name;
 use super::params::Params;
+use super::unknown::is_unknown;
 use super::{C, Check, Input, fail};
 
 pub(crate) const ELSEWHERE: &str = "";
@@ -207,10 +209,10 @@ impl<'s> Check<'s> {
 
 impl<'s> Check<'s> {
     pub(crate) fn apparent(&self, x: Expr) -> Expr {
-        if !self.rigid {
-            return x;
-        }
-        let ty = self.t.bound(&x.ty);
+        let ty = match self.rigid {
+            true => unfolded(&self.t.bound(&x.ty)),
+            false => unfolded(&x.ty),
+        };
         Expr { ty, ..x }
     }
 
@@ -222,6 +224,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn holding(&self, x: Expr) -> Expr {
+        if is_unknown(&x.ty) {
+            return self.apparent(x);
+        }
         if x.ty.nil().is_some() || matches!(x.ty, Ty::NullLit | Ty::Never | Ty::Void) {
             return x;
         }

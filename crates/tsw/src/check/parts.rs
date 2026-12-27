@@ -2,7 +2,7 @@ use oxc_ast::ast::{Expression, UnaryOperator};
 use oxc_span::Span;
 
 use crate::ir::Expr;
-use crate::mixes::Sort;
+use crate::mixes::{Sort, unfolded};
 use crate::syntax::unparen;
 use crate::types::{Nil, Ty};
 
@@ -141,9 +141,14 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn first_test(&self, t: &Ty, at: Option<Span>, want: Option<&Ty>) -> String {
-        let parts = self.t.parts(t.there());
+        let parts = self.t.parts(unfolded(t).there());
         let word = |t: &Ty| self.t.words(t).first().copied();
-        let word = want.map_or_else(|| parts.last().and_then(word), |t| word(t.there()));
+        let shown = if self.holds_unknown(t) {
+            parts.first()
+        } else {
+            parts.last()
+        };
+        let word = want.map_or_else(|| shown.and_then(word), |t| word(t.there()));
         let alone = parts
             .iter()
             .filter(|t| self.t.words(t).first().copied() == word);

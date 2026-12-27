@@ -51,7 +51,7 @@ impl Check<'_> {
                 "whole-boolean-across",
                 format!("`{b}` as a type cannot cross to the host: write `boolean`"),
             ),
-            Ty::Unknown => fail(
+            Ty::Unknown | Ty::Made => fail(
                 span,
                 "no-unknown-across",
                 "`unknown` cannot cross to the host, which needs to know what comes: give the type that it is",

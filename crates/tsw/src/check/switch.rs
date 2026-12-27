@@ -67,6 +67,7 @@ impl<'s> Check<'s> {
                 Ok((value, on))
             }
             Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Param(_) => Ok((value, On::Values)),
+            ref t if self.holds_unknown(t) => Ok((value, On::Values)),
             Ty::Null(ref t, _) if matches!(**t, Ty::Str | Ty::Bool | Ty::Num(_) | Ty::Lits(_)) => {
                 Ok((value, On::Values))
             }
@@ -124,8 +125,10 @@ impl<'s> Check<'s> {
             let words: Vec<&str> = group.iter().map(|k| WORDS[*k]).collect();
             let ty = self.t.with_words(&whole.ty, &words, true);
             let ty = if rest { self.t.left_of(own, ty) } else { ty };
-            let learnt = self.learn_kind(&mut flow, on, whole, &ty);
-            self.told(learnt);
+            if !rest || !self.unknown_whole(whole) {
+                let learnt = self.learn_kind(&mut flow, on, whole, &ty);
+                self.told(learnt);
+            }
         }
         self.f().flow = flow;
     }

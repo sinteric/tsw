@@ -3,11 +3,13 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Expr, Kind, Lib};
 use crate::known::{Known, Value};
+use crate::mixes::unfolded;
 use crate::syntax::{float_lit, unparen};
 use crate::types::{Nil, Num, Ty};
 
 use super::equal::MISSING;
 use super::flow::Fact;
+use super::unknown::is_unknown;
 use super::widen::{Origin, number_of};
 use super::{C, Check, fail, fail_fix};
 
@@ -137,7 +139,7 @@ impl<'s> Check<'s> {
 
     fn fit_at(&self, got: Expr, want: &Ty, span: Span, fixable: bool) -> C<Expr> {
         self.goes_in(&got, want, span, fixable)?;
-        let mix = matches!(want.there(), Ty::Mix(..));
+        let mix = matches!(want.there(), Ty::Mix(..) | Ty::Unknown);
         let whole = mix || self.t.assignable(&got.ty, want);
         let got = if whole {
             got
@@ -150,6 +152,9 @@ impl<'s> Check<'s> {
     pub(crate) fn goes_in(&self, got: &Expr, want: &Ty, span: Span, fixable: bool) -> C<()> {
         if matches!(want.there(), Ty::Mix(..)) {
             return self.goes_in_part(got, want, span);
+        }
+        if *want.there() == Ty::Unknown {
+            return self.goes_in_unknown(got, want, span);
         }
         let fact = Fact::of(got);
         if self.t.assignable(&got.ty, want)
@@ -179,6 +184,7 @@ impl<'s> Check<'s> {
                     ),
                 );
             }
+            (t, w) if is_unknown(t) => (super::parts::RULE, self.unknown_as(w, self.text(span))),
             (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
                 "index-is-nullable",
                 format!(" ({}, or use `??`)", self.how_to_check(t, span)),
@@ -221,14 +227,7 @@ impl<'s> Check<'s> {
         fail(
             span,
             rule,
-            if *want == Ty::Unknown {
-                format!(
-                    "`unknown` holds only errors, and this is {}: give it the type that it is",
-                    self.name(t)
-                )
-            } else {
-                format!("expected {}, got {}{hint}", self.name(want), self.name(t))
-            },
+            format!("expected {}, got {}{hint}", self.name(want), self.name(t)),
         )
     }
 
@@ -303,7 +302,14 @@ impl<'s> Check<'s> {
         if got.ty == *want {
             return got;
         }
-        let got = match (want.there(), got.ty.there()) {
+        if *want.there() == Ty::Unknown && unfolded(want) == unfolded(&got.ty) {
+            return Expr {
+                ty: want.clone(),
+                ..got
+            };
+        }
+        let got = match (unfolded(want).there(), got.ty.there()) {
+            (_, Ty::Unknown) => got,
             (Ty::Mix(..), Ty::Mix(..) | Ty::NullLit | Ty::Never) => got,
             (mix @ Ty::Mix(..), _) => self.as_part(got, mix),
             _ => got,
@@ -312,7 +318,7 @@ impl<'s> Check<'s> {
         if matches!(got.kind, Kind::Null) {
             return Expr::new(Kind::Null, want.clone(), span);
         }
-        let mix = matches!(want.there(), Ty::Mix(..));
+        let mix = matches!(want.there(), Ty::Mix(..) | Ty::Unknown);
         let loose = got.loose && !mix;
         let known = match number_of(&got.ty) {
             Some(_) if !mix => got.known.clone(),

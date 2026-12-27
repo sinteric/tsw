@@ -219,7 +219,7 @@ impl<'s> Check<'s> {
     pub(crate) fn closed_after(&mut self, turns: Stmt, own: &Own, walk: Vec<Expr>) -> C<Stmt> {
         let span = turns.span;
         let how = self.new_local(Ty::Num(Num::I32));
-        let err = self.new_local(Ty::Unknown);
+        let err = self.new_local(Ty::Made);
         let close = self.part_of(own, "_close", walk, span)?;
         let last = vec![Stmt {
             kind: StmtKind::Close(how, close),

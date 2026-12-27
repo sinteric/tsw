@@ -45,6 +45,7 @@ mod field_types;
 mod fit;
 mod flow;
 mod formats;
+mod forms;
 mod frozen;
 pub(crate) mod generators;
 mod generic;
@@ -95,6 +96,7 @@ mod tuples;
 mod typeofs;
 mod unclear;
 mod undo;
+mod unknown;
 mod values;
 mod why;
 mod widen;
@@ -103,7 +105,8 @@ mod wires;
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;
 
-pub(crate) use records::sole_index;
+use forms::Late;
+pub(crate) use records::{RECORD, TABLE, sole_index};
 pub(crate) use regex::{MATCH, PATTERN};
 use through::Through;
 use together::Begins;
@@ -384,6 +387,7 @@ pub(crate) struct Check<'s> {
     pub(crate) open: HashMap<FuncId, usize>,
     pub(crate) open_methods: HashMap<FuncId, (usize, usize)>,
     pub(crate) through: Vec<Through>,
+    pub(crate) late: Vec<Late>,
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<FuncId>,
     pub(crate) beginners: HashMap<Begins, FuncId>,
@@ -513,6 +517,7 @@ impl<'s> Check<'s> {
             open: HashMap::new(),
             open_methods: HashMap::new(),
             through: vec![],
+            late: vec![],
             together: None,
             passes: HashSet::new(),
             beginners: HashMap::new(),

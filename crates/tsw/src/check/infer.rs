@@ -188,9 +188,14 @@ impl<'s> Check<'s> {
 
     pub(crate) fn run_jobs(&mut self) {
         let mut at = 0;
-        while at < self.jobs.len() {
-            self.run_with_needs(at);
-            at += 1;
+        loop {
+            while at < self.jobs.len() {
+                self.run_with_needs(at);
+                at += 1;
+            }
+            if !self.write_late() {
+                break;
+            }
         }
     }
 

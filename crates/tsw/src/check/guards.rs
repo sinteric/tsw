@@ -5,6 +5,7 @@ use oxc_span::GetSpan;
 
 use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId};
 use crate::known::Known;
+use crate::mixes::unfolded;
 use crate::syntax::unparen;
 use crate::types::Ty;
 use crate::typetab::Types;
@@ -14,6 +15,7 @@ use super::cond::Test;
 use super::flow::{Fact, Flow, Owner, Path, Root, owner};
 use super::infer::Code;
 use super::objects::bare;
+use super::unknown::is_unknown;
 use super::{C, Check, Name, fail};
 
 const BOOLEAN: &str = "Boolean";
@@ -73,6 +75,10 @@ impl Types {
             return (None, Some(t.clone()));
         }
         let kept = match to.there() {
+            Ty::Mix(all) if *t == Ty::Made => {
+                let mut objects = all.iter().filter(|p| self.castable(t, p));
+                objects.next().cloned().unwrap_or_else(|| t.clone())
+            }
             Ty::Mix(..) => t.clone(),
             Ty::Lits(_) | Ty::Nums(..) | Ty::Is(_) if held == Held::Where => t.clone(),
             to => to.clone(),
@@ -92,6 +98,7 @@ impl Types {
     }
 
     fn guarded(&self, t: &Ty, to: &Ty, held: Held) -> (Ty, Ty) {
+        let t = &unfolded(t);
         (
             self.only(t, &|part| self.split(part, to, held).0),
             self.only(t, &|part| self.split(part, to, held).1),
@@ -147,6 +154,9 @@ impl<'s> Check<'s> {
         };
         let none = ty == Ty::NullLit && own.nil().is_some();
         if !none && !self.t.castable(own, &ty) || !self.t.assignable(&ty, own) {
+            if is_unknown(own) {
+                self.guard_unknown(name, &ty, (p.span, ta.type_annotation.span()))?;
+            }
             return fail(
                 p.span,
                 RULE,
@@ -276,8 +286,13 @@ impl<'s> Check<'s> {
         let owner = owner(own);
         let (yes, no) = self.t.guarded(&whole.ty, &guard.ty, Held::Where);
         let yes = self.told_fact(&whole, yes, &guard.ty);
+        let no = if self.unknown_whole(&whole) {
+            whole.ty.clone()
+        } else {
+            self.t.part_of(&whole.ty, no)
+        };
         let no = Fact {
-            ty: self.t.part_of(&whole.ty, no),
+            ty: no,
             known: whole.known.clone(),
         };
         Ok(Some(Learned {

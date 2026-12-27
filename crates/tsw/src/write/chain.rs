@@ -3,6 +3,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use crate::ir::{Expr, Kind, Safe, Short};
 use crate::layout::{F_ALLOC, F_CONCAT, F_SCMP, F_SJOIN, F_STREQ, TID_RAW, ma};
+use crate::mixes::unfolded;
 use crate::types::Ty;
 
 use super::Out;
@@ -102,7 +103,7 @@ impl<'c> Out<'c> {
     }
 
     fn is_null(&mut self, t: &Ty, equal: bool) {
-        let Ty::Null(inner, _) = t else {
+        let Ty::Null(inner, _) = &unfolded(t) else {
             unreachable!("only a nullable value is tested for null")
         };
         if inner.is_ptr() {

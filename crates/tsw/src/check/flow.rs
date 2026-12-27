@@ -5,6 +5,7 @@ use oxc_span::Span;
 
 use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
+use crate::mixes::unfolded;
 use crate::types::{Nil, Ty};
 
 use super::widen::number_of;
@@ -91,7 +92,7 @@ impl Fact {
     }
 
     pub(crate) fn not_null(self) -> Fact {
-        match self.ty {
+        match unfolded(&self.ty) {
             Ty::Null(t, _) => Fact { ty: *t, ..self },
             Ty::NullLit => Fact::bare(Ty::Never),
             ty => Fact { ty, ..self },
@@ -465,6 +466,9 @@ impl Check<'_> {
             (a, b) if a == b => Some(a.clone()),
             (Ty::Never, t) | (t, Ty::Never) => Some(t.clone()),
             (Ty::NullLit, t) | (t, Ty::NullLit) => Some(t.clone().or_null()),
+            (Ty::Unknown, t) | (t, Ty::Unknown) => {
+                self.t.assignable(t, &Ty::Unknown).then_some(Ty::Unknown)
+            }
             (Ty::Null(a, n), Ty::Null(b, m)) => self.wider_ty(a, b).map(|t| t.or(Some(n.or(*m)))),
             (Ty::Null(a, n), b) | (b, Ty::Null(a, n)) => {
                 self.wider_ty(a, b).map(|t| t.or(Some(*n)))
@@ -529,6 +533,9 @@ impl Check<'_> {
     }
 
     pub(crate) fn exact(&self, ty: &Ty, x: &Expr) -> Fact {
+        if *ty.there() == Ty::Unknown {
+            return Fact::bare(ty.clone());
+        }
         let own = self.own(x);
         let (ty, _) = &ty.clone().opened();
         let none = own.ty == Ty::NullLit;
@@ -563,7 +570,7 @@ impl Check<'_> {
 
     pub(crate) fn assigned(&self, declared: &Ty, x: &Expr) -> Option<Fact> {
         let own = self.own(x);
-        if own.ty == Ty::Never {
+        if own.ty == Ty::Never || *declared.there() == Ty::Unknown {
             return None;
         }
         let (shown, held) = declared.clone().opened();

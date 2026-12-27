@@ -14,6 +14,7 @@ use crate::types::{FnSig, Nil, Num, Own, Ro, Shape as TyShape, Ty};
 
 use super::calls::Counted;
 use super::decl::{Job, Work};
+use super::forms::Late;
 use super::library::Called;
 use super::regex::PATTERN;
 use super::rest::Args;
@@ -24,6 +25,7 @@ pub(crate) const PARSE: &str = "parseJson";
 pub(crate) const JSON: &str = "JSON";
 const TYPES_RULE: &str = "json-types";
 const TYPED_RULE: &str = "json-needs-type";
+const STRINGIFY: &str = "tsw$JSON$stringify$static";
 const SHOWN_NAMES: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,7 @@ pub(crate) enum Way {
     Read,
     Name,
     Write,
+    Text,
 }
 
 impl Way {
@@ -39,12 +42,13 @@ impl Way {
             Way::Read => "tsw$readJson",
             Way::Name => "tsw$jsonName",
             Way::Write => "tsw$writeJson",
+            Way::Text => "tsw$textOf",
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Form {
+pub(super) enum Form {
     Text,
     Number,
     Flag,
@@ -71,51 +75,65 @@ pub(crate) struct Coder {
     pub(crate) span: Span,
 }
 
-struct Body {
+pub(super) struct Body {
     span: Span,
-    out: Vec<Stmt>,
+    pub(super) out: Vec<Stmt>,
 }
 
 impl Body {
-    fn new(span: Span) -> Body {
+    pub(super) fn new(span: Span) -> Body {
         Body { span, out: vec![] }
     }
 
-    fn add(&mut self, kind: StmtKind) {
+    pub(super) fn add(&mut self, kind: StmtKind) {
         let span = self.span;
         self.out.push(Stmt { kind, span });
     }
 
-    fn when(&mut self, test: Expr, then: Body) {
+    pub(super) fn when(&mut self, test: Expr, then: Body) {
         self.add(StmtKind::If(test, then.out, vec![]));
     }
 
-    fn when_throw(&mut self, test: Expr, error: Expr) {
+    pub(super) fn when_throw(&mut self, test: Expr, error: Expr) {
         let mut then = Body::new(self.span);
         then.add(StmtKind::Throw(error));
         self.when(test, then);
     }
 
-    fn when_return(&mut self, test: Expr, value: Expr) {
+    pub(super) fn when_return(&mut self, test: Expr, value: Expr) {
         let mut then = Body::new(self.span);
         then.add(StmtKind::Return(Some(value)));
         self.when(test, then);
     }
 
-    fn local(&self, id: LocalId, ty: &Ty) -> Expr {
+    pub(super) fn local(&self, id: LocalId, ty: &Ty) -> Expr {
         Expr::new(Kind::Local(id), ty.clone(), self.span)
     }
 
-    fn text(&self, s: impl Into<String>) -> Expr {
+    pub(super) fn text(&self, s: impl Into<String>) -> Expr {
         Expr::new(Kind::Str(s.into()), Ty::Str, self.span)
     }
 
-    fn whole(&self, v: usize) -> Expr {
+    pub(super) fn whole(&self, v: usize) -> Expr {
         Expr::new(Kind::Int(v as i128), Ty::I64, self.span)
     }
 
-    fn flag(&self, v: bool) -> Expr {
+    pub(super) fn flag(&self, v: bool) -> Expr {
         Expr::new(Kind::Bool(v), Ty::Bool, self.span)
+    }
+
+    pub(super) fn is_form(&self, held: LocalId, form: Form) -> Expr {
+        same(self.local(held, &Ty::I64), self.whole(form as usize))
+    }
+
+    pub(super) fn is(&self, x: LocalId, kind: &Ty) -> Expr {
+        let x = Box::new(self.local(x, &Ty::Unknown));
+        Expr::new(Kind::Is(x, kind.clone()), Ty::Bool, self.span)
+    }
+
+    pub(super) fn found(&self, x: LocalId, kind: &Ty) -> Expr {
+        let x = Box::new(self.local(x, &Ty::Unknown));
+        Expr::new(Kind::Narrow(x, false), kind.clone(), self.span)
     }
 }
 
@@ -294,12 +312,16 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        if self.holds_unknown(&ty) {
+            let x = self.convert(x, &Ty::Unknown);
+            return self.library_made(STRINGIFY, vec![Ty::Unknown], vec![x, gap], c.span);
+        }
         self.json_type(&ty, value.span())?;
         let x = Expr {
             ty: ty.clone(),
             ..x
         };
-        self.library_made("tsw$JSON$stringify$static", vec![ty], vec![x, gap], c.span)
+        self.library_made(STRINGIFY, vec![ty], vec![x, gap], c.span)
     }
 
     fn gap(&mut self, e: &'s Expression<'s>) -> C<Expr> {
@@ -311,7 +333,13 @@ impl<'s> Check<'s> {
         self.library_made("tsw$indentOf", vec![], vec![x], e.span())
     }
 
-    fn library_made(&mut self, name: &str, types: Vec<Ty>, args: Vec<Expr>, span: Span) -> C<Expr> {
+    pub(super) fn library_made(
+        &mut self,
+        name: &str,
+        types: Vec<Ty>,
+        args: Vec<Expr>,
+        span: Span,
+    ) -> C<Expr> {
         let (name, _) = self
             .gfns
             .get_key_value(name)
@@ -355,7 +383,7 @@ impl<'s> Check<'s> {
             Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Dec | Ty::Lits(_) | Ty::Is(_) => {
                 Ok(())
             }
-            Ty::Param(_) => Ok(()),
+            Ty::Param(_) | Ty::Unknown => Ok(()),
             Ty::Array(el, ..) => self.json_in(el, &format!("{at}[0]"), span, seen),
             Ty::Null(t, _) => self.json_in(t, at, span, seen),
             Ty::Mix(parts) => {
@@ -434,7 +462,7 @@ impl<'s> Check<'s> {
         let to = out.remove(0);
         match way {
             Way::Read => self.json_read(&ty, to),
-            Way::Name => Ok(self.coded(way, &ty, vec![to])),
+            Way::Name | Way::Text => Ok(self.coded(way, &ty, vec![to])),
             Way::Write => {
                 let x = out.pop().expect("a writer takes a value");
                 self.json_write(&ty, to, x)
@@ -442,7 +470,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn json_read(&mut self, ty: &Ty, r: Expr) -> C<Expr> {
+    pub(super) fn json_read(&mut self, ty: &Ty, r: Expr) -> C<Expr> {
         let (plain, span) = (ty.plain(), r.span);
         let text = |s: String| Expr::new(Kind::Str(s), Ty::Str, span);
         let made = match &plain {
@@ -503,7 +531,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn json_write(&mut self, ty: &Ty, w: Expr, x: Expr) -> C<Expr> {
+    pub(super) fn json_write(&mut self, ty: &Ty, w: Expr, x: Expr) -> C<Expr> {
         let (plain, span) = (ty.plain().opened().0, w.span);
         let x = self.stored_as(x, &plain);
         match &plain {
@@ -547,12 +575,13 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn coded(&mut self, way: Way, ty: &Ty, args: Vec<Expr>) -> Expr {
+    pub(super) fn coded(&mut self, way: Way, ty: &Ty, args: Vec<Expr>) -> Expr {
         let span = args[0].span;
         let gives = match way {
             Way::Read => ty.clone(),
             Way::Name => ty.clone().or_null(),
             Way::Write => Ty::Void,
+            Way::Text => Ty::Str,
         };
         let key = (way.name(), vec![ty.clone()]);
         let func = match self.fn_insts.get(&key) {
@@ -568,16 +597,21 @@ impl<'s> Check<'s> {
             ret: ret.clone(),
             asy: false,
         }));
-        self.jobs.push(Job {
-            func,
-            gcx: self.gcx.clone(),
-            work: Work::Json(Coder {
-                way,
-                ty: ty.clone(),
-                span: args[0].span,
-            }),
-            ran: false,
-        });
+        let coder = Coder {
+            way,
+            ty: ty.clone(),
+            span: args[0].span,
+        };
+        if *ty == Ty::Unknown && way != Way::Read {
+            self.late.push(Late::new(func, coder));
+        } else {
+            self.jobs.push(Job {
+                func,
+                gcx: self.gcx.clone(),
+                work: Work::Json(coder),
+                ran: false,
+            });
+        }
         let key = (way.name(), vec![ty.clone()]);
         self.made.push(Made::Fn(key.clone()));
         self.fn_insts.insert(key, Target::Func(func));
@@ -614,6 +648,9 @@ impl<'s> Check<'s> {
         };
         let tuple = self.t.tuple(&coder.ty).is_some();
         match (coder.way, &coder.ty) {
+            (Way::Text, _) => self.unknown_shown(params[0], &to),
+            (Way::Read, Ty::Unknown) => self.unknown_reader(&to),
+            (Way::Write, Ty::Unknown) => self.unknown_writer(&to, params[1]),
             (Way::Name, t) => self.name_reader(t, &to),
             (Way::Read, Ty::Mix(parts)) => self.kind_reader(&coder.ty, parts, &to),
             (Way::Write, Ty::Mix(parts)) => self.kind_writer(&coder.ty, parts, &to, params[1]),
@@ -626,7 +663,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn json_part(&mut self, name: &str, args: Vec<Expr>) -> C<Expr> {
+    pub(super) fn json_part(&mut self, name: &str, args: Vec<Expr>) -> C<Expr> {
         let span = args[0].span;
         self.library_made(name, vec![], args, span)
     }
@@ -667,7 +704,7 @@ impl<'s> Check<'s> {
                 Ty::Lits(set) => one_of(&self.t.lits[*set].members),
                 _ => own.shown().to_owned(),
             });
-            let test = same(b.local(form, &Ty::I64), b.whole(own as usize));
+            let test = b.is_form(form, own);
             let one = self.json_read(part, again(r))?;
             b.when_return(test, self.convert(one, whole));
         }
@@ -895,7 +932,7 @@ fn kind_text(v: &Value) -> String {
     }
 }
 
-fn again(x: &Expr) -> Expr {
+pub(super) fn again(x: &Expr) -> Expr {
     let Kind::Local(id) = x.kind else {
         unreachable!("a coder is held in a local")
     };

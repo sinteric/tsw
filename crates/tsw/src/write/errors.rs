@@ -213,6 +213,9 @@ impl<'c> Out<'c> {
         self.guarded_if(n > 0, |s| {
             if let Some(id) = c.err {
                 s.e(I::GlobalGet(G_ERROR));
+                if *s.local_ty(id) == Ty::Unknown {
+                    s.boxed(&Ty::Made);
+                }
                 s.start_local(id);
             }
             s.take_error();

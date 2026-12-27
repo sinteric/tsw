@@ -67,7 +67,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn left_out(&self, t: Ty, name: &str, span: Span) -> C<Ty> {
-        if t.nil() == Some(Nil::Null) {
+        if t != Ty::Unknown && t.nil() == Some(Nil::Null) {
             return fail(
                 span,
                 "one-missing-value",

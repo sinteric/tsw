@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::ir::{Expr, Kind, Lib, Moved, Part};
+use crate::mixes::unfolded;
 use crate::types::Ty;
 use crate::typetab::Types;
 use crate::visit::each_part;
@@ -17,6 +18,7 @@ pub enum Turn {
     Number,
     Fields(Vec<String>),
     Whole,
+    Part,
 }
 
 pub(crate) type Widenings = BTreeSet<Widening>;
@@ -32,6 +34,13 @@ fn number(t: &Ty) -> bool {
     match t {
         Ty::Null(t, _) => number(t),
         t => *t == Ty::F64,
+    }
+}
+
+fn whole_part(from: &Ty, to: &Ty) -> bool {
+    match (from.there(), unfolded(to).there()) {
+        (Ty::Mix(from), Ty::Mix(to)) => from.iter().any(whole) && to.contains(&Ty::F64),
+        _ => false,
     }
 }
 
@@ -53,6 +62,7 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
     };
     match &x.kind {
         Kind::Fit(from) if whole(&from.ty) && number(&x.ty) => add(from, Turn::Number),
+        Kind::Fit(from) if whole_part(&from.ty, &x.ty) => add(from, Turn::Part),
         Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),
         Kind::Object(parts) => {
             for p in parts {

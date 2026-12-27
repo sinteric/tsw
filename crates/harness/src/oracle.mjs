@@ -87,6 +87,16 @@ function __and(a, b) { __int(a, b, "&"); return a & b; }
 function __or(a, b) { __int(a, b, "|"); return a | b; }
 function __xor(a, b) { __int(a, b, "^"); return a ^ b; }
 function __not(a, t) { __int(a, 0n, "~"); return (t ?? "i64")[0] === "u" ? __hi(t) ^ a : ~a; }
+function __each_value(x, f) {
+  const o = Object.create(Object.getPrototypeOf(x));
+  for (const [k, v] of Object.entries(x)) o[k] = f(v);
+  return o;
+}
+function __loose(x) {
+  if (typeof x === "bigint") return __wide(x);
+  if (x === null || typeof x !== "object" || !Object.values(x).some((v) => typeof v === "bigint")) return x;
+  return Array.isArray(x) ? x.map(__real) : __each_value(x, __real);
+}
 function __wide(x, ...fields) {
   if (fields.length > 0) {
     const o = { ...x };
@@ -95,6 +105,7 @@ function __wide(x, ...fields) {
   }
   if (Array.isArray(x)) return x.map((e) => __wide(e));
   if (x === null || x === undefined) return x;
+  if (typeof x === "object" && !(x instanceof __Dec)) return __each_value(x, __wide);
   if (typeof x !== "bigint") throw new __Mixed("a " + typeof x + " as a whole number");
   if (x > 2n ** 53n || x < -(2n ** 53n)) __trap("a whole number past 2^53 as a number");
   return Number(x);
@@ -800,6 +811,11 @@ function __fit(x, how) {
     case "list": return (x.list ?? __unfit()).map((y) => __fit(y, a));
     case "tuple": return x.list?.length === a.length ? a.map((s, i) => __fit(x.list[i], s)) : __unfit();
     case "either": return __either(x, a);
+    case "unknown":
+      if (x.word === "null") return null;
+      if (x.word === "true" || x.word === "false") return x.word === "true";
+      if (x.word !== undefined) return __fit(x, ["f64"]);
+      return x.text ?? __fit(x, x.list === undefined ? ["record", null, true, how] : ["list", how]);
     case "date":
       try { return a.from(x.text ?? __unfit()); } catch (e) {
         if (e instanceof __Error) return __unfit();
@@ -844,6 +860,7 @@ function __is(x, how) {
   const number = typeof x === "number" || typeof x === "bigint";
   switch (kind) {
     case "null": return nothing;
+    case "unknown": return true;
     case "text": return typeof x === "string";
     case "flag": return typeof x === "boolean";
     case "is": return a === x;
@@ -865,15 +882,25 @@ function __as(x, how) {
   const kinds = __shape(how)[0] === "either" ? __shape(how)[1].map(__shape) : [__shape(how)];
   const whole = kinds.some(([kind, a, b]) => kind === "whole" || (kind === "among" && b[0] === "whole"));
   const float = kinds.some(([kind]) => kind === "f64" || kind === "f32");
+  if (typeof x === "number" && whole && !float) return BigInt(x);
   return typeof x === "bigint" && float && !whole ? __wide(x) : x;
 }
 function __json_text(x, how, space = "") {
   const gap = typeof space === "bigint" ? " ".repeat(Number(space < 0n ? 0n : space > 10n ? 10n : space)) : space.slice(0, 10);
   return __written(x, how, gap, "", 0);
 }
+function __found(x, how) {
+  if (x === null || typeof x !== "object") return ["flag"];
+  if (x instanceof __Dec) return ["decimal"];
+  if (Array.isArray(x)) return ["list", how];
+  if (Object.getPrototypeOf(x) === Object.prototype) return ["record", null, true, how];
+  if (x[Symbol.toStringTag]?.startsWith("Temporal.")) return ["date"];
+  throw new TypeError("an object of a class has no JSON text: write an object with the fields to keep");
+}
 function __written(x, how, gap, lead, deep) {
   let shape = __shape(how);
   if (shape[0] === "either") shape = __meant(x, shape[1]);
+  if (shape[0] === "unknown") shape = __found(x, shape);
   const [kind, a, , of] = shape;
   const group = (open, parts, close) => {
     if (deep === 128) throw new __Error("the value is nested more than 128 deep, or it holds itself");

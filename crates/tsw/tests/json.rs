@@ -95,11 +95,6 @@ fn a_type_without_a_form_in_json_is_refused() {
             21,
             "`[0].at` is Point",
         ),
-        (
-            "const a = parseJson<unknown>(text);",
-            21,
-            "unknown has no form",
-        ),
     ] {
         let line = if line.starts_with("const") {
             line.to_owned()

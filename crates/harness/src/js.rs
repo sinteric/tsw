@@ -872,6 +872,7 @@ impl Printer<'_> {
         let picked = matches!(e, Expression::ComputedMemberExpression(_));
         self.w(match &w.turn {
             Turn::Whole => "__place(",
+            Turn::Part => "__loose(",
             _ if picked => "__real(",
             _ => "__wide(",
         });

@@ -162,6 +162,7 @@ impl<'s> Check<'s> {
             self.wire_types(&exports);
             self.no_memory();
             self.fill_through();
+            self.run_jobs();
         }
         exports
     }

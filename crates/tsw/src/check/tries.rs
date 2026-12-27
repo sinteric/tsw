@@ -7,7 +7,6 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{self, Expr, FuncId, Kind, LocalId, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Ro, Ty};
-use crate::typetab::ERROR_MESSAGE;
 
 use super::calls::{Counted, takes};
 use super::cond::Test;
@@ -54,8 +53,17 @@ impl<'s> Check<'s> {
     }
 
     fn thrown_value(&self, x: Expr, e: &'s Expression<'s>) -> C<Expr> {
-        if self.t.assignable(&x.ty, &Ty::Unknown) {
+        let error = Ty::Struct(self.t.classes[self.t.error].st, Ro::Mut);
+        if self.t.assignable(&x.ty, &error) {
             return Ok(x);
+        }
+        if self.unknown_whole(&Fact::of(&x)) || matches!(x.ty.there(), Ty::Made) {
+            let span = x.span;
+            return Ok(Expr::new(
+                Kind::Cast(Box::new(x), error.clone()),
+                error,
+                span,
+            ));
         }
         let text = self.text(e.span());
         let fix =
@@ -115,7 +123,7 @@ impl<'s> Check<'s> {
         }
         self.f().flow = self.join(end.clone(), thrown);
         let how = self.new_local(Ty::Num(crate::types::Num::I32));
-        let err = self.new_local(Ty::Unknown);
+        let err = self.new_local(Ty::Made);
         let from = self.fr().touched.len();
         let last = self.last_part(&last.body);
         let touched = self.fr().touched[from..].to_vec();
@@ -290,7 +298,7 @@ impl<'s> Check<'s> {
         };
         let made = matches!(
             x.ty.there(),
-            Ty::Unknown | Ty::Param(_) | Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)
+            Ty::Param(_) | Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..)
         );
         if !made && !self.in_instance() {
             return self.not_made(&x, b.left.span());
@@ -313,7 +321,6 @@ impl<'s> Check<'s> {
         };
         let made = Ty::Struct(self.t.classes[class].st, ro);
         let may_be = match there {
-            Ty::Unknown => self.t.error_class(&made).is_some(),
             Ty::Param(_) => true,
             Ty::Struct(st, _) => own.is_some() || self.t.plain_struct(*st),
             _ => false,
@@ -321,10 +328,7 @@ impl<'s> Check<'s> {
         if !may_be {
             return self.not_made(&x, b.left.span());
         }
-        if own.is_none()
-            && !matches!(there, Ty::Unknown | Ty::Param(_))
-            && !self.t.assignable(&made, there)
-        {
+        if own.is_none() && !matches!(there, Ty::Param(_)) && !self.t.assignable(&made, there) {
             return self.never_made(b, x, |s| {
                 let why = s.why_not(&made, there).unwrap_or_default();
                 format!("{} does not fit {}{why}", s.name(&made), s.name(there))
@@ -402,20 +406,6 @@ impl<'s> Check<'s> {
         }
         let kind = Kind::Template(vec![ir::Bit::Value(x)]);
         Ok(Expr::new(kind, Ty::Str, c.span))
-    }
-
-    pub(crate) fn unknown_member<T>(&self, name: &str, span: Span) -> C<T> {
-        let message = &self.t.structs[self.t.classes[self.t.error].st].fields[ERROR_MESSAGE].0;
-        let hint = if name == message {
-            ", or write it as text, `${e}`"
-        } else {
-            ""
-        };
-        fail(
-            span,
-            "caught-is-unknown",
-            format!("`unknown` has no `{name}`: test it with `instanceof` first{hint}"),
-        )
     }
 }
 

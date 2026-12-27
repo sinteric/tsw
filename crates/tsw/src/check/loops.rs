@@ -209,6 +209,7 @@ impl<'s> Check<'s> {
                     Some((e.span(), entries)),
                 )
             }
+            t if self.holds_unknown(t) => self.unknown_as_list(self.text(e.span()), e.span()),
             t if matches!(t.there(), Ty::Mix(..)) => self.one_part_first(t, e.span()),
             t => fail(
                 e.span(),

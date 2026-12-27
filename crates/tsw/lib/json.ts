@@ -982,6 +982,10 @@ function tsw$writeNullable<T>(w: tsw$JsonOut, x: T | null): void {
   }
 }
 
+function tsw$writeNoClass(): Error {
+  return new tsw$TypeError("an object of a class has no JSON text: write an object with the fields to keep");
+}
+
 function tsw$writeList<T>(w: tsw$JsonOut, xs: readonly T[]): void {
   tsw$writeOpen(w, "[");
   for (let i = 0; i < xs.length; i++) {

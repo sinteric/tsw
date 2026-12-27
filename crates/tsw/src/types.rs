@@ -6,6 +6,7 @@ use oxc_span::Span;
 
 use crate::known::{Known, Value};
 use crate::layout::ma;
+use crate::mixes::every_kind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Ro {
@@ -107,6 +108,7 @@ pub(crate) enum Ty {
     Is(bool),
     Places,
     Unknown,
+    Made,
     Param(usize),
     Open,
 }
@@ -193,16 +195,22 @@ impl Ty {
     pub(crate) fn or(self, nil: Option<Nil>) -> Ty {
         match (self, nil) {
             (t, None) => t,
-            (Ty::Null(t, own), Some(n)) => Ty::Null(t, own.or(n)),
+            (Ty::Null(t, own), Some(n)) if *t != Ty::Unknown => Ty::Null(t, own.or(n)),
+            (Ty::Null(t, own), _) => Ty::Null(t, own),
             (Ty::NullLit | Ty::Never, _) => Ty::NullLit,
+            (Ty::Unknown, Some(Nil::Null)) => Ty::Unknown,
+            (Ty::Unknown, _) => Ty::Null(Box::new(Ty::Unknown), Nil::Missing),
+            (t, Some(Nil::Null)) if t == every_kind() => Ty::Unknown,
+            (t, Some(n)) if t == every_kind() => Ty::Null(Box::new(Ty::Unknown), n),
             (t, Some(n)) => Ty::Null(Box::new(t), n),
         }
     }
 
     pub(crate) fn nil(&self) -> Option<Nil> {
         match self {
+            Ty::Null(t, n) if **t == Ty::Unknown => Some(Nil::Null.or(*n)),
             Ty::Null(_, n) => Some(*n),
-            Ty::NullLit => Some(Nil::Null),
+            Ty::NullLit | Ty::Unknown => Some(Nil::Null),
             _ => None,
         }
     }
@@ -265,6 +273,7 @@ impl Ty {
                 | Ty::Fn(_)
                 | Ty::Method(_)
                 | Ty::Unknown
+                | Ty::Made
                 | Ty::Param(_)
         )
     }
@@ -277,6 +286,15 @@ impl Ty {
             Ty::Mix(all) => Ty::Mix(all.iter().map(Ty::deep).collect()),
             Ty::Array(el, s, k) => Ty::Array(Box::new(el.deep()), s.held(), k.clone()),
             Ty::Null(t, n) => Ty::Null(Box::new(t.deep()), *n),
+            t => t.clone(),
+        }
+    }
+
+    pub(crate) fn told(&self) -> Ty {
+        match self {
+            Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
+            Ty::Union(u, _) => Ty::Union(*u, Ro::Mut),
+            Ty::Cases(u, vs, _) => Ty::Cases(*u, Rc::clone(vs), Ro::Mut),
             t => t.clone(),
         }
     }
@@ -320,8 +338,9 @@ impl Ty {
     pub(crate) fn every_case(self) -> Ty {
         match self {
             Ty::Cases(u, _, r) => Ty::Union(u, r),
+            t if t == every_kind() => Ty::Unknown,
             Ty::Mix(all) => Ty::Mix(all.iter().cloned().map(Ty::every_case).collect()),
-            Ty::Null(t, n) => Ty::Null(Box::new(t.every_case()), n),
+            Ty::Null(t, n) => t.every_case().or(Some(n)),
             t => t,
         }
     }

@@ -5,10 +5,10 @@ use std::rc::Rc;
 use crate::files::unsealed;
 use crate::ir::FuncId;
 use crate::known::{Known, Value};
-use crate::mixes::boxes;
+use crate::mixes::{boxes, every_kind};
 use crate::typenames::list_name;
 use crate::types::{
-    ClassDef, FnSig, LitSet, Own, ParamDef, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
+    ClassDef, FnSig, LitSet, Nil, Own, ParamDef, ResDef, Ro, Shape, Spot, StructDef, Ty, UnionDef,
 };
 use crate::wit::{param_name, text_ts};
 
@@ -122,6 +122,12 @@ impl Types {
             Ty::NullLit => "null".into(),
             Ty::Never => "never".into(),
             Ty::Unknown => "unknown".into(),
+            Ty::Made => "object".into(),
+            t if *t == every_kind() => "unknown".into(),
+            Ty::Null(t, n) if **t == every_kind() && *n != Nil::Missing => match n {
+                Nil::Null => "unknown".into(),
+                _ => "unknown | undefined".into(),
+            },
             Ty::Param(p) => self.rigid_name(*p),
             Ty::Open => "...".into(),
             Ty::Struct(i, r) => {

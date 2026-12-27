@@ -1,4 +1,5 @@
-use crate::types::{Ro, Ty};
+use crate::mixes::unfolded;
+use crate::types::{Num, Ro, Ty};
 use crate::typetab::Types;
 
 impl Types {
@@ -6,6 +7,7 @@ impl Types {
         if self.assignable(from, to) {
             return true;
         }
+        let (from, to) = (&unfolded(from), &unfolded(to));
         match (from, to) {
             (Ty::Param(_), _) | (_, Ty::Param(_)) => self.rigid_castable(from, to),
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.castable(a, b),
@@ -18,9 +20,17 @@ impl Types {
                 let kept = &self.lits[*b].members;
                 self.lits[*a].members.iter().any(|m| kept.contains(m))
             }
-            (Ty::Num(n), Ty::Nums(m, _)) => n == m,
+            (Ty::Num(n), Ty::Nums(m, _)) => n == m || *n == Num::F64,
+            (Ty::Made, to) => self.found_in(to),
             (Ty::Nums(n, a), Ty::Nums(m, b)) => n == m && a.iter().any(|v| b.contains(v)),
             (from, to) => self.cast_members(from, to).is_some() || self.cast_class(from, to),
+        }
+    }
+
+    fn found_in(&self, to: &Ty) -> bool {
+        match self.record(to) {
+            Some(own) => own.seal.readonly() && own.args[1] == Ty::Unknown,
+            None => self.assignable(&to.told(), &Ty::Made),
         }
     }
 
@@ -41,7 +51,6 @@ impl Types {
             return false;
         };
         match from {
-            Ty::Unknown => self.error_class(&Ty::Struct(*st, Ro::Mut)).is_some(),
             Ty::Struct(own, was) => {
                 let may_be = match self.structs[*own].cls {
                     Some(own) => self.derives(class, own),

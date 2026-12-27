@@ -13,6 +13,7 @@ use super::cond::Test;
 use super::destructure::Holds;
 use super::flow::{Fact, Path, Root};
 use super::infer::Code;
+use super::unknown::is_unknown;
 use super::widen::Origin;
 use super::{C, Check, Goal, Name, Returns, Var, fail};
 
@@ -294,6 +295,7 @@ impl<'s> Check<'s> {
             let typed = match &written {
                 None => None,
                 Some(Ty::Fn(k)) => Some(*k),
+                Some(t) if is_unknown(t) => return self.function_kept(init.span()),
                 Some(t) => {
                     return fail(
                         d.span,

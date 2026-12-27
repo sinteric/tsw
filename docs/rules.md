@@ -740,8 +740,8 @@ export function run(n: i64): i64 {
 ### `no-any`
 
 `any` switches the checks off, so a value has a type of its own: a union for
-one of several kinds, or a type parameter for any type. `unknown` is the type
-of a caught error, see [Errors](#errors).
+one of several kinds, or a type parameter for any type. `unknown` is a value
+that the program has yet to look at, see [Unknown values](#unknown-values).
 
 ```ts reject no-any
 export function show(x: any): string {
@@ -3177,7 +3177,9 @@ export async function run(n: i64): Promise<i64> {
   others the key may not be there yet, so say what it starts from: `r[key] =
   (r[key] ?? 0) + 1`, or `r[key] ??= 0`.
 - `{ ...r }` is a copy, and `{ ...defaults, ...changes, [key]: v }` puts one
-  over another. A key worked out while the program runs, `[key]: v`, is only
+  over another. It may go into a record whose values take those of `r`: a
+  `Record<string, i64>` is copied into a `Record<string, number>` or a
+  `Record<string, unknown>`. A key worked out while the program runs, `[key]: v`, is only
   for a record.
 - `Object.keys(r)`, `Object.values(r)` and `Object.entries(r)` give lists, and
   `for (const [key, v] of Object.entries(r))` goes through them. The order is
@@ -3767,6 +3769,93 @@ export function run(n: i64): i64 {
 export function run(n: i64): i64 {
   const xs: (string | i64)[] = [n];
   return (xs[0]! as i64);
+}
+```
+
+## Unknown values
+
+- `unknown` is a value that the program has yet to look at. It holds texts,
+  numbers, booleans, decimals, `null`, dates, errors, objects of a class
+  without type parameters, and lists and records whose values are `unknown`.
+- A literal is put into one as it stands: `const x: unknown = { id: 7, tags:
+  ["a"] }` holds a record with a list in it. A whole number becomes a `number`,
+  and stops the program past 2^53, as everywhere.
+- A test says what it holds: `typeof x === "string"`, `Array.isArray(x)`, which
+  gives a `readonly unknown[]`, `x instanceof Day`, `x === null` and
+  `x === "auto"`. A type guard may take one, `(x: unknown): x is Size`.
+- `x as T` checks while the program runs and stops it when `x` is no `T`. `T`
+  is a type that a test can tell: `number`, `string`, a string union, a class,
+  `readonly unknown[]` or `Readonly<Record<string, unknown>>`. An object made by
+  a literal or from JSON is read with the last one.
+- What comes out of one is read, not changed: the same list or record may be
+  held under another type somewhere else.
+- `String(x)` and `${x}` write it as JavaScript does: `null`, `1,2` for a list,
+  `[object Object]` for a record or an object without a `toString`, and
+  `Name: message` for an error. A list that holds itself runs out of stack.
+- `parseJson<unknown>(text)` reads JSON of any shape, its numbers as `number`,
+  and `JSON.stringify(x)` writes it, a record's fields in the order of
+  `Object.keys`. An object of a class throws a `TypeError` there, since it has
+  no form in JSON.
+- Two `unknown` values are not compared with each other, and one has no `+`,
+  field, method, index or condition before a test, see
+  [`typeof-first`](#typeof-first).
+- An `unknown` does not cross to the host, see
+  [`no-unknown-across`](#no-unknown-across).
+
+```ts example
+function shown(x: unknown): string {
+  if (x === null) return "nothing";
+  if (Array.isArray(x)) return x.map(shown).join(", ");
+  switch (typeof x) {
+    case "string":
+      return `"${x}"`;
+    case "number":
+      return x.toFixed(1);
+    case "boolean":
+      return x ? "yes" : "no";
+    default:
+      return Object.entries(x as Readonly<Record<string, unknown>>)
+        .map(([key, value]) => `${key}: ${shown(value)}`)
+        .join("; ");
+  }
+}
+
+export function outline(text: string): string {
+  const read = parseJson<unknown>(text);
+  return read.ok ? shown(read.value) : read.error;
+}
+```
+
+### `unknown-holds-data`
+
+An `unknown` takes a value that a test finds again while the program runs. A
+typed object such as a `Row`, a typed list, a `Map` and a function look the same
+as any other of their kind, so nothing could give them their type back: keep
+them in a place of their own type, or put a literal with the fields to keep
+there. For the same reason `x as Row` is refused, and a field is read only after
+the program has said what the object is.
+
+```ts reject unknown-holds-data
+type Row = { name: string; count: i64 };
+
+function log(what: string, detail: unknown): string {
+  return `${what} ${JSON.stringify(detail)}`;
+}
+
+export function run(row: Row): string {
+  return log("saved", row);
+}
+```
+
+```ts fix unknown-holds-data
+type Row = { name: string; count: i64 };
+
+function log(what: string, detail: unknown): string {
+  return `${what} ${JSON.stringify(detail)}`;
+}
+
+export function run(row: Row): string {
+  return log("saved", { name: row.name, count: row.count });
 }
 ```
 
@@ -5827,6 +5916,8 @@ export function heavyItems(text: string): string {
   apart, unions of kinds that JSON writes each in its own way, `Record`, `Partial` of one, and the types of `Temporal` as their
   texts. Types may hold themselves. Others are refused, see
   [`json-types`](#json-types).
+- `parseJson<unknown>(text)` reads a text of any shape, and so does a field or
+  an element that is `unknown`, see [Unknown values](#unknown-values).
 - A field that `T` does not have is passed over, and one that is missing is an
   error unless it is written with `?`. `null` fits only `| null`, not a field
   that may be left out. The field that tells the types of a union apart may
@@ -6294,7 +6385,8 @@ export function words(text: string): (string | null)[] | null {
 ### `no-unknown-across`
 
 `unknown` does not cross to the host, which needs to know what comes. Give the
-host the text of the error, or a tagged union.
+host its text, `String(e)` or `JSON.stringify(x)`, or a type that says what it
+is.
 
 ```ts reject no-unknown-across
 declare function report(e: unknown): void;
@@ -6535,8 +6627,8 @@ export function run(n: i64): i64 {
   it is, and `e` has that class where the test holds. `${e}` and `String(e)`
   write it as JavaScript does: `NotFound: no item 3`. `catch { ... }` leaves
   the name out.
-- `unknown` is the type of any error, and holds nothing else. It is also the
-  type of a variable or a parameter that passes a caught error on.
+- An `unknown` that holds something else is thrown on with `throw e` too; the
+  program stops there when it is not an `Error`.
 - A function whose result is `never` always throws. After a call of one, as a
   statement, the code goes on only where it was not called, as `tsc` reads it:
   the function writes `never`, and is called by its name or as `this.fail()`.
@@ -6662,7 +6754,7 @@ export function total(id: i64): i64 {
 
 Any error may reach a `catch`, so `e` is `unknown` and is tested with
 `instanceof` before its fields are read. It is not taken apart in place, has
-no other type written, and is not joined with `null`.
+no other type written.
 
 ```ts reject caught-is-unknown
 export function run(n: i64): string {

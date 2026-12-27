@@ -3,7 +3,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 use crate::check::{WORDS, none_word};
 use crate::ir::Expr;
 use crate::layout::ma;
-use crate::mixes::Sort;
+use crate::mixes::{Sort, unfolded};
 use crate::types::{Num, Ro, Ty};
 
 use super::Out;
@@ -141,12 +141,18 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn holds(&mut self, from: &Ty, to: &Ty) {
-        match (from, to) {
+        match (&unfolded(from), &unfolded(to)) {
             (from, to) if plain_alike(from, to) => self.sure(from, true),
             (from, Ty::Never) => self.sure(from, false),
             (Ty::Null(t, _), to) => self.holds_there(t, to),
             (Ty::Mix(..), to) => self.holds_parts(from, to),
+            (Ty::Made, to) => self.told_by_id(to),
             (Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..), to) => self.made_as_one(from, to),
+            (Ty::Str, Ty::Lits(set)) => self.is_lit(*set),
+            (Ty::Num(n), Ty::Nums(_, vals)) => {
+                let x = self.is_among(*n, vals);
+                self.e(I::LocalGet(x));
+            }
             (from, _) => self.sure(from, true),
         }
     }
@@ -205,9 +211,25 @@ impl<'c> Out<'c> {
         }
     }
 
+    fn told_by_id(&mut self, to: &Ty) {
+        let p = self.held_ptr();
+        let tid = self.own_tid(p);
+        let kept = self.t.members(to);
+        let ids: Vec<i32> = kept
+            .iter()
+            .filter_map(|st| self.made_ids(*st))
+            .flatten()
+            .collect();
+        self.is_one_of(tid, &ids);
+    }
+
     fn made_ids(&mut self, st: usize) -> Option<Vec<i32>> {
         let all = match self.t.structs[st].cls {
             Some(class) => self.t.made_from(class),
+            None if self.t.unknown_record(st) => {
+                let all = 0..self.t.structs.len();
+                all.filter(|i| self.t.made_as_record(*i)).collect()
+            }
             None => {
                 let name = self.t.made_name(st)?;
                 let all = 0..self.t.structs.len();
@@ -246,7 +268,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn typeof_word(&mut self, on: &'c Expr) {
         self.expr(on);
-        self.word_id(&on.ty);
+        self.word_id(&unfolded(&on.ty));
     }
 
     fn word_id(&mut self, t: &Ty) {
