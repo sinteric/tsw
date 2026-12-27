@@ -9,6 +9,7 @@ use crate::known::Value;
 use crate::syntax::unparen;
 use crate::types::Ty;
 
+use super::assign::Gives;
 use super::assign_when::When;
 use super::flow::Fact;
 use super::members::not_null;
@@ -165,16 +166,18 @@ impl<'s> Check<'s> {
         &self,
         a: &'s AssignmentExpression<'s>,
         when: When,
+        gives: Gives,
         now: &Expr,
     ) -> C<()> {
         let Some((said, _)) = self.unclear(now) else {
             return Ok(());
         };
         let (to, x) = (self.text(a.left.span()), self.text(a.right.span()));
-        let shown = if when == When::Truthy {
-            format!("if ({to} {}) {to} = {x}", not_null(&now.ty))
-        } else {
-            format!("{to} ??= {x}")
+        let there = not_null(&now.ty);
+        let shown = match (when, gives) {
+            (When::Truthy, Gives::Nothing) => format!("if ({to} {there}) {to} = {x}"),
+            (When::Truthy, _) => format!("{to} {there} ? ({to} = {x}) : null"),
+            _ => format!("{to} ??= {x}"),
         };
         fail_fix(
             a.left.span(),

@@ -1720,11 +1720,23 @@ export function run(n: i64): i64 {
 }
 ```
 
-### `assignment-is-a-statement`
+### `assignment-in-parentheses`
 
-An assignment changes a variable and gives no value, so it stands alone.
+An assignment inside a larger expression stands in parentheses of its own and
+gives the value that it set: `(x = value)`, `(total += n)`, `(row.name ??= "none")`.
+The parentheses show that the change is meant, so `if (x = 5)`, where `x === 5`
+was meant, is an error. In a loop it reads one value after another:
+`while ((row = next()) !== null)`.
 
-```ts reject assignment-is-a-statement
+```ts reject assignment-in-parentheses
+export function run(n: i64): i64 {
+  let x = 0;
+  const y = x = n;
+  return x + y;
+}
+```
+
+```ts fix assignment-in-parentheses
 export function run(n: i64): i64 {
   let x = 0;
   const y = (x = n);
@@ -1732,14 +1744,12 @@ export function run(n: i64): i64 {
 }
 ```
 
-```ts fix assignment-is-a-statement
-export function run(n: i64): i64 {
-  let x = 0;
-  x = n;
-  const y = x;
-  return x + y;
-}
-```
+`++` and `--` need none: `i++` gives the number before the change and `++i` the
+one after it. Everything runs from left to right, so `xs[i++] = i` puts the new
+`i` where the old one says, and in `a + (a = 2)` the first `a` is the old one.
+
+A pattern, `[a, b] = [b, a]`, sets its parts and gives no value, so it stays a
+statement.
 
 ### `statement-does-something`
 
@@ -2512,6 +2522,22 @@ const DIGIT = /\d/;
 
 export function hasDigit(text: string): boolean {
   return DIGIT.test(text);
+}
+```
+
+The usual loop over the matches of a text,
+`while ((m = pattern.exec(text)) !== null)`, is one over `matchAll`, and `tsw fix`
+writes it when nothing but the loop uses `m` and the loop changes neither
+`pattern` nor `text`:
+
+```ts example
+export function numbers(text: string): string[] {
+  const pattern = /\d+/g;
+  const found: string[] = [];
+  for (const m of text.matchAll(pattern)) {
+    found.push(m[0]);
+  }
+  return found;
 }
 ```
 

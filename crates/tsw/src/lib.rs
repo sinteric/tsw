@@ -46,6 +46,8 @@ mod limits;
 #[cfg(feature = "compile")]
 mod lower;
 #[cfg(feature = "compile")]
+mod match_loops;
+#[cfg(feature = "compile")]
 mod mixes;
 #[cfg(feature = "compile")]
 mod numparse;

@@ -4,7 +4,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Lib, Place, Stmt, StmtKind};
 use crate::types::Ty;
 
-use super::assign::{Rhs, Spot, To};
+use super::assign::{Change, Given, Gives, Rhs, Spot, To, after};
 use super::cond::Test;
 use super::flow::{Fact, Path, Root};
 use super::{C, Check, Var, fail};
@@ -37,8 +37,9 @@ impl<'s> Check<'s> {
         &mut self,
         a: &'s AssignmentExpression<'s>,
         when: When,
+        gives: Gives,
         out: &mut Vec<Stmt>,
-    ) -> C<()> {
+    ) -> Given {
         let Some(target) = a.left.as_simple_assignment_target() else {
             return fail(a.span, "valid-syntax", "a pattern takes `=` alone");
         };
@@ -65,23 +66,69 @@ impl<'s> Check<'s> {
             other => return fail(other.span(), "known-syntax", "cannot assign to this"),
         };
         if when != When::Nothing {
-            self.clear_assign(a, when, &now)?;
+            self.clear_assign(a, when, gives, &now)?;
         }
+        let mut left = None;
+        let now = match &target {
+            Target::Spot(_) if gives == Gives::New => {
+                let (known, f) = (now.known.clone(), self.left(when, &now));
+                let [now, again] = self.kept(now, out).map(|x| x.with(known.clone()));
+                left = (f.ty != Ty::Never).then(|| self.seen_as(again, &f, false));
+                now
+            }
+            _ => now,
+        };
         let Test { x: test, yes, no } = self.when_test(when, now, path.as_ref(), at)?;
         self.f().flow = yes;
         let mut then = vec![];
-        match target {
-            Target::Local(v) => self.set_when(a, &v, &mut then)?,
-            Target::Spot(spot) => {
-                self.change_spot(*spot, (None, Rhs::Code(&a.right)), a.span, &mut then)?;
+        let (local, set) = match target {
+            Target::Local(v) => {
+                self.set_when(a, &v, &mut then)?;
+                (Some(v), None)
             }
-        }
+            Target::Spot(spot) => {
+                let (op, rhs) = (None, Rhs::Code(&a.right));
+                let by = Change { op, rhs, gives };
+                (None, self.change_spot(*spot, by, a.span, &mut then)?)
+            }
+        };
         self.join_flow(no);
+        if let Some(set) = set {
+            return Ok(Some(self.set_or_left(test, (then, set), left, a.span)));
+        }
         out.push(Stmt {
             kind: StmtKind::If(test, then, vec![]),
             span: a.span,
         });
-        Ok(())
+        Ok(match gives {
+            Gives::Nothing => None,
+            _ => local.map(|v| self.var_value(&v, a.span)),
+        })
+    }
+
+    fn left(&self, when: When, now: &Expr) -> Fact {
+        let f = Fact::of(now);
+        match when {
+            When::Nothing => f.not_null(),
+            When::Falsy => self.when(&f, true),
+            When::Truthy => self.when(&f, false),
+        }
+    }
+
+    fn set_or_left(
+        &self,
+        test: Expr,
+        (then, set): (Vec<Stmt>, Expr),
+        left: Option<Expr>,
+        span: Span,
+    ) -> Expr {
+        let set = after(then, Some(set), span);
+        let Some(left) = left else {
+            return set;
+        };
+        let f = self.both(Fact::of(&set), &Fact::of(&left));
+        let arms = [test, self.convert(set, &f.ty), self.convert(left, &f.ty)];
+        Expr::new(Kind::Pick(Box::new(arms)), f.ty, span).with(f.known)
     }
 
     fn when_test(&self, when: When, now: Expr, path: Option<&Path<'s>>, at: Span) -> C<Test> {
@@ -183,7 +230,31 @@ impl<'s> Check<'s> {
         Ok((Spot { place, ..spot }, now))
     }
 
-    fn kept(&mut self, x: Expr, out: &mut Vec<Stmt>) -> [Expr; 2] {
+    pub(crate) fn held_spot(&mut self, spot: Spot<'s>, out: &mut Vec<Stmt>) -> Spot<'s> {
+        let mut held = |x: Expr| match x.kind {
+            Kind::Int(_) | Kind::Str(_) | Kind::Lit(_) | Kind::Null => x,
+            _ => {
+                let [x, _] = self.kept(x, out);
+                x
+            }
+        };
+        let place = match spot.place {
+            To::Setter { on, func, name } => To::Setter {
+                on: held(on),
+                func,
+                name,
+            },
+            To::Place(place) => To::Place(match place {
+                Place::Local(id) => Place::Local(id),
+                Place::Field(on, i) => Place::Field(held(on), i),
+                Place::Index(on, at) => Place::Index(held(on), held(at)),
+                Place::Keyed(on, key, fields) => Place::Keyed(held(on), held(key), fields),
+            }),
+        };
+        Spot { place, ..spot }
+    }
+
+    pub(crate) fn kept(&mut self, x: Expr, out: &mut Vec<Stmt>) -> [Expr; 2] {
         let (ty, span) = (x.ty.clone(), x.span);
         let at = self.new_local(ty.clone());
         out.push(Stmt {

@@ -203,6 +203,10 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::TypeOf(a)
         | Kind::ErrorText(a) => v.expr(a),
         Kind::Await(w) => walk_wait(v, w),
+        Kind::After(ss, x) => {
+            v.stmts(ss);
+            v.expr(x);
+        }
         Kind::Index(a, b) | Kind::Compare(_, a, b) => {
             v.expr(a);
             v.expr(b);

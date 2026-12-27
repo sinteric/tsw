@@ -65,6 +65,7 @@ impl<'s> Check<'s> {
                 let within: Vec<Span> = within.collect();
                 let kept = |e: &CompileError| within.iter().any(|s| holds(*s, e));
                 cx.diags.retain(|e| e.rule != Some(ELSEWHERE) && kept(e));
+                cx.drop_echoes();
                 let within = within.into_iter();
                 let within = within.filter(|s| cx.diags.iter().any(|e| holds(*s, e)));
                 return Faults {

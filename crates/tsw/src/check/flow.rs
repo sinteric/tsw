@@ -276,6 +276,11 @@ impl Flow {
         self.filled.insert(id);
     }
 
+    pub(crate) fn with_filled(mut self, other: &Flow) -> Flow {
+        self.filled.extend(&other.filled);
+        self
+    }
+
     pub(crate) fn is_filled(&self, id: LocalId) -> bool {
         !self.live || self.filled.contains(&id)
     }

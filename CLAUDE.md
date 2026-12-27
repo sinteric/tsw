@@ -405,6 +405,13 @@ ready and throws in its `[result]` import.
     inside another one into an async function of its own.
     An arrow that only passes an async call on, `() => load(1)`, is a
     `Code::Passed` where an async function is wanted (`check/infer.rs`).
+    `check/assign.rs` checks every change of a place. `Gives` says whether a
+    larger expression asks for its value, the new one of `(x = 1)` and `++x` or
+    the old one of `x++`; the parts of the place then go into locals first, and
+    the whole is a `Kind::After`, statements to run and then a value.
+    `match_loops.rs` finds the loops over the matches of a pattern with `g` that
+    `tsw fix` writes with `matchAll`. `check/echoes.rs` drops an error about a
+    value that may be `null` where an earlier test of it has an error of its own.
     An `await` is `Kind::Await` in what the checker gives, wherever it stands.
     `waits.rs` then takes each async function apart, so that every wait is a
     statement of its own (`StmtKind::Wait`): what was worked out before one goes
@@ -922,6 +929,14 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/changed_parameters.ts`, `tests/corpus/class_fields_from_values.ts`
   and `tests/corpus/parameter_fields.ts` run them against Node, and generated
   programs use them too.
+- `crates/tsw/tests/assigned_values.rs`: a change inside a larger expression
+  without its own parentheses, a test that sets, what the value of a change may
+  be, the fix of a loop of `exec`, and no second error after a test that fails.
+  `crates/tsw-host/tests/assigned_values.rs`: on wasmi and on wasmtime, such
+  changes in a kept function and around an `await` with a compaction, the memory
+  of a loop that sets in its test and the place of a stop.
+  `tests/corpus/assigned_values*.ts` run them against Node, and generated
+  programs have them in every kind of expression.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
   one, and the errors of a type that cannot be made.
   `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,

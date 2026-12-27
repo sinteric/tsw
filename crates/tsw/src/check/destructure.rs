@@ -11,7 +11,7 @@ use crate::ir::{Expr, Kind, Lib, LocalId, Moved, Part, Stmt, StmtKind};
 use crate::syntax::unparen;
 use crate::types::{Fields, Nil, Ro, Shape, Ty};
 
-use super::assign::Rhs;
+use super::assign::Change;
 use super::expr::peel;
 use super::flow::{Fact, Path};
 use super::objlit::key_name;
@@ -583,12 +583,14 @@ impl<'s> Check<'s> {
         match t {
             AssignmentTarget::ArrayAssignmentTarget(t) => self.assign_elements(t, from, out),
             AssignmentTarget::ObjectAssignmentTarget(t) => self.assign_fields(t, from, out),
-            t => self.change(
-                t.to_simple_assignment_target(),
-                (None, Rhs::Made(from.x)),
-                span,
-                out,
-            ),
+            t => self
+                .change(
+                    t.to_simple_assignment_target(),
+                    Change::made(from.x),
+                    span,
+                    out,
+                )
+                .map(|_| ()),
         }
     }
 
@@ -630,7 +632,7 @@ impl<'s> Check<'s> {
                     if let Some(or) = &p.init {
                         x = self.or_default(From::value(x, None), or)?.x;
                     }
-                    self.change_local(&p.binding, (None, Rhs::Made(x)), p.span, out)?;
+                    self.change_local(&p.binding, Change::made(x), p.span, out)?;
                 }
                 AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
                     let mut part = self.field_of(&src, &p.name, p.span)?;

@@ -57,12 +57,16 @@ impl<'s> Check<'s> {
         let start = self.fr().flow.clone();
         let r = self.cond_in(e, ask);
         if r.is_err() {
-            self.f().flow = start;
+            let after = self.take_flow();
+            self.f().flow = start.with_filled(&after);
         }
         r
     }
 
     fn cond_in(&mut self, e: &'s Expression<'s>, ask: Option<Ask<'s>>) -> C<Test> {
+        if let Expression::AssignmentExpression(a) = e {
+            return self.assigned_test(a);
+        }
         match unparen(e) {
             Expression::LogicalExpression(l) if l.operator != LogicalOperator::Coalesce => {
                 return self.logic(l, None, Use::Test);

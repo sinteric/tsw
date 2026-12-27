@@ -326,6 +326,7 @@ pub(crate) enum Kind {
     TypeOf(Box<Expr>),
     ErrorText(Box<Expr>),
     Await(Box<Wait>),
+    After(Vec<Stmt>, Box<Expr>),
     Begin(FuncId, Vec<Expr>),
     Generator(FuncId, Vec<LocalId>),
 }

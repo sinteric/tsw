@@ -1,7 +1,8 @@
 use oxc_ast::ast::{
-    ArrayExpression, ArrayExpressionElement, ChainElement, ComputedMemberExpression,
-    ConditionalExpression, Expression, IdentifierReference, LogicalExpression, LogicalOperator,
-    TSNonNullExpression, TemplateLiteral, UnaryExpression, UnaryOperator,
+    ArrayExpression, ArrayExpressionElement, AssignmentTarget, ChainElement,
+    ComputedMemberExpression, ConditionalExpression, Expression, IdentifierReference,
+    LogicalExpression, LogicalOperator, TSNonNullExpression, TemplateLiteral, UnaryExpression,
+    UnaryOperator,
 };
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
@@ -60,6 +61,14 @@ pub(crate) fn peel(x: Expr) -> Expr {
 
 const NULL_LEFT: &str = "`null ??` always gives its right side: write that alone";
 
+fn only_null(e: &Expression<'_>) -> bool {
+    match unparen(e) {
+        Expression::NullLiteral(_) => true,
+        Expression::AssignmentExpression(a) => only_null(&a.right),
+        _ => false,
+    }
+}
+
 fn empty_list(e: &Expression<'_>) -> bool {
     matches!(unparen(e), Expression::ArrayExpression(a) if a.elements.is_empty())
 }
@@ -92,7 +101,12 @@ impl<'s> Check<'s> {
             return Ok(x);
         }
         match e {
-            Expression::ParenthesizedExpression(p) => self.expr(&p.expression, exp),
+            Expression::ParenthesizedExpression(p) => match &p.expression {
+                Expression::AssignmentExpression(a) => self.assign_value(a),
+                e => self.expr(e, exp),
+            },
+            Expression::UpdateExpression(u) => self.update_value(u),
+            Expression::AssignmentExpression(a) => self.bare_assignment(a),
             Expression::NumericLiteral(n) => self.number(n, exp, false, n.span),
             Expression::BooleanLiteral(b) => {
                 let known = Some(Known::one(Value::Bool(b.value)));
@@ -210,6 +224,18 @@ impl<'s> Check<'s> {
                 _ => None,
             },
             Expression::ComputedMemberExpression(c) => self.path_of_index(c)?,
+            Expression::AssignmentExpression(a) => match &a.left {
+                AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                    let v = self.changeable(id)?;
+                    Some(Path {
+                        root: Root::Local(v.id),
+                        names: vec![],
+                    })
+                }
+                AssignmentTarget::StaticMemberExpression(m) => self.path_of_member(m)?,
+                AssignmentTarget::ComputedMemberExpression(c) => self.path_of_index(c)?,
+                _ => None,
+            },
             _ => None,
         })
     }
@@ -247,10 +273,13 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn narrowed(&self, p: &Path<'s>, x: Expr, check: bool) -> Expr {
-        let Some(f) = self.fr().flow.get(p) else {
-            return x;
-        };
-        let check = check || self.fr().flow.is_told(p.root);
+        match self.fr().flow.get(p) {
+            Some(f) => self.seen_as(x, f, check || self.fr().flow.is_told(p.root)),
+            None => x,
+        }
+    }
+
+    pub(crate) fn seen_as(&self, x: Expr, f: &Fact, check: bool) -> Expr {
         let known = f.known.clone().or_else(|| x.known.clone());
         let known = known.map(|k| Known {
             sure: k.sure && !check,
@@ -581,7 +610,7 @@ impl<'s> Check<'s> {
         if l.operator != LogicalOperator::Coalesce {
             return self.logical_value(l, exp);
         }
-        if matches!(unparen(&l.left), Expression::NullLiteral(_)) {
+        if only_null(&l.left) {
             return fail(l.span, "never-null", NULL_LEFT);
         }
         let hint = exp.map(|t| t.clone().or(Some(Nil::Either)));
@@ -990,16 +1019,6 @@ fn refused<T>(e: &Expression<'_>) -> C<T> {
         Expression::FunctionExpression(f) => no_function_here(
             f,
             "function expressions are not supported: write an arrow function, `(x: T) => ...`",
-        ),
-        Expression::AssignmentExpression(_) => fail(
-            span,
-            "assignment-is-a-statement",
-            "assignment is a statement here",
-        ),
-        Expression::UpdateExpression(_) => fail(
-            span,
-            "assignment-is-a-statement",
-            "++/-- is a statement here",
         ),
         _ => fail(span, "known-syntax", "expression not supported"),
     }
