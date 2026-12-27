@@ -3,7 +3,8 @@ use std::rc::Rc;
 use oxc_span::Span;
 
 use crate::ir::{
-    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt, StmtKind, Wait,
+    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt,
+    StmtKind, Wait,
 };
 use crate::types::{FnSig, Ty};
 use crate::waits::waits;

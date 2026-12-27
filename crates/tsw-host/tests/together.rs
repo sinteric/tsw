@@ -46,7 +46,7 @@ fn program(e: Engine, now: bool) -> Program<Data> {
         if cx.data().now {
             return match answer(n) {
                 Ok(v) => Ok(Answer::Now(v)),
-                Err(t) => Err(t.into()),
+                Err(t) => Err(Thrown::new(t).into()),
             };
         }
         let ticket = cx.defer();
@@ -63,9 +63,9 @@ fn program(e: Engine, now: bool) -> Program<Data> {
         .unwrap_or_else(|err| panic!("{e:?}: {err}"))
 }
 
-fn answer(n: i64) -> Result<i64, Thrown> {
+fn answer(n: i64) -> Result<i64, String> {
     if n < 0 {
-        return Err(Thrown::new(format!("no {n}")));
+        return Err(format!("no {n}"));
     }
     Ok(n * 10)
 }
@@ -83,12 +83,16 @@ fn finished(
             Run::Waiting(task) => task,
         };
         p.compact()?;
-        assert_eq!(task.waits().len(), p.data().asked.len());
+        assert_eq!(
+            task.waits().len(),
+            p.data().asked.len(),
+            "one for each open answer"
+        );
         let i = pick(task.waits().len());
         let (n, ticket) = p.data_mut().asked.remove(i);
         run = match answer(n) {
             Ok(v) => p.complete(ticket, task, v)?,
-            Err(t) => p.refuse(ticket, task, t)?,
+            Err(t) => p.refuse(ticket, task, Thrown::new(t))?,
         };
     }
 }
@@ -225,13 +229,13 @@ struct Calls {
     now: bool,
 }
 
-fn asks<R>(cx: &mut Cx<'_, Calls>, n: i64, now: R) -> Result<Answer<R>, Error> {
+fn asks<R>(cx: &mut Cx<'_, Calls>, n: i64, now: R) -> Answer<R> {
     if cx.data().now {
-        return Ok(Answer::Now(now));
+        return Answer::Now(now);
     }
     let ticket = cx.defer();
     cx.data_mut().asked.push((n, ticket));
-    Ok(Answer::Later(ticket))
+    Answer::Later(ticket)
 }
 
 fn more(e: Engine, now: bool) -> Program<Calls> {
@@ -256,7 +260,7 @@ fn more(e: Engine, now: bool) -> Program<Calls> {
         "load",
         |cx: &mut Cx<'_, Calls>, it: Res<Item>, n: i64| -> Result<Answer<String>, Error> {
             let name = cx.res(it)?.0.clone();
-            asks(cx, n, format!("{name}{n}"))
+            Ok(asks(cx, n, format!("{name}{n}")))
         },
     );
     h.func_async(
@@ -265,13 +269,15 @@ fn more(e: Engine, now: bool) -> Program<Calls> {
             if n < 0 && cx.data().now {
                 return Err(Thrown::new(format!("no {n}")).into());
             }
-            asks(cx, n, n * 10)
+            Ok(asks(cx, n, n * 10))
         },
     );
-    h.func_async("save", |cx: &mut Cx<'_, Calls>, n: i64| asks(cx, n, ()));
+    h.func_async("save", |cx: &mut Cx<'_, Calls>, n: i64| {
+        Ok::<_, Error>(asks(cx, n, ()))
+    });
     h.func("loader", |_: &mut Cx<'_, Calls>| {
         Ok::<_, Error>(HostFn::<(i64,), Async<i64>>::new_async(
-            |cx: &mut Cx<'_, Calls>, n: i64| asks(cx, n, n * 100),
+            |cx: &mut Cx<'_, Calls>, n: i64| Ok::<_, Error>(asks(cx, n, n * 100)),
         ))
     });
     h.func(
@@ -315,7 +321,11 @@ fn answered<R: Ret>(p: &mut Program<Calls>, mut run: Run<R>, order: &[i64]) -> R
             _ => p.complete(ticket, task, n * 10)?,
         };
         if let Run::Waiting(task) = &run {
-            assert_eq!(task.waits().len(), p.data().asked.len());
+            assert_eq!(
+                task.waits().len(),
+                p.data().asked.len(),
+                "one for each open answer"
+            );
         }
         p.compact()?;
     }
@@ -338,10 +348,7 @@ fn whole<A: Args, R: Ret>(
 #[test]
 fn the_first_error_comes_when_every_call_has_ended() {
     for e in Engine::ALL {
-        for (order, said) in [
-            ([-1, 2, -3], "end -1,got 2"),
-            ([-3, 2, -1], "end -3"),
-        ] {
+        for (order, said) in [([-1, 2, -3], "end -1,got 2"), ([-3, 2, -1], "end -3")] {
             let mut p = more(*e, false);
             let got: String = whole(&mut p, "some", (-1i64, 2i64, -3i64), &order)
                 .unwrap_or_else(|err| panic!("{e:?}: {err}"));
@@ -384,7 +391,7 @@ fn a_stop_in_one_call_ends_them_all() {
             panic!("{e:?}: {got:?}");
         };
         assert_eq!(t.stop, Stop::Guest(TrapKind::Divide), "{e:?}");
-        let line = t.site.as_ref().expect("a place").line as usize;
+        let line = t.site.as_ref().expect("a place").line;
         let text = MORE.lines().nth(line - 1).expect("a line");
         assert!(text.contains("idiv(100, x)"), "{e:?}: {text}");
         p.data_mut().asked.clear();
@@ -398,8 +405,12 @@ fn a_stop_in_one_call_ends_them_all() {
 fn a_ticket_that_the_task_does_not_wait_for_is_refused() {
     for e in Engine::ALL {
         let mut p = more(*e, false);
-        let one = p.call_async::<_, i64>("thrown", (1i64, 2i64)).expect("runs");
-        let two = p.call_async::<_, i64>("thrown", (3i64, 4i64)).expect("runs");
+        let one = p
+            .call_async::<_, i64>("thrown", (1i64, 2i64))
+            .expect("runs");
+        let two = p
+            .call_async::<_, i64>("thrown", (3i64, 4i64))
+            .expect("runs");
         let (Run::Waiting(one), Run::Waiting(two)) = (one, two) else {
             panic!("{e:?}: both wait");
         };
@@ -416,9 +427,13 @@ fn a_ticket_that_the_task_does_not_wait_for_is_refused() {
 fn tasks_that_wait_side_by_side_keep_apart() {
     for e in Engine::ALL {
         let mut p = more(*e, false);
-        let one = p.call_async::<_, i64>("thrown", (1i64, 2i64)).expect("runs");
+        let one = p
+            .call_async::<_, i64>("thrown", (1i64, 2i64))
+            .expect("runs");
         let plain = p.call_async::<_, i64>("plain", (20i64,)).expect("runs");
-        let two = p.call_async::<_, i64>("thrown", (3i64, 4i64)).expect("runs");
+        let two = p
+            .call_async::<_, i64>("thrown", (3i64, 4i64))
+            .expect("runs");
         assert_eq!(p.call::<_, i64>("sum", (1i64, 2i64)).expect("runs"), 3);
         let mut runs = [Some(one), Some(plain), Some(two)];
         for (i, n) in [(2, 4), (0, 1), (1, 20), (2, 3), (1, 21), (0, 2)] {

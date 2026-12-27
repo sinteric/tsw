@@ -512,8 +512,14 @@ impl<'s> Check<'s> {
         let ft = Rc::clone(&self.t.fns[k]);
         self.async_fits(code, k)?;
         self.arrow_form(code)?;
-        let sig = self.arrow_fits(code, &ft, Types::read_as)?;
-        self.lift(Lift {
+        let again = self.sharing.recursive.contains(&code.span().start);
+        let fits = if again {
+            Types::read_as
+        } else {
+            Types::goes_as
+        };
+        let sig = self.arrow_fits(code, &ft, fits)?;
+        let x = self.lift(Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
             ret: Some(sig.ret.clone()),
@@ -522,7 +528,8 @@ impl<'s> Check<'s> {
             named: None,
             at: code.span(),
             goal,
-        })
+        })?;
+        Ok(self.adapted(x, &Ty::Fn(k)))
     }
 
     fn arrow_way(&self, code: Code<'s>) -> Way {
@@ -609,7 +616,7 @@ impl<'s> Check<'s> {
                 rt.span,
                 "type-mismatch",
                 format!(
-                    "the host wants {}, written as {}",
+                    "this place wants {}, written as {}",
                     self.name(ret),
                     self.name(&got)
                 ),

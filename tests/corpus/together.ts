@@ -120,3 +120,69 @@ export async function stops(a: i64): Promise<i64> {
   const [x, y] = await Promise.all([zero(a), zero(a + 1)]);
   return x + y;
 }
+export async function inside(a: i64): Promise<string> {
+  const log = new Log();
+  const xs = await Promise.all([[1, 2], [3], []].map((ys: i64[]) => Promise.all(ys.map((y) => twice(log, y + a % 100)))));
+  const [y, , z] = await Promise.all([
+    twice(log, 7),
+    Promise.all([loadNum(a), Promise.all([twice(log, a), atOnce(log, 2)]), atOnce(log, 3)]),
+    Promise.all([atOnce(log, 9)]),
+  ]);
+  return `${xs.map((x) => x.join()).join("|")} ${y} ${z[0]} ${log.text()}`;
+}
+export async function givesNothing(a: i64): Promise<string> {
+  const log = new Log();
+  const save = async (n: i64): Promise<void> => {
+    await loadNum(n);
+    log.add(`saved${n}`);
+  };
+  const [x, , y] = await Promise.all([twice(log, a), save(1), atOnce(log, 2)]);
+  await Promise.all([save(2), twice(log, 3)]);
+  const [, z] = await Promise.all([Promise.all([1, 2].map(save)), twice(log, 4)]);
+  return `${x} ${y} ${z} ${log.text()}`;
+}
+async function eachOf(xs: i64[], f: (x: i64) => Promise<i64>): Promise<i64[]> {
+  return await Promise.all(xs.map(f));
+}
+export async function byName(a: i64): Promise<string> {
+  const log = new Log();
+  const own = await eachOf([1, a], async (x) => {
+    log.add(`own${x}`);
+    return (await loadNum(x)) + 1;
+  });
+  const [xs, ys] = await Promise.all([eachOf([3, a], loadNum), Promise.all([1, a].map(loadNum))]);
+  try {
+    const ask = askLater;
+    const zs = await Promise.all([1, 2, a].map(ask));
+    log.add(zs.join());
+  } catch (e) {
+    log.add(`${e}`);
+  }
+  return `${own.join()} ${xs.join()} ${ys.join()} ${log.text()}`;
+}
+export async function calledHere(a: i64): Promise<string> {
+  const log = new Log();
+  let sum = 0;
+  const [x] = await Promise.all([
+    (async () => {
+      sum += await loadNum(a % 10);
+      return sum;
+    })(),
+    twice(log, 1),
+  ]);
+  (() => {
+    sum += 1;
+  })();
+  return `${x} ${sum} ${log.text()}`;
+}
+export function fewerArguments(a: i64): string {
+  let seen = 0;
+  const even = (x: i64): boolean => {
+    seen += 1;
+    return x % 2 === 0;
+  };
+  const twoOf = (x: i64): i64[] => [x, x];
+  const next = (x: i64): i64 => x + 1;
+  const wide: (x: i64, y: i64) => i64 | null = next;
+  return `${[1, 2, a % 9].findLast(even) ?? -1} ${seen} ${[1, 2].flatMap(twoOf).join()} ${wide(a % 5, 1) ?? 0}`;
+}

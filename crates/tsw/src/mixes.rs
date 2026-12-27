@@ -124,6 +124,10 @@ impl Types {
         self.assignable(from, to) && !becomes_number
     }
 
+    pub(crate) fn goes_as(&self, from: &Ty, to: &Ty) -> bool {
+        self.read_as(from, to) || self.taken_as(from, to)
+    }
+
     pub(crate) fn kinds_met(
         &self,
         x: &Ty,

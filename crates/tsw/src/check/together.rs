@@ -18,7 +18,7 @@ use crate::waits::waits;
 use super::flow::Fact;
 use super::library::Called;
 use super::rest::Args;
-use super::{C, Check, fail};
+use super::{C, Check, fail, fail_fix};
 
 const RULE: &str = "promise-all";
 const PROMISE: &str = "Promise";
@@ -362,13 +362,22 @@ impl<'s> Check<'s> {
 
     pub(crate) fn begun(&mut self, x: &'s Expression<'s>) -> C<(Expr, Ty)> {
         let Expression::CallExpression(c) = unparen(x) else {
-            let say = match unparen(x) {
-                Expression::AwaitExpression(_) => {
-                    "this waits before the others begin: leave out `await`, `Promise.all` waits for the call"
-                }
-                _ => "`Promise.all` takes calls of async functions, `[load(1), load(2)]`",
-            };
-            return fail(x.span(), RULE, say);
+            if let Expression::AwaitExpression(a) = unparen(x) {
+                return fail_fix(
+                    x.span(),
+                    RULE,
+                    "this waits before the others begin: leave out `await`, `Promise.all` waits for the call",
+                    Some((
+                        Span::new(a.span.start, a.argument.span().start),
+                        String::new(),
+                    )),
+                );
+            }
+            return fail(
+                x.span(),
+                RULE,
+                "`Promise.all` takes calls of async functions, `[load(1), load(2)]`",
+            );
         };
         if let Expression::StaticMemberExpression(m) = unparen(&c.callee)
             && self.is_promise(&m.object)?

@@ -4854,10 +4854,13 @@ const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
   `function f(x: i64) { ... }`. The second form can be called above its line,
   once the variables that it uses are declared. Both may call themselves, and
   then write their result's type.
+- A function value goes where more arguments are given than it takes, as in
+  TypeScript: `(x: i64) => boolean` is taken for
+  `(x: i64, place: i64) => boolean`, and so it may take a wider value than it
+  is given or give a narrower one.
 - A function value of a generic function is made with an arrow that calls it,
-  `(x) => first(x)`. A host function that takes a function, or an `async` host
-  function, is made into a value the same way. Function values are not
-  compared with `===`.
+  `(x) => first(x)`. A host function that takes a function is made into a value
+  the same way. Function values are not compared with `===`.
 - A function value crosses to the host like any other value, both ways:
   as a parameter or result of a host function, a resource method or an
   export, and inside a record, a list or `T | null` (see
@@ -7562,6 +7565,8 @@ export function f(): i64 {
   compound change of a field or an element does not wait in the middle, see
   [`wait-before-change`](#wait-before-change). A Promise is never stored,
   passed or `.then`-ed.
+- `await Promise.all([...])` begins several calls and waits for all of them
+  (see [`promise-all`](#promise-all)).
 - A resource and a host function can take type parameters,
   `declare class Cell<T> { get(): T; set(v: T): void; }` and
   `declare function cell<T>(v: T): Cell<T>;`. The host has no generics,
@@ -8049,10 +8054,71 @@ export async function f(k: i64): Promise<i64> {
 }
 ```
 
+### `promise-all`
+
+`await Promise.all([...])` begins every call in the list, in order, and goes on
+when all of them have ended. It gives their values as a tuple, in the order of
+the list, whichever call ended first. A list of calls is made with `map`, and
+then the values are an array:
+
+```ts
+declare function loadUser(id: i64): Promise<string>;
+declare function loadCount(id: i64): Promise<i64>;
+declare function note(text: string): Promise<void>;
+
+export async function page(id: i64): Promise<string> {
+  const [name, count] = await Promise.all([loadUser(id), loadCount(id), note("open")]);
+  return `${name}: ${count}`;
+}
+
+export async function names(ids: i64[]): Promise<string[]> {
+  return await Promise.all(ids.map((id) => loadUser(id)));
+}
+```
+
+- Each call runs until it first waits, then the next one begins. From there on
+  a call goes on when what it waits for is there, so calls of the program's own
+  functions take turns at each `await`, in the order that JavaScript gives them.
+- When a call fails, the others still run to their end. Then the
+  `Promise.all` throws the error of the call that failed first. JavaScript
+  throws it at once and leaves the others running with nobody to see how they
+  end. A stop, such as an overflow, ends them all at once, as it ends every
+  call.
+- When an argument throws while the list is being worked out, the calls after
+  it do not begin, and those that did are waited for.
+- A call that gives nothing has no value to name: leave its place in the
+  pattern empty, `const [a, , c] = ...`, or leave it out at the end.
+- What stands in the list are calls of `async` functions, of the program or of
+  the host, methods and function values too, or another `Promise.all`. In
+  `map` stands one call, `(id) => load(id)`, an `async` function, or the name
+  of one, `ids.map(load)`. An empty list is over at once.
+- There is no other function of `Promise`. To go on when a call fails, catch the
+  error in that call: `async (id) => { try { ... } catch (e) { ... } }`.
+
+```ts reject promise-all
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const [a, b] = await Promise.all([loadNum(k), await loadNum(k + 1)]);
+  return a + b;
+}
+```
+
+```ts fix promise-all
+declare function loadNum(k: i64): Promise<i64>;
+
+export async function f(k: i64): Promise<i64> {
+  const [a, b] = await Promise.all([loadNum(k), loadNum(k + 1)]);
+  return a + b;
+}
+```
+
 ### `no-async-callback`
 
-An array method runs its callback to the end without waiting, so an async
-function is not a callback. Loop and wait inside the loop.
+An array method does not wait for its callback, so an async function is not a
+callback of one. Begin all the calls and wait for them with
+[`Promise.all`](#promise-all), or loop and wait inside the loop, which begins
+each call when the one before it has ended.
 
 ```ts reject no-async-callback
 declare function loadNum(k: i64): Promise<i64>;
@@ -8079,12 +8145,8 @@ async function load(k: i64): Promise<i64> {
 
 export async function f(k: i64): Promise<i64> {
   const ks = [k, k + 1, k + 2];
-  let sum = 0;
-  for (const x of ks) {
-    const v = await load(x);
-    sum += v;
-  }
-  return sum;
+  const vs = await Promise.all(ks.map(load));
+  return vs.reduce((sum, v) => sum + v, 0);
 }
 ```
 

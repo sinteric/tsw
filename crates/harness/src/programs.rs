@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     Source, generate, generate_dates, generate_json, generate_kinds, generate_maps,
-    generate_members, generate_objects, generate_patterns, generate_records, generate_steps, generate_together,
-    generate_texts, split,
+    generate_members, generate_objects, generate_patterns, generate_records, generate_steps,
+    generate_texts, generate_together, split,
 };
 
 #[derive(Debug)]
