@@ -713,3 +713,45 @@ pub(crate) fn set_units() -> WFunction {
     f.g(p);
     f.done(&[(4, ValType::I32), (1, ValType::I64)])
 }
+
+pub(crate) fn growth(fb: u32, used: bool) -> [WFunction; 2] {
+    if used {
+        return [append(fb), settle()];
+    }
+    let mut f = B::default();
+    f.i(I::Unreachable);
+    [f.done(&[]), f.done(&[])]
+}
+
+fn append(fb: u32) -> WFunction {
+    let (s, x, own, n, add, len, units, out, at) = (0, 1, 2, 3, 4, 5, 6, 7, 8);
+    let mut f = B::default();
+    f.len(x).t(add).i(I::I32Eqz).ret_if(s);
+    f.units(s).units(x).i(I::I32Add).t(units);
+    f.k(MAX_UNITS).i(I::I32GtU).trap_if();
+    f.len(s).t(n).g(add).i(I::I32Add).s(len);
+    f.g(own).g(s).i(I::I32Eq).s(own);
+    f.g(s).s(out);
+    f.g(own).i(I::If(BlockType::Result(ValType::I32)));
+    f.g(len).k(STR_HEAD).i(I::I32Add);
+    f.g(s).k(4).i(I::I32Sub).i(I::I32Load(ma(0, 2)));
+    f.i(I::I32GtU).i(I::Else).k(1).end();
+    f.when();
+    f.g(len).g(own).i(I::I32Shl).k(STR_HEAD).i(I::I32Add);
+    f.k(TID_RAW).call(fb, F_ALLOC).t(out);
+    f.k(STR_HEAD).i(I::I32Add).s(at).copy(at, s, n).end();
+    f.g(out).k(STR_HEAD).i(I::I32Add).g(n).i(I::I32Add).s(at);
+    f.copy(at, x, add);
+    f.g(out).g(len).i(I::I32Store(ma(0, 2)));
+    f.g(out).g(units).i(I::I32Store(ma(4, 2)));
+    f.g(out);
+    f.done(&i32s(6))
+}
+
+fn settle() -> WFunction {
+    let mut f = B::default();
+    f.g(0).k(4).i(I::I32Sub);
+    f.len(0).k(STR_HEAD).i(I::I32Add);
+    f.i(I::I32Store(ma(0, 2)));
+    f.done(&[])
+}

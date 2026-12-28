@@ -2092,7 +2092,9 @@ export function price(amount: string): string {
 
 - A `string` is text that does not change. Build one with a template,
   `` `Count: ${n}` ``, or join two strings with `+`; `s += t` adds to a
-  string variable or field.
+  string variable or field. A `let` that a loop adds to grows in place, so a
+  text built from many parts takes time and memory in step with its length; one
+  in a field or in a variable that an inner function shares is copied each time.
 - A template takes a string, a number, a `decimal`, a boolean or an error. An
   `f64` prints as JavaScript prints it: `0.1`, `1e+21`, `NaN`, `-Infinity`.
   `String(x)` gives the same text as `` `${x}` ``.

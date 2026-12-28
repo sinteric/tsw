@@ -109,6 +109,7 @@ impl<'c> Out<'c> {
             self.e(I::LocalGet(at));
             self.load(ty, 0);
         } else {
+            self.settle(id);
             self.get_vals(at, ty);
         }
     }
@@ -130,8 +131,10 @@ impl<'c> Out<'c> {
     fn set(&mut self, place: &'c Place, x: &'c Expr) {
         match place {
             Place::Local(id) => {
-                self.expr(x);
-                self.set_local(*id);
+                if !self.grow(*id, x) {
+                    self.expr(x);
+                    self.set_local(*id);
+                }
             }
             Place::Field(on, i) => self.change_field(on, *i, None, x),
             Place::Index(on, at) => self.change_index(on, at, None, x),
