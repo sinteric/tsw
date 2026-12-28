@@ -5249,15 +5249,16 @@ const failed = rules.filter((r) => r.check(task)).map((r) => r.name);
   a function type.
 - A function inside a function is written as `const f = (x: i64) => ...` or as
   `function f(x: i64) { ... }`. The second form can be called above its line,
-  once the variables that it uses are declared. Both may call themselves, and
-  then write their result's type.
+  once the variables that it uses are declared. Both may use what is declared
+  below them, and then run after it. Both may call themselves and each other,
+  and then write their result's type.
 - A function value goes where more arguments are given than it takes, as in
   TypeScript: `(x: i64) => boolean` is taken for
   `(x: i64, place: i64) => boolean`, and so it may take a wider value than it
   is given or give a narrower one.
 - A function value of a generic function is made with an arrow that calls it,
   `(x) => first(x)`. A host function that takes a function is made into a value
-  the same way. Function values are not compared with `===`.
+  the same way. `===` tells whether two function values are the same one.
 - A function value crosses to the host like any other value, both ways:
   as a parameter or result of a host function, a resource method or an
   export, and inside a record, a list or `T | null` (see
@@ -5491,32 +5492,41 @@ export function twice(n: i64): i64 {
 
 ### `no-recursive-local`
 
-A function inside a function may call itself, but two of them may not call
-each other in a circle. Make them top-level functions.
+Functions inside a function may call each other in a circle, as `even` and
+`odd` do. A generic one may not, so make it and those it calls top-level
+functions.
 
-```ts reject no-recursive-local
+```ts example
 export function isEven(n: i64): boolean {
-  function even(k: i64): boolean {
-    return k <= 0 ? k === 0 : odd(k - 1);
-  }
-  function odd(k: i64): boolean {
-    return k <= 0 ? false : even(k - 1);
-  }
+  const even = (k: i64): boolean => (k <= 0 ? k === 0 : odd(k - 1));
+  const odd = (k: i64): boolean => (k <= 0 ? false : even(k - 1));
   return n < 100 && even(n);
 }
 ```
 
+```ts reject no-recursive-local
+export function turns(n: i64): string[] {
+  function left<T>(xs: T[], k: i64): T[] {
+    return k <= 0 ? xs : right(xs.slice(1), k - 1);
+  }
+  function right<T>(xs: T[], k: i64): T[] {
+    return k <= 0 ? xs : left(xs.slice(0, -1), k - 1);
+  }
+  return left(["a", "b", "c", "d"], n);
+}
+```
+
 ```ts fix no-recursive-local
-function even(k: i64): boolean {
-  return k <= 0 ? k === 0 : odd(k - 1);
+function left<T>(xs: T[], k: i64): T[] {
+  return k <= 0 ? xs : right(xs.slice(1), k - 1);
 }
 
-function odd(k: i64): boolean {
-  return k <= 0 ? false : even(k - 1);
+function right<T>(xs: T[], k: i64): T[] {
+  return k <= 0 ? xs : left(xs.slice(0, -1), k - 1);
 }
 
-export function isEven(n: i64): boolean {
-  return n < 100 && even(n);
+export function turns(n: i64): string[] {
+  return left(["a", "b", "c", "d"], n);
 }
 ```
 

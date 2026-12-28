@@ -20,6 +20,8 @@ mod chars;
 #[cfg(feature = "compile")]
 mod check;
 #[cfg(feature = "compile")]
+mod circles;
+#[cfg(feature = "compile")]
 mod compiler;
 #[cfg(feature = "compile")]
 mod crossed;

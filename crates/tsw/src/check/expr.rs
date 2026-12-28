@@ -191,7 +191,8 @@ impl<'s> Check<'s> {
 
     fn too_early<T>(&self, sym: SymbolId, id: &IdentifierReference<'s>) -> C<T> {
         let n = id.name.as_str();
-        let why = if self.scoping.symbol_flags(sym).is_function() {
+        let above = self.scoping.symbol_span(sym).end <= id.span.start;
+        let why = if above || self.scoping.symbol_flags(sym).is_function() {
             format!("`{n}` uses values that are declared below this line: call it after them")
         } else {
             format!("`{n}` is declared below this line: move its declaration up")
