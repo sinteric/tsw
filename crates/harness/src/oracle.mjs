@@ -107,7 +107,7 @@ function __each_value(x, f) {
 function __loose(x) {
   if (typeof x === "bigint") return __wide(x);
   if (x === null || typeof x !== "object" || !Object.values(x).some((v) => typeof v === "bigint")) return x;
-  return Array.isArray(x) ? x.map(__real) : __each_value(x, __real);
+  return Array.isArray(x) ? new Proxy(x, { get: (xs, k) => __real(xs[k]) }) : __each_value(x, __real);
 }
 function __wide(x, ...fields) {
   if (x instanceof Promise) return x.then((v) => __wide(v, ...fields));
@@ -904,7 +904,8 @@ function __is(x, how) {
     case "f64": case "f32": return number;
     case "decimal": return x instanceof __Dec;
     case "fn": return typeof x === "function";
-    case "list": case "tuple": return Array.isArray(x);
+    case "list": return Array.isArray(x);
+    case "tuple": return Array.isArray(x) && x.length === a.length;
     case "class": case "date": return x instanceof a;
     case "either": return a.some((s) => __is(x, s));
     case "object": return plain && a.every(([name, optional, part]) =>
@@ -915,6 +916,10 @@ function __is(x, how) {
 function __as(x, how) {
   if (!__is(x, how)) __trap("a value is not of the type that it was said to be");
   const kinds = __shape(how)[0] === "either" ? __shape(how)[1].map(__shape) : [__shape(how)];
+  if (Array.isArray(x) && kinds[0][0] === "tuple") {
+    const each = x.map((v, i) => __as(v, kinds[0][1][i]));
+    return each.every((v, i) => v === x[i]) ? x : each;
+  }
   const whole = kinds.some(([kind, a, b]) => kind === "whole" || (kind === "among" && b[0] === "whole"));
   const float = kinds.some(([kind]) => kind === "f64" || kind === "f32");
   if (typeof x === "number" && whole && !float) return BigInt(x);

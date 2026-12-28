@@ -5,7 +5,7 @@ use crate::ir::{Expr, Kind, Lib};
 use crate::known::{Known, Value};
 use crate::mixes::unfolded;
 use crate::syntax::{float_lit, unparen};
-use crate::types::{Nil, Num, Seal, Ty};
+use crate::types::{Nil, Num, Seal, Shape, Ty};
 
 use super::echoes::MAY_BE_NULL;
 use super::equal::MISSING;
@@ -234,6 +234,9 @@ impl<'s> Check<'s> {
             (Ty::Array(a, ..), w) if self.takes_a_copy(a, w) => {
                 return self.kept_in_another_form(t, want, span, fixable);
             }
+            (Ty::Struct(st, _), Ty::Array(to, seal, _)) if self.tuple_of_only(*st, to) => {
+                return self.tuple_no_list(t, want, span, fixable && *seal != Seal::Open);
+            }
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
         let left = got.known.as_ref().filter(|_| *want == Ty::Never);
@@ -265,6 +268,24 @@ impl<'s> Check<'s> {
                 "expected {}, got {} (its elements are kept in another form there: copy it, `{copy}`)",
                 self.name(want),
                 self.name(t)
+            ),
+            fixable.then_some((span, copy)),
+        )
+    }
+
+    fn tuple_of_only(&self, st: usize, el: &Ty) -> bool {
+        self.t.structs[st].shape == Shape::Tuple
+            && (self.t.fields(st).iter()).all(|(_, ty)| self.t.assignable(ty, el))
+    }
+
+    fn tuple_no_list<T>(&self, t: &Ty, want: &Ty, span: Span, fixable: bool) -> C<T> {
+        let copy = format!("[...{}]", self.text(span));
+        let (want, t) = (self.name(want), self.name(t));
+        fail_fix(
+            span,
+            "type-mismatch",
+            format!(
+                "expected {want}, got {t} (a tuple is kept in another form than a list: copy it, `{copy}`)"
             ),
             fixable.then_some((span, copy)),
         )

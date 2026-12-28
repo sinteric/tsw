@@ -173,6 +173,11 @@ fn walk_parts<'a>(v: &mut impl Visit<'a>, parts: &'a [Part]) {
     }
 }
 
+fn walk_after<'a>(v: &mut impl Visit<'a>, first: &'a [Stmt], x: &'a Expr) {
+    v.stmts(first);
+    v.expr(x);
+}
+
 pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
     match &x.kind {
         Kind::Int(_)
@@ -203,10 +208,8 @@ pub(crate) fn walk_expr<'a>(v: &mut impl Visit<'a>, x: &'a Expr) {
         | Kind::TypeOf(a)
         | Kind::ErrorText(a) => v.expr(a),
         Kind::Await(w) => walk_wait(v, w),
-        Kind::After(ss, x) => {
-            v.stmts(ss);
-            v.expr(x);
-        }
+        Kind::After(ss, x) => walk_after(v, ss, x),
+        Kind::Listed(l) => walk_after(v, &l.first, &l.read),
         Kind::Index(a, b) | Kind::Compare(_, a, b) => {
             v.expr(a);
             v.expr(b);

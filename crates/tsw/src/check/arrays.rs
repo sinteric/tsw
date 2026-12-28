@@ -12,7 +12,7 @@ use super::calls::{Counted, plain_call};
 use super::flow::Fact;
 use super::rest::Args;
 use super::widen::Origin;
-use super::{C, Check, Fail, Goal, fail};
+use super::{C, Check, Fail, Goal, fail, fail_fix};
 
 fn each_op(method: &str) -> Option<EachOp> {
     Some(match method {
@@ -81,6 +81,9 @@ impl<'s> Check<'s> {
         if method == "flatMap" {
             self.one_or_many(all);
         }
+        if method == "flat" && all.counted().is_ok_and(<[_]>::is_empty) {
+            self.flat_of_lists(&el, m, c.span)?;
+        }
         if by_library(method, all) {
             return self.library_method("Array", (on, m), c, all, exp);
         }
@@ -109,6 +112,26 @@ impl<'s> Check<'s> {
                 None => self.no_method(&on.ty, method, m.span),
             },
         }
+    }
+
+    fn flat_of_lists(&self, el: &Ty, m: &'s StaticMemberExpression<'s>, span: Span) -> C<()> {
+        let one_by_one = match el {
+            Ty::Mix(..) => self.t.parts(el).iter().any(|t| matches!(t, Ty::Array(..))),
+            t => self.t.tuple(t).is_some(),
+        };
+        if !one_by_one {
+            return Ok(());
+        }
+        let own = "flatMap((x) => x)";
+        fail_fix(
+            m.property.span,
+            "known-method",
+            format!(
+                "`flat` takes a list whose elements are all lists, and these are {}: `{own}` puts each element in, or what it holds",
+                self.name(el)
+            ),
+            Some((Span::new(m.property.span.start, span.end), own.to_owned())),
+        )
     }
 
     fn push(

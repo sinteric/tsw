@@ -397,8 +397,11 @@ impl<'s> Check<'s> {
             return self.character(on, c);
         }
         if self.t.tuple(&on.ty).is_some() {
-            let i = self.tuple_index(&on.ty, &c.expression)?;
-            let x = self.tuple_at(on, i, c.span)?;
+            let at = self.list_place(&c.expression)?;
+            let x = match at.known.as_ref().map(|k| &k.vals[..]) {
+                Some([Value::Num(i)]) => self.tuple_at(on, f64::from_bits(*i), c.span)?,
+                _ => self.tuple_by_place(on, at, c.span)?,
+            };
             return self.maybe_known(c, x);
         }
         if let Some(own) = self.record_here(&on.ty, c.span) {

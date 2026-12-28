@@ -137,11 +137,18 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
         }
         Kind::Array(pieces) => {
             for from in pieces.iter().filter_map(listed) {
-                if from.span != x.span
-                    && let Some(name) = field_read(t, from)
-                {
-                    add(from, Turn::Fields(vec![name]));
+                match field_read(t, from) {
+                    Some(name) if from.span != x.span => add(from, Turn::Fields(vec![name])),
+                    Some(_) if from.ty.int().is_some() => add(from, Turn::Part),
+                    _ => {}
                 }
+            }
+        }
+        Kind::Pick(parts) => {
+            let mut read = parts[1..].iter().filter_map(turned);
+            let own = |from: &&Expr| from.span == x.span && field_read(t, from).is_some();
+            if let Some(from) = read.find(own) {
+                add(from, Turn::Part);
             }
         }
         Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),

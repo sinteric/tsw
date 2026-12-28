@@ -34,6 +34,15 @@ fn takes_hint(e: &Expression<'_>) -> bool {
     }
 }
 
+fn spreads(e: &Expression<'_>) -> bool {
+    let Expression::ArrayExpression(a) = unparen(e) else {
+        return false;
+    };
+    let spread =
+        |x: &ArrayExpressionElement<'_>| matches!(x, ArrayExpressionElement::SpreadElement(_));
+    a.elements.iter().any(spread)
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn cast(&mut self, a: &'s TSAsExpression<'s>) -> C<Expr> {
         let want = self.resolve(&a.type_annotation)?;
@@ -46,8 +55,12 @@ impl<'s> Check<'s> {
         if self.any_record(&a.expression, &want) {
             return Ok(Expr::new(Kind::Null, want, a.span));
         }
-        let hint = takes_hint(&a.expression).then_some(&want);
-        let x = self.expr(&a.expression, hint)?;
+        let tuple = self.t.tuple(&want).is_some();
+        let hint = takes_hint(&a.expression) && !(tuple && spreads(&a.expression));
+        let x = self.expr(&a.expression, hint.then_some(&want))?;
+        if tuple && matches!(x.ty, Ty::Array(..)) {
+            return self.list_as_tuple(x, &want, a.span);
+        }
         let (own, known) = want.clone().opened();
         let Err(why) = self.goes_in(&x, &want, a.expression.span(), false) else {
             let x = self.as_lits(x, Some(&want));

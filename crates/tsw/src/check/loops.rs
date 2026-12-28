@@ -208,7 +208,10 @@ impl<'s> Check<'s> {
 
     fn for_of_items(&mut self, e: &'s Expression<'s>) -> C<(Expr, Fact)> {
         let list = self.expr(e, None)?;
-        let list = self.own_walk(list)?;
+        let list = match self.t.tuple(&list.ty) {
+            Some(_) => self.tuple_walked(list)?,
+            None => self.own_walk(list)?,
+        };
         match &list.ty {
             t if self.walkable(t) => {
                 let none = Fact::bare(Ty::Never);

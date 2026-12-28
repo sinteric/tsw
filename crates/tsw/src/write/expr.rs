@@ -117,6 +117,7 @@ impl<'c> Out<'c> {
             Kind::TypeOf(on) => self.typeof_word(on),
             Kind::ErrorText(on) => self.error_text(on),
             Kind::After(ss, x) => self.after(ss, x),
+            Kind::Listed(_) => unreachable!("a loop reads it value by value"),
             Kind::Await(_) => unreachable!("an await is a statement when it is written"),
         }
     }

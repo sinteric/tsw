@@ -363,6 +363,12 @@ impl<'s> Check<'s> {
         }
         let on = self.object_of(m)?;
         let on = self.match_texts(on);
+        if self.t.tuple(&on.ty).is_some() {
+            self.surely_called(c)?;
+            let on = self.tuple_method(on, m)?;
+            let x = self.array_method(on, m, c, args, exp)?;
+            return Ok(self.read_last(x));
+        }
         if let Some(own) = self.t.own(&on.ty) {
             self.surely_called(c)?;
             plain_call(c, method)?;

@@ -97,6 +97,9 @@ impl<'s> Check<'s> {
 
     pub(crate) fn own_walk(&mut self, x: Expr) -> C<Expr> {
         let x = self.match_texts(x);
+        if self.t.tuple(&x.ty).is_some() {
+            return self.tuple_as_list(x);
+        }
         if !self.has_walk(&x.ty) {
             return Ok(x);
         }

@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 mod generics;
 mod keyed;
 mod lent;
+mod pairs;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
@@ -636,7 +637,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(24) {
+        match self.pick(27) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -687,6 +688,7 @@ impl Gen<'_> {
             14..=16 => self.generic(),
             17 | 18 => self.listed(),
             19..=21 => self.lend(),
+            22..=24 => self.paired(),
             _ => self.tagged(),
         }
     }
