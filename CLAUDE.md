@@ -1196,7 +1196,8 @@ that `crates/harness/package-lock.json` pins.
   wrong flags. `crates/tsw-host/tests/parsed_regex.rs`: the same for patterns
   that `parseRegExp` reads, with the reasons it gives, patterns made to be
   large, and every property against the written pattern.
-  `tests/corpus/regex.ts` runs them against Node.
+  `tests/corpus/regex.ts` and `tests/corpus/regex_in_a_row.ts` run them against
+  Node.
 - `crates/tsw/tests/json.rs`: the errors and fixes of `parseJson` and `JSON`,
   the types without a form in JSON and the size of a module that reads or
   writes one. `crates/tsw-host/tests/json.rs`: on wasmi and on wasmtime, the

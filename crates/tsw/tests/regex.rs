@@ -35,6 +35,16 @@ const PATTERNS: &[Case] = &[
         r#"const x = s.replaceAll(/a/g, "b");"#,
     ),
     (
+        "regex-needs-g",
+        "const x = [...s.matchAll(/a/iy)];",
+        "const x = [...s.matchAll(/a/iyg)];",
+    ),
+    (
+        "regex-left-out",
+        r"const x = s.split(/\s/gy);",
+        r"const x = s.split(/\s/g);",
+    ),
+    (
         "regex-needs-u",
         r"const x = /\p{L}+/.test(s);",
         r"const x = /\p{L}+/u.test(s);",
@@ -160,7 +170,12 @@ fn what_a_pattern_may_not_hold() {
         (r"/[\q]/", "regex-well-formed", "means nothing"),
         (r"/[\w-z]/u", "regex-well-formed", "put the `-` last"),
         (r"/\p{Nothing}/u", "regex-well-formed", "no such property"),
-        ("/a/y", "regex-left-out", "remember where it stopped"),
+        ("/a/y", "regex-needs-g", "at the end of the one before it"),
+        (
+            "/a/gy",
+            "regex-no-memory",
+            "begin the pattern with `^` and leave `gy` out",
+        ),
         ("/a/d", "regex-left-out", "`index` says"),
         ("/a/v", "regex-left-out", "write the flag `u`"),
         ("/(?i:a)/", "regex-left-out", "flags for a part"),
@@ -299,6 +314,24 @@ fn a_pattern_with_g_is_refused_where_it_is_tested() {
         "{has}function n(p: RegExp, t: string): i64 {{ return [...t.matchAll(p)].length; }}\nexport function f(t: string): boolean {{ return n(/a/g, t) > 1 && has(/b/, t); }}"
     );
     assert_eq!(of(&apart), None);
+    let in_a_row =
+        format!("{has}export function f(t: string): boolean {{ return has(/a/gy, t); }}");
+    let e = first(&in_a_row);
+    assert_eq!(e.rule, rule, "{e}");
+    assert!(e.msg.contains("leave `gy` out"), "{e}");
+    assert!(e.fix.is_none(), "{e}");
+}
+
+#[test]
+fn a_loop_of_exec_in_a_row_becomes_one_over_matches() {
+    let src = "export function f(s: string): string[] {\n  const p = /\\s*(\\w+)/gy;\n  const out: string[] = [];\n  let m: RegExpExecArray | null = null;\n  while ((m = p.exec(s)) !== null) {\n    out.push(m[1]);\n  }\n  return out;\n}\n";
+    let fix = first(src).fix.expect("the loop has a fix");
+    let fixed = fix.apply(src).expect("the fix is in the text");
+    assert!(
+        fixed.contains("for (const m of s.matchAll(p)) {"),
+        "{fixed}"
+    );
+    compile(&fixed).unwrap_or_else(|e| panic!("{fixed}: {e}"));
 }
 
 #[test]

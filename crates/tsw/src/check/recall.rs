@@ -84,11 +84,16 @@ impl Check<'_> {
 
     fn remembered_there(&self, span: Span, at: Span, method: &str) -> C<()> {
         let line = self.line(at, span.start);
+        let way = if self.text(span).ends_with('y') {
+            "leave `gy` out, and begin the pattern with `^` to look only at the start"
+        } else {
+            "leave `g` out"
+        };
         fail_fix(
             span,
             MEMORY_RULE,
             format!(
-                "this pattern has the flag `g` and goes where {line} calls `{method}` on it, and with `g` JavaScript's `{method}` goes on from where the last call stopped: leave `g` out"
+                "this pattern has the flag `g` and goes where {line} calls `{method}` on it, and with `g` JavaScript's `{method}` goes on from where the last call stopped: {way}"
             ),
             without_g(self.text(span)).map(|t| (span, t)),
         )

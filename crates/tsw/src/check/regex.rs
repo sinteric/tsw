@@ -266,7 +266,7 @@ impl<'s> Check<'s> {
         }
         let has = match kind {
             PATTERN => {
-                "source, flags, global, ignoreCase, multiline, dotAll, unicode, test, exec and toString"
+                "source, flags, global, ignoreCase, multiline, dotAll, unicode, sticky, test, exec and toString"
             }
             _ => "index, input, groups, length and the methods of a readonly list",
         };
@@ -332,11 +332,10 @@ impl<'s> Check<'s> {
             _ => return self.no_pattern_part(PATTERN, method, m.span),
         }
         let known = self.known_patterns(&on);
-        if known
-            .as_ref()
-            .is_some_and(|all| all.iter().any(|r| r.global))
+        if let Some(all) = &known
+            && all.iter().any(|r| r.global)
         {
-            return self.remembers(m, c, args);
+            return self.remembers(m, c, args, all.iter().any(|r| r.sticky));
         }
         let form = match known {
             None => "given",
@@ -370,6 +369,7 @@ impl<'s> Check<'s> {
         m: &'s StaticMemberExpression<'s>,
         c: &'s CallExpression<'s>,
         args: &Args<'s>,
+        sticky: bool,
     ) -> C<T> {
         let method = m.property.name.as_str();
         let at = unparen(&m.object).span();
@@ -390,9 +390,14 @@ impl<'s> Check<'s> {
             }
             None => {
                 let fix = without_g(self.text(at)).map(|t| (at, t));
+                let first = if sticky {
+                    "to look only at the start of a text, begin the pattern with `^` and leave `gy` out"
+                } else {
+                    "leave `g` out"
+                };
                 let way = match method {
-                    "test" => "leave `g` out".to_owned(),
-                    _ => format!("leave `g` out, or {every}"),
+                    "test" => first.to_owned(),
+                    _ => format!("{first}, or {every}"),
                 };
                 (way, fix)
             }
@@ -467,7 +472,7 @@ impl<'s> Check<'s> {
                 );
             }
             "split" => {
-                self.split_ok(&p)?;
+                self.split_ok(first, &p)?;
                 method
             }
             _ => method,
@@ -533,11 +538,25 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn split_ok(&self, p: &Expr) -> C<()> {
-        let groups = self
-            .known_patterns(p)
-            .is_some_and(|all| all.iter().any(|r| !r.names.is_empty()));
-        if !groups {
+    fn split_ok(&self, e: &'s Expression<'s>, p: &Expr) -> C<()> {
+        let Some(known) = self.known_patterns(p) else {
+            return Ok(());
+        };
+        if known.iter().any(|r| r.sticky) {
+            let written = matches!(unparen(e), Expression::RegExpLiteral(_));
+            let text = self.text(unparen(e).span());
+            let flags = text.rfind('/').filter(|_| written);
+            return fail_fix(
+                e.span(),
+                "regex-left-out",
+                "`split` cuts at every match in the text and passes over the flag `y`: leave `y` out",
+                flags.map(|at| {
+                    let new = text[..at].to_owned() + &text[at..].replace('y', "");
+                    (unparen(e).span(), new)
+                }),
+            );
+        }
+        if known.iter().all(|r| r.names.is_empty()) {
             return Ok(());
         }
         fail(
@@ -826,6 +845,9 @@ impl<'s> Check<'s> {
 
 pub(super) fn without_g(literal: &str) -> Option<String> {
     let flags = literal.rfind('/').filter(|_| literal.starts_with('/'))? + 1;
+    if literal[flags..].contains('y') {
+        return None;
+    }
     Some(literal[..flags].to_owned() + &literal[flags..].replace('g', ""))
 }
 

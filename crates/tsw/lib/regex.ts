@@ -141,6 +141,10 @@ function tsw$RegExp$unicode$of(p: tsw$RegExp): boolean {
   return p.flags.includes("u");
 }
 
+function tsw$RegExp$sticky$of(p: tsw$RegExp): boolean {
+  return p.flags.includes("y");
+}
+
 function tsw$RegExp$match$one(s: string, p: tsw$RegExp): tsw$Match<tsw$Texts> | null {
   return tsw$RegExp$exec$plain(p, s);
 }
@@ -295,6 +299,9 @@ function tsw$global(p: tsw$RegExp): void {
 }
 
 function tsw$RegExp$split(s: string, p: tsw$RegExp, limit: i64 = -1): string[] {
+  if (p.flags.includes("y")) {
+    throw new Error("split takes a pattern without the flag y, and this one is " + tsw$RegExp$toString(p));
+  }
   const out: string[] = [];
   const spots = tsw$spots(p);
   const size = tsw$bytes(s);

@@ -279,6 +279,7 @@ interface RegExp {
   readonly multiline: boolean;
   readonly dotAll: boolean;
   readonly unicode: boolean;
+  readonly sticky: boolean;
   exec(text: string): RegExpExecArray | null;
   test(text: string): boolean;
   toString(): string;

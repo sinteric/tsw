@@ -132,6 +132,8 @@ impl Gen<'_> {
         flags.extend((self.pick(4) == 0).then_some('m'));
         flags.extend((self.pick(4) == 0).then_some('s'));
         flags.extend(whole.then_some('u'));
+        let mut every = format!("g{flags}");
+        every.extend((self.pick(3) == 0).then_some('y'));
         let texts = if whole { "TEXTS" } else { "PLAIN" };
         let _ = writeln!(out, "export function patterns{i}(): string {{");
         let _ = writeln!(out, "  const out: string[] = [];");
@@ -139,12 +141,12 @@ impl Gen<'_> {
         let (one, all) = if from_text {
             let text = p.text.replace('\\', "\\\\");
             let _ = writeln!(out, "  const once = read(\"{text}\", \"{flags}\");");
-            let _ = writeln!(out, "  const each = read(\"{text}\", \"g{flags}\");");
+            let _ = writeln!(out, "  const each = read(\"{text}\", \"{every}\");");
             ("once".to_owned(), "each".to_owned())
         } else {
             (
                 format!("/{}/{flags}", p.text),
-                format!("/{}/g{flags}", p.text),
+                format!("/{}/{every}", p.text),
             )
         };
         let _ = writeln!(out, "  for (const t of {texts}) {{");

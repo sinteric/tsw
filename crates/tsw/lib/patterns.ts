@@ -1238,11 +1238,14 @@ function tsw$isFlag(flags: string, flag: string): boolean {
 
 function tsw$flagged(flags: string): string {
   for (const flag of flags) {
-    if (!"gimsu".includes(flag)) {
-      throw new Error("'" + flag + "' is no flag here: the flags are 'g', 'i', 'm', 's' and 'u'");
+    if (!"gimsuy".includes(flag)) {
+      throw new Error("'" + flag + "' is no flag here: the flags are 'g', 'i', 'm', 's', 'u' and 'y'");
     }
   }
-  return [..."gimsu"].filter((flag) => tsw$isFlag(flags, flag)).join("");
+  if (flags.includes("y") && !flags.includes("g")) {
+    throw new Error("the flag 'y' goes together with 'g': 'gy'");
+  }
+  return [..."gimsuy"].filter((flag) => tsw$isFlag(flags, flag)).join("");
 }
 
 function tsw$scanned(r: tsw$PatternText): void {
@@ -1355,7 +1358,7 @@ function tsw$compiled(text: string, given: string): tsw$RegExp {
     room: [],
     entry,
     first: first === null ? -1 : tsw$setKept(p, first),
-    anchored: tsw$starts(p, entry),
+    anchored: flags.includes("y") || tsw$starts(p, entry),
     refers: p.refers,
     marks: p.marks,
     slots: r.names.length * 2 + 2,
@@ -1716,7 +1719,11 @@ function tsw$foundAny(p: tsw$RegExp, s: string, from: i64, spots: i64[] | null):
   let start: i64 = from;
   let end: i64 = -1;
   while (true) {
-    if (m.first >= 0) {
+    if (m.first >= 0 && m.anchored) {
+      if (tsw$fits(m, m.first, s, start) === 0) {
+        break;
+      }
+    } else if (m.first >= 0) {
       start = tsw$run(m.sets, m.first, s, start, 0);
       if (start >= size) {
         break;
