@@ -527,7 +527,20 @@ ready and throws in its `[result]` import.
     (`StmtKind::Close`).
     `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
-    out in the data section. `typenames.rs`
+    out in the data section. A constant that it cannot evaluate, one set by a
+    call, is run while the program compiles: `check/computed.rs` checks its value
+    as the body of a function without parameters, and so is a number or a text
+    that is more than a literal, which every use then reads by name.
+    `write/trial.rs` writes a trial module that holds only what those constants
+    need, runs it with wasmi, one constant after another in the order of the
+    text, and tells what throws, stops, takes too long or asks the
+    host; `write/ran.rs` reads each value back out of the trial's memory by its
+    type, and `write/still.rs` finds what in it would change later and is refused.
+    The values then go into the data section as written ones do, and the
+    functions that only they called are not in the module.
+    `Texts` (`files/mod.rs`) has what the errors of these runs need, since they
+    come after the check.
+    `typenames.rs`
     puts a type's name together and takes it apart (`Cell<[i64, i64][]>`), for
     the compiler, a world and `tsw-host` alike. Without the feature the
     crate keeps only what a module's reader needs, with no parser: `Wit`,
@@ -1598,6 +1611,19 @@ that `crates/harness/package-lock.json` pins.
   host answers later, and the errors for a `let` used by a function that
   goes to the host and a nullable value called unchecked; an async value held in a
   variable is handed to the host, kept, started and completed.
+- `crates/tsw/tests/worked_out.rs`: constants set by a call: one that throws,
+  stops, takes too long or too much memory, asks the host or uses what stands
+  below it, each with its line and in several files, values that would change
+  later, methods that only read a constant, and the size of a module.
+  `crates/tsw-host/tests/worked_out.rs`: on wasmi and on wasmtime, such values
+  given to the host, constant functions in a kept function, after an `await` and a
+  compaction, the memory of a loop and the place of a stop.
+  `crates/harness/tests/worked_out.rs`: what a call gives as a constant is what it
+  gives while the program runs, over the functions of generated programs, and
+  the constants of generated programs with objects, maps, records, dates and
+  JSON stay the same when each one comes from a call. `TSW_WORKED_CASES` sets how
+  many programs and `TSW_WORKED_FROM` the first seed.
+  `tests/corpus/worked_out*.ts` run them against Node.
 - `crates/tsw/tests/lent_values.rs`: a constant given to a function that only
   reads it, in every form of a function, what changes or keeps it with the line
   that the error names, what the call gives back, circles, and that the module

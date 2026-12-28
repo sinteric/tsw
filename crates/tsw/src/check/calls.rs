@@ -73,6 +73,12 @@ impl<'s> Check<'s> {
             Expression::StaticMemberExpression(m) => self.method_call(c, m, &args, exp),
             Expression::Identifier(id) => match self.lookup(id)? {
                 Some(Name::Bad) => Err(Fail::Told),
+                None if self.const_at(&id.name).is_some() => {
+                    if c.type_arguments.is_some() {
+                        return no_type_args(c.span, &format!("`{}`", id.name));
+                    }
+                    self.value_called(c, callee, &args)
+                }
                 None => {
                     self.surely_called(c)?;
                     self.top_call(c, id.name.as_str(), &args, exp)
@@ -111,12 +117,19 @@ impl<'s> Check<'s> {
                     self.call_value(f, callee, &args, vec![], c.span)
                 }
             },
-            _ => {
-                let f = self.expr(callee, None)?;
-                let f = self.called(c, f)?;
-                self.call_value(f, callee, &args, vec![], c.span)
-            }
+            _ => self.value_called(c, callee, &args),
         }
+    }
+
+    fn value_called(
+        &mut self,
+        c: &'s CallExpression<'s>,
+        callee: &'s Expression<'s>,
+        args: &Args<'s>,
+    ) -> C<Expr> {
+        let f = self.expr(callee, None)?;
+        let f = self.called(c, f)?;
+        self.call_value(f, callee, args, vec![], c.span)
     }
 
     pub(crate) fn callable(&self, f: &Expr, callee: &'s Expression<'s>) -> C<usize> {
@@ -162,6 +175,7 @@ impl<'s> Check<'s> {
             fills: fills.as_ref(),
             ps: &sig.params,
             runs: self.runs_named(callee),
+            on: None,
         };
         let out = self.arguments(&to, args, early, span)?;
         let ty = self.lent_result(&out.gives, sig.ret.clone());
@@ -453,7 +467,6 @@ impl<'s> Check<'s> {
         let generic = class.and_then(|ci| Some(self.generic_of(ci, method)?.0));
         if let Some(own) = generic {
             self.private_ok(ot, method, m.span)?;
-            self.method_may_change(ot, m.span)?;
             let key = self.method_key(own, method);
             let written = c.type_arguments.as_deref();
             let around = Around { on: None, exp };
@@ -466,7 +479,6 @@ impl<'s> Check<'s> {
         };
         let target = Target::Func(md.func);
         self.private_ok(ot, method, m.span)?;
-        self.method_may_change(ot, m.span)?;
         Ok(self.called_method(target, vec![]))
     }
 
@@ -477,20 +489,6 @@ impl<'s> Check<'s> {
             fills: self.fills_of(target),
             early,
         }
-    }
-
-    pub(crate) fn method_may_change(&self, ot: &Ty, span: Span) -> C<()> {
-        if ot.readonly() {
-            return fail(
-                span,
-                "readonly-no-change",
-                format!(
-                    "{} is readonly, and a method may change it: call methods on a value that is not readonly",
-                    self.name(ot)
-                ),
-            );
-        }
-        Ok(())
     }
 
     fn class_method(
@@ -518,6 +516,7 @@ impl<'s> Check<'s> {
         let shown = format!("`{method}`");
         let ps = &sig.params;
         let to = Callee::value(&shown, fills.as_ref(), ps).of(called.target);
+        let to = to.on(&on.ty);
         let rest = self.arguments(&to, args, called.early, c.span)?;
         let ty = self.lent_result(&rest.gives, gives.ty);
         let out = std::iter::once(on).chain(rest.values).collect();

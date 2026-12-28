@@ -1,4 +1,4 @@
-use oxc_ast::ast::{CallExpression, Expression, UnaryOperator};
+use oxc_ast::ast::{CallExpression, Expression, UnaryExpression, UnaryOperator};
 use oxc_span::{GetSpan, Span};
 
 use crate::decops::MAX_SCALE;
@@ -130,6 +130,31 @@ impl<'s> Check<'s> {
             ),
             fix,
         )
+    }
+
+    pub(crate) fn no_plus<T>(&mut self, u: &'s UnaryExpression<'s>) -> C<T> {
+        let x = self.expr(&u.argument, None)?;
+        let text = self.text(unparen(&u.argument).span());
+        let there = *x.ty.there() == x.ty;
+        let (rule, says, fix) = match x.ty.there() {
+            Ty::Num(_) => (
+                "known-operator",
+                "`+` before a number changes nothing: leave it out".to_owned(),
+                self.text(u.argument.span()).to_owned(),
+            ),
+            Ty::Str | Ty::Lits(_) => (
+                "strict-parse",
+                format!(
+                    "`+` does not read a number out of text: `parseF64({text})` reads a whole string, and gives `null` when it is not a number"
+                ),
+                format!("parseF64({text})"),
+            ),
+            t => {
+                let says = format!("`+` does not make a number of {}", self.name(t));
+                return fail(u.span, "known-operator", says);
+            }
+        };
+        fail_fix(u.span, rule, says, there.then_some((u.span, fix)))
     }
 
     pub(crate) fn fixed_call(

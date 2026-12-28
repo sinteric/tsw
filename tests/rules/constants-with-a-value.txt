@@ -1,0 +1,1 @@
+7:15: a constant needs a value, and this gives none [constants-with-a-value]

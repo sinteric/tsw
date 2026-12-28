@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use oxc_span::Span;
 use wasm_encoder::{CustomSection, Encode, Section};
 
-use crate::sites::{SECTION, TrapKind, TrapSite, site_value};
+use crate::sites::{KIND_BITS, SECTION, TrapKind, TrapSite, site_value};
 
 #[derive(Default)]
 pub(crate) struct SiteTable {
@@ -20,6 +20,11 @@ impl SiteTable {
         let i = site_value(self.list.len(), kind);
         self.ids.insert((span, kind), i);
         i
+    }
+
+    pub(crate) fn span(&self, site: u32) -> Option<Span> {
+        let i = ((site >> KIND_BITS) as usize).checked_sub(1)?;
+        self.list.get(i).map(|(span, _)| *span)
     }
 
     pub(crate) fn resolve(&self, src: &str) -> Vec<TrapSite> {

@@ -743,12 +743,9 @@ impl<'s> Check<'s> {
         };
         let mut on = match on_this {
             Some(at) => self.this_value(at)?,
-            None => {
-                let on = self.expr(object, None)?;
-                self.writable(object, &on.ty)?;
-                on
-            }
+            None => self.expr(object, None)?,
         };
+        self.writable(object, &on.ty)?;
         if let Some(own) = self.record_here(&on.ty, span) {
             let key = self.record_name(&on.ty, &own, name, span)?;
             let from = Origin::of(object).field(name);

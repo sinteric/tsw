@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use oxc_ast::ast::{CallExpression, Class, Expression, StaticMemberExpression, TSTypeName};
@@ -9,6 +10,7 @@ use crate::types::{FnSig, Ro, Ty};
 
 use super::generators::LIKE;
 use super::lends::Callee;
+use super::reading::Gives;
 use super::rest::Args;
 use super::{C, Check, fail, fail_fix};
 
@@ -21,6 +23,7 @@ pub(crate) struct Through {
     name: String,
     field: usize,
     sig: usize,
+    read: Option<Span>,
     pub(crate) func: FuncId,
 }
 
@@ -59,9 +62,15 @@ impl<'s> Check<'s> {
         args: &Args<'s>,
     ) -> C<(FuncId, Vec<Expr>, Rc<FnSig>)> {
         let name = m.property.name.as_str();
-        self.method_may_change(&on.ty, m.span)?;
-        let sig = Rc::clone(&self.t.fns[k]);
+        let mut sig = Rc::clone(&self.t.fns[k]);
         let func = self.through(&on.ty, name, m.span)?;
+        if on.ty.readonly() && self.read_through((func, &on.ty), m.span)? {
+            let ret = sig.ret.deep();
+            sig = Rc::new(FnSig {
+                ret,
+                ..(*sig).clone()
+            });
+        }
         let shown = format!("`{name}`");
         let to = Callee::value(&shown, None, &sig.params);
         let rest = self.arguments(&to, args, vec![], c.span)?;
@@ -109,16 +118,72 @@ impl<'s> Check<'s> {
             name: name.to_owned(),
             field,
             sig,
+            read: None,
             func,
         });
         Ok(func)
     }
 
+    fn holds_parts_of(&self, on: &Ty, ret: &Ty) -> bool {
+        let mut parts = HashSet::new();
+        self.parts_of(on, &mut parts);
+        self.holds_parts(ret, &parts)
+    }
+
+    pub(crate) fn read_through(&mut self, (func, on): (FuncId, &Ty), span: Span) -> C<bool> {
+        let at = self.through.iter().position(|t| t.func == func);
+        let at = at.expect("the call was just made");
+        let ret = self.sigs[func].ret.clone();
+        let deep = self.holds_parts_of(on, &ret);
+        for (class, own) in self.makers(&self.through[at]) {
+            let name = self.t.structs[self.t.classes[class].st].name.clone();
+            let shown = format!("`{}` of {name}", self.through[at].name);
+            let gives = self.read_method((own, &shown), on, span)?;
+            if gives != Gives::Written && !deep && ret.deep() != ret {
+                return self.gives_a_part(&shown, span);
+            }
+        }
+        self.through[at].read.get_or_insert(span);
+        Ok(deep)
+    }
+
+    fn gives_a_part<T>(&self, shown: &str, span: Span) -> C<T> {
+        fail(
+            span,
+            "readonly-no-change",
+            format!(
+                "{shown} gives a part of the object, which is readonly here: copy the object first, or give its result a readonly type where the method is declared"
+            ),
+        )
+    }
+
     pub(crate) fn fill_through(&mut self) {
+        self.read_by_all();
         for t in std::mem::take(&mut self.through) {
             let func = self.through_func(&t);
             self.done[t.func] = Some(func);
             self.passes.insert(t.func);
+        }
+    }
+
+    fn read_by_all(&mut self) {
+        for at in 0..self.through.len() {
+            let t = &self.through[at];
+            let Some(span) = t.read else { continue };
+            let on = (t.func, t.on.deep());
+            let r = loop {
+                let r = self.read_through((on.0, &on.1), span);
+                let needs = std::mem::take(&mut self.needs);
+                let jobs = needs.iter().filter_map(|f| self.open.get(f).copied());
+                let jobs: Vec<usize> = jobs.collect();
+                if r.is_ok() || jobs.is_empty() {
+                    break r;
+                }
+                for job in jobs {
+                    self.run_with_needs(job);
+                }
+            };
+            self.told(r);
         }
     }
 

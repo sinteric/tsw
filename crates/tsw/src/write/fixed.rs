@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use oxc_ast::ast::BinaryOperator as B;
+use wasm_encoder::{Ieee32, Ieee64, Instruction as I, ValType};
 
 use crate::folds;
 use crate::ir::{
@@ -32,6 +33,7 @@ pub(crate) enum Fixed {
     Held(FuncId),
     Regex(usize, usize),
     Function(FuncId),
+    Ran(usize),
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy)]
@@ -109,10 +111,19 @@ impl<'c> Out<'c> {
                 self.fixed.insert(f, v);
             }
         }
-        self.used_library();
     }
 
-    fn used_library(&mut self) {
+    pub(crate) fn left(&self) -> Vec<FuncId> {
+        let all = self.constants.iter().copied();
+        let mut left: Vec<FuncId> = all.filter(|f| !self.fixed.contains_key(f)).collect();
+        left.sort_by_key(|f| {
+            let start = self.func(*f).span.start;
+            (start < self.library, start)
+        });
+        left
+    }
+
+    pub(crate) fn used_library(&mut self) {
         let own = |f: &Func| f.span.start >= self.library;
         let mut calls = vec![];
         let mut seen: HashSet<FuncId> = HashSet::new();
@@ -124,6 +135,7 @@ impl<'c> Out<'c> {
                 add_calls(f, &mut calls);
             }
         }
+        calls.extend(self.ran.functions());
         calls.extend(self.t.wires.values().flat_map(|w| [w.out, w.into]));
         calls.extend(self.together.iter().flat_map(Together::written));
         while let Some(k) = calls.pop() {
@@ -141,6 +153,10 @@ impl<'c> Out<'c> {
         for f in self.funcs.iter().flatten().filter(|f| !constant(f)) {
             add_calls(f, &mut calls);
         }
+        let all = self.funcs.iter().enumerate();
+        let own = all.filter_map(|(k, f)| Some((k, f.as_ref()?)));
+        let own = own.filter(|(_, f)| constant(f) && f.span.start < self.library);
+        calls.extend(own.map(|(k, _)| k));
         let mut seen: HashSet<FuncId> = HashSet::new();
         while let Some(f) = calls.pop() {
             if constant(self.func(f)) && seen.insert(f) {
@@ -188,7 +204,11 @@ impl<'c> Out<'c> {
                 (None, _) => self.fixed_value(&two[1])?,
             },
             (_, Ty::Bool) => Fixed::Bits(u64::from(self.fixed_flag(x)?)),
-            (Kind::Call(f, _), _) if self.fixed.contains_key(f) => Fixed::Held(*f),
+            (Kind::Call(f, _), _) if let Some(v) = self.fixed.get(f) => match v {
+                Fixed::Bits(_) | Fixed::There(_) | Fixed::Nothing => v.clone(),
+                Fixed::Text(_) | Fixed::Dec(_) => v.clone(),
+                _ => Fixed::Held(*f),
+            },
             (Kind::Call(f, args), ty) => self.fixed_collection(*f, args, ty)?,
             (Kind::Index(on, at), Ty::Null(t, _)) => {
                 let at = self.fixed_bits(at)?;
@@ -477,7 +497,38 @@ impl<'c> Out<'c> {
         })
     }
 
-    pub(crate) fn fixed_at(&mut self, f: FuncId) -> Option<i32> {
+    pub(crate) fn fixed_read(&mut self, f: FuncId) -> bool {
+        let ty = &self.func(f).ret;
+        let v = match self.fixed.get(&f) {
+            None => return false,
+            Some(Fixed::Bits(v)) => Some(*v),
+            Some(Fixed::There(v)) if let Fixed::Bits(v) = **v => Some(v),
+            Some(Fixed::Nothing) => None,
+            Some(_) => {
+                let at = self.fixed_at(f).expect("the constant is fixed");
+                self.e(I::I32Const(at));
+                return true;
+            }
+        };
+        let Some(v) = v else {
+            for vt in ty.vals() {
+                self.zero(vt);
+            }
+            return true;
+        };
+        self.e(match ty.vals()[0] {
+            ValType::I64 => I::I64Const(v as i64),
+            ValType::F64 => I::F64Const(Ieee64::new(v)),
+            ValType::F32 => I::F32Const(Ieee32::new(v as u32)),
+            _ => I::I32Const(v as i32),
+        });
+        if ty.slots() == 2 {
+            self.e(I::I32Const(1));
+        }
+        true
+    }
+
+    fn fixed_at(&mut self, f: FuncId) -> Option<i32> {
         if let Some(at) = self.fixed_places.get(&f) {
             return Some(*at);
         }
@@ -487,25 +538,35 @@ impl<'c> Out<'c> {
         Some(at)
     }
 
-    fn made_room(&mut self, st: usize) -> usize {
+    pub(crate) fn made_room(&mut self, st: usize) -> usize {
         let tid = self.tid_of(&Ty::Struct(st, Ro::Mut));
         let at = self.room(HEAD as usize + self.struct_size(st) as usize);
         self.data[at..at + 4].copy_from_slice(&tid.to_le_bytes());
         at + HEAD as usize
     }
 
-    fn function_place(&mut self, f: FuncId) -> usize {
+    pub(crate) fn function_room(&mut self, f: FuncId, slots: u32) -> usize {
         let slot = self.fn_at[f].slot.expect("a function value has a slot") as i32;
-        let at = self.room(HEAD as usize + 8);
+        let at = self.room(HEAD as usize + 8 + 8 * slots as usize);
         self.data[at..at + 4].copy_from_slice(&(ENV_TID + slot).to_le_bytes());
         self.data[at + HEAD as usize..][..4].copy_from_slice(&slot.to_le_bytes());
         at + HEAD as usize
     }
 
-    fn room(&mut self, bytes: usize) -> usize {
+    pub(crate) fn room(&mut self, bytes: usize) -> usize {
         let at = self.data.len().next_multiple_of(8);
         self.data.resize(at + bytes, 0);
         at
+    }
+
+    pub(crate) fn list_room(&mut self, el: &Ty, n: usize) -> (usize, usize) {
+        let head = self.room(16);
+        let data = self.room(n << el.elem_shift());
+        let n = (n as u32).to_le_bytes();
+        self.data[head..head + 4].copy_from_slice(&n);
+        self.data[head + 4..head + 8].copy_from_slice(&n);
+        self.data[head + 8..head + 12].copy_from_slice(&(data as u32).to_le_bytes());
+        (head, data)
     }
 
     pub(crate) fn word_of(&mut self, v: &Fixed, t: &Ty) -> u64 {
@@ -517,6 +578,7 @@ impl<'c> Out<'c> {
             return *at;
         }
         let at = self.new_word(v, t);
+        self.placed(v, at);
         if let Some(thing) = thing {
             self.things.insert(thing, (v.clone(), at));
         }
@@ -533,7 +595,8 @@ impl<'c> Out<'c> {
             }
             Fixed::Nothing => 0,
             Fixed::Regex(r, st) => self.regex_place(*r, *st) as u64,
-            Fixed::Function(f) => self.function_place(*f) as u64,
+            Fixed::Function(f) => self.function_room(*f, 0) as u64,
+            Fixed::Ran(i) => self.ran_place(*i) as u64,
             Fixed::There(v) => self.word_of(v, t),
             Fixed::Held(f) => {
                 let at = self.fixed_at(*f);
@@ -557,12 +620,7 @@ impl<'c> Out<'c> {
                     Ty::Null(t, _) => super::stmt::element(t),
                     t => super::stmt::element(t),
                 };
-                let n = (all.len() as u32).to_le_bytes();
-                let head = self.room(16);
-                let data = self.room(all.len() << el.elem_shift());
-                self.data[head..head + 4].copy_from_slice(&n);
-                self.data[head + 4..head + 8].copy_from_slice(&n);
-                self.data[head + 8..head + 12].copy_from_slice(&(data as u32).to_le_bytes());
+                let (head, data) = self.list_room(el, all.len());
                 for (i, v) in all.iter().enumerate() {
                     self.put_fixed(v, el, data + (i << el.elem_shift()));
                 }
@@ -571,7 +629,7 @@ impl<'c> Out<'c> {
         }
     }
 
-    fn put_fixed(&mut self, v: &Fixed, t: &Ty, at: usize) {
+    pub(crate) fn put_fixed(&mut self, v: &Fixed, t: &Ty, at: usize) {
         let inner = match t {
             Ty::Null(t, _) => t,
             t => t,

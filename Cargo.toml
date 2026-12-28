@@ -62,7 +62,7 @@ regex-syntax = { version = "0.8.12", default-features = false, features = ["std"
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 wasm-encoder = "0.264"
 wasmparser = "0.264"
-wasmi = "2"
+wasmi = { version = "2", default-features = false, features = ["auto-dispatch", "memory64", "stable", "std", "validate"] }
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [profile.release]

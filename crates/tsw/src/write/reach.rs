@@ -86,19 +86,27 @@ fn uses(checked: &Checked) -> Vec<Uses> {
     checked.funcs.iter().map(of).collect()
 }
 
+pub(crate) fn calls(checked: &Checked) -> Vec<Vec<FuncId>> {
+    uses(checked).into_iter().map(|u| u.funcs).collect()
+}
+
+pub(crate) fn reached(calls: &[Vec<FuncId>], from: Vec<FuncId>) -> HashSet<FuncId> {
+    let mut left = from;
+    let mut used: HashSet<FuncId> = left.iter().copied().collect();
+    while let Some(f) = left.pop() {
+        left.extend(calls[f].iter().filter(|g| used.insert(**g)));
+    }
+    used
+}
+
 pub(crate) fn drop_unused(checked: &mut Checked) {
     let doubtful = std::mem::take(&mut checked.doubtful);
     if doubtful.is_empty() {
         return;
     }
-    let uses = uses(checked);
-    let mut left: Vec<FuncId> = (0..uses.len()).collect();
-    left.retain(|f| !doubtful.contains(f));
-    let mut used: HashSet<FuncId> = left.iter().copied().collect();
-    while let Some(f) = left.pop() {
-        let more = uses[f].funcs.iter().filter(|g| used.insert(**g));
-        left.extend(more);
-    }
+    let calls = calls(checked);
+    let from = (0..calls.len()).filter(|f| !doubtful.contains(f)).collect();
+    let used = reached(&calls, from);
     for f in doubtful.difference(&used) {
         checked.funcs[*f] = None;
     }

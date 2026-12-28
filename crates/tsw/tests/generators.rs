@@ -181,7 +181,15 @@ fn a_generator_stays_in_the_program() {
     let taken = "declare function send(g: Generator<i64>): void;\n";
     assert_eq!(errors(taken), ["1:23 stays-in-program"]);
     let given = "export function* run(): Generator<i64> { yield 1; }\n";
-    assert_eq!(errors(given), ["1:23 stays-in-program"]);
+    assert_eq!(errors(given), ["1:18 stays-in-program"]);
+    let Err(e) = tsw::compile(given) else {
+        panic!("compiles");
+    };
+    let fixed = e.fix.as_ref().and_then(|fix| fix.apply(given));
+    assert_eq!(
+        fixed.as_deref(),
+        Some("function* run(): Generator<i64> { yield 1; }\n")
+    );
 }
 
 #[test]

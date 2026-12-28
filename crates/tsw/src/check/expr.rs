@@ -209,7 +209,7 @@ impl<'s> Check<'s> {
         fail(id.span, "known-name", why)
     }
 
-    fn const_at(&self, name: &str) -> Option<usize> {
+    pub(crate) fn const_at(&self, name: &str) -> Option<usize> {
         if self.gcx.get(name).is_some() {
             return None;
         }
@@ -438,6 +438,7 @@ impl<'s> Check<'s> {
                 Ok(Expr::new(Kind::Flip(Box::new(x)), ty, u.span))
             }
             UnaryOperator::Typeof => self.typeof_value(u),
+            UnaryOperator::UnaryPlus => self.no_plus(u),
             _ => fail(
                 u.span,
                 "known-operator",

@@ -7,6 +7,7 @@ use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::R;
 use crate::check::{Checked, Together};
+use crate::files::Texts;
 use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stands, Stmt};
 use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::regex::Regex;
@@ -46,16 +47,19 @@ mod order;
 mod origins;
 mod places;
 mod plan;
+mod ran;
 pub(crate) mod reach;
 mod regexes;
 mod shape;
 mod sort;
 mod steps;
+mod still;
 mod stmt;
 mod strings;
 mod tables;
 mod throws;
 mod together;
+mod trial;
 mod values;
 mod wires;
 
@@ -69,8 +73,10 @@ use lits::{LitIds, lit_ids};
 use origins::Origins;
 use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
+use ran::Ran;
 use shape::Sig;
 use throws::Throws;
+use trial::Trial;
 
 pub(crate) struct Out<'c> {
     pub(crate) t: Types,
@@ -102,6 +108,8 @@ pub(crate) struct Out<'c> {
     fixed_room: Cell<usize>,
     pub(crate) fixed_places: HashMap<FuncId, i32>,
     pub(crate) things: HashMap<Thing, (Fixed, u64)>,
+    pub(crate) ran: Ran,
+    trial: Option<Trial<'c>>,
     pub(crate) sites: SiteTable,
     pub(crate) cur_span: Span,
     pub(crate) imports: Vec<Import>,
@@ -174,97 +182,122 @@ fn any_changes(funcs: &[Option<Func>]) -> bool {
     shapes.any(|s| matches!(s, Shape::Value { changes: true, .. }))
 }
 
-pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool) -> R<Written> {
-    let crossing = Crossing::of(checked);
-    let (places, widenings) = Places::of(checked, &crossing);
-    let mut out = Out {
-        t: checked.types.clone(),
-        hosts: &checked.hosts,
-        funcs: &checked.funcs,
-        spaces: &checked.spaces,
-        types: vec![],
-        strings: HashMap::new(),
-        data: vec![0; STACK_AT as usize],
-        call_stack,
-        library,
-        caller: None,
-        in_library: false,
-        uses_dec: false,
-        uses_numparse: false,
-        uses_ftos: false,
-        uses_case: false,
-        order_at: None,
-        uses_inbox: false,
-        regexes: &checked.regexes,
-        regex_slots: vec![],
-        regex_at: HashMap::new(),
-        lit_ids: lit_ids(&checked.types),
-        lit_texts: None,
-        places,
-        constants: HashSet::new(),
-        library_used: HashSet::new(),
-        fixed: HashMap::new(),
-        fixed_room: Cell::new(fixed::FIXED_ROOM),
-        fixed_places: HashMap::new(),
-        things: HashMap::new(),
-        sites: SiteTable::default(),
-        cur_span: Span::default(),
-        imports: vec![],
-        wit_imports: vec![],
-        boundary: BTreeMap::new(),
-        host_at: vec![],
-        crossing: Rc::new(crossing),
-        call_hosts: HashMap::new(),
-        call_fns: HashMap::new(),
-        trees: Trees::default(),
-        keep_idx: None,
-        any_changes: any_changes(&checked.funcs),
-        fb: 0,
-        fn_at: vec![],
-        n_lifts: 0,
-        calls_values: false,
-        env_ptrs: vec![],
-        tids: vec![],
-        tid_at: HashMap::new(),
-        code: vec![],
-        locals: vec![],
-        n_params: 0,
-        ck: None,
-        labels: vec![],
-        depth: 0,
-        finals: vec![],
-        throws: Throws::default(),
-        error_tid: 0,
-        together: checked.together,
-        passes: &checked.passes,
-        stands: &checked.stands,
-        origins: Origins::none(),
-        woken: vec![],
-        wakes: 0,
-        ret: Ty::Void,
-        func: None,
-        vars: vec![],
-        shown: vec![],
-        in_lams: 0,
-        asy: None,
-        guarded: false,
-        body_span: None,
-        made: None,
-    };
-    if call_stack {
-        let slots = STACK_SLOTS as usize * 4;
-        out.data.resize(STACK_AT as usize + slots, 0);
+pub(crate) fn write(
+    checked: &mut Checked,
+    (library, call_stack): (u32, bool),
+    at: &Texts<'_>,
+) -> R<Written> {
+    let (mut out, widenings) = Out::new(checked, library, call_stack);
+    out.fix_constants();
+    let left = out.left();
+    if left.is_empty() {
+        return out.written(checked, at.src, widenings);
     }
-    let wasm = out.program(checked)?;
-    Ok(Written {
-        wasm,
-        interface: out.interface(checked),
-        sites: out.sites.resolve(src),
-        widenings,
-    })
+    let fixed = std::mem::take(&mut out.fixed);
+    let ran = trial::work_out(checked, fixed, &left, (library, at))?;
+    let (mut out, _) = Out::new(checked, library, call_stack);
+    (out.fixed, out.ran) = ran;
+    out.written(checked, at.src, widenings)
 }
 
 impl<'c> Out<'c> {
+    fn new(checked: &'c Checked, library: u32, call_stack: bool) -> (Out<'c>, Widenings) {
+        let crossing = Crossing::of(checked);
+        let (places, widenings) = Places::of(checked, &crossing);
+        let mut out = Out {
+            t: checked.types.clone(),
+            hosts: &checked.hosts,
+            funcs: &checked.funcs,
+            spaces: &checked.spaces,
+            types: vec![],
+            strings: HashMap::new(),
+            data: vec![0; STACK_AT as usize],
+            call_stack,
+            library,
+            caller: None,
+            in_library: false,
+            uses_dec: false,
+            uses_numparse: false,
+            uses_ftos: false,
+            uses_case: false,
+            order_at: None,
+            uses_inbox: false,
+            regexes: &checked.regexes,
+            regex_slots: vec![],
+            regex_at: HashMap::new(),
+            lit_ids: lit_ids(&checked.types),
+            lit_texts: None,
+            places,
+            constants: HashSet::new(),
+            library_used: HashSet::new(),
+            fixed: HashMap::new(),
+            fixed_room: Cell::new(fixed::FIXED_ROOM),
+            fixed_places: HashMap::new(),
+            things: HashMap::new(),
+            ran: Ran::of(vec![]),
+            trial: None,
+            sites: SiteTable::default(),
+            cur_span: Span::default(),
+            imports: vec![],
+            wit_imports: vec![],
+            boundary: BTreeMap::new(),
+            host_at: vec![],
+            crossing: Rc::new(crossing),
+            call_hosts: HashMap::new(),
+            call_fns: HashMap::new(),
+            trees: Trees::default(),
+            keep_idx: None,
+            any_changes: any_changes(&checked.funcs),
+            fb: 0,
+            fn_at: vec![],
+            n_lifts: 0,
+            calls_values: false,
+            env_ptrs: vec![],
+            tids: vec![],
+            tid_at: HashMap::new(),
+            code: vec![],
+            locals: vec![],
+            n_params: 0,
+            ck: None,
+            labels: vec![],
+            depth: 0,
+            finals: vec![],
+            throws: Throws::default(),
+            error_tid: 0,
+            together: checked.together,
+            passes: &checked.passes,
+            stands: &checked.stands,
+            origins: Origins::none(),
+            woken: vec![],
+            wakes: 0,
+            ret: Ty::Void,
+            func: None,
+            vars: vec![],
+            shown: vec![],
+            in_lams: 0,
+            asy: None,
+            guarded: false,
+            body_span: None,
+            made: None,
+        };
+        if call_stack {
+            let slots = STACK_SLOTS as usize * 4;
+            out.data.resize(STACK_AT as usize + slots, 0);
+        }
+        (out, widenings)
+    }
+
+    fn written(mut self, checked: &'c Checked, src: &str, widenings: Widenings) -> R<Written> {
+        self.used_library();
+        let wasm = self.program(checked)?;
+        Ok(Written {
+            wasm,
+            interface: self.interface(checked),
+            sites: self.sites.resolve(src),
+            widenings,
+        })
+    }
+
     fn program(&mut self, checked: &'c Checked) -> R<Vec<u8>> {
         let mut exports = self.plan(&checked.exports);
         self.throws = Throws::of(checked, self.call_hosts.keys().copied());
@@ -307,7 +340,9 @@ impl<'c> Out<'c> {
             bodies.push(b);
         }
         let mut next = base + types.len() as u32;
-        for (n, t, b) in self.call_exports() {
+        let mut more = self.call_exports();
+        more.extend(self.makers());
+        for (n, t, b) in more {
             types.push(t);
             bodies.push(b);
             exports.push((n, next));
@@ -433,6 +468,7 @@ impl<'c> Out<'c> {
     fn body(&mut self, f: FuncId) -> (Sig, WFunction) {
         let func = self.func(f);
         self.open_fn(f, 0, 0);
+        self.runs_after(f);
         let throws = self.throws.func(f);
         self.may_throw(throws);
         if let Shape::Ctor { this } = func.shape {

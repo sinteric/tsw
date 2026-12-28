@@ -101,7 +101,7 @@ fn print(
     Ok(p.out)
 }
 
-pub(crate) fn exports(iface: &Interface) -> Vec<Export> {
+pub fn exports(iface: &Interface) -> Vec<Export> {
     let mut out = vec![];
     for item in &iface.exports {
         let func = &item.func;

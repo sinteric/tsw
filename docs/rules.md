@@ -4213,19 +4213,21 @@ export function label(x: f64): string {
 }
 ```
 
-- Its value is built from literals, `as const`, `null`, `decimal("...")`, the
-  constants above it, the operators, templates, `cond ? a : b`, field reads,
-  `STEPS[0]` and `RANGE["lo"]`, object and array literals and copies,
-  `[...A, 4]` and `{ ...O, x: 1 }`, and `new Map(...)` and `new Set(...)` of
-  these. Any other call and `new` are not constant values.
+- Its value may be anything that a function of the program could give, a call,
+  a `new` or a loop inside a function included: `const PRIMES = sieve(1000)`,
+  `const BY_ID = new Map(ROWS.map((r) => [r.id, r] as const))`. The compiler
+  works it out while the program compiles, and the module holds the finished
+  value, so loading the module and reading the constant cost nothing more. See
+  [Constants from calls](#constants-from-calls).
 - `const area = (w: i64, h: i64) => w * h;` declares a function, the same as
   `function area(w: i64, h: i64) { return w * h; }`, and `export const` gives
   it to the host.
 - It takes the type written on it. With no type, a number is `i64` and a
   number with a point is `f64`, as for a local `const`, and it becomes a
   `number` in the same way.
-- A constant uses only the constants above it, as in JavaScript, where a
-  constant read before its line stops the module.
+- A constant uses only what is declared above it, and functions written with
+  `function`, as in JavaScript, where a constant read before its line stops
+  the module.
 - A test of a constant holds after it as for a local one,
   `if (TITLE === null) return 0;`, and for the fields of a constant too. It
   holds in the arrow functions made there, but not in a `function` made there,
@@ -4233,12 +4235,52 @@ export function label(x: f64): string {
 - An object or array constant is readonly all the way down: `STEPS` above is
   a `readonly i64[]` and `RANGE` a `Readonly<Range>`. See
   [Readonly values](#readonly-values) for what that allows.
-- An object or array constant is made when the program is compiled and sits
-  ready in the module's memory, so a use of it builds nothing. Two kinds are
-  made at each use instead: one whose value would stop the program, like
-  `9223372036854775807 + 1`, which stops where it is used, and one whose
-  copies and templates come to more than a million elements and characters
-  in the whole program.
+- An object or array constant is one object for the whole life of the module,
+  and a use of it builds nothing.
+
+### Constants from calls
+
+A constant may be the result of a call. The compiler runs the call itself, once,
+in the order of the text, and writes what it gives into the module:
+
+```ts example
+type Unit = { id: string; size: number };
+
+function units(): Unit[] {
+  const out: Unit[] = [];
+  for (const [i, id] of ["mm", "cm", "dm", "m"].entries()) {
+    out.push({ id, size: 10 ** i });
+  }
+  return out;
+}
+
+const UNITS = units();
+const SIZE = new Map(UNITS.map((u) => [u.id, u.size] as const));
+const HALF = Math.round(UNITS.length / 2);
+
+const scaled = (by: number) => (x: number) => x * by;
+const DOUBLED = scaled(2);
+
+export function size(id: string): number {
+  return DOUBLED(SIZE.get(id) ?? 0) + HALF;
+}
+```
+
+- The value is the one that the call gives in the running program, on every
+  engine, since the compiler runs the same wasm.
+- The functions that only constants use are not in the module.
+- The call has no host: no clock, no data and no `console`. A call that asks for
+  one is an error, `constants-without-host`.
+- A call that throws, stops, or needs more than the compiler gives is an error at
+  the constant, `constants-that-finish`. The compiler gives all constants of a
+  program together 10 million rounds of loops and calls, a billion steps of
+  wasm, 256 MiB of memory and calls nested 10,000 deep, and their finished
+  values may take 4 MiB. The limits are counted, not timed, so a program
+  compiles on every machine or on none.
+- The value is readonly all the way down, and may not be one that changes by
+  itself, `constants-that-stay`.
+- A constant that is a literal, `const LIMIT = 10`, has its value from the
+  start, so a function that a constant above it calls may read it already.
 
 ### `no-module-variables`
 
@@ -4259,28 +4301,33 @@ export function add(total: i64, n: i64): i64 {
 }
 ```
 
-### `constants-from-literals`
+### `constants-with-a-value`
 
-A module constant is built from literals, functions and the constants above it.
-Compute anything else inside a function. A function in one, alone or in a table
-such as `{ add: (a: i64, b: i64) => a + b }`, runs when it is called, so it may
-use every function and constant of the module.
+A constant names a value, so a call that gives none cannot be one.
 
-```ts reject constants-from-literals
-function base(): i64 {
-  return 10;
+```ts reject constants-with-a-value
+function check(n: i64): void {
+  if (n < 0) {
+    throw new Error("below zero");
+  }
 }
 
-const LIMIT = base() * 2;
+const LIMIT = check(10);
 
 export function cap(n: i64): i64 {
-  return n > LIMIT ? LIMIT : n;
+  return n > 10 ? 10 : n;
 }
 ```
 
-```ts fix constants-from-literals
-const BASE = 10;
-const LIMIT = BASE * 2;
+```ts fix constants-with-a-value
+function checked(n: i64): i64 {
+  if (n < 0) {
+    throw new Error("below zero");
+  }
+  return n;
+}
+
+const LIMIT = checked(10);
 
 export function cap(n: i64): i64 {
   return n > LIMIT ? LIMIT : n;
@@ -4289,7 +4336,10 @@ export function cap(n: i64): i64 {
 
 ### `constants-above`
 
-A constant uses only the constants declared above it.
+A constant uses only what is declared above it: constants, classes and
+functions written as `const f = () => ..`. A function written with `function`
+may stand anywhere, but what it uses while the constant is worked out must stand
+above the constant too.
 
 ```ts reject constants-above
 const LIMIT = BASE * 2;
@@ -4306,6 +4356,104 @@ const LIMIT = BASE * 2;
 
 export function cap(n: i64): i64 {
   return n > LIMIT ? LIMIT : n;
+}
+```
+
+### `constants-without-host`
+
+A constant is worked out while the program compiles, and the host is not there
+yet. Ask the host inside a function.
+
+```ts reject constants-without-host
+declare function getNum(id: i64): i64;
+
+const START = getNum(1);
+
+export function since(t: i64): i64 {
+  return t - START;
+}
+```
+
+```ts fix constants-without-host
+declare function getNum(id: i64): i64;
+
+export function since(t: i64): i64 {
+  return t - getNum(1);
+}
+```
+
+### `constants-that-finish`
+
+A call that a constant makes must come to its end: it may not throw, stop, or
+take longer or more memory than the compiler gives it. The error names the line
+where the call ended.
+
+```ts reject constants-that-finish
+function share(of: i64, parts: i64): i64 {
+  if (parts === 0) {
+    throw new Error("no parts");
+  }
+  return idiv(of, parts);
+}
+
+const EACH = share(12, 0);
+
+export function each(n: i64): i64 {
+  return EACH * n;
+}
+```
+
+```ts fix constants-that-finish
+function share(of: i64, parts: i64): i64 {
+  if (parts === 0) {
+    throw new Error("no parts");
+  }
+  return idiv(of, parts);
+}
+
+const EACH = share(12, 4);
+
+export function each(n: i64): i64 {
+  return EACH * n;
+}
+```
+
+### `constants-that-stay`
+
+A constant never changes, so it holds nothing that changes by itself: no
+function that changes a variable which it keeps, or hands out a list that it
+keeps and that may be changed, no generator and no walk over a map. Such a value
+is made inside a function. A function that only reads what it keeps is a
+constant like any other.
+
+```ts reject constants-that-stay
+function counter(): () => i64 {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+const NEXT = counter();
+
+export function first(): i64 {
+  return NEXT();
+}
+```
+
+```ts fix constants-that-stay
+function counter(): () => i64 {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+export function first(): i64 {
+  const next = counter();
+  return next();
 }
 ```
 
@@ -4409,7 +4557,8 @@ export function top(a: f64, b: f64): f64 {
 ### `default-from-literals`
 
 A default is filled in where the function is called, so it is built from
-literals and module constants. Compute anything else inside the function.
+literals and module constants. Compute anything else inside the function, or in
+a module constant.
 
 ```ts reject default-from-literals
 function scaled(x: i64, by: i64 = x * 2): i64 {
@@ -5036,9 +5185,10 @@ export function run(n: i64): i64 {
 
 ### `readonly-no-change`
 
-`push`, a field write and an index write do not work on a readonly value. A
-local that holds a constant is readonly too: copy the constant where the
-local is made.
+`push`, a field write and an index write do not work on a readonly value, and
+neither does a method that changes its object. A method that only reads it does,
+`SHAPE.area()`. A local that holds a constant is readonly too: copy the constant
+where the local is made.
 
 ```ts reject readonly-no-change
 const SIZES: i64[] = [1, 2, 4];

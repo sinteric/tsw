@@ -106,7 +106,6 @@ impl<'s> Check<'s> {
             return Ok(None);
         };
         self.private_ok(ot, member, span)?;
-        self.method_may_change(ot, span)?;
         Ok(Some(func))
     }
 
@@ -120,7 +119,9 @@ impl<'s> Check<'s> {
         };
         self.getters.insert(span);
         let gives = self.result_of(Target::Func(func))?;
-        Ok(Expr::new(Kind::Call(func, vec![on]), gives.ty, span).with(gives.known))
+        let read = self.read_method((func, &format!("the getter `{name}`")), &on.ty, span)?;
+        let ty = self.lent_result(&read, gives.ty);
+        Ok(Expr::new(Kind::Call(func, vec![on]), ty, span).with(gives.known))
     }
 
     pub(crate) fn setter_spot(&self, on: Expr, name: &'s str, span: Span) -> C<Spot<'s>> {

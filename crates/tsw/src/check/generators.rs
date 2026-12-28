@@ -103,13 +103,14 @@ impl<'s> Check<'s> {
         let class = self.t.class_of(&x.ty);
         let found = class.and_then(|ci| self.method_of(ci, WALK));
         let func = found.expect("the class has the method").1.func;
-        self.method_may_change(&x.ty, x.span)?;
         let gives = self.result_of(Target::Func(func))?;
         let span = x.span;
-        Ok(Expr::new(Kind::Call(func, vec![x]), gives.ty, span))
+        let read = self.read_method((func, "a loop over it"), &x.ty, span)?;
+        let ty = self.lent_result(&read, gives.ty);
+        Ok(Expr::new(Kind::Call(func, vec![x]), ty, span))
     }
 
-    fn given_by(&self, t: &Ty) -> Option<Ty> {
+    pub(crate) fn given_by(&self, t: &Ty) -> Option<Ty> {
         let own = match t {
             Ty::Struct(..) => self.t.own(t)?,
             _ => return None,

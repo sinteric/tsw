@@ -431,6 +431,7 @@ impl<'s> Check<'s> {
             fills: Some(&defaults),
             ps: &params,
             runs: self.runs_here(k),
+            on: None,
         };
         let out = self.arguments(&to, args, early, span)?;
         let def = self.ready_local(k);
@@ -505,6 +506,10 @@ impl<'s> Check<'s> {
                     let x = self.held_as_reader(id, x, &holds(given), |s, shown, own| {
                         s.passes(&own.params, given, (shown, "but gets"), span)
                     })?;
+                    self.value_back(x, e, given, span)?
+                }
+                None if self.const_at(&id.name).is_some() => {
+                    let x = self.expr(e, None)?;
                     self.value_back(x, e, given, span)?
                 }
                 None => {
