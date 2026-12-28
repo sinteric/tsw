@@ -207,6 +207,7 @@ impl<'s> Check<'s> {
         let steps = self.reserve(
             FnSig {
                 params: vec![],
+                rest: false,
                 ret: Ty::Void,
                 asy: true,
             }

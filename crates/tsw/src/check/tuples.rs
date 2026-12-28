@@ -102,7 +102,7 @@ impl<'s> Check<'s> {
         let TSType::TSFunctionType(f) = bare(t) else {
             return None;
         };
-        if promised(&f.return_type.type_annotation).is_some() {
+        if promised(&f.return_type.type_annotation).is_some() || f.params.rest.is_some() {
             return None;
         }
         let params = f.params.items.iter();
@@ -112,6 +112,7 @@ impl<'s> Check<'s> {
         let ret = self.shaped(&f.return_type.type_annotation, env, 0);
         let sig = FnSig {
             params: params?,
+            rest: false,
             ret,
             asy: false,
         };

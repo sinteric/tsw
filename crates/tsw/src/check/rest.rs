@@ -12,7 +12,7 @@ use super::infer::Code;
 use super::lends::{Callee, Lent, Passed};
 use super::sigs::enough;
 use super::targs::Early;
-use super::{C, Check, Defaults, Fill, fail};
+use super::{C, Check, Defaults, Fill, fail, fail_fix};
 
 const RULE: &str = "rest-parameters";
 
@@ -83,6 +83,18 @@ pub(crate) fn takes_rest(fills: Option<&Defaults<'_>>) -> bool {
 impl<'s> Check<'s> {
     pub(crate) fn rest_type(&mut self, r: &'s FormalParameterRest<'s>) -> C<Ty> {
         let Some(ta) = &r.type_annotation else {
+            let shown = self.text(r.span);
+            if !shown.starts_with("...") {
+                let whole = format!("(...xs: number[]) => {shown}(...xs)");
+                return fail_fix(
+                    r.span,
+                    "function-value-type",
+                    format!(
+                        "`{shown}` takes any number of values: write the type of this place, `(...xs: number[]) => number`, or `{whole}`"
+                    ),
+                    Some((r.span, whole)),
+                );
+            }
             return fail(
                 r.span,
                 "write-types",
@@ -106,10 +118,13 @@ impl<'s> Check<'s> {
         Ok(t)
     }
 
-    pub(crate) fn fills_in(&self, code: Code<'s>) -> Vec<Fill<'s>> {
-        let ps = code.params();
-        let rest = ps.rest.iter().map(|_| Fill::Rest);
-        ps.items.iter().map(Fill::of).chain(rest).collect()
+    pub(crate) fn fills_in(&self, code: Code<'s>, (count, rest): (usize, bool)) -> Vec<Fill<'s>> {
+        let mut out: Vec<Fill<'s>> = code.params().items.iter().map(Fill::of).collect();
+        if rest {
+            out.resize(count - 1, Fill::Must);
+            out.push(Fill::Rest);
+        }
+        out
     }
 
     pub(crate) fn no_rest_value<T>(&self, name: &str, span: Span) -> C<T> {
@@ -117,14 +132,13 @@ impl<'s> Check<'s> {
             span,
             RULE,
             format!(
-                "`{name}` takes any number of values, and a function value takes a fixed number: call it inside an arrow function, `(x) => {}(x)`",
-                name
+                "`{name}` takes any number of values, and an array method gives its callback more than the element: call it inside an arrow function, `(x) => {name}(x)`",
             ),
         )
     }
 
     pub(crate) fn no_local_rest(&self, id: &'s IdentifierReference<'s>) -> C<()> {
-        let fills = self.symbol(id).and_then(|s| self.local_defaults.get(&s));
+        let fills = self.symbol(id).and_then(|s| self.fills.local.get(&s));
         if takes_rest(fills) {
             return self.no_rest_value(&id.name, id.span);
         }

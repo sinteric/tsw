@@ -94,6 +94,7 @@ impl<'s> Check<'s> {
         };
         let sig = FnSig {
             params: vec![param],
+            rest: false,
             ret,
             asy: false,
         };

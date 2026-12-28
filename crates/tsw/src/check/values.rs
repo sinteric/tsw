@@ -252,9 +252,11 @@ impl<'s> Check<'s> {
     fn lam_fn_ty(&mut self, j: usize, want: Option<usize>, at: Span) -> C<usize> {
         let def = self.fr().fns[j].clone();
         let name = self.text(at);
+        let rest = takes_rest(Some(&def.defaults));
         let Some(k) = want else {
             return Ok(self.t.fn_index(FnSig {
                 params: def.params,
+                rest,
                 ret: def.ret.ty.value(),
                 asy: false,
             }));
@@ -262,6 +264,7 @@ impl<'s> Check<'s> {
         let ft = Rc::clone(&self.t.fns[k]);
         let own = FnSig {
             params: def.params,
+            rest,
             ret: if def.written_ret {
                 def.ret.ty
             } else {
@@ -269,20 +272,22 @@ impl<'s> Check<'s> {
             },
             asy: false,
         };
+        let fills = Some(&def.defaults);
         let not = |s: &Self| {
             let (want, hint) = (s.name(&Ty::Fn(k)), s.read_hint());
-            format!("`{name}` is not {want}{hint}")
+            let least = s.may_lack(name, (&own, &ft), fills);
+            format!("`{name}` is not {want}{hint}{least}")
         };
         let shown = format!("`{name}`");
         let to = (self.runs_here(j), &shown[..]);
-        let sig = self.as_reader(to, &own, &ft.params, at, |s| {
+        let sig = self.as_reader(to, &own, &ft.given_to(&own), at, |s| {
             fail(at, "type-mismatch", not(s))
         })?;
-        let own = self.t.fn_index(sig.clone());
-        if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) && !self.goes_through(&sig, &ft) {
+        let read = self.t.fn_index(sig.clone());
+        if !self.t.read_as(&Ty::Fn(read), &Ty::Fn(k)) && !self.goes_through(&sig, &ft, fills) {
             return fail(at, "type-mismatch", not(self));
         }
-        Ok(own)
+        Ok(read)
     }
 
     fn way_at(&self, span: Span) -> Way {
@@ -335,17 +340,20 @@ impl<'s> Check<'s> {
 
     fn name_as_fn(&mut self, id: &'s IdentifierReference<'s>, k: usize) -> C<Option<Expr>> {
         let n = id.name.as_str();
-        self.no_local_rest(id)?;
         match self.lookup(id)? {
             Some(Name::Lam(j)) => {
                 let own = self.lam_fn_ty(j, Some(k), id.span)?;
+                let fills = Rc::clone(&self.fr().fns[j].defaults);
                 let x = self.lam_value(j, own, self.way_at(id.span), id.span)?;
-                Ok(Some(self.adapted(x, &Ty::Fn(k))))
+                self.adapted(x, &Ty::Fn(k), Some(&fills)).map(Some)
             }
             Some(Name::Gen(_)) => generic_value(n, id.span),
             Some(Name::Var(v)) => {
                 let x = self.var_value(&v, id.span);
-                let params = self.t.fns[k].params.clone();
+                let params = match x.ty {
+                    Ty::Fn(own) => self.t.fns[k].given_to(&self.t.fns[own]),
+                    _ => vec![],
+                };
                 let want = self.name(&Ty::Fn(k));
                 let not = |s: &mut Self, shown: &str, _: &FnSig| {
                     let hint = s.read_hint();
@@ -355,7 +363,10 @@ impl<'s> Check<'s> {
                         format!("{shown} is not {want}{hint}"),
                     )
                 };
-                self.held_as_reader(id, x, &params, not).map(Some)
+                let x = self.held_as_reader(id, x, &params, not)?;
+                let sym = self.symbol(id);
+                let fills = sym.and_then(|s| self.fills.local.get(&s).cloned());
+                self.adapted(x, &Ty::Fn(k), fills.as_ref()).map(Some)
             }
             Some(_) => Ok(None),
             None if self.const_names.contains_key(n) => Ok(None),
@@ -370,7 +381,7 @@ impl<'s> Check<'s> {
     ) -> C<FnSig> {
         match me {
             Some(_) => code.plain()?,
-            None => self.arrow_form(code)?,
+            None => self.arrow_form(code, None)?,
         }
         let mut params = vec![];
         for p in &code.params().items {
@@ -392,11 +403,13 @@ impl<'s> Check<'s> {
         }
         let ret = self.written_result(code)?.unwrap_or(Ty::Void);
         if let Some(s) = me.and_then(|b| b.symbol_id.get()) {
-            let defaults = self.fn_defaults(code, &params)?;
-            self.local_defaults.insert(s, defaults);
+            let rest = code.params().rest.is_some();
+            let defaults = self.fn_defaults(code, (&params, rest))?;
+            self.fills.local.insert(s, defaults);
         }
         Ok(FnSig {
             params,
+            rest: code.params().rest.is_some(),
             ret,
             asy: code.asy(),
         })
@@ -457,19 +470,22 @@ impl<'s> Check<'s> {
     pub(crate) fn inferred_value(
         &mut self,
         code: Code<'s>,
-        params: Vec<Ty>,
+        (params, rest): (Vec<Ty>, bool),
         hint: Option<Ty>,
     ) -> C<Expr> {
-        self.arrow_form(code)?;
         let written = self.written_result(code)?;
         let ret = written.clone().or(hint);
         let want = FnSig {
             params,
+            rest,
             ret: written.unwrap_or(Ty::Void),
             asy: code.asy(),
         };
-        let sig = self.arrow_fits(code, &want, Types::read_as)?;
-        self.lift(Lift {
+        self.arrow_form(code, Some(&want))?;
+        let own = self.any_count_of(code, &want)?;
+        let sig = self.arrow_fits(code, &own, Types::read_as)?;
+        let fills = self.fn_defaults(code, (&sig.params, sig.rest))?;
+        let x = self.lift(Lift {
             code,
             me: None,
             sig,
@@ -479,7 +495,16 @@ impl<'s> Check<'s> {
             at: code.span(),
             goal: Goal::Value,
             mark: None,
-        })
+        })?;
+        let Ty::Fn(made) = x.ty else {
+            unreachable!("an arrow is a function")
+        };
+        if own.rest == want.rest && own.params.len() == want.params.len() {
+            return Ok(x);
+        }
+        let ret = self.t.fns[made].ret.clone();
+        let asked = self.t.fn_index(FnSig { ret, ..want });
+        self.adapted(x, &Ty::Fn(asked), Some(&fills))
     }
 
     pub(crate) fn own_value(&mut self, n: &'s str, at: Span) -> C<Expr> {
@@ -491,6 +516,7 @@ impl<'s> Check<'s> {
             }
             None => self.t.fn_index(FnSig {
                 params: vec![],
+                rest: false,
                 ret: Ty::Void,
                 asy: false,
             }),
@@ -519,18 +545,17 @@ impl<'s> Check<'s> {
             return unknown_name(n, at);
         };
         self.settled(target)?;
-        if takes_rest(self.fills_of(target).as_ref()) {
-            return self.no_rest_value(n, at);
-        }
         let own = self.target_sig(target);
+        let fills = self.fills_of(target);
         let want = self.name(&Ty::Fn(k));
         let not = |s: &Self| {
             let hint = s.read_hint();
-            format!("`{n}` is not {want}{hint}")
+            let least = s.may_lack(n, (&own, &ft), fills.as_ref());
+            format!("`{n}` is not {want}{hint}{least}")
         };
         let shown = format!("`{n}`");
         let to = (Runs::of(target), &shown[..]);
-        let sig = self.as_reader(to, &own, &ft.params, at, |s| {
+        let sig = self.as_reader(to, &own, &ft.given_to(&own), at, |s| {
             fail(at, "type-mismatch", not(s))
         })?;
         let (host, asy) = (matches!(target, Target::Host(_)), sig.asy);
@@ -540,7 +565,7 @@ impl<'s> Check<'s> {
             ..sig.clone()
         });
         let as_it_is = self.t.read_as(&Ty::Fn(own), &Ty::Fn(k));
-        if !as_it_is && !self.goes_through(&sig, &ft) {
+        if !as_it_is && !self.goes_through(&sig, &ft, fills.as_ref()) {
             return fail(at, "type-mismatch", not(self));
         }
         if asy != ft.asy {
@@ -569,11 +594,10 @@ impl<'s> Check<'s> {
         }
         let func = self.named_func(n, target, own, at);
         let x = Expr::new(Kind::Closure(func), Ty::Fn(own), at);
-        Ok(if as_it_is {
-            x
-        } else {
-            self.passed_through(x, k)
-        })
+        if as_it_is {
+            return Ok(x);
+        }
+        self.passed_through(x, k, fills.as_ref())
     }
 
     fn named_func(&mut self, n: &str, target: Target, k: usize, span: Span) -> FuncId {
@@ -630,14 +654,16 @@ impl<'s> Check<'s> {
     ) -> C<Expr> {
         let ft = Rc::clone(&self.t.fns[k]);
         self.async_fits(code, k)?;
-        self.arrow_form(code)?;
+        self.arrow_form(code, Some(&ft))?;
         let again = self.sharing.recursive.contains(&code.span().start);
         let fits = if again {
             Types::read_as
         } else {
             Types::goes_as
         };
-        let sig = self.arrow_fits(code, &ft, fits)?;
+        let own = self.any_count_of(code, &ft)?;
+        let sig = self.arrow_fits(code, &own, fits)?;
+        let fills = self.fn_defaults(code, (&sig.params, sig.rest))?;
         let x = self.lift(Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
@@ -649,7 +675,7 @@ impl<'s> Check<'s> {
             goal,
             mark: None,
         })?;
-        Ok(self.adapted(x, &Ty::Fn(k)))
+        self.adapted(x, &Ty::Fn(k), Some(&fills))
     }
 
     pub(crate) fn async_fits(&self, code: Code<'s>, k: usize) -> C<()> {
@@ -678,9 +704,8 @@ impl<'s> Check<'s> {
         fits: fn(&Types, &Ty, &Ty) -> bool,
     ) -> C<FnSig> {
         let mut own = want.clone();
-        let FnSig {
-            params: ps, ret, ..
-        } = want;
+        let FnSig { rest, ret, .. } = want;
+        let ps = if *rest { want.fixed() } else { &want.params };
         let items = &code.params().items;
         if items.len() > ps.len() {
             return fail(
@@ -693,7 +718,10 @@ impl<'s> Check<'s> {
             let Some(ta) = &p.type_annotation else {
                 continue;
             };
-            let pt = self.resolve(&ta.type_annotation)?;
+            let pt = match p.optional {
+                true => self.param_type(p)?,
+                false => self.resolve(&ta.type_annotation)?,
+            };
             if let Some(read) = self.only_read_as(t, &pt) {
                 *own = read;
                 continue;
@@ -710,6 +738,11 @@ impl<'s> Check<'s> {
                 );
             }
             *own = pt;
+        }
+        if let (Some(r), Some(list)) = (&code.params().rest, own.params.last_mut())
+            && r.type_annotation.is_some()
+        {
+            *list = self.own_rest(r, list)?;
         }
         let Some(rt) = code.ret() else {
             return Ok(own);

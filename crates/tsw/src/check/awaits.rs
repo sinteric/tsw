@@ -267,6 +267,9 @@ impl<'s> Check<'s> {
         if !sig.asy {
             return self.not_async(by, c, n);
         }
+        if let Some(f) = self.called_by_type(target, c, args)? {
+            return self.wait_value(f, &c.callee, c, args, vec![]);
+        }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
         let to = Callee::value(&shown, fills.as_ref(), &sig.params).of(target);
@@ -347,7 +350,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let fills = self.fills_named(callee);
+        let fills = self.fills_named(callee).or_else(|| sig.fills());
         let ps = &sig.params;
         let shown = self.shown_callee(callee, k);
         let to = Callee {

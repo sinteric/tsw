@@ -1041,7 +1041,14 @@ number of values, `...xs: i64[]`. The function gets them as a new list. A call
 passes values one by one, spreads a list, or mixes both, `sum(1, ...xs, 2)`.
 Only a rest parameter takes a spread list, since how many values a list holds
 is known only when the program runs. The host passes and takes a fixed number
-of values, and so does a function value.
+of values.
+
+A function type may end the same way, `(...xs: number[]) => number`, and
+`Math.max`, a function with a `...rest` and one with a fixed number of
+parameters all go there. Such a place may call its function with no value at
+all, so a parameter that needs one is refused there, where TypeScript takes it
+and JavaScript gives `undefined`: write a default for it, `(x = 0) =>
+Math.sqrt(x)`.
 
 ```ts reject rest-parameters
 function area(w: i64, h: i64): i64 {
@@ -1062,6 +1069,19 @@ function sum(...xs: i64[]): i64 {
 export function run(n: i64): i64 {
   const size = [n, 2];
   return sum(...size) + sum(1, ...size, 3);
+}
+```
+
+```ts example
+const FORMULAS: Record<string, (...xs: number[]) => number> = {
+  max: Math.max,
+  round: (x = 0, digits = 0) => Math.round(x * 10 ** digits) / 10 ** digits,
+  count: (...xs) => xs.length,
+};
+
+export function formula(name: string, a: number, b: number): number {
+  const f = FORMULAS[name];
+  return f ? f(a, b) : 0;
 }
 ```
 
@@ -4513,8 +4533,9 @@ export function widen(n: i64): i64 {
   function is called, so a default is built from literals and module
   constants. A parameter with a default and no type takes the type of the
   default: `count = 1` is an `i64`. Methods, constructors, `async` functions
-  and functions inside functions take defaults too; a function used as a value
-  is called with every argument. A default goes where its parameter
+  and functions inside functions take defaults too. A function used as a value
+  is called with every argument, but where any number of values is asked,
+  `(...xs: i64[]) => i64`, see [`rest-parameters`](#rest-parameters). A default goes where its parameter
   goes, so a readonly constant is a default only for a readonly parameter:
   copy it for a parameter the function changes, `xs: i64[] = [...BASE]`.
 - A parameter written `max?: i64` may be left out without a default, and is

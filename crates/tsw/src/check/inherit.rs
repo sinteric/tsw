@@ -102,6 +102,7 @@ impl<'s> Check<'s> {
         let at = Span::default();
         let init = self.reserve(Rc::new(FnSig {
             params: vec![text.clone()],
+            rest: false,
             ret: Ty::Void,
             asy: false,
         }));
@@ -160,6 +161,7 @@ impl<'s> Check<'s> {
         let me = self.class_ty(class);
         let ctor = self.reserve(Rc::new(FnSig {
             params: params.clone(),
+            rest: false,
             ret: me.clone(),
             asy: false,
         }));
@@ -186,7 +188,7 @@ impl<'s> Check<'s> {
             }],
         });
         if let Some(ds) = fills {
-            self.defaults.insert(ctor, ds);
+            self.fills.of.insert(ctor, ds);
         }
         let def = Rc::make_mut(&mut self.t.classes[class]);
         def.init = Some(init);
@@ -308,6 +310,7 @@ impl<'s> Check<'s> {
         };
         let init = self.reserve(Rc::new(FnSig {
             params: params.clone(),
+            rest: false,
             ret: Ty::Void,
             asy: false,
         }));
@@ -348,7 +351,7 @@ impl<'s> Check<'s> {
         let def = &self.t.classes[base];
         (
             def.ctor_params.clone(),
-            self.defaults.get(&def.ctor).cloned(),
+            self.fills.of.get(&def.ctor).cloned(),
         )
     }
 

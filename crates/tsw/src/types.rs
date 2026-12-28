@@ -473,6 +473,7 @@ impl StructDef {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FnSig {
     pub(crate) params: Vec<Ty>,
+    pub(crate) rest: bool,
     pub(crate) ret: Ty,
     pub(crate) asy: bool,
 }

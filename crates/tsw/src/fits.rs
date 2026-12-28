@@ -423,6 +423,8 @@ impl Types {
         let (own, want) = (&self.fns[own], &self.fns[want]);
         let mut params = own.params.iter().zip(&want.params);
         own.asy == want.asy
+            && own.rest == want.rest
+            && (!own.rest || own.params.len() == want.params.len())
             && own.params.len() <= want.params.len()
             && params.all(|(own, given)| self.passed(given, own, by))
             && (want.ret == Ty::Void || self.passed(&own.ret, &want.ret, by))

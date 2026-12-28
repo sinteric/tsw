@@ -8,6 +8,7 @@ use super::flow::Flow;
 use super::infer::Code;
 use super::lends::{MAX_HERE, Read, Runs, read_at};
 use super::reading::Gives;
+use super::rest::takes_rest;
 use super::values::Lift;
 use super::{C, Check, Fail, Frame, Goal, Name};
 
@@ -154,6 +155,7 @@ impl<'s> Check<'s> {
                 let def = self.fr().fns[made].clone();
                 let sig = FnSig {
                     params: def.params,
+                    rest: takes_rest(Some(&def.defaults)),
                     ret: def.ret.ty.value(),
                     asy: false,
                 };
@@ -170,6 +172,7 @@ impl<'s> Check<'s> {
             let way = ways.now();
             let sig = FnSig {
                 params: params.clone(),
+                rest: sig.rest,
                 ret: way.ret.clone(),
                 asy: sig.asy,
             };

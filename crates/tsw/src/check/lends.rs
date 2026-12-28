@@ -550,6 +550,7 @@ impl<'s> Check<'s> {
         match self.read_by(runs, &which)? {
             Read::Only(gives) => Ok(FnSig {
                 params: read_at(&sig.params, &which),
+                rest: sig.rest,
                 ret: self.lent_result(&gives, sig.ret.clone()),
                 asy: sig.asy,
             }),

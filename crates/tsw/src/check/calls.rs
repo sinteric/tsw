@@ -49,6 +49,7 @@ impl<'s> Check<'s> {
                 let h = &self.hosts[h];
                 Rc::new(FnSig {
                     params: h.params.clone(),
+                    rest: false,
                     ret: h.ret.clone(),
                     asy: h.asy,
                 })
@@ -170,7 +171,7 @@ impl<'s> Check<'s> {
             return self.unawaited(span, self.text(callee.span()), false);
         }
         let shown = self.shown_callee(callee, k);
-        let fills = self.fills_named(callee);
+        let fills = self.fills_named(callee).or_else(|| sig.fills());
         let to = Callee {
             shown: &shown,
             fills: fills.as_ref(),
@@ -247,6 +248,9 @@ impl<'s> Check<'s> {
         };
         let sig = self.target_sig(target);
         let name = shown(name);
+        if let Some(f) = self.called_by_type(target, c, args)? {
+            return self.call_value(f, &c.callee, args, vec![], c.span);
+        }
         if sig.asy {
             return self.unawaited(c.span, name, false);
         }

@@ -603,6 +603,7 @@ impl<'s> Check<'s> {
     fn new_coder(&mut self, way: Way, ty: &Ty, args: &[Expr], ret: &Ty) -> FuncId {
         let func = self.reserve(Rc::new(FnSig {
             params: args.iter().map(|a| a.ty.clone()).collect(),
+            rest: false,
             ret: ret.clone(),
             asy: false,
         }));

@@ -27,7 +27,7 @@ impl<'s> Check<'s> {
         if self.t.open(want) {
             return self.own_type(got);
         }
-        let got = self.adapted(got, want);
+        let got = self.adapted(got, want, None)?;
         let ty = got.ty.clone();
         let done = self.fit_at(got, want, e.span(), true);
         if done.is_ok() {

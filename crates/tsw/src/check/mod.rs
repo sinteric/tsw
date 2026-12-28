@@ -21,6 +21,7 @@ use crate::{CompileError, TextAt};
 
 mod accessors;
 mod adapt;
+mod any_count;
 mod arrays;
 mod arrows;
 mod assign;
@@ -236,6 +237,13 @@ impl<'s> Fill<'s> {
 
 pub(crate) type Defaults<'s> = Rc<[Fill<'s>]>;
 
+#[derive(Default)]
+pub(crate) struct Fills<'s> {
+    pub(crate) of: HashMap<FuncId, Defaults<'s>>,
+    pub(crate) local: HashMap<SymbolId, Defaults<'s>>,
+    pub(crate) typed: HashMap<FuncId, usize>,
+}
+
 #[derive(Clone)]
 pub(crate) struct LocalFn<'s> {
     pub(crate) lam: usize,
@@ -409,7 +417,7 @@ pub(crate) struct Check<'s> {
     tops: computed::Tops<'s>,
     pub(crate) fns_known: bool,
     pub(crate) sigs: Vec<Rc<FnSig>>,
-    pub(crate) defaults: HashMap<FuncId, Defaults<'s>>,
+    pub(crate) fills: Fills<'s>,
     pub(crate) guards: HashMap<FuncId, guards::Guard>,
     pub(crate) host_fns: HashMap<&'s str, HostId>,
     pub(crate) hosts: Vec<ir::Host>,
@@ -443,7 +451,6 @@ pub(crate) struct Check<'s> {
     pub(crate) read_from: HashMap<Span, &'s Expression<'s>>,
     pub(crate) trials: usize,
     pub(crate) asking: bool,
-    pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
     pub(crate) done: Vec<Option<ir::Func>>,
     pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
@@ -558,7 +565,7 @@ impl<'s> Check<'s> {
             tops: computed::Tops::default(),
             fns_known: false,
             sigs: vec![],
-            defaults: HashMap::new(),
+            fills: Fills::default(),
             guards: HashMap::new(),
             host_fns: HashMap::new(),
             hosts: vec![],
@@ -593,7 +600,6 @@ impl<'s> Check<'s> {
             read_from: HashMap::new(),
             trials: 0,
             asking: false,
-            local_defaults: HashMap::new(),
             gives: HashMap::new(),
             done: vec![],
             named: HashMap::new(),

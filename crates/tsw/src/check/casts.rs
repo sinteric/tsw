@@ -153,7 +153,7 @@ impl<'s> Check<'s> {
             return Ok(());
         }
         if let (Ty::Fn(own), Ty::Fn(k)) = (&x.ty, want)
-            && self.goes_through(&self.t.fns[*own], &self.t.fns[*k])
+            && self.goes_through(&self.t.fns[*own], &self.t.fns[*k], None)
         {
             return Ok(());
         }

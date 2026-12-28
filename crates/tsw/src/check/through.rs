@@ -72,7 +72,8 @@ impl<'s> Check<'s> {
             });
         }
         let shown = format!("`{name}`");
-        let to = Callee::value(&shown, None, &sig.params);
+        let fills = sig.fills();
+        let to = Callee::value(&shown, fills.as_ref(), &sig.params);
         let rest = self.arguments(&to, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest.values).collect();
         Ok((func, out, sig))
@@ -110,6 +111,7 @@ impl<'s> Check<'s> {
         let params = std::iter::once(&on).chain(&own.params).cloned().collect();
         let func = self.reserve(Rc::new(FnSig {
             params,
+            rest: own.rest,
             ret: own.ret.clone(),
             asy: own.asy,
         }));

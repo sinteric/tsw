@@ -191,6 +191,9 @@ ready and throws in its `[result]` import.
     at the host both are the same nothing. `check/optional.rs` follows a `?.`
     chain, whose cuts are `Kind::Safe` in the IR. `check/rest.rs` checks a
     call's arguments and gathers those of a `...rest` parameter into a list.
+    `check/any_count.rs` passes a function where a type has `...rest`
+    (`FnSig::rest`): one that names more than the type gets its own defaults for
+    what is not given, and one without a default for it is refused.
     `check/tries.rs` checks `throw` and `try`, and joins what is known on
     every way into a `catch`, a `finally` and the code after it;
     `check/inherit.rs` checks classes that extend `Error`, and gives the names
@@ -1061,6 +1064,12 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/any_count.rs`: function types with `...rest`, which
+  functions one takes, and what it says of a parameter that may get no value.
+  `crates/tsw-host/tests/any_count.rs`: on wasmi and on wasmtime, such functions
+  in a kept function, after an `await` and a compaction, the memory of a loop and
+  the place of a stop. `tests/corpus/any_count*.ts` run
+  them against Node, and generated programs have them too (`crates/harness/src/generator/keepers.rs`).
 - `crates/tsw/tests/walk_patterns.rs`: patterns that take the first values of a
   map, a set, a generator, a text and the rest that a loop goes over, what they
   refuse, the `value` of a `next()` before a test, a function told from a

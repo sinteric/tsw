@@ -343,7 +343,6 @@ impl<'s> Check<'s> {
                 Some((id.span, "null".to_owned())),
             );
         }
-        self.no_local_rest(id)?;
         match self.lookup(id)? {
             Some(Name::Bad) => return Err(Fail::Told),
             Some(Name::Lam(k)) => return self.local_fn_value(k, id.span),
