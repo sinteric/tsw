@@ -109,6 +109,19 @@ impl Check<'_> {
 
     fn crossing_own(&self, own: &Own, name: &str, span: Span, seen: &mut Vec<Ty>) -> C<()> {
         let instead = match own.family() {
+            family @ ("Map" | "Set") if self.t.by_place(&own.args[0]) => {
+                return fail(
+                    span,
+                    "stays-in-program",
+                    format!(
+                        "{name} cannot cross to the host: {}, and the host gets copies: pass a list, `[...x]`",
+                        match family {
+                            "Map" => "its keys are found by which object they are",
+                            _ => "it holds each object once by which one it is",
+                        }
+                    ),
+                );
+            }
             "Map" | "Set" | "Record" | "Partial" | "Keyed" => {
                 return own
                     .args

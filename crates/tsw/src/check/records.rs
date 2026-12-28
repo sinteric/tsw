@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Lib, Piece, Place, Stmt, StmtKind, Target};
 use crate::known::Value;
 use crate::syntax::{ident_of, unparen};
-use crate::types::{Nil, Own, Ro, Ty};
+use crate::types::{Nil, Num, Own, Ro, Ty};
 
 use super::assign::{Gives, Spot, To};
 use super::calls::plain_call;
@@ -789,12 +789,44 @@ impl<'s> Check<'s> {
                 "known-name",
                 "`Object.freeze` is a type: `Readonly<T>`, or `as const` for a constant, and nothing can change it then",
             ),
-            ("is", _) => fail(
-                c.span,
-                "known-name",
-                "compare with `===`, and test for `NaN` with `Number.isNaN(x)`",
-            ),
+            ("is", _) => self.no_object_is(c, args),
             _ => self.no_static("Object", name, m.span),
+        }
+    }
+
+    fn no_object_is<T>(&mut self, c: &'s CallExpression<'s>, args: &Args<'s>) -> C<T> {
+        let text = "compare with `===`, and test for `NaN` with `Number.isNaN(x)`";
+        let two = args.counted().ok().filter(|a| a.len() == 2);
+        let plain = |s: &mut Self, e| {
+            let ty = s.tried(|s| Ok(s.expr(e, None)?.ty));
+            ty.is_some_and(|t| {
+                !s.t.parts(t.there())
+                    .iter()
+                    .any(|t| t.num().is_some_and(Num::is_float))
+            })
+        };
+        let fix = two.filter(|two| two.iter().all(|e| plain(self, e)));
+        let fix = fix.map(|two| {
+            let [a, b] = [0, 1].map(|i| self.side_text(two[i]));
+            let before = self.src[..c.span.start as usize].ends_with('(');
+            let alone = before && self.src[c.span.end as usize..].starts_with(')');
+            let text = format!("{a} === {b}");
+            (c.span, if alone { text } else { format!("({text})") })
+        });
+        fail_fix(c.span, "known-name", text, fix)
+    }
+
+    fn side_text(&self, e: &Expression<'s>) -> String {
+        let text = self.text(e.span());
+        match e {
+            Expression::Identifier(_)
+            | Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::CallExpression(_)
+            | Expression::ThisExpression(_)
+            | Expression::ParenthesizedExpression(_) => text.to_owned(),
+            e if e.is_literal() => text.to_owned(),
+            _ => format!("({text})"),
         }
     }
 

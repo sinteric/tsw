@@ -7,7 +7,7 @@ use wasm_encoder::{Function as WFunction, Instruction as I, ValType};
 
 use crate::R;
 use crate::check::{Checked, Together};
-use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stmt};
+use crate::ir::{Func, FuncId, Host, LocalId, Shape, Stands, Stmt};
 use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::regex::Regex;
 use crate::sites::{STACK_SLOTS, TrapSite};
@@ -43,6 +43,7 @@ mod module;
 mod nums;
 mod object;
 mod order;
+mod origins;
 mod places;
 mod plan;
 mod reach;
@@ -63,8 +64,9 @@ use asyncs::AsyncOut;
 use budget::Made;
 use crossing::Crossing;
 use errors::{Label, OpenFinally, Placed};
-use fixed::Fixed;
+use fixed::{Fixed, Thing};
 use lits::{LitIds, lit_ids};
+use origins::Origins;
 use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
 use shape::Sig;
@@ -99,6 +101,7 @@ pub(crate) struct Out<'c> {
     pub(crate) fixed: HashMap<FuncId, Fixed>,
     fixed_room: Cell<usize>,
     pub(crate) fixed_places: HashMap<FuncId, i32>,
+    pub(crate) things: HashMap<Thing, (Fixed, u64)>,
     pub(crate) sites: SiteTable,
     pub(crate) cur_span: Span,
     pub(crate) imports: Vec<Import>,
@@ -129,6 +132,8 @@ pub(crate) struct Out<'c> {
     pub(crate) error_tid: i32,
     pub(crate) together: Option<Together>,
     pub(crate) passes: &'c HashSet<FuncId>,
+    pub(crate) stands: &'c HashMap<FuncId, Stands>,
+    pub(crate) origins: Origins,
     pub(crate) woken: Vec<FuncId>,
     pub(crate) wakes: usize,
     pub(crate) ret: Ty,
@@ -201,6 +206,7 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         fixed: HashMap::new(),
         fixed_room: Cell::new(fixed::FIXED_ROOM),
         fixed_places: HashMap::new(),
+        things: HashMap::new(),
         sites: SiteTable::default(),
         cur_span: Span::default(),
         imports: vec![],
@@ -231,6 +237,8 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         error_tid: 0,
         together: checked.together,
         passes: &checked.passes,
+        stands: &checked.stands,
+        origins: Origins::none(),
         woken: vec![],
         wakes: 0,
         ret: Ty::Void,

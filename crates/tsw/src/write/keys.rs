@@ -46,6 +46,10 @@ impl<'c> Out<'c> {
             }
             Ty::Num(n) | Ty::Nums(n, _) if n.is_float() => self.float_bits(*n),
             Ty::Num(n) | Ty::Nums(n, _) if n.val() == ValType::I64 => {}
+            Ty::Fn(_) => {
+                self.origin();
+                self.e(I::I64ExtendI32U);
+            }
             _ => self.e(I::I64ExtendI32U),
         }
         let h = self.tmp(ValType::I64);

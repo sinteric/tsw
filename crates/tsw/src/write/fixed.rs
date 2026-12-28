@@ -5,8 +5,8 @@ use oxc_ast::ast::BinaryOperator as B;
 
 use crate::folds;
 use crate::ir::{
-    Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Step, StmtKind, Target,
-    Wait,
+    Back, Bit, Expr, Func, FuncId, Kind, Lib, Moved, Part, Piece, Shape, Stands, Step, StmtKind,
+    Target, Wait,
 };
 use crate::layout::ENV_TID;
 use crate::mixes::unfolded;
@@ -32,6 +32,19 @@ pub(crate) enum Fixed {
     Held(FuncId),
     Regex(usize, usize),
     Function(FuncId),
+}
+
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
+pub(crate) enum Thing {
+    Named(Target),
+    Made(FuncId),
+    At(usize),
+}
+
+impl Thing {
+    fn at(parts: &Rc<[Fixed]>) -> Thing {
+        Thing::At(Rc::as_ptr(parts).cast::<u8>() as usize)
+    }
 }
 
 pub(crate) fn inside(v: Fixed) -> Option<Fixed> {
@@ -225,11 +238,24 @@ impl<'c> Out<'c> {
                     }
                     (Fixed::Bits(l), Fixed::Bits(r), _) => same(*op, l == r),
                     (Fixed::Text(l), Fixed::Text(r), _) => text_step(*op, &l, &r),
-                    _ => None,
+                    (l, r, _) => same(*op, self.thing(&l)? == self.thing(&r)?),
                 }
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn thing(&self, v: &Fixed) -> Option<Thing> {
+        Some(match self.whole(v) {
+            Fixed::Object(_, parts) | Fixed::List(parts) => Thing::at(parts),
+            Fixed::Function(f) => match (&self.func(*f).shape, self.stands.get(f)) {
+                (Shape::Named { target, .. }, _) => Thing::Named(*target),
+                (_, Some(Stands::Named(target))) => Thing::Named(*target),
+                (_, Some(Stands::Marked | Stands::Wraps)) => return None,
+                _ => Thing::Made(*f),
+            },
+            _ => return None,
+        })
     }
 
     fn fixed_bits(&self, x: &'c Expr) -> Option<u64> {
@@ -483,6 +509,21 @@ impl<'c> Out<'c> {
     }
 
     pub(crate) fn word_of(&mut self, v: &Fixed, t: &Ty) -> u64 {
+        let thing = match v {
+            Fixed::Object(..) | Fixed::List(_) | Fixed::Function(_) => self.thing(v),
+            _ => None,
+        };
+        if let Some((_, at)) = thing.and_then(|thing| self.things.get(&thing)) {
+            return *at;
+        }
+        let at = self.new_word(v, t);
+        if let Some(thing) = thing {
+            self.things.insert(thing, (v.clone(), at));
+        }
+        at
+    }
+
+    fn new_word(&mut self, v: &Fixed, t: &Ty) -> u64 {
         match v {
             Fixed::Bits(b) => *b,
             Fixed::Text(s) => self.intern(s) as u64,

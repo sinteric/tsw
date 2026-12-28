@@ -132,6 +132,7 @@ impl Check<'_> {
         self.through.retain(|t| t.func < m.funcs);
         self.late.retain(|l| l.func < m.funcs);
         self.passes.retain(|f| *f < m.funcs);
+        self.stands.retain(|f, _| *f < m.funcs);
         self.beginners.retain(|_, f| *f < m.funcs);
         self.together = self.together.filter(|t| t.made_before(m.funcs));
         self.open_methods.retain(|f, _| *f < m.funcs);

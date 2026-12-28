@@ -98,6 +98,12 @@ impl<'c> Out<'c> {
                     _ => I::I32GeS,
                 });
             }
+            Ty::Fn(_) => {
+                self.same_place(t);
+                if !equal {
+                    self.e(I::I32Eqz);
+                }
+            }
             _ => self.e(if equal { I::I32Eq } else { I::I32Ne }),
         }
     }

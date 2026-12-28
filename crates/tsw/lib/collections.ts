@@ -7,6 +7,7 @@ type tsw$Table<K> = {
   walked: boolean;
   next: tsw$Table<K> | null;
   moved: i32[];
+  stale: boolean;
 };
 
 type tsw$Cursor<K> = { table: tsw$Table<K>; at: i64 };
@@ -47,10 +48,30 @@ function tsw$table<K>(walked: boolean): tsw$Table<K> {
     walked,
     next: null,
     moved: [],
+    stale: false,
   };
 }
 
-function tsw$look<K>(t: tsw$Table<K>, k: K, mark: i32): i64 {
+function tsw$rehash<K>(t: tsw$Table<K>): void {
+  const marks = t.marks;
+  const slots = t.slots;
+  tsw$forget(slots, 0, slots.length);
+  for (let i = 0; i < marks.length; i++) {
+    if (tsw$at(marks, i) >= 0) {
+      const mark = tsw$hash(tsw$at(t.keys, i));
+      marks[i] = mark;
+      if (slots.length > 0) {
+        tsw$slot(slots, mark, i + 1);
+      }
+    }
+  }
+  t.stale = false;
+}
+
+function tsw$look<K>(t: tsw$Table<K>, k: Readonly<K>, mark: i32): i64 {
+  if (tsw$byPlace(k) && t.stale) {
+    tsw$rehash(t);
+  }
   const marks = t.marks;
   const slots = t.slots;
   if (slots.length === 0) {
@@ -450,6 +471,7 @@ function tsw$copied<K>(from: tsw$Table<K>): tsw$Table<K> {
   const out = tsw$table<K>(false);
   out.keys = tsw$live(from.keys, from);
   out.marks = tsw$live(from.marks, from);
+  out.stale = from.stale;
   if (from.gone === 0) {
     out.slots = from.slots.slice();
   } else {
@@ -475,13 +497,13 @@ function tsw$Map$_size<K, V>(m: tsw$ReadonlyMap<K, V>): i64 {
   return m.table.marks.length - m.table.gone;
 }
 
-function tsw$Map$get<K, V>(m: tsw$ReadonlyMap<K, V>, key: K): V | null {
-  const i = tsw$look(m.table, key, tsw$hash(key));
+function tsw$Map$get<K, V>(m: tsw$ReadonlyMap<K, V>, key: Readonly<K>): V | null {
+  const i = tsw$look<K>(m.table, key, tsw$hash(key));
   return i < 0 ? null : tsw$at(m.held, i);
 }
 
-function tsw$Map$has<K, V>(m: tsw$ReadonlyMap<K, V>, key: K): boolean {
-  return tsw$look(m.table, key, tsw$hash(key)) >= 0;
+function tsw$Map$has<K, V>(m: tsw$ReadonlyMap<K, V>, key: Readonly<K>): boolean {
+  return tsw$look<K>(m.table, key, tsw$hash(key)) >= 0;
 }
 
 function tsw$Map$_pack<K, V>(m: tsw$Map<K, V>): void {
@@ -492,7 +514,7 @@ function tsw$Map$_pack<K, V>(m: tsw$Map<K, V>): void {
 
 function tsw$Map$set<K, V>(m: tsw$Map<K, V>, key: K, value: V): tsw$Map<K, V> {
   const mark = tsw$hash(key);
-  const i = tsw$look(m.table, key, mark);
+  const i = tsw$look<K>(m.table, key, mark);
   if (i >= 0) {
     m.held[i] = value;
     return m;
@@ -508,8 +530,8 @@ function tsw$Map$set<K, V>(m: tsw$Map<K, V>, key: K, value: V): tsw$Map<K, V> {
   return m;
 }
 
-function tsw$Map$delete<K, V>(m: tsw$Map<K, V>, key: K): boolean {
-  const i = tsw$look(m.table, key, tsw$hash(key));
+function tsw$Map$delete<K, V>(m: tsw$Map<K, V>, key: Readonly<K>): boolean {
+  const i = tsw$look<K>(m.table, key, tsw$hash(key));
   if (i < 0) {
     return false;
   }
@@ -586,13 +608,13 @@ function tsw$Set$_size<K>(s: tsw$ReadonlySet<K>): i64 {
   return s.table.marks.length - s.table.gone;
 }
 
-function tsw$Set$has<K>(s: tsw$ReadonlySet<K>, value: K): boolean {
-  return tsw$look(s.table, value, tsw$hash(value)) >= 0;
+function tsw$Set$has<K>(s: tsw$ReadonlySet<K>, value: Readonly<K>): boolean {
+  return tsw$look<K>(s.table, value, tsw$hash(value)) >= 0;
 }
 
 function tsw$Set$add<K>(s: tsw$Set<K>, value: K): tsw$Set<K> {
   const mark = tsw$hash(value);
-  if (tsw$look(s.table, value, mark) >= 0) {
+  if (tsw$look<K>(s.table, value, mark) >= 0) {
     return s;
   }
   if (tsw$full(s.table)) {
@@ -605,8 +627,8 @@ function tsw$Set$add<K>(s: tsw$Set<K>, value: K): tsw$Set<K> {
   return s;
 }
 
-function tsw$Set$delete<K>(s: tsw$Set<K>, value: K): boolean {
-  const i = tsw$look(s.table, value, tsw$hash(value));
+function tsw$Set$delete<K>(s: tsw$Set<K>, value: Readonly<K>): boolean {
+  const i = tsw$look<K>(s.table, value, tsw$hash(value));
   if (i < 0) {
     return false;
   }

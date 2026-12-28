@@ -24,7 +24,7 @@ fn body(text: &str) -> String {
 }
 
 #[test]
-fn a_key_is_a_value() {
+fn a_key_is_something_that_is_found_again() {
     let src = "type P = { x: i64 };
 type Key = \"a\" | \"b\";
 class C {}
@@ -37,19 +37,21 @@ export function run(n: i64, ps: P[]): i64 {
   const f = new Set<[i64, i64]>();
   const g = new Map<Key | null, P>();
   const h = new Set<decimal>();
-  return a.size + b.size + c.size + d.size + e.size + f.size + g.size + h.size;
+  const i = new Set<Temporal.PlainDate>();
+  const j = new Map<RegExp, i64>();
+  const k = new Set<string | Temporal.PlainDate>();
+  const l = new Set<unknown>();
+  return a.size + b.size + c.size + d.size + e.size + f.size + g.size;
 }
 ";
     assert_eq!(
         errors(src),
         [
-            "5:13 keys-are-values",
-            "6:13 keys-are-values",
-            "7:13 keys-are-values",
-            "8:13 keys-are-values",
-            "9:12 keys-are-values",
-            "10:13 keys-are-values",
             "12:13 keys-are-values",
+            "13:13 keys-are-values",
+            "14:13 keys-are-values",
+            "15:13 keys-are-values",
+            "16:13 keys-are-values",
         ]
     );
 }

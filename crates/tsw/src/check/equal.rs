@@ -16,6 +16,17 @@ use super::{C, Check, fail, fail_fix};
 
 pub(crate) const MISSING: &str = "missing-is-not-null";
 
+const NEW: &str = "new-is-never-the-same";
+
+pub(crate) fn made_here(e: &Expression<'_>) -> Option<&'static str> {
+    Some(match unparen(e) {
+        Expression::ObjectExpression(_) | Expression::NewExpression(_) => "object",
+        Expression::ArrayExpression(_) => "list",
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => "function",
+        _ => return None,
+    })
+}
+
 pub(crate) struct Pair<'s> {
     pub(crate) left: &'s Expression<'s>,
     pub(crate) right: &'s Expression<'s>,
@@ -80,6 +91,9 @@ impl<'s> Check<'s> {
             return undefined_test(b);
         }
         self.nan_test(b)?;
+        [&b.left, &b.right]
+            .into_iter()
+            .try_for_each(|e| self.not_new(e, b.span))?;
         super::chain::reject_op(b)?;
         if let Some(t) = self.typeof_test(b)? {
             return Ok(t);
@@ -92,6 +106,26 @@ impl<'s> Check<'s> {
             return self.dec_op(b);
         }
         self.same_test(&Pair::of(b), l, r)
+    }
+
+    pub(crate) fn not_new(&self, e: &Expression<'s>, span: Span) -> C<()> {
+        let Some(what) = made_here(e) else {
+            return Ok(());
+        };
+        let text = self.text(e.span());
+        let instead = match unparen(e) {
+            Expression::ArrayExpression(xs) if xs.elements.is_empty() => {
+                "ask for its length, `xs.length === 0`"
+            }
+            Expression::ArrayExpression(_) => "compare the lengths and the elements",
+            Expression::ObjectExpression(_) => "compare the fields, `a.x === b.x`",
+            _ => "hold it in a `const` first and compare with that",
+        };
+        fail(
+            span,
+            NEW,
+            format!("`{text}` makes a new {what}, which is the same as no other one: {instead}"),
+        )
     }
 
     fn eq_sides(&mut self, b: &'s BinaryExpression<'s>) -> C<(Expr, Expr)> {
@@ -242,6 +276,8 @@ impl<'s> Check<'s> {
                 None => return self.mixed_numbers(b.span, *x, *y),
             },
             (x, y) if x == y => x.clone(),
+            (x, y) if self.one_place(y, x) => x.clone(),
+            (x, y) if self.one_place(x, y) => y.clone(),
             _ => {
                 return fail(
                     b.span,
@@ -264,7 +300,7 @@ impl<'s> Check<'s> {
                 "`===` would ask whether two patterns are the same object: compare their texts, `a.source === b.source`",
             );
         }
-        if !ty.compared() {
+        if !self.t.compared(&ty) {
             return fail(
                 b.span,
                 "comparable-values",
@@ -272,6 +308,10 @@ impl<'s> Check<'s> {
             );
         }
         Ok(ty)
+    }
+
+    fn one_place(&self, from: &Ty, to: &Ty) -> bool {
+        self.t.by_place(from) && self.t.by_place(to) && self.t.assignable(from, to)
     }
 
     fn lits_or_text(&self, lits: &Ty, text: &Expr) -> Ty {

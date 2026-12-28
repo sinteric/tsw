@@ -1,1 +1,2 @@
-6:10: cannot compare Point with === [comparable-values]
+4:10: `===` would ask whether two dates are the same object, not the same time: write `from.equals(to)` [comparable-values]
+fix 4:10: `from === to` -> `from.equals(to)`

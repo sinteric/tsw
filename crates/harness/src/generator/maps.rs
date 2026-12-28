@@ -19,66 +19,152 @@ struct Key {
     ty: &'static str,
     made: &'static str,
     fixed: [&'static str; 4],
+    held: Option<Held>,
 }
+
+#[derive(Clone, Copy)]
+struct Held {
+    pool: &'static str,
+    shown: &'static str,
+}
+
+const HELD: &str = "\
+type Row = { id: i64; name: string };
+type Step = (n: i64) => i64;
+
+const ONE: Row = { id: 1, name: \"one\" };
+const TWIN: Row = { id: 1, name: \"one\" };
+const TWO: Row = { id: 2, name: \"two\" };
+const FEW: readonly i64[] = [1, 2];
+const SAME: readonly i64[] = [1, 2];
+const NONE: readonly i64[] = [];
+
+function twice(n: i64): i64 {
+  return n * 2;
+}
+
+function thrice(n: i64): i64 {
+  return n * 3;
+}
+
+";
+
+const ROWS: &str = "Array.from({ length: 40 }, (_, i): Row => ({ id: i % 7, name: \"r\" }))";
 
 const RANK: &str = "1 | 2 | 3";
 const RATE: &str = "-1.25 | 0.5 | 2";
 
-const KEYS: [Key; 11] = [
+const KEYS: [Key; 16] = [
     Key {
         ty: "i64",
         made: "(#) % 40",
         fixed: ["0", "1", "39", "-3"],
+        held: None,
     },
     Key {
         ty: "i64",
         made: "((#) % 40) * 4294967296",
         fixed: ["0", "4294967296", "-8589934592", "7"],
+        held: None,
     },
     Key {
         ty: "string",
         made: "`k${(#) % 30}`",
         fixed: ["\"\"", "\"k1\"", "\"k22\"", "\"a longer key than k7\""],
+        held: None,
     },
     Key {
         ty: "string",
         made: "\"가나 abcdefgh\".slice(0, (#) % 12)",
         fixed: ["\"\"", "\"가나\"", "\"가나 abcdef\"", "\"가나 abcdefgh\""],
+        held: None,
     },
     Key {
         ty: "number",
         made: "((#) % 21) / 4",
         fixed: ["0", "-0.0", "1.25", "0 / 0"],
+        held: None,
     },
     Key {
         ty: "i64 | null",
         made: "((#) % 5 === 0 ? null : (#) % 25)",
         fixed: ["null", "0", "24", "-1"],
+        held: None,
     },
     Key {
         ty: "string | null",
         made: "((#) % 5 === 0 ? null : `${(#) % 25}`)",
         fixed: ["null", "\"0\"", "\"24\"", "\"\""],
+        held: None,
     },
     Key {
         ty: "Size",
         made: "((#) % 3 === 0 ? \"small\" : (#) % 3 === 1 ? \"large\" : \"huge\")",
         fixed: ["\"small\"", "\"large\"", "\"huge\"", "\"small\""],
+        held: None,
     },
     Key {
         ty: RANK,
         made: "((#) % 3 === 0 ? 1 : (#) % 3 === 1 ? 2 : 3)",
         fixed: ["1", "3", "2", "1"],
+        held: None,
     },
     Key {
         ty: RATE,
         made: "((#) % 3 === 0 ? 0.5 : (#) % 3 === 1 ? -1.25 : 2)",
         fixed: ["-1.25", "2", "0.5", "2"],
+        held: None,
     },
     Key {
         ty: "boolean",
         made: "((#) % 2 === 0)",
         fixed: ["true", "false", "true", "false"],
+        held: None,
+    },
+    Key {
+        ty: "Readonly<Row>",
+        made: "pool[Math.abs((#) % 40)]!",
+        fixed: ["ONE", "TWIN", "TWO", "ONE"],
+        held: Some(Held {
+            pool: ROWS,
+            shown: "${k.name}${k.id}",
+        }),
+    },
+    Key {
+        ty: "Readonly<Row> | null",
+        made: "((#) % 5 === 0 ? null : pool[Math.abs((#) % 40)]!)",
+        fixed: ["null", "ONE", "TWIN", "TWO"],
+        held: Some(Held {
+            pool: ROWS,
+            shown: "${k?.id ?? -77}",
+        }),
+    },
+    Key {
+        ty: "string | Readonly<Row>",
+        made: "((#) % 3 === 0 ? `${(#) % 20}` : pool[Math.abs((#) % 40)]!)",
+        fixed: ["\"0\"", "ONE", "\"one\"", "TWIN"],
+        held: Some(Held {
+            pool: ROWS,
+            shown: "${typeof k === \"string\" ? k : k.name}",
+        }),
+    },
+    Key {
+        ty: "Step",
+        made: "pool[Math.abs((#) % 20)]!",
+        fixed: ["twice", "thrice", "twice", "twice"],
+        held: Some(Held {
+            pool: "Array.from({ length: 20 }, (_, i): Step => i % 6 === 0 ? twice : (n) => n + i)",
+            shown: "${k(10)}",
+        }),
+    },
+    Key {
+        ty: "readonly i64[]",
+        made: "pool[Math.abs((#) % 20)]!",
+        fixed: ["FEW", "SAME", "NONE", "FEW"],
+        held: Some(Held {
+            pool: "Array.from({ length: 20 }, (_, i): i64[] => i % 2 === 0 ? [] : [i])",
+            shown: "[${k.join()}]",
+        }),
     },
 ];
 
@@ -86,7 +172,7 @@ pub fn generate_maps(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: format!("type Size = \"small\" | \"large\" | \"huge\";\n\n{CELL}"),
+        out: format!("type Size = \"small\" | \"large\" | \"huge\";\n{HELD}{CELL}"),
         fresh: 0,
         walks: 0,
         key: KEYS[0],
@@ -147,6 +233,9 @@ impl Gen<'_> {
             "export function f{k}(i: i64, j: i64): string {{\n  let out = \"\";\n  \
              const m = new Map<{ty}, i64>();\n  const s = new Set<{ty}>();\n"
         );
+        if let Some(held) = self.key.held {
+            let _ = writeln!(self.out, "  const pool = {};", held.pool);
+        }
         if self.constant {
             self.map.push(format!("MAP{k}"));
             self.set.push(format!("SET{k}"));
@@ -159,6 +248,7 @@ impl Gen<'_> {
              out += ` ${[...s].map((k) => `${K}`).join(\",\")}`;\n  return out;\n}\n\n",
         );
         let shown = match ty {
+            _ if self.key.held.is_some() => self.key.held.map_or("", |held| held.shown),
             "i64 | null" => "${k ?? -77}",
             "string | null" => "${k ?? \"-\"}",
             _ => "${k}",
@@ -225,6 +315,11 @@ impl Gen<'_> {
             3 => format!("{}.has({k})", self.some(false)),
             4 => format!("{}.size", self.some(true)),
             5 => format!("{}.size", self.some(false)),
+            6 if self.key.held.is_some() => {
+                let list = format!("[...{}]", self.some(false));
+                let m = ["indexOf", "lastIndexOf"][self.pick(2)];
+                format!("{list}.{m}({k})")
+            }
             6 => {
                 let m = ["isSubsetOf", "isSupersetOf", "isDisjointFrom"][self.pick(3)];
                 format!("{}.{m}({})", self.some(false), self.some(false))
@@ -234,11 +329,18 @@ impl Gen<'_> {
         }
     }
 
+    fn way(&mut self, n: usize) -> usize {
+        match self.pick(n) {
+            3 | 4 if self.key.held.is_some() => 0,
+            way => way,
+        }
+    }
+
     fn made(&mut self, n: &str, d: usize) {
         let ty = self.key.ty;
         if self.pick(2) == 0 {
             let (v, on) = (self.name("m"), self.some(true));
-            let line = match self.pick(5) {
+            let line = match self.way(5) {
                 0 => format!("const {v} = new Map({on});"),
                 3 => format!("const {v} = cell({on}).get();"),
                 4 => format!("const {v} = new Map(cell<[{ty}, i64][]>([...{on}]).get());"),
@@ -258,7 +360,7 @@ impl Gen<'_> {
             return;
         }
         let (v, on, by) = (self.name("s"), self.some(false), self.some(false));
-        let line = match self.pick(4) {
+        let line = match self.way(4) {
             0 => format!("const {v} = new Set({on});"),
             3 => format!("const {v} = new Set(cell({on}).get());"),
             1 => format!("const {v} = new Set({}.keys());", self.some(true)),
