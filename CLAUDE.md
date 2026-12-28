@@ -55,6 +55,25 @@ exported `__new_error` (`tsw::NEW_ERROR`) and passing it to `__throw`
 host function therefore always counts as one that may throw. A stop is never
 caught by the program.
 
+A function of the host may say that it never returns, `declare function
+refuse(words: string): never;` (`Wit::Never`, only as a result). In `tsw-host`
+its closure gives a `Result<Infallible, Error>`, so it can only fail, and
+`GuestFn<A, Infallible>` is a function of the program that always throws. One
+registered from data that returns all the same is an `Error::Type`, and under
+another host the program stops there.
+
+`Output::texts` lists the texts written straight into the calls of host
+functions and resource methods, for a host that wants its texts to come from
+somewhere else: tsw itself refuses none. Each `tsw::TextAt` has the place, the
+`call` as the interface names it (`app.button`, `[method]Doc.rename`), the
+`param`, the `path` of fields when the text stands in an object written there
+(a list adds nothing to it), and the `parts`: one for a literal, and for a
+template the pieces around its values. Each side of a `?:`, `??`, `||`, `&&` and
+`+` counts, and one of a string union too, which the interface tells apart. A
+text with nothing of its own (`""`, `${n}`) and one that comes through a
+variable or another function are not in it. `Module::texts` holds those of each
+file.
+
 Each module also carries its `Output::interface` in a custom section
 `tsw.interface` (format `tsw::INTERFACE_FORMAT`), which `tsw::strip_sites`
 keeps. `tsw::read_interface(&wasm)` reads it back, `None` when the section
@@ -287,8 +306,9 @@ ready and throws in its `[result]` import.
     with a value for each member, found by the member's place (`Lib::Rank`), beside the order its
     literal named them in. `check/records.rs` checks their types, literals,
     reads, changes and `delete`, and `write/tables.rs` lays out constant ones.
-    `check/given.rs` checks `console` and the host functions that the
-    language itself asks for (`given`): each is an ordinary import,
+    `check/said.rs` finds the texts written straight into a call of the host
+    (`Output::texts`). `check/given.rs` checks `console` and the host functions
+    that the language itself asks for (`given`): each is an ordinary import,
     `console.log(text: string)`, which a host registers with
     `namespace("console").func("log", f)`, and a world that lacks one that the
     program needs is an error at the call.
@@ -1048,6 +1068,15 @@ that `crates/harness/package-lock.json` pins.
   element, a value read from a `Record` and after a variable that holds one, for each kind of use, and where it
   writes none. `crates/tsw-host/tests/always_there.rs`: on wasmi and on wasmtime,
   a program with these marks and the place where a missing element stops it.
+- `crates/tsw/tests/written_texts.rs`: the texts written straight into calls of
+  the host, in every form of an argument, in generic, async and namespaced calls
+  and in each file, and the ones that go another way.
+- `crates/tsw-host/tests/never_results.rs`: on wasmi and on wasmtime, functions
+  of the host that never return, plain ones, methods, async ones, one from data
+  that returns all the same, function values both ways, and in a world.
+  `crates/harness/tests/never_abi.rs`: a host that returns from one stops the
+  program there. `tests/corpus/never_returns.ts` runs them against Node, and
+  generated programs call them too.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
   one, and the errors of a type that cannot be made.
   `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,
@@ -1664,7 +1693,8 @@ errors the program throws and a trap passes through every `catch` and
 `finally`. The test host is defined twice,
 in `crates/harness/src/oracle.mjs` and `crates/harness/src/wasm.rs`, and both
 must change together: `getNum`, `loadNum`, `askNum` and `askLater`, which
-refuse one number in five, `getRate`, `fetchRate`, the
+refuse one number in five, `refuseNum` and `refuseLater`, which refuse every
+one, `getRate`, `fetchRate`, the
 resources `Item` (`getItem`, `loadItem`), `Order` (`getOrder`, `fetchOrder`)
 and `Customer` (`getCustomer`, `fetchCustomer`), the generic resource
 `Cell<T>` (`cell<T>`, `get`, `set`; `wasm.rs` registers `T` = `i64`, `f64`

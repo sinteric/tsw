@@ -230,7 +230,10 @@ impl<T: 'static> Host<T> {
             fits_world(t)?;
             add_type(&mut w.types, &mut uses, n, t)?;
         }
-        self.exported().try_for_each(fits_world)?;
+        for e in &self.exports {
+            e.params.iter().try_for_each(fits_world)?;
+            e.result.iter().try_for_each(result_fits)?;
+        }
         let mut methods: Vec<(String, Vec<WorldFunc>)> = Vec::new();
         let mut handles = self.resources.clone();
         for name in names.iter().copied() {
@@ -249,7 +252,7 @@ impl<T: 'static> Host<T> {
                 handles_in(&p.ty, &mut handles);
             }
             if let Some(r) = &f.result {
-                fits_world(r)?;
+                result_fits(r)?;
                 handles_in(r, &mut handles);
             }
             let func = WorldFunc {
@@ -423,7 +426,31 @@ fn record_key(k: &Wit) -> bool {
     }
 }
 
+fn result_fits(w: &Wit) -> Result<(), Error> {
+    match w {
+        Wit::Never => Ok(()),
+        w => fits_world(w),
+    }
+}
+
+fn holds_never(w: &Wit) -> bool {
+    match w {
+        Wit::Never => true,
+        Wit::Func(f) => {
+            let result = f.result.as_ref().filter(|r| **r != Wit::Never);
+            f.params.iter().any(|p| holds_never(&p.ty)) || result.is_some_and(holds_never)
+        }
+        w => w.parts().into_iter().any(holds_never),
+    }
+}
+
 fn fits_world(w: &Wit) -> Result<(), Error> {
+    if holds_never(w) {
+        return Err(Error::World(format!(
+            "the host gives `{}`: `never` is only what a function gives, since no value has it",
+            World::default().ts_type(w)
+        )));
+    }
     match w.unclear_union() {
         Some(kinds) => Err(Error::World(format!(
             "the host gives `{}`, and a program tells the kinds of a union apart only when each is another kind: text, a number, a boolean, a list, an object",

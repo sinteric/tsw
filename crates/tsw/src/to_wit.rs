@@ -127,13 +127,13 @@ impl Making<'_> {
         Some(match t {
             Ty::Void
             | Ty::NullLit
-            | Ty::Never
             | Ty::Is(_)
             | Ty::Unknown
             | Ty::Made
             | Ty::Param(_)
             | Ty::Open
             | Ty::Method(_) => return None,
+            Ty::Never => Wit::Never,
             Ty::Num(n) => n.wit(),
             Ty::Nums(n, vals) => {
                 Wit::Choice(Choices::new(&n.wit(), vals.iter().map(Value::number))?)

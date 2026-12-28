@@ -1026,12 +1026,14 @@ function __all_of(xs, f) {
   });
 }
 function loadNum(k) { __int(k, 0n, "loadNum"); return __answered(() => __num(k)); }
-function __asked(k) {
-  if (__mod(k, 5n) !== 3n) return __num(k);
+function __refused(k) {
   const e = new __Error(k + " is refused");
   e.name = "Refused";
   throw e;
 }
+function __asked(k) { return __mod(k, 5n) === 3n ? __refused(k) : __num(k); }
+function refuseNum(k) { __int(k, 0n, "refuseNum"); return __refused(k); }
+function refuseLater(k) { __int(k, 0n, "refuseLater"); return __answered(() => __refused(k)); }
 function askNum(k) { __int(k, 0n, "askNum"); return __asked(k); }
 function askLater(k) { __int(k, 0n, "askLater"); return __answered(() => __asked(k)); }
 function getRate(r) { __int(r, 0n, "getRate"); return __rate(r); }

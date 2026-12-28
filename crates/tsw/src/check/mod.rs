@@ -8,7 +8,6 @@ use oxc_ast::ast::{
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
-use crate::CompileError;
 use crate::files::{Spelling, unsealed};
 use crate::ir::{self, FuncId, HostId, Lam, LocalId, Stands};
 use crate::known::{Known, Value};
@@ -18,6 +17,7 @@ use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
 use crate::widenings::Widenings;
 use crate::world::{World, WorldType};
+use crate::{CompileError, TextAt};
 
 mod accessors;
 mod adapt;
@@ -89,6 +89,7 @@ mod reshape;
 mod resolve;
 mod rest;
 mod rigid;
+mod said;
 mod sigs;
 mod split;
 mod spreads;
@@ -443,6 +444,7 @@ pub(crate) struct Check<'s> {
     pub(crate) assumed_there: HashSet<Span>,
     pub(crate) flats: HashMap<Span, flats::Flat>,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
+    pub(crate) texts: BTreeMap<(u32, u32), TextAt>,
     pub(crate) origins: Vec<Option<Origin<'s>>>,
     pub(crate) wide: HashSet<Span>,
     pub(crate) widened: Vec<Span>,
@@ -467,6 +469,7 @@ pub(crate) struct Checked {
     pub(crate) named: Vec<WorldType>,
     pub(crate) spaces: HashSet<String>,
     pub(crate) numbers: BTreeMap<(u32, u32), Num>,
+    pub(crate) texts: BTreeMap<(u32, u32), TextAt>,
     pub(crate) widenings: Widenings,
     pub(crate) regexes: Vec<Regex>,
     pub(crate) together: Option<Together>,
@@ -586,6 +589,7 @@ impl<'s> Check<'s> {
             defining: vec![],
             in_const: false,
             numbers: vec![],
+            texts: BTreeMap::new(),
             origins: vec![None; input.scoping.symbols_len()],
             wide,
             widened: vec![],
@@ -622,6 +626,7 @@ impl<'s> Check<'s> {
                 .map(unsealed)
                 .collect(),
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
+            texts: std::mem::take(&mut self.texts),
             widenings: std::mem::take(&mut self.widenings),
             regexes: std::mem::take(&mut self.regexes),
             together: self.together,

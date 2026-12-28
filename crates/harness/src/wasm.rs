@@ -35,6 +35,7 @@ enum Kind {
 enum Pending {
     Num(i64),
     Asked(i64),
+    Refused(i64),
     Rate(i64),
     Res(Kind, i64),
     Rows(i64),
@@ -282,6 +283,7 @@ impl Host {
                 given.refused = is_refused(k).then_some(k);
                 given.value = num(k);
             }
+            Pending::Refused(k) => given.refused = Some(k),
             Pending::Rate(r) => given.value = rate(r),
             Pending::Res(kind, k) => given.value = i64::from(self.new_res(kind, k)),
             Pending::Rows(n) => given.rows = Some(shaped::rows(n)),
@@ -386,6 +388,24 @@ fn cells(l: &mut Linker<Host>) -> wasmtime::Result<()> {
     })
 }
 
+fn refusers(l: &mut Linker<Host>) -> Result<(), String> {
+    let e = |x: wasmtime::Error| x.to_string();
+    l.func_wrap("host", "refuseNum", |mut c: Caller<'_, Host>, k: i64| {
+        refuse(&mut c, k)
+    })
+    .map_err(e)?;
+    l.func_wrap("host", "refuseLater", |mut c: Caller<'_, Host>, k: i64| {
+        asked(&mut c, Pending::Refused(k))
+    })
+    .map_err(e)?;
+    l.func_wrap("host", "[result]refuseLater", |mut c: Caller<'_, Host>| {
+        let k = given(&mut c).refused.unwrap_or(0);
+        refuse(&mut c, k)
+    })
+    .map_err(e)?;
+    Ok(())
+}
+
 fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
     let mut l = Linker::new(engine);
     let e = |x: wasmtime::Error| x.to_string();
@@ -413,6 +433,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
         },
     )
     .map_err(e)?;
+    refusers(&mut l)?;
     l.func_wrap("host", "askLater", |mut c: Caller<'_, Host>, k: i64| {
         asked(&mut c, Pending::Asked(k))
     })

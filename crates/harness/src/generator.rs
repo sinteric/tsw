@@ -244,6 +244,8 @@ impl Gen<'_> {
         self.w("declare function loadNum(k: i64): Promise<i64>;\n");
         self.w("declare function askNum(k: i64): i64;\n");
         self.w("declare function askLater(k: i64): Promise<i64>;\n");
+        self.w("declare function refuseNum(k: i64): never;\n");
+        self.w("declare function refuseLater(k: i64): Promise<never>;\n");
         self.w("declare function applyNow(f: (x: i64) => i64): i64;\n");
         self.w("declare function later(f: () => i64): void;\n");
         self.w("type Row = { id: i64; name: string; done: boolean };\n");
@@ -1453,7 +1455,20 @@ impl Gen<'_> {
         self.w(" ? ");
         self.expr(t, d + 1);
         self.w(" : ");
-        self.expr(t, d + 1);
+        self.unless_refused(t, d + 1);
+        self.w(")");
+    }
+
+    fn unless_refused(&mut self, t: Ty, d: u32) {
+        if !self.chance(8) {
+            return self.expr(t, d);
+        }
+        let refuse = match self.in_async {
+            true => "await refuseLater(",
+            false => "refuseNum(",
+        };
+        self.w(refuse);
+        self.expr(Ty::I64, d);
         self.w(")");
     }
 }

@@ -43,7 +43,7 @@ function fault(code: i64): never {
 
 impl Gen<'_> {
     pub(super) fn throw(&mut self) {
-        match self.pick(6) {
+        match self.pick(7) {
             0 | 1 => {
                 self.w("throw new Error(");
                 self.template(2);
@@ -57,7 +57,13 @@ impl Gen<'_> {
                 self.w(");\n");
             }
             k => {
-                self.w(["throw new Fault(", "throw new Near(", "fault("][k - 3]);
+                let throws = [
+                    "throw new Fault(",
+                    "throw new Near(",
+                    "fault(",
+                    "refuseNum(",
+                ];
+                self.w(throws[k - 3]);
                 self.expr(Ty::I64, 1);
                 self.w(");\n");
             }

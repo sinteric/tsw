@@ -69,6 +69,7 @@ fn every_wit() -> Interface {
                         is_async: true,
                     })),
                     Wit::Func(Box::new(FuncType::new(vec![], None, false))),
+                    Wit::Func(Box::new(FuncType::new(vec![], Some(Wit::Never), true))),
                     Wit::Tuple(vec![Wit::S64, Wit::Set(Box::new(Wit::String))]),
                     map(MapKind::Map),
                     map(MapKind::Record),
@@ -304,6 +305,7 @@ fn a_broken_section_reads_as_none() {
         ("lists nested past the limit", deep),
         ("no bytes", vec![]),
         ("a type of a tree outside it", taking(&[vec![31, 0]])),
+        ("a parameter that nothing holds", taking(&[vec![32]])),
         ("a tree that was never written", taking(&[vec![30, 1, 0]])),
         (
             "a tree past its last type",

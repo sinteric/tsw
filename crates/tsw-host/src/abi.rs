@@ -90,6 +90,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I32)
         }
         Wit::Choice(c) => flat_each(&c.base(), out),
+        Wit::Never => {}
         Wit::Tagged(_, _, cs) => {
             out(RawTy::I32);
             joined(cs).into_iter().for_each(out);
@@ -209,6 +210,7 @@ fn case_of<P>(cs: &[P], i: u32) -> Result<&P, Error> {
 
 pub fn flat_len(w: &Wit) -> usize {
     match w {
+        Wit::Never => 0,
         Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) | Wit::Decimal => 2,
         Wit::Tuple(ws) => ws.iter().map(flat_len).sum(),
         Wit::Date(kind) => date_parts(*kind).iter().map(flat_len).sum(),
@@ -240,6 +242,7 @@ pub fn flat_len(w: &Wit) -> usize {
 pub fn size_align(w: &Wit) -> (u32, u32) {
     match w {
         Wit::S64 | Wit::U64 | Wit::F64 | Wit::Choice(_) => (8, 8),
+        Wit::Never => (0, 1),
         Wit::Decimal => (16, 8),
         Wit::S32 | Wit::U32 | Wit::F32 | Wit::Places => (4, 4),
         Wit::S16 | Wit::U16 => (2, 2),

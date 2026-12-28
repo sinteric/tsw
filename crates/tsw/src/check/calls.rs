@@ -232,7 +232,10 @@ impl<'s> Check<'s> {
         let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, c.span)?;
         let kind = match target {
             Target::Func(f) => Kind::Call(f, out),
-            Target::Host(h) => Kind::Host(h, out),
+            Target::Host(h) => {
+                self.note_texts(h, args);
+                Kind::Host(h, out)
+            }
         };
         Ok(Expr::new(kind, gives.ty, c.span).with(gives.known))
     }
@@ -529,6 +532,7 @@ impl<'s> Check<'s> {
         let shown = format!("`{method}`");
         let rest = self.arguments(&shown, fills.as_ref(), &sig.params, args, vec![], c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
+        self.note_texts(h, args);
         Ok(Expr::new(Kind::Host(h, out), sig.ret.clone(), c.span))
     }
 }

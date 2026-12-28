@@ -5837,6 +5837,9 @@ To refuse a call, a host function writes a name and a message as UTF-8 at
 error's address, passes that to `__throw`, and returns any result. The
 program tests for an error after each call of a host function, before it reads
 the result; for an `async` one it tests after the call and after `[result]`.
+An import whose result is `never` has no wasm result, and its host always
+refuses: when no error is there after the call, the program stops at it as at a
+failed assertion.
 
 To keep functions after the call, write their handles as `i32`s at
 `cabi_realloc(0, 0, 4, 4 * n)` and call `__hold(ptrs, n)`: it moves the
@@ -6955,6 +6958,11 @@ export function run(n: i64): i64 {
 - A function whose result is `never` always throws. After a call of one, as a
   statement, the code goes on only where it was not called, as `tsc` reads it:
   the function writes `never`, and is called by its name or as `this.fail()`.
+  A host function may say so too, `declare function refuse(words: string):
+  never;`: the host refuses every call of it, now or at the `await` of a
+  `Promise<never>`, and a `try` catches that as any other refusal. A program
+  whose host returns from one all the same stops there. A method of a resource
+  that returns `never` is called as `return doc.close();`.
 - A stop is not an error, and no `catch` or `finally` sees it: a failed
   `assert`, an integer that does not fit its type, a division by zero, an
   index write out of range, memory or the run budget used up.
@@ -7143,14 +7151,14 @@ export function run(n: i64): string {
 ### `never-in-functions`
 
 `never` is the type of what a function that always throws returns, and may be
-the type of a parameter. Nothing holds it, so no field, list or `let` has
-it, and it does not cross to the host. A `const` may, to check that every case
-is handled: `const left: never = shape` compiles only where no kind of `shape`
-is left, in the `default` of a `switch` or after the last `if`, and otherwise
-the error names the kinds that are. `shape satisfies never` says the same
-without a name. As a type argument it says that a value
-is never there: a `Result<never>`, made by a function that only fails, goes
-where a `Result<i64>` is asked for.
+the type of a parameter. Nothing holds it, so no field, list or `let` has it,
+and it crosses to the host only as what a function returns. A `const` may, to
+check that every case is handled: `const left: never = shape` compiles only
+where no kind of `shape` is left, in the `default` of a `switch` or after the
+last `if`, and otherwise the error names the kinds that are. `shape satisfies
+never` says the same without a name. As a type argument it says that a value is
+never there: a `Result<never>`, made by a function that only fails, goes where
+a `Result<i64>` is asked for.
 
 ```ts reject never-in-functions
 type Failed = { code: never };

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use jiff::civil::{Date, DateTime, Time};
@@ -285,6 +286,24 @@ impl<T: Value> Ret for T {
     }
 }
 
+fn never_gives() -> Error {
+    Error::ty("a function whose result is `never` returned: it always gives an error")
+}
+
+impl Ret for Infallible {
+    fn wit() -> Option<Wit> {
+        Some(Wit::Never)
+    }
+
+    fn lift_ret(_: &mut Reader<'_, '_>, _: Option<&Wit>) -> Result<Self, Error> {
+        Err(never_gives())
+    }
+
+    fn lower_ret(&self, _: &mut Writer<'_>, _: Option<&Wit>) -> Result<(), Error> {
+        match *self {}
+    }
+}
+
 impl Ret for () {
     fn wit() -> Option<Wit> {
         None
@@ -394,7 +413,10 @@ impl Ret for Option<Val> {
     }
 
     fn lift_ret(r: &mut Reader<'_, '_>, w: Option<&Wit>) -> Result<Self, Error> {
-        w.map(|w| Val::lift(r, w)).transpose()
+        match w {
+            Some(Wit::Never) => Err(never_gives()),
+            w => w.map(|w| Val::lift(r, w)).transpose(),
+        }
     }
 
     fn lower_ret(&self, wr: &mut Writer<'_>, w: Option<&Wit>) -> Result<(), Error> {
@@ -408,6 +430,7 @@ impl Ret for Option<Val> {
     fn fits(&self, w: Option<&Wit>) -> Result<(), Error> {
         match (self, w) {
             (None, None) => Ok(()),
+            (_, Some(Wit::Never)) => Err(never_gives()),
             (Some(v), Some(w)) if conforms(v, w) => Ok(()),
             (None, Some(w)) => Err(Error::ty(format!("nothing where {w:?} goes"))),
             (Some(v), Some(w)) => Err(Error::ty(format!("{v:?} does not fit {w:?}"))),
