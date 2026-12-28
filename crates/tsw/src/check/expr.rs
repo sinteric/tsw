@@ -13,6 +13,7 @@ use crate::syntax::{flexible, float_lit, unparen};
 use crate::types::{Nil, Ty};
 
 use super::cond::Test;
+use super::echoes::NOT_NULL;
 use super::flow::{Fact, Path, Root};
 use super::frozen::const_inner;
 use super::generic_local::generic_value;
@@ -999,7 +1000,7 @@ impl<'s> Check<'s> {
                     nothing(&x.ty),
                     self.how_to_check(&x.ty, x.span)
                 );
-                self.fail_marked((at, "template-not-null"), &msg, at)
+                self.fail_marked((at, NOT_NULL), &msg, at)
             }
             _ => self.object_text(x, at),
         }

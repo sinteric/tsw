@@ -118,7 +118,9 @@ impl Links<'_> {
             Kind::Cast(from, to) => self.types(&from.ty, to),
             Kind::Object(parts) => {
                 for p in parts {
-                    let Part::Some(from, pairs) = p else { continue };
+                    let (Part::Some(from, pairs) | Part::Rest(from, pairs)) = p else {
+                        continue;
+                    };
                     let (a, b) = (self.t.members(&from.ty)[0], self.t.members(&x.ty)[0]);
                     for m in pairs {
                         self.types(&self.t.fields(a)[m.from].1, &self.t.fields(b)[m.to].1);

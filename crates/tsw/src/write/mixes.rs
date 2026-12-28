@@ -266,6 +266,11 @@ impl<'c> Out<'c> {
         {
             return self.is_of_kinds(*u, to);
         }
+        if let Ty::Union(u, _) | Ty::Cases(u, ..) = from
+            && !self.t.unions[*u].told.is_empty()
+        {
+            return self.has_come(&all, &kept);
+        }
         let p = self.held_ptr();
         let tid = self.own_tid(p);
         let own: Option<Vec<Vec<i32>>> = kept.iter().map(|st| self.made_ids(*st)).collect();
@@ -277,6 +282,31 @@ impl<'c> Out<'c> {
         let gone: Vec<i32> = gone.filter_map(|st| self.made_ids(st)).flatten().collect();
         self.is_one_of(tid, &gone);
         self.e(I::I32Eqz);
+    }
+
+    fn has_come(&mut self, all: &[usize], kept: &[usize]) {
+        let (own, gone): (Vec<usize>, Vec<usize>) = all.iter().partition(|st| kept.contains(st));
+        let (own, gone) = (self.ids_come(&own), self.ids_come(&gone));
+        let p = self.held_ptr();
+        let tid = self.own_tid(p);
+        if own.len() <= gone.len() {
+            return self.is_one_of(tid, &own);
+        }
+        self.is_one_of(tid, &gone);
+        self.e(I::I32Eqz);
+    }
+
+    fn ids_come(&mut self, members: &[usize]) -> Vec<i32> {
+        let mut all: Vec<usize> = members.to_vec();
+        for st in members {
+            all.extend(self.comes.get(st).into_iter().flatten());
+        }
+        let parts = 0..self.t.structs.len();
+        let parts: Vec<usize> = parts.filter(|i| all.contains(&self.t.whole(*i))).collect();
+        all.extend(parts);
+        all.sort_unstable();
+        all.dedup();
+        all.into_iter().map(|st| self.object_tid(st)).collect()
     }
 
     pub(crate) fn typeof_word(&mut self, on: &'c Expr) {

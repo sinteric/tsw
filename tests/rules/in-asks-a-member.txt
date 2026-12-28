@@ -1,0 +1,2 @@
+4:10: `due` may be left out in Note, so having it does not say which object this is: ask for its value, `note.due != null` [in-asks-a-member]
+fix 4:10: `"due" in note` -> `note.due != null`

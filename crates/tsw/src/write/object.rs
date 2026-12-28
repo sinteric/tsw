@@ -38,7 +38,9 @@ impl<'c> Out<'c> {
                     self.e(I::I32Const(size));
                     self.e(COPY);
                 }
-                ObjPart::Some(x, pairs) => self.copy_some((p, ty), x, pairs),
+                ObjPart::Some(x, pairs) | ObjPart::Rest(x, pairs) => {
+                    self.copy_some((p, ty), x, pairs)
+                }
             }
         }
         self.e(I::LocalGet(p));

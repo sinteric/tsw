@@ -13,6 +13,7 @@ use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::regex::Regex;
 use crate::sites::{STACK_SLOTS, TrapSite};
 use crate::sitetable::SiteTable;
+use crate::telling::Comes;
 use crate::textform::TextForms;
 use crate::types::{Ro, Ty};
 use crate::typetab::Types;
@@ -145,6 +146,7 @@ pub(crate) struct Out<'c> {
     pub(crate) error_tid: i32,
     pub(crate) together: Option<Together>,
     pub(crate) passes: &'c HashSet<FuncId>,
+    pub(crate) comes: &'c Comes,
     pub(crate) stands: &'c HashMap<FuncId, Stands>,
     pub(crate) origins: Origins,
     pub(crate) woken: Vec<FuncId>,
@@ -274,6 +276,7 @@ impl<'c> Out<'c> {
             error_tid: 0,
             together: checked.together,
             passes: &checked.passes,
+            comes: &checked.comes,
             stands: &checked.stands,
             origins: Origins::none(),
             woken: vec![],

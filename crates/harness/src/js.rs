@@ -1125,6 +1125,7 @@ impl Printer<'_> {
             BinaryOperator::GreaterThan => ">",
             BinaryOperator::GreaterEqualThan => ">=",
             BinaryOperator::Instanceof => "instanceof",
+            BinaryOperator::In => "in",
             other => return Err(format!("cannot print binary {}", other.as_str())),
         };
         self.w("(");

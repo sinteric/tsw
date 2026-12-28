@@ -67,7 +67,7 @@ fn one_kind_does_not_make_a_member_narrower() {
 
 #[test]
 fn two_members_do_not_share_a_kind() {
-    let src = "type E = { kind: \"a\" | \"b\"; n: i64 } | { kind: \"b\"; s: string };
+    let src = "type E = { kind: \"a\" | \"b\"; n: i64 } | { kind: \"b\"; n: string };
 export function run(e: E): i64 { return 1; }";
     let Err(e) = tsw::compile(src) else {
         panic!("`b` is in two members");

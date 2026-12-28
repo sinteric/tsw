@@ -380,7 +380,7 @@ impl<'c> Out<'c> {
                         *to = self.part_of(&from, ty, i)?;
                     }
                 }
-                Part::Some(x, pairs) => {
+                Part::Some(x, pairs) | Part::Rest(x, pairs) => {
                     let from = self.fixed_value(x)?;
                     if matches!(from, Fixed::Nothing) {
                         continue;

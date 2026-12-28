@@ -5,6 +5,8 @@ use crate::CompileError;
 use super::Check;
 
 pub(crate) const MAY_BE_NULL: &str = "index-is-nullable";
+pub(crate) const NOT_NULL: &str = "template-not-null";
+const OF_NULL: [&str; 2] = [MAY_BE_NULL, NOT_NULL];
 
 pub(crate) struct Doubt {
     test: Span,
@@ -49,6 +51,8 @@ impl Check<'_> {
             let wrong = |k: &CompileError| d.test.contains_inclusive(Span::empty(k.col as u32 - 1));
             after && words.any(|w| w == name) && kept.iter().any(wrong)
         };
-        e.rule == Some(MAY_BE_NULL) && !name.is_empty() && self.doubts.iter().any(causes)
+        e.rule.is_some_and(|rule| OF_NULL.contains(&rule))
+            && !name.is_empty()
+            && self.doubts.iter().any(causes)
     }
 }

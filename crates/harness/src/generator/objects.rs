@@ -4,6 +4,7 @@ mod generics;
 mod keyed;
 mod lent;
 mod pairs;
+mod told;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
@@ -87,6 +88,7 @@ struct Gen<'b> {
     vars: Vec<Var>,
     lists: Vec<keyed::Listed>,
     lenders: Vec<lent::Lender>,
+    told: Vec<told::Told>,
     fresh: usize,
 }
 
@@ -100,6 +102,7 @@ pub fn generate_objects(bytes: &[u8]) -> String {
         vars: vec![],
         lists: vec![],
         lenders: vec![],
+        told: vec![],
         fresh: 0,
     };
     g.program();
@@ -319,6 +322,9 @@ impl Gen<'_> {
             self.union(i);
         }
         self.class();
+        for _ in 0..self.pick(3) {
+            self.told_union();
+        }
         self.line(
             "function turned<K, V>(all: readonly (readonly [K, V])[]): [V, K][] { return all.map(([k, v]) => [v, k]); }",
         );
@@ -637,7 +643,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(27) {
+        match self.pick(30) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -689,6 +695,7 @@ impl Gen<'_> {
             17 | 18 => self.listed(),
             19..=21 => self.lend(),
             22..=24 => self.paired(),
+            25..=27 => self.told_apart(),
             _ => self.tagged(),
         }
     }

@@ -790,8 +790,29 @@ function __fields(x, shape) {
   }
   return keys === null || partial || keys.every((k) => Object.hasOwn(out, k)) ? out : __unfit();
 }
+function __told(all) {
+  const objects = all.flatMap(function each(s) {
+    const [kind, a] = __shape(s);
+    return kind === "either" ? a.flatMap(each) : kind === "object" ? [a] : [];
+  });
+  const literal = (s) => {
+    const [kind, a] = __shape(s);
+    return kind === "is" || (kind === "either" && a.every(literal));
+  };
+  if (objects.length < 2) return null;
+  const [first, ...rest] = objects.map((a) => a.filter(([, , how]) => literal(how)).map(([name]) => name));
+  if (first.some((name) => rest.every((names) => names.includes(name)))) return null;
+  const names = new Set(objects.flatMap((a) => a.map(([name]) => name)));
+  const tells = (name) => objects.every((a) => !a.some(([n, optional]) => n === name && optional))
+    && !objects.every((a) => a.some(([n]) => n === name));
+  return [...names].filter(tells);
+}
 function __either(x, all) {
+  const told = x.fields === undefined ? null : __told(all);
+  const given = told?.filter((name) => x.fields.some(([k]) => k === name));
   for (const s of all) {
+    const [kind, a] = __shape(s);
+    if (given && kind === "object" && !given.every((name) => a.some(([n]) => n === name))) continue;
     try { return __fit(x, s); } catch (e) { if (!(e instanceof __Unfit)) throw e; }
   }
   return __unfit();
@@ -900,6 +921,7 @@ function __meant(x, all) {
   if (x === null || x === undefined) return ["null"];
   const rest = shapes.filter(([kind]) => kind !== "null");
   const plain = typeof x === "object" && !Array.isArray(x) && !(x instanceof __Dec);
+  const told = (plain && __told(all)?.filter((name) => name in x)) || [];
   return rest.find(([kind, a, b]) => {
     switch (kind) {
       case "is": return a === x;
@@ -911,7 +933,8 @@ function __meant(x, all) {
       case "object": break;
       default: return typeof x === "number" || typeof x === "bigint" || x instanceof __Dec;
     }
-    return plain && a.every(([name, optional, how]) => optional || !__tag(how) || __is(x[name], how));
+    return plain && told.every((name) => a.some(([n]) => n === name))
+      && a.every(([name, optional, how]) => optional || (__tag(how) ? __is(x[name], how) : name in x));
   });
 }
 function __is(x, how) {

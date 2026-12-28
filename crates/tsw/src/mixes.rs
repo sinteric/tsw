@@ -249,7 +249,10 @@ impl Types {
 
     pub(crate) fn how_to_tell(&self, u: usize) -> String {
         match &self.unions[u].tag[..] {
-            "" => "test it with `instanceof`".to_owned(),
+            "" => match self.unions[u].told.first() {
+                Some(name) => format!("test which it is with `\"{name}\" in x`"),
+                None => "test it with `instanceof`".to_owned(),
+            },
             tag => format!("test `.{tag}`"),
         }
     }

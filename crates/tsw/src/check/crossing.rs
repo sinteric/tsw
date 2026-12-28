@@ -87,6 +87,16 @@ impl Check<'_> {
         }
         seen.push(key);
         let def = &self.t.unions[u];
+        if !def.told.is_empty() {
+            return fail(
+                span,
+                "stays-in-program",
+                format!(
+                    "{} is told apart by its fields and stays in the program: give each member a field that says what it is, `kind: \"a\"`, or write it as text with `JSON.stringify`",
+                    def.name
+                ),
+            );
+        }
         for v in &def.variants {
             if def.tag.is_empty() || self.t.structs[*v].cls.is_some() {
                 self.crossing_struct(*v, span, seen)?;

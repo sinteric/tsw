@@ -7,8 +7,8 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{
-    Catch, Expr, Func, FuncId, HostId, Kind, Local, LocalId, Part, Shape, Stmt, StmtKind, Target,
-    Together as Begun, Wait,
+    Catch, Expr, Func, FuncId, HostId, Kind, Local, LocalId, NOWHERE, Part, Shape, Stmt, StmtKind,
+    Target, Together as Begun, Wait,
 };
 use crate::library::ALL;
 use crate::syntax::unparen;
@@ -24,7 +24,6 @@ use super::{C, Check, fail, fail_fix};
 const RULE: &str = "promise-all";
 const PROMISE: &str = "Promise";
 const FORMS: &str = "write the calls in it, `await Promise.all([load(1), load(2)])`, or make one for each value of a list, `await Promise.all(ids.map((id) => load(id)))`";
-const NOWHERE: Span = Span::new(u32::MAX, u32::MAX);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Together {

@@ -571,7 +571,7 @@ impl<'s> Check<'s> {
             out.push(n.clone(), t, false, self.t.left_out(st, i));
         }
         let to = self.inline_struct(out);
-        let kind = Kind::Object(vec![Part::Some(src.whole(span), pairs)]);
+        let kind = Kind::Object(vec![Part::Rest(src.whole(span), pairs)]);
         Ok(From {
             x: Expr::new(kind, Ty::Struct(to, Ro::Mut), span),
             path: None,

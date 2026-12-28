@@ -784,6 +784,54 @@ function tsw$readTag(r: tsw$JsonIn, name: string, quoted: boolean, what: string)
   throw tsw$lacking(r, from, name);
 }
 
+function tsw$readMember(
+  r: tsw$JsonIn,
+  names: readonly string[],
+  members: readonly string[],
+  what: string,
+): i64 {
+  const from = tsw$readOpen(r, 123, "an object");
+  const seen: boolean[] = names.map(() => false);
+  while (tsw$readKey(r)) {
+    for (let i = 0; i < names.length; i++) {
+      if (tsw$readIs(r, names[i]!)) {
+        seen[i] = true;
+      }
+    }
+    tsw$readAny(r);
+  }
+  r.at = from;
+  let found: i64 = -1;
+  let near = 0;
+  for (let k = 0; k < members.length; k++) {
+    const own = members[k]!;
+    let missing = 0;
+    let more = 0;
+    for (let i = 0; i < names.length; i++) {
+      const has = tsw$byte(own, i) === 49;
+      if (has && !seen[i]!) {
+        missing++;
+      } else if (!has && seen[i]!) {
+        more++;
+      }
+    }
+    if (more > 0) {
+      continue;
+    }
+    if (missing === 0) {
+      return k;
+    }
+    found = k;
+    near++;
+  }
+  if (near === 1) {
+    return found;
+  }
+  const given = names.filter((_, i) => seen[i]!).map((name) => "\"" + name + "\"");
+  const all = given.length === 0 ? "none of these" : given.join(" and ");
+  throw tsw$wrongAt(r, from, "expected an object with " + what + ", not one with " + all);
+}
+
 function tsw$Record$readJson<V>(r: tsw$JsonIn): tsw$Map<string, V> {
   const out = tsw$Map$_new<string, V>();
   tsw$readOpen(r, 123, "an object");

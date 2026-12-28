@@ -78,6 +78,9 @@ impl<'s> Check<'s> {
             Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
                 return self.instance_test(b);
             }
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::In => {
+                return self.field_test(b);
+            }
             Expression::CallExpression(c) if self.is_list_test(c)? => return self.list_test(c),
             Expression::BooleanLiteral(b) => {
                 let x = Expr::new(Kind::Bool(b.value), Ty::Bool, b.span);
@@ -342,6 +345,9 @@ impl<'s> Check<'s> {
             Expression::BinaryExpression(b) if is_eq(b.operator) => return self.eq_test(b),
             Expression::BinaryExpression(b) if b.operator == BinaryOperator::Instanceof => {
                 return self.instance_test(b);
+            }
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::In => {
+                return self.field_test(b);
             }
             Expression::CallExpression(c) if self.is_list_test(c)? => return self.list_test(c),
             Expression::BooleanLiteral(_) => return self.cond(e),

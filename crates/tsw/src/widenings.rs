@@ -154,7 +154,9 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
         Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),
         Kind::Object(parts) => {
             for p in parts {
-                let Part::Some(from, pairs) = p else { continue };
+                let (Part::Some(from, pairs) | Part::Rest(from, pairs)) = p else {
+                    continue;
+                };
                 let fields = copied(t, &from.ty, &x.ty, pairs);
                 if !fields.is_empty() {
                     add(from, Turn::Fields(fields));

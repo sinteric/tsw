@@ -6,6 +6,8 @@ use oxc_span::Span;
 use crate::known::Known;
 use crate::types::{Num, Ty};
 
+pub(crate) const NOWHERE: Span = Span::new(u32::MAX, u32::MAX);
+
 pub(crate) type LocalId = usize;
 pub(crate) type FuncId = usize;
 pub(crate) type HostId = usize;
@@ -307,6 +309,7 @@ pub(crate) enum Part {
     Field(usize, Expr),
     All(Expr),
     Some(Expr, Vec<Moved>),
+    Rest(Expr, Vec<Moved>),
 }
 
 pub(crate) enum Kind {

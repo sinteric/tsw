@@ -1,0 +1,1 @@
+10:16: this Member also has `team`, which tells another member of Owner apart: write a new object here with the fields of one member [one-member-at-a-time]

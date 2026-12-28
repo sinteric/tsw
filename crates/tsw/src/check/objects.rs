@@ -192,6 +192,7 @@ impl<'s> Check<'s> {
         self.t.unions.push(Rc::new(UnionDef {
             name: name.to_owned(),
             tag: String::new(),
+            told: vec![],
             in_place: false,
             variants: vec![],
         }));
@@ -467,12 +468,21 @@ impl<'s> Check<'s> {
         }
         let all = self.split_apart(all);
         let made: Vec<usize> = all.iter().map(|(i, _)| *i).collect();
+        let mut told = None;
         let tag = match self.tag_of(&all, u.span) {
             Err(_) if self.t.told_by_make(&made) => String::new(),
-            tag => tag?,
+            Err(e) => {
+                told = Some(self.t.telling(&made).ok_or(e)?);
+                String::new()
+            }
+            Ok(tag) => tag,
         };
         for &(i, _) in &all {
-            if self.variants.remove(&i) && !tag.is_empty() {
+            let own = self.variants.remove(&i);
+            if own && told.is_some() {
+                let name = self.shown_fields(&self.t.structs[i].fields_there());
+                Rc::make_mut(&mut self.t.structs[i]).name = name;
+            } else if own && !tag.is_empty() {
                 let p = self.t.field_named(i, &tag).expect("each case has the tag");
                 let kind = self.t.only_value(&self.t.field(i, p).1);
                 let kind = kind.expect("a tag is one literal").shown();
@@ -480,7 +490,9 @@ impl<'s> Check<'s> {
                 Rc::make_mut(&mut self.t.structs[i]).name = name;
             }
         }
-        Rc::make_mut(&mut self.t.unions[union]).tag = tag;
+        let def = Rc::make_mut(&mut self.t.unions[union]);
+        def.tag = tag;
+        def.told = told.unwrap_or_default();
         let all = all.into_iter().map(|(i, _)| i).collect();
         self.t.union_holds(union, all);
         Ok(())
@@ -538,7 +550,7 @@ impl<'s> Check<'s> {
         fail(
             span,
             TAG_RULE,
-            "the members of a union share one field that tells them apart, each with a literal of its own: `{ kind: \"a\"; ... } | { kind: \"b\"; ... }` or `{ ok: true; ... } | { ok: false; ... }`",
+            "the members of a union share one field that tells them apart, each with a literal of its own: `{ kind: \"a\"; ... } | { kind: \"b\"; ... }` or `{ ok: true; ... } | { ok: false; ... }`, or each has a field that the others lack, and none of these may be left out",
         )
     }
 }
