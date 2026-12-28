@@ -256,6 +256,16 @@ impl<'s> Check<'s> {
         )
     }
 
+    pub(crate) fn one_type_of_parts(&mut self, all: &[Fact]) -> Option<Ty> {
+        let spots = all.iter().cloned().map(|f| Spot {
+            ty: f.ty,
+            known: f.known,
+        });
+        let one = self.shared_type(&spots.collect::<Vec<Spot>>())?.ty;
+        let fits = all.iter().all(|f| self.t.assignable(&f.ty, &one));
+        fits.then_some(one)
+    }
+
     fn shared_type(&mut self, spots: &[Spot]) -> Option<Spot> {
         let nil = spots.iter().filter_map(|s| s.ty.nil()).reduce(Nil::or);
         let there = spots.iter().filter(|s| s.ty != Ty::NullLit);

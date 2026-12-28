@@ -2878,6 +2878,10 @@ export function hex(text: string): boolean {
   `keyof P`, a string union, or an `as const` list's member. What it reads has
   the types of all the fields it may be, and the fields it may set share one
   type. A method is called by its name. See [`key-of-object`](#key-of-object).
+- Rows that hold the same fields go together, in a table read by key, a list, a
+  condition or the results of a function: in `{ free: { price: 0 }, pro: {
+  price: 9.5 } } as const` every `price` is a `number`, since one of them is
+  not whole. A table whose type is written keeps that type.
 
 ```ts example
 interface Entry {

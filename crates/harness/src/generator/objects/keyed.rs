@@ -91,4 +91,56 @@ impl Gen<'_> {
             self.line(&line);
         }
     }
+    fn row(&mut self) -> String {
+        let int = self.pick(9);
+        let p = if self.chance(40) {
+            format!("{int}.{}", 1 + self.pick(9))
+        } else {
+            int.to_string()
+        };
+        let q = ["a", "b", "c"][self.pick(3)];
+        let v = ["1", "2.5", "0"][self.pick(3)];
+        let mut fields = [
+            format!("p: {p}"),
+            format!("q: \"{q}\""),
+            format!("at: {{ v: {v}, on: {} }}", self.chance(50)),
+        ];
+        let first = self.pick(3);
+        fields.rotate_left(first);
+        format!("{{ {} }}", fields.join(", "))
+    }
+
+    pub(super) fn table(&mut self) {
+        let t = self.name("t");
+        let own = self.name("row");
+        let row = self.row();
+        let fixed = if self.chance(60) { " as const" } else { "" };
+        self.line(&format!("const {own} = {row}{fixed};"));
+        let (one, other) = (self.row(), self.row());
+        self.line(&format!(
+            "const {t} = {{ one: {one}, other: {other}, own: {own} }}{fixed};"
+        ));
+        let k = self.key(&["one", "other", "own"]);
+        let read =
+            |x: &str| format!("out.push(`${{{x}.p / 2}}${{{x}.q}}${{{x}.at.v}}${{{x}.at.on}}`);");
+        self.line(&read(&format!("{t}[{k}]")));
+        let r = self.name("r");
+        match self.pick(3) {
+            0 => {
+                let next = self.row();
+                self.line(&format!(
+                    "for (const {r} of [{own}, {t}.other, {next}{fixed}]) {{ {} }}",
+                    read(&r)
+                ));
+            }
+            1 => {
+                self.line(&format!("const {r} = n > 3 ? {t}.one : {t}.other;"));
+                self.line(&read(&r));
+            }
+            _ => {
+                self.line(&format!("const {r} = (n > 3 ? {t}.other : null) ?? {own};"));
+                self.line(&read(&r));
+            }
+        }
+    }
 }

@@ -473,11 +473,8 @@ impl<'s> Check<'s> {
         before: &[Origin<'s>],
     ) -> C<Expr> {
         let done = self.arm(e, t);
-        let fits = |s: &Self, x: &Expr| {
-            let ty = x.ty.clone().value();
-            s.both_types(t, &ty).is_some()
-        };
-        if done.as_ref().is_ok_and(|x| fits(self, x)) {
+        let own = done.as_ref().ok().map(|x| x.ty.clone().value());
+        if own.is_some_and(|own| self.met_types(t, &own).is_some()) {
             return done;
         }
         let own = match &done {
@@ -487,11 +484,8 @@ impl<'s> Check<'s> {
         let Some(own) = own else {
             return done;
         };
-        let mut widened = self.widen(&Origin::of(e), &own, t);
-        for from in before {
-            widened |= self.widen(from, t, &own);
-        }
-        if widened {
+        let from = self.written_at(e);
+        if self.widen_all(&from, &own, t) | self.widen_all(before, t, &own) {
             return Ok(self.assumed(t, e.span()));
         }
         done
@@ -522,9 +516,14 @@ impl<'s> Check<'s> {
         })
     }
 
-    pub(crate) fn meet(&self, a: &Expr, b: &Expr) -> C<Ty> {
+    pub(crate) fn met_types(&mut self, x: &Ty, y: &Ty) -> Option<Ty> {
+        self.both_types(x, y)
+            .or_else(|| self.one_type_of_parts(&[Fact::bare(x.clone()), Fact::bare(y.clone())]))
+    }
+
+    pub(crate) fn meet(&mut self, a: &Expr, b: &Expr) -> C<Ty> {
         let (x, y) = (a.ty.clone().value(), b.ty.clone().value());
-        if let Some(t) = self.both_types(&x, &y) {
+        if let Some(t) = self.met_types(&x, &y) {
             return Ok(t);
         }
         let probe = Expr::new(Kind::Null, y, b.span);
@@ -591,7 +590,8 @@ impl<'s> Check<'s> {
         let y = if self.never_runs() {
             Self::never_here(second.span())
         } else {
-            self.arm_with(second, &near, &[Origin::of(first)])?
+            let from = self.written_at(first);
+            self.arm_with(second, &near, &from)?
         };
         self.join_flow(after);
         let known = self.known_either(&x, &y);
@@ -646,7 +646,7 @@ impl<'s> Check<'s> {
         }
         let right = match exp {
             Some(w) => self.near(&l.right, w)?,
-            None => self.arm_with(&l.right, &t, &[Origin::of(&l.left)])?,
+            None => self.arm_with(&l.right, &t, &self.written_at(&l.left))?,
         };
         let shown = Expr::new(Kind::Null, *t, left.span);
         let ty = match self.meet(&shown, &right)? {
@@ -804,7 +804,9 @@ impl<'s> Check<'s> {
             return done;
         }
         let own = self.tried(|s| s.expr(e, None).map(|x| x.ty));
-        if own.is_some_and(|own| self.widen_before(a, e, &el.ty, &own)) {
+        let Some(own) = own else { return done };
+        let from = self.written_at(e);
+        if self.widen_before(a, e, &el.ty, &own) | self.widen_all(&from, &own, &el.ty) {
             return Ok(self.assumed(&el.ty, e.span()));
         }
         done
@@ -820,11 +822,16 @@ impl<'s> Check<'s> {
         let items = a.elements.iter().filter_map(|x| x.as_expression());
         for e in items.skip_while(|e| e.span() != from.span()) {
             let own = self.tried(|s| s.expr(e, None).map(|x| x.ty.value()));
-            let met = own.and_then(|own| self.both_types(&all, &own));
-            match met {
-                Some(met) => all = met,
-                None if all == *el => return None,
-                None => {}
+            let met = own.as_ref().and_then(|own| self.met_types(&all, own));
+            match (met, own) {
+                (Some(met), _) => all = met,
+                (None, _) if all == *el => return None,
+                (None, Some(own)) => {
+                    let from = self.written_at(e);
+                    self.widen_all(&from, &own, &all);
+                    self.widen_before(a, e, &all, &own);
+                }
+                (None, None) => {}
             }
         }
         Some(all).filter(|t| t != el)
@@ -840,14 +847,14 @@ impl<'s> Check<'s> {
         let mut widened = false;
         for item in &a.elements {
             let from = match item {
-                ArrayExpressionElement::SpreadElement(s) => Origin::of(&s.argument).element(),
+                ArrayExpressionElement::SpreadElement(s) => {
+                    vec![Origin::of(&s.argument).element()]
+                }
                 ArrayExpressionElement::Elision(_) => continue,
-                x => Origin::of(x.to_expression()),
+                x if x.span() == e.span() => break,
+                x => self.written_at(x.to_expression()),
             };
-            if from.at.span() == e.span() {
-                break;
-            }
-            widened |= self.widen(&from, have, need);
+            widened |= self.widen_all(&from, have, need);
         }
         widened
     }

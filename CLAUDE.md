@@ -462,6 +462,9 @@ ready and throws in its `[result]` import.
     the whole is a `Kind::After`, statements to run and then a value. One that
     stands right after another, `a = b = 1`, is in `Sharing::chained` and needs no
     parentheses of its own. `Change::sure` is the `!` of `xs[0]! += 1`.
+    `check/written.rs` finds the value that a name or `ROWS.a` was written as, so
+    that rows of constants with whole numbers in one and fractions in another get
+    one type.
     `match_loops.rs` finds the loops over the matches of a pattern with `g` that
     `tsw fix` writes with `matchAll`. `check/echoes.rs` drops an error about a
     value that may be `null` where an earlier test of it has an error of its own.
@@ -1147,6 +1150,13 @@ that `crates/harness/package-lock.json` pins.
   getter that runs only when it is named, and a loop that leaves no memory
   behind. `tests/corpus/object_keys.ts` runs them against Node, and so do the
   generated object types (`crates/harness/src/generator/objects/keyed.rs`).
+- `crates/tsw/tests/constant_tables.rs`: rows of constants that hold whole
+  numbers in one and fractions in another, read by key, in a list, a condition
+  and after `??`, and what no row can be. `crates/tsw-host/tests/constant_tables.rs`:
+  on wasmi and on wasmtime, such rows to the host, in a kept function, after an
+  `await` and a compaction, the place of a stop and the memory of a loop.
+  `tests/corpus/constant_tables.ts` runs them against Node, and generated programs
+  have them too (`crates/harness/src/generator/objects/keyed.rs`).
 - `crates/tsw/tests/generics.rs`: the errors of a generic that nothing uses, of
   a type argument outside its constraint and of defaults, the use that an error
   names, generic methods and generic functions inside others, what a part of a

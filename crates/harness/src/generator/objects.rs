@@ -667,6 +667,7 @@ impl Gen<'_> {
             9 => self.wider(),
             10 => self.rest(),
             11 | 12 => self.keyed(),
+            13 => self.table(),
             14..=16 => self.generic(),
             _ => self.tagged(),
         }

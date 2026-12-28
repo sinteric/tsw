@@ -15,7 +15,6 @@ use super::decl::Work;
 use super::flow::Fact;
 use super::rigid::holds;
 use super::together::adds_no_wait;
-use super::widen::Origin;
 use super::{C, Check, Fail, Goal, Returns, fail};
 
 #[derive(Clone, Copy)]
@@ -564,7 +563,8 @@ impl<'s> Check<'s> {
                 self.initial(a, hint.as_ref())?
             }
         };
-        self.returning().from.push(Origin::of(a));
+        let from = self.written_at(a);
+        self.returning().from.extend(from);
         if self.holds_nothing(&x.ty) {
             return fail(a.span(), "void-is-not-a-value", "void value");
         }

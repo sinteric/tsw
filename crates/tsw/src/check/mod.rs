@@ -108,6 +108,7 @@ mod values;
 mod why;
 mod widen;
 mod wires;
+mod written;
 
 pub(crate) use arrays::is_array_method;
 pub(crate) use given::GIVEN;

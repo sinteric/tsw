@@ -7,7 +7,7 @@ use super::{C, Check};
 
 impl Check<'_> {
     pub(super) fn by_kind(&mut self, on: Expr, name: &str, span: Span) -> C<Result<Expr, Expr>> {
-        let Some(arms) = self.types_by_kind(&on.ty, name, span) else {
+        let Some((arms, met)) = self.types_by_kind(&on.ty, name, span) else {
             return Ok(Err(on));
         };
         self.private_ok(&on.ty, name, span)?;
@@ -25,10 +25,10 @@ impl Check<'_> {
             (k, Expr::new(Kind::Field(Box::new(one), i), ty, span))
         });
         let arms = arms.collect();
-        self.keyed_value((on, at), key, arms, span).map(Ok)
+        Ok(Ok(self.keyed_value((on, at), key, (arms, met), span)))
     }
 
-    fn types_by_kind(&mut self, ot: &Ty, name: &str, span: Span) -> Option<Vec<Arm>> {
+    fn types_by_kind(&mut self, ot: &Ty, name: &str, span: Span) -> Option<(Vec<Arm>, Ty)> {
         let (Ty::Union(u, ro) | Ty::Cases(u, _, ro)) = *ot else {
             return None;
         };
@@ -54,7 +54,7 @@ impl Check<'_> {
                 arms.push((k, one.clone(), i, ty.clone()));
             }
         }
-        Some(arms)
+        Some((arms, met?))
     }
 
     fn tag_places(&self, st: usize, tag: &str, kinds: &Ty) -> Option<Vec<usize>> {
