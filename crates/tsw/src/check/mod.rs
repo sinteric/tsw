@@ -169,6 +169,7 @@ pub(crate) struct Var {
     pub(crate) frozen: bool,
     pub(crate) loose: bool,
     pub(crate) unset: Option<Unset>,
+    pub(crate) pending: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -189,6 +190,7 @@ impl Var {
             frozen: false,
             loose: false,
             unset: None,
+            pending: false,
         }
     }
 }
@@ -354,6 +356,7 @@ pub(crate) struct Check<'s> {
     pub(crate) src: &'s str,
     pub(crate) alloc: &'s Allocator,
     pub(crate) scoping: &'s Scoping,
+    pub(crate) moved: HashSet<u32>,
     pub(crate) sharing: &'s Sharing,
     pub(crate) entry_from: u32,
     pub(crate) spelling: &'s Spelling,
@@ -494,6 +497,7 @@ impl<'s> Check<'s> {
             src: input.src,
             alloc: input.alloc,
             scoping: input.scoping,
+            moved: HashSet::new(),
             sharing: input.sharing,
             entry_from: input.entry_from,
             spelling: input.spelling,

@@ -80,9 +80,9 @@ impl<'s> Check<'s> {
 
     pub(crate) fn stmts(&mut self, ss: &'s [Statement<'s>]) -> Vec<Stmt> {
         let mut out = vec![];
-        let later = self.local_order(ss);
+        let mut later = self.local_order(ss);
         for (i, s) in ss.iter().enumerate() {
-            self.define_locals(&later, i, &mut out);
+            self.define_locals(&mut later, i, &mut out);
             if self.never_runs() {
                 continue;
             }
@@ -92,7 +92,7 @@ impl<'s> Check<'s> {
             let end = ss.last().map_or(0, |s| s.span().end);
             self.doubt_until(doubts, end);
         }
-        self.define_locals(&later, ss.len(), &mut out);
+        self.define_locals(&mut later, ss.len(), &mut out);
         out
     }
 
@@ -237,6 +237,7 @@ impl<'s> Check<'s> {
                 frozen: new.frozen,
                 loose: new.loose,
                 unset: new.unset,
+                pending: false,
             },
         );
     }
@@ -272,6 +273,10 @@ impl<'s> Check<'s> {
     ) -> C<()> {
         let mutable = Self::declared_kind(v);
         for d in &v.declarations {
+            let name = d.id.get_binding_identifier();
+            if name.is_some_and(|b| self.moved.contains(&b.span.start)) {
+                continue;
+            }
             if let Ok(mutable) = mutable {
                 let r = match &d.id {
                     BindingPattern::BindingIdentifier(b) => self.one_var(d, b, mutable, out),
@@ -284,7 +289,7 @@ impl<'s> Check<'s> {
         mutable.map(|_| ())
     }
 
-    fn one_var(
+    pub(crate) fn one_var(
         &mut self,
         d: &'s VariableDeclarator<'s>,
         b: &'s BindingIdentifier<'s>,
@@ -301,18 +306,7 @@ impl<'s> Check<'s> {
         if let Expression::ArrowFunctionExpression(f) = unparen(init)
             && !(mutable && written.is_some())
         {
-            let typed = match &written {
-                None => None,
-                Some(Ty::Fn(k)) => Some(*k),
-                Some(t) if is_unknown(t) => return self.function_kept(init.span()),
-                Some(t) => {
-                    return fail(
-                        d.span,
-                        "type-mismatch",
-                        format!("a function is not {}", self.name(t)),
-                    );
-                }
-            };
+            let typed = self.arrow_place(d, written.as_ref())?;
             if mutable {
                 let name = b.name.as_str();
                 return fail(
@@ -378,6 +372,29 @@ impl<'s> Check<'s> {
             self.f().flow.learn(&path, f);
         }
         Ok(())
+    }
+
+    pub(crate) fn written_place(&mut self, d: &'s VariableDeclarator<'s>) -> C<Option<usize>> {
+        let written = match &d.type_annotation {
+            Some(ta) => Some(self.resolve(&ta.type_annotation)?),
+            None => None,
+        };
+        self.arrow_place(d, written.as_ref())
+    }
+
+    fn arrow_place(&self, d: &'s VariableDeclarator<'s>, written: Option<&Ty>) -> C<Option<usize>> {
+        match written {
+            None => Ok(None),
+            Some(Ty::Fn(k)) => Ok(Some(*k)),
+            Some(t) if is_unknown(t) => {
+                self.function_kept(d.init.as_ref().map_or(d.span, GetSpan::span))
+            }
+            Some(t) => fail(
+                d.span,
+                "type-mismatch",
+                format!("a function is not {}", self.name(t)),
+            ),
+        }
     }
 
     fn empty_var(

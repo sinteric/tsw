@@ -104,6 +104,9 @@ impl<'s> Check<'s> {
         let parent = &self.frames[at - 1];
         let l = parent.locals[v.id].clone();
         let unset = v.unset.filter(|_| !parent.flow.is_filled(v.id));
+        if v.pending {
+            return Ok(Var::constant(self.captured(at, l.ty, Src::Cell(v.id))));
+        }
         let start = self.frames[at].closure.as_ref().map_or(0, |c| c.start);
         if v.mutable && v.last >= start {
             if !way.shares() || !l.cell {
@@ -316,11 +319,11 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn untyped_value(
+    pub(crate) fn untyped_sig(
         &mut self,
         code: Code<'s>,
         me: Option<&'s BindingIdentifier<'s>>,
-    ) -> C<Expr> {
+    ) -> C<FnSig> {
         match me {
             Some(_) => code.plain()?,
             None => self.arrow_form(code)?,
@@ -348,11 +351,19 @@ impl<'s> Check<'s> {
             let defaults = self.fn_defaults(code, &params)?;
             self.local_defaults.insert(s, defaults);
         }
-        let sig = FnSig {
+        Ok(FnSig {
             params,
             ret,
             asy: code.asy(),
-        };
+        })
+    }
+
+    pub(crate) fn untyped_value(
+        &mut self,
+        code: Code<'s>,
+        me: Option<&'s BindingIdentifier<'s>>,
+    ) -> C<Expr> {
+        let sig = self.untyped_sig(code, me)?;
         let again = self.sharing.recursive.contains(&code.span().start);
         let open = code.ret().is_none() && !(again && code.gives_nothing());
         if let (true, true, Some(b)) = (again, open, me) {

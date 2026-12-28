@@ -230,7 +230,7 @@ impl Gen<'_> {
 
     fn step(&mut self, s: &mut Scope) {
         let deep = s.depth > 2;
-        match self.pick(13) {
+        match self.pick(15) {
             0 | 1 => {
                 let v = self.name("v");
                 let from = self.number(s, 1);
@@ -274,6 +274,8 @@ impl Gen<'_> {
                 self.line("}");
             }
             11 if s.asy => self.wait(s),
+            13 if !deep => self.circle(s),
+            14 if !deep => self.before(s),
             _ => self.change(s),
         }
     }
@@ -288,6 +290,44 @@ impl Gen<'_> {
         self.steps(&mut own, n);
         let value = self.number(&own, 1);
         self.line(&format!("return {value};\n}}"));
+        s.fns.push(f);
+    }
+
+    fn circle(&mut self, s: &mut Scope) {
+        let n = 2 + self.pick(2);
+        let fs: Vec<String> = (0..n).map(|_| self.name("f")).collect();
+        for (i, f) in fs.iter().enumerate() {
+            let x = self.name("x");
+            let hoisted = self.pick(2) == 0;
+            self.line(&if hoisted {
+                format!("function {f}({x}: i64): i64 {{")
+            } else {
+                format!("const {f} = ({x}: i64): i64 => {{")
+            });
+            let mut own = s.inside(false);
+            own.nums.push(x.clone());
+            let steps = self.pick(3);
+            self.steps(&mut own, steps);
+            let (end, more) = (self.number(&own, 1), self.number(&own, 1));
+            let next = &fs[(i + 1) % n];
+            self.line(&format!(
+                "if ({x} <= 0) return {end};\nreturn ({next}({x} - 1) + ({more})) % 1000;"
+            ));
+            self.line(if hoisted { "}" } else { "};" });
+        }
+        s.fns.extend(fs);
+    }
+
+    fn before(&mut self, s: &mut Scope) {
+        let (f, x, v) = (self.name("f"), self.name("x"), self.name("v"));
+        let word = ["let", "const"][self.pick(2)];
+        self.line(&format!("const {f} = ({x}: i64) => ({v} + {x}) % 1000;"));
+        let from = self.number(s, 1);
+        self.line(&format!("{word} {v} = ({from}) % 1000;"));
+        s.nums.push(v.clone());
+        if word == "let" {
+            s.lets.push(v);
+        }
         s.fns.push(f);
     }
 

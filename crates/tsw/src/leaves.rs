@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -8,10 +8,11 @@ use oxc_ast::ast::{
     PropertyKey, SimpleAssignmentTarget, TSType, TSTypeName, VariableDeclarationKind,
     VariableDeclarator,
 };
-use oxc_semantic::{NodeId, Reference, Semantic, SymbolId};
+use oxc_semantic::{NodeId, Reference, ScopeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
+use crate::circles::{Circles, circles};
 use crate::library::{ALL, PREFIX};
 use crate::match_loops::{MatchLoops, match_loops};
 use crate::syntax::unparen;
@@ -35,6 +36,7 @@ pub(crate) struct Sharing {
     pub(crate) recursive: HashSet<u32>,
     pub(crate) needs: HashMap<u32, Vec<u32>>,
     pub(crate) uses: HashMap<u32, Vec<u32>>,
+    pub(crate) circles: Circles,
     pub(crate) generics: Vec<Span>,
     pub(crate) reaches_out: HashSet<u32>,
     pub(crate) match_loops: MatchLoops,
@@ -159,10 +161,13 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
     w.collect_fns();
     let params = w.params_given();
     let mut f = Found::default();
+    let needs = w.needs_beside();
     let mut out = Sharing {
         last: last_sets(sem),
         sets: all_sets(sem),
         match_loops: match_loops(sem),
+        circles: circles(&needs),
+        needs,
         ..Sharing::default()
     };
     for n in sem.nodes().iter() {
@@ -192,8 +197,9 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     && let Some(b) = d.id.get_binding_identifier()
                     && let Some(s) = b.symbol_id.get()
                 {
-                    let once = a.r#async || w.recursive(s, a.span);
-                    if once && !a.r#async {
+                    let again = w.recursive(s, a.span) || out.circles.holds(b.span.start);
+                    let once = a.r#async || again;
+                    if again {
                         out.recursive.insert(a.span.start);
                     }
                     if !w.fns.contains_key(&n.id()) {
@@ -205,13 +211,13 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
             }
             AstKind::Function(g) => {
                 if let Some(s) = w.nested(n.id(), g) {
-                    let once = w.recursive(s, g.span);
+                    let start = sem.scoping().symbol_span(s).start;
+                    let once = w.recursive(s, g.span) || out.circles.holds(start);
                     if once {
                         out.recursive.insert(g.span.start);
                     }
                     f.hoisted.insert(g.span.start);
-                    out.needs.insert(g.span.start, w.needs(s, g.span));
-                    out.uses.insert(g.span.start, w.uses(s));
+                    out.uses.insert(start, w.uses(s));
                     let made_once = once || g.r#async || g.generator;
                     f.local_fns.insert(s, (g.span, made_once));
                     let generic = g.type_parameters.iter();
@@ -367,14 +373,48 @@ impl<'s> Walk<'_, 's> {
         f.refs.iter().any(uses) || arrow && f.this.iter().any(|at| inside(code, *at))
     }
 
-    fn needs(&self, f: SymbolId, code: Span) -> Vec<u32> {
+    fn local_code(&self, id: NodeId) -> Option<(SymbolId, Span)> {
+        match self.sem.nodes().kind(id) {
+            AstKind::Function(g) => Some((self.nested(id, g)?, g.span)),
+            AstKind::VariableDeclarator(d) if !self.fns.contains_key(&id) => {
+                let Expression::ArrowFunctionExpression(a) = unparen(d.init.as_ref()?) else {
+                    return None;
+                };
+                Some((d.id.get_binding_identifier()?.symbol_id.get()?, a.span))
+            }
+            _ => None,
+        }
+    }
+
+    fn needs_beside(&self) -> HashMap<u32, Vec<u32>> {
         let scoping = self.sem.scoping();
-        let scope = scoping.symbol_scope_id(f);
-        let beside = scoping.iter_bindings_in(scope).filter(|s| *s != f);
-        beside
-            .filter(|s| self.recursive(*s, code))
-            .map(|s| scoping.symbol_span(s).start)
-            .collect()
+        let mut beside: BTreeMap<ScopeId, Vec<(Span, u32)>> = BTreeMap::new();
+        let mut needs: HashMap<u32, Vec<u32>> = HashMap::new();
+        for n in self.sem.nodes().iter() {
+            if let Some((s, code)) = self.local_code(n.id()) {
+                let name = scoping.symbol_span(s).start;
+                let of_scope = beside.entry(scoping.symbol_scope_id(s)).or_default();
+                of_scope.push((code, name));
+                needs.insert(name, vec![]);
+            }
+        }
+        for (scope, codes) in &beside {
+            for s in scoping.iter_bindings_in(*scope) {
+                let declared = scoping.symbol_span(s).start;
+                let users = self.uses(s).into_iter().filter_map(|at| {
+                    let i = codes.partition_point(|(code, _)| code.end <= at);
+                    codes.get(i).filter(|(code, _)| code.start <= at)
+                });
+                for (_, f) in users.filter(|(_, f)| *f != declared) {
+                    needs.entry(*f).or_default().push(declared);
+                }
+            }
+        }
+        for all in needs.values_mut() {
+            all.sort_unstable();
+            all.dedup();
+        }
+        needs
     }
 
     fn uses(&self, f: SymbolId) -> Vec<u32> {
@@ -447,7 +487,7 @@ impl<'s> Walk<'_, 's> {
         let mut uses: Vec<(SymbolId, Vec<Use>)> = vec![];
         for f in self.fns.values() {
             for p in f.params.iter().flatten() {
-                uses.push((*p, self.uses_of(*p, &mut vec![])));
+                uses.push((*p, self.uses_of(*p)));
             }
         }
         let mut params = Params::default();
@@ -500,6 +540,7 @@ impl<'s> Walk<'_, 's> {
             }
             let mut into = false;
             let mut goes = Goes::default();
+            let (mut around, mut more) = (vec![], vec![]);
             for r in sem.scoping().get_resolved_references(*s) {
                 if !r.is_read() {
                     continue;
@@ -520,12 +561,15 @@ impl<'s> Walk<'_, 's> {
                     }
                     Judged::Neither => {}
                 }
-                if !made_once {
-                    continue;
+                if *made_once {
+                    self.uses_around(r.node_id(), *s, &mut around, &mut more);
                 }
-                for u in self.uses_around(r.node_id(), *s, &mut vec![*s]) {
-                    goes.learn(&params.judge(&u));
-                }
+            }
+            let mut seen = HashSet::from([*s]);
+            around.retain(|n| seen.insert(*n));
+            self.follow(around, seen, &mut more);
+            for u in &more {
+                goes.learn(&params.judge(u));
             }
             let Goes { left, given } = goes;
             if let (true, Some(s)) = (made_once, given.or(left)) {
@@ -623,25 +667,29 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
-    fn uses_of(&self, s: SymbolId, seen: &mut Vec<SymbolId>) -> Vec<Use> {
-        if seen.contains(&s) {
-            return vec![];
-        }
-        seen.push(s);
+    fn uses_of(&self, s: SymbolId) -> Vec<Use> {
         let mut out = vec![];
-        for r in self.sem.scoping().get_resolved_references(s) {
-            if !r.is_read() {
-                continue;
-            }
-            let span = self.sem.nodes().get_node(r.node_id()).kind().span();
-            let (at, from) = self.climb(r.node_id(), span);
-            match self.names_const(at, from) {
-                Some(alias) => out.extend(self.uses_of(alias, seen)),
-                None => out.push(self.use_at(at, from)),
-            }
-            out.extend(self.uses_around(r.node_id(), s, seen));
-        }
+        self.follow(vec![s], HashSet::from([s]), &mut out);
         out
+    }
+
+    fn follow(&self, mut todo: Vec<SymbolId>, mut seen: HashSet<SymbolId>, out: &mut Vec<Use>) {
+        while let Some(s) = todo.pop() {
+            let mut next = vec![];
+            for r in self.sem.scoping().get_resolved_references(s) {
+                if !r.is_read() {
+                    continue;
+                }
+                let span = self.sem.nodes().get_node(r.node_id()).kind().span();
+                let (at, from) = self.climb(r.node_id(), span);
+                match self.names_const(at, from) {
+                    Some(alias) => next.push(alias),
+                    None => out.push(self.use_at(at, from)),
+                }
+                self.uses_around(r.node_id(), s, &mut next, out);
+            }
+            todo.extend(next.into_iter().filter(|n| seen.insert(*n)));
+        }
     }
 
     fn names_const(&self, at: NodeId, from: Span) -> Option<SymbolId> {
@@ -658,32 +706,28 @@ impl<'s> Walk<'_, 's> {
         name.symbol_id.get()
     }
 
-    fn uses_around(&self, r: NodeId, s: SymbolId, seen: &mut Vec<SymbolId>) -> Vec<Use> {
+    fn uses_around(&self, r: NodeId, s: SymbolId, named: &mut Vec<SymbolId>, out: &mut Vec<Use>) {
         let nodes = self.sem.nodes();
         let declared = self.sem.scoping().symbol_span(s);
-        let mut out = vec![];
         for id in nodes.ancestor_ids(r) {
             let kind = nodes.kind(id);
             if inside(kind.span(), declared) {
                 break;
             }
-            let named = match kind {
+            match kind {
                 AstKind::ArrowFunctionExpression(a) => {
                     let (at, from) = self.climb(id, a.span);
-                    let named = self.names_const(at, from);
-                    if named.is_none() {
-                        out.push(self.use_at(at, from));
+                    match self.names_const(at, from) {
+                        Some(name) => named.push(name),
+                        None => out.push(self.use_at(at, from)),
                     }
-                    named
                 }
-                AstKind::Function(f) => f.id.as_ref().and_then(|b| b.symbol_id.get()),
-                _ => None,
-            };
-            if let Some(f) = named {
-                out.extend(self.uses_of(f, seen));
+                AstKind::Function(f) => {
+                    named.extend(f.id.as_ref().and_then(|b| b.symbol_id.get()));
+                }
+                _ => {}
             }
         }
-        out
     }
 
     fn use_at(&self, at: NodeId, from: Span) -> Use {

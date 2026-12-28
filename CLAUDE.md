@@ -426,8 +426,11 @@ ready and throws in its `[result]` import.
     (`functions_first` in `runtime.rs`). A module without such a function has
     none of this. A `for` whose variable such a function uses makes a new one
     each round (`Check::renew`).
-    `check/nested.rs` says where a `function` inside a function is made: before
-    the statement that first uses it, after what it uses is declared.
+    `check/nested.rs` says where a function inside a function is made: a
+    `function` before the statement that first uses it, both forms after what
+    they use is declared. Those that call each other in a circle, which
+    `circles.rs` finds, are made together: each is first a shared variable
+    without a value (`Var::pending`), which the others capture.
     `check/there.rs` knows what the text reads as always there, an element of a
     list or a variable that starts from one, and gives the error of such a value
     where it may be `null` the fix `!`.
@@ -977,6 +980,13 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/local_circles.rs`: local functions that call each other or
+  use what is declared below them, and what is refused.
+  `crates/tsw-host/tests/local_circles.rs`: on wasmi and on wasmtime, such ones
+  in kept functions, async ones with a compaction at each wait, one that may not
+  go to the host, the memory of a loop and the budget.
+  `tests/corpus/local_circles.ts` runs them against Node, and generated programs
+  have them too.
 - `crates/tsw/tests/later_values.rs`: a variable read before every way has set
   it, in functions too, parameters that change, fields that take their type from
   a value and constructor parameters that are fields.

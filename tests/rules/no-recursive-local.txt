@@ -1,1 +1,1 @@
-2:12: functions inside a function cannot call each other in a circle: make them top-level functions [no-recursive-local]
+2:12: `left` is generic, and it and other functions beside it call each other: make them top-level functions [no-recursive-local]
