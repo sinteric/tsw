@@ -43,6 +43,11 @@ fn a_part_of_typescript_that_is_left_out_says_what_to_write() {
         (
             "type M = { [K in \"a\" | \"b\"]: boolean };",
             "1:10 no-mapped-types",
+            "`Record<\"a\" | \"b\", boolean>`",
+        ),
+        (
+            "type M<T> = { [K in keyof T]: T[K] | null };",
+            "1:13 no-mapped-types",
             "write the object type out",
         ),
         (

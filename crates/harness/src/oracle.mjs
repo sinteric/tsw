@@ -123,6 +123,13 @@ function __wide(x, ...fields) {
   if (x > 2n ** 53n || x < -(2n ** 53n)) __trap("a whole number past 2^53 as a number");
   return Number(x);
 }
+function __pass(f, at, gives) {
+  return (...args) => {
+    for (const i of at) if (i < args.length && args[i] !== null && args[i] !== undefined) args[i] = __wide(args[i]);
+    const r = f(...args);
+    return gives ? __wide(r) : r;
+  };
+}
 function __most(xs, t, m, pick) {
   if (t === "f64" || t === "f32") return Math[m](...xs.map((x) => (typeof x === "bigint" ? __wide(x) : x)));
   if (xs.length === 0) __trap("no value to pick");

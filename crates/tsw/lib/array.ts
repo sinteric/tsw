@@ -219,6 +219,14 @@ function tsw$Array$fill<T>(xs: T[], value: T, start?: i64, end?: i64): T[] {
   return xs;
 }
 
+function tsw$Array$fill$count(length: i64): i64 {
+  if (length < 0 || length > 4294967295) {
+    const none: i64[] = [];
+    tsw$resize(none, length);
+  }
+  return length;
+}
+
 function tsw$Array$fill$new<T>(length: i64, value: T): T[] {
   const out: T[] = [];
   tsw$resize(out, length);

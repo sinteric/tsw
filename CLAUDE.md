@@ -360,8 +360,8 @@ ready and throws in its `[result]` import.
     arguments, as a value when it is async or calls itself. In an instance a test that always gives the same is
     no error, and what is behind it is not written. `check/adapt.rs`
     passes a function where more arguments are given than it takes, or values of
-    a narrower type, `string` where it takes `string | i64`; a whole number does
-    not become a `number` this way. `write/throws.rs`
+    a narrower type, `string` where it takes `string | i64`, a whole number where
+    it takes a `number`. `write/throws.rs`
     finds the functions that may throw,
     through calls and function values, and `write/errors.rs` writes the test
     after each call of one, and the jumps through `finally`.
@@ -790,8 +790,9 @@ ready and throws in its `[result]` import.
     `Output::turned` (each a `tsw::TurnAt`: the expression's start and end, and
     its `Turn`, a whole number that becomes a `number`, a value of several kinds
     whose whole number does, the names of the fields when a spread copies whole
-    numbers into `number` fields, or a `number` used as a place or a count, which
-    stops unless it is whole),
+    numbers into `number` fields, a `number` used as a place or a count, which
+    stops unless it is whole, or a function that takes or gives a `number` where
+    whole numbers are given),
     runs it in Node next to the wasm in wasmtime, and compares results. It
     also generates random well-typed programs. `harness::canon` is wasmtime
     glue over `tsw_host::abi`, so the harness checks the ABI code that hosts
@@ -1072,6 +1073,14 @@ that `crates/harness/package-lock.json` pins.
   made with `as` is made once. `tests/corpus/casts.ts`,
   `tests/corpus/constant_casts.ts` and `tests/corpus/satisfies.ts` run them
   against Node, and generated programs use `as` on their unions.
+- `crates/tsw/tests/none_left.rs`: `never` for a value that no case leaves and
+  what its error names, functions of a `number` where whole numbers are given,
+  and a mapped type written as a `Record`.
+  `crates/tsw-host/tests/number_callbacks.rs`: on wasmi and on wasmtime, such
+  functions kept by the host, after an `await` and a compaction, the memory of a
+  loop and the place of a stop past 2^53. `tests/corpus/number_callbacks.ts` and
+  `tests/corpus/never_left.ts` run them against Node, and generated programs have
+  both.
 - `crates/tsw/tests/type_guards.rs`: the errors of functions that return
   `x is T`, what `filter`, `find` and `reduce` without a start give, and a
   `number` where only a whole number goes. `crates/tsw-host/tests/type_guards.rs`:

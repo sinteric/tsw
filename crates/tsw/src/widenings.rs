@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ir::{Expr, Kind, Lib, Moved, Part};
+use crate::ir::{Expr, Kind, Lib, Moved, Part, Wait};
 use crate::mixes::unfolded;
 use crate::types::Ty;
 use crate::typetab::Types;
@@ -19,6 +19,8 @@ pub enum Turn {
     Fields(Vec<String>),
     Whole,
     Part,
+    Passed(Vec<usize>),
+    Gives,
 }
 
 pub(crate) type Widenings = BTreeSet<Widening>;
@@ -51,6 +53,29 @@ fn turned(x: &Expr) -> Option<&Expr> {
     turned(from)
 }
 
+fn passes(x: &Expr) -> Vec<usize> {
+    let args = match &x.kind {
+        Kind::Call(_, args) | Kind::Host(_, args) | Kind::Inline(_, args) => &args[..],
+        Kind::CallValue(_, args) => &args[..],
+        Kind::Await(w) => match &**w {
+            Wait::Value(_, args) => &args[..],
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let turned = args.iter().enumerate();
+    let turned = turned.filter(|(_, a)| turns_number(a) && a.span == x.span);
+    turned.map(|(i, _)| i).collect()
+}
+
+fn passed_call(x: &Expr) -> bool {
+    match &x.kind {
+        Kind::CallValue(f, _) => f.span == x.span,
+        Kind::Await(w) => matches!(&**w, Wait::Value(f, _) if f.span == x.span),
+        _ => false,
+    }
+}
+
 fn whole_part(from: &Ty, to: &Ty) -> bool {
     match (from.there(), unfolded(to).there()) {
         (Ty::Mix(from), Ty::Mix(to)) => from.iter().any(whole) && to.contains(&Ty::F64),
@@ -74,7 +99,12 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
             turn,
         });
     };
+    let passed = passes(x);
+    if !passed.is_empty() {
+        add(x, Turn::Passed(passed));
+    }
     match &x.kind {
+        Kind::Fit(from) if turns_number(x) && passed_call(from) => add(from, Turn::Gives),
         Kind::Fit(from) if turns_number(x) => add(from, Turn::Number),
         Kind::Fit(from) if whole_part(&from.ty, &x.ty) => add(from, Turn::Part),
         Kind::Keyed(k) => {

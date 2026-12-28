@@ -105,7 +105,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn satisfies(&mut self, s: &'s TSSatisfiesExpression<'s>) -> C<Expr> {
-        let want = self.resolve(&s.type_annotation)?;
+        let want = self.result_type(&s.type_annotation)?;
         self.shown(&s.expression, &want)
     }
 
@@ -134,6 +134,11 @@ impl<'s> Check<'s> {
 
     fn is_shown(&self, x: &Expr, want: &Ty, span: Span) -> C<()> {
         if self.t.satisfied(&x.ty, want) {
+            return Ok(());
+        }
+        if let (Ty::Fn(own), Ty::Fn(k)) = (&x.ty, want)
+            && self.goes_through(&self.t.fns[*own], &self.t.fns[*k])
+        {
             return Ok(());
         }
         self.goes_in(x, want, span, false)

@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use oxc_span::Span;
 
+use crate::fits::is_object;
 use crate::ir::{Expr, Kind, LocalId};
 use crate::known::{Known, Value};
 use crate::mixes::unfolded;
@@ -147,6 +148,14 @@ impl Flow {
             .iter()
             .find(|(n, _)| same(n, &p.names))
             .map(|(_, t)| t)
+    }
+
+    pub(crate) fn ruled_out(&self, p: &Path<'_>) -> bool {
+        let known = self.facts.get(&p.root).into_iter().flatten();
+        let mut around = known.filter(|(n, _)| {
+            n.len() <= p.names.len() && n.iter().zip(&p.names).all(|(a, b)| a == b)
+        });
+        around.any(|(_, f)| f.ty == Ty::Never)
     }
 
     pub(crate) fn learn(&mut self, p: &Path<'_>, f: Fact) {
@@ -327,7 +336,7 @@ pub(crate) fn owner(x: &Expr) -> Option<Owner> {
     match &x.kind {
         Kind::Narrow(x, _) | Kind::Fit(x) | Kind::NotNull(x) => owner(x),
         Kind::Safe(s) => owner(&s.rest),
-        Kind::Field(on, _) if matches!(on.ty, Ty::Union(..) | Ty::Cases(..)) => Some(Owner {
+        Kind::Field(on, _) if is_object(&on.ty) => Some(Owner {
             ty: on.ty.clone(),
             maybe: matches!(on.kind, Kind::NotNull(_)),
         }),
@@ -340,17 +349,18 @@ impl Check<'_> {
         let (u, vs, r) = match on {
             Ty::Union(u, r) => (*u, self.t.all_cases(*u), *r),
             Ty::Cases(u, vs, r) => (*u, vs.to_vec(), *r),
+            Ty::Struct(st, _) if !self.may_hold(*st, name, may_be) => return Ty::Never,
             _ => return on.clone(),
         };
-        let can = |v: &usize| {
-            let st = self.t.unions[u].variants[*v];
-            let p = self.t.field_named(st, name);
-            let ty = p.map(|p| self.t.fields(st)[p].1.clone());
-            let own = ty.and_then(|t| self.values(&Fact::bare(t)));
-            own.is_none_or(|k| k.vals.iter().any(may_be))
-        };
+        let can = |v: &usize| self.may_hold(self.t.unions[u].variants[*v], name, may_be);
         let kept: Vec<usize> = vs.into_iter().filter(can).collect();
         self.t.of_cases(u, &kept, r)
+    }
+
+    fn may_hold(&self, st: usize, name: &str, may_be: &dyn Fn(&Value) -> bool) -> bool {
+        let ty = self.t.type_of_field(st, name).cloned();
+        let own = ty.and_then(|t| self.values(&Fact::bare(t)));
+        own.is_none_or(|k| k.vals.iter().any(may_be))
     }
 
     fn tells(&self, st: usize, name: &str) -> bool {

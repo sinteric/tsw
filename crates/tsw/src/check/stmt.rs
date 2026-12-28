@@ -15,6 +15,7 @@ use super::cond::Test;
 use super::destructure::Holds;
 use super::flow::{Fact, Path, Root};
 use super::infer::Code;
+use super::resolve::is_never;
 use super::unknown::is_unknown;
 use super::widen::Origin;
 use super::{C, Check, Goal, Name, Returns, Unset, Var, fail};
@@ -300,7 +301,8 @@ impl<'s> Check<'s> {
             return self.empty_var(d, b, out);
         };
         let written = match &d.type_annotation {
-            Some(ta) => Some(self.resolve(&ta.type_annotation)?),
+            Some(ta) if mutable => Some(self.resolve(&ta.type_annotation)?),
+            Some(ta) => Some(self.result_type(&ta.type_annotation)?),
             None => None,
         };
         if let Expression::ArrowFunctionExpression(f) = unparen(init)
@@ -503,6 +505,9 @@ impl<'s> Check<'s> {
                 );
             }
             x @ Expression::NewExpression(n) => self.made_alone(n, x)?,
+            x @ Expression::TSSatisfiesExpression(s) if is_never(&s.type_annotation) => {
+                self.expr(x, None)?
+            }
             other => return alone(other.span()),
         };
         self.not_ignored(&x.ty, e.span())?;

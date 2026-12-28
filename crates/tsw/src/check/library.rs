@@ -426,10 +426,23 @@ impl<'s> Check<'s> {
             on: None,
             span: c.span,
         };
-        let made = self.library_function(called, exp)?;
+        let mut made = self.library_function(called, exp)?;
+        self.counted_first(&mut made, len.span())?;
         let el = Fact::element(&made.ty).ty;
         self.fills_apart(&el, value, Some((x, c.span)))?;
         Ok(made)
+    }
+
+    fn counted_first(&mut self, made: &mut Expr, at: Span) -> C<()> {
+        let Kind::Call(_, args) = &mut made.kind else {
+            unreachable!("a function of the library is called")
+        };
+        let count = std::mem::replace(&mut args[0], Expr::new(Kind::Bool(false), Ty::Bool, at));
+        args[0] = match count.kind {
+            Kind::Int(n) if n >= 0 => count,
+            _ => self.called_part("Array", "fill$count", vec![count], Ty::I64, at)?,
+        };
+        Ok(())
     }
 
     fn wider_elements(&mut self, list: &'s Expression<'s>, ty: &Ty, args: &Args<'s>) -> bool {

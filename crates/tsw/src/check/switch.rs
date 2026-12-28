@@ -304,7 +304,7 @@ impl<'s> Check<'s> {
             return no_body(sw.span);
         }
         let left = match self.path_of(&sw.discriminant)? {
-            Some(p) => miss.get(&p).is_none_or(|f| f.ty != Ty::Never),
+            Some(p) => !miss.ruled_out(&p),
             None => true,
         };
         if left {

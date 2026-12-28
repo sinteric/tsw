@@ -138,8 +138,13 @@ impl Types {
         self.assignable(from, to) && !becomes_number
     }
 
+    pub(crate) fn passed_as(&self, from: &Ty, to: &Ty) -> bool {
+        let whole = from.there().int().is_some();
+        self.taken_as(from, to) || whole && *to.there() == Ty::F64 && self.assignable(from, to)
+    }
+
     pub(crate) fn goes_as(&self, from: &Ty, to: &Ty) -> bool {
-        self.read_as(from, to) || self.taken_as(from, to)
+        self.read_as(from, to) || self.passed_as(from, to)
     }
 
     pub(crate) fn kinds_met(

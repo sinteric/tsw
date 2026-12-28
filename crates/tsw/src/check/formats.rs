@@ -112,7 +112,18 @@ impl<'s> Check<'s> {
         gives: Ty,
         span: Span,
     ) -> C<Expr> {
-        let name = self.library_fn("Number", name).expect("the text names it");
+        self.called_part("Number", name, args, gives, span)
+    }
+
+    pub(crate) fn called_part(
+        &mut self,
+        of: &str,
+        name: &str,
+        args: Vec<Expr>,
+        gives: Ty,
+        span: Span,
+    ) -> C<Expr> {
+        let name = self.library_fn(of, name).expect("the text names it");
         let Target::Func(func) = self.inst_fn(name, vec![], span)? else {
             unreachable!("the library is part of the program")
         };

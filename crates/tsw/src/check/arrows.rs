@@ -451,32 +451,7 @@ impl<'s> Check<'s> {
         let mut keeps = None;
         let (back, ret) = match unparen(e) {
             Expression::ArrowFunctionExpression(f) => {
-                let code = Code::Arrow(f, None);
-                if f.r#async {
-                    return no_async_back(f.span);
-                }
-                self.arrow_form(code)?;
-                let ps = self.given_params(f, given)?;
-                let rt = match &f.return_type {
-                    Some(rt) => Some(self.told_type(rt)?),
-                    None => want.cloned(),
-                };
-                let goal = match (&rt, goal) {
-                    (Some(t), Goal::Test) if *t != Ty::Bool => Goal::Value,
-                    _ => goal,
-                };
-                let types: Vec<Ty> = ps.iter().map(|p| p.fact.ty.clone()).collect();
-                let guard = self.guard_of(code, &types)?;
-                let made = self.inline(code, &ps, rt, goal)?;
-                if made.gives.ty == Ty::Never {
-                    return always_throws(f.span);
-                }
-                let told = self.guard_keeps(guard.as_ref(), &ps[0].fact);
-                return Ok(Handed {
-                    back: Back::Inline(made.lam),
-                    gives: made.gives,
-                    keeps: told.or(made.keeps),
-                });
+                return self.arrow_back(f, given, want, goal);
             }
             Expression::Identifier(id) => match self.no_local_rest(id).and(self.lookup(id))? {
                 Some(Name::Bad) => return Err(Fail::Told),
@@ -486,7 +461,9 @@ impl<'s> Check<'s> {
                     self.passes(&def.params, given, ("this function", "but gets"), span)?;
                     let lam = Rc::clone(&self.fr().lams[def.lam]);
                     keeps = self.guard_keeps(def.guard.as_ref(), &given[0].fact);
-                    (Back::Inline(lam), def.ret)
+                    let own = (&def.params[..], &def.ret.ty);
+                    let back = self.through_numbers(Back::Inline(lam), own, &gets(given), e.span());
+                    (back, def.ret)
                 }
                 Some(Name::Var(v)) => {
                     let x = self.var_value(&v, id.span);
@@ -536,8 +513,45 @@ impl<'s> Check<'s> {
         })
     }
 
+    fn arrow_back(
+        &mut self,
+        f: &'s ArrowFunctionExpression<'s>,
+        given: &[Given<'s>],
+        want: Option<&Ty>,
+        goal: Goal,
+    ) -> C<Handed> {
+        let code = Code::Arrow(f, None);
+        if f.r#async {
+            return no_async_back(f.span);
+        }
+        self.arrow_form(code)?;
+        let ps = self.given_params(f, given)?;
+        let rt = match &f.return_type {
+            Some(rt) => Some(self.told_type(rt)?),
+            None => want.cloned(),
+        };
+        let goal = match (&rt, goal) {
+            (Some(t), Goal::Test) if *t != Ty::Bool => Goal::Value,
+            _ => goal,
+        };
+        let types: Vec<Ty> = ps.iter().map(|p| p.fact.ty.clone()).collect();
+        let guard = self.guard_of(code, &types)?;
+        let made = self.inline(code, &ps, rt, goal)?;
+        if made.gives.ty == Ty::Never {
+            return always_throws(f.span);
+        }
+        let told = self.guard_keeps(guard.as_ref(), &ps[0].fact);
+        let own = (&types[..], &made.gives.ty);
+        let back = self.through_numbers(Back::Inline(made.lam), own, &gets(given), f.span);
+        Ok(Handed {
+            back,
+            gives: made.gives,
+            keeps: told.or(made.keeps),
+        })
+    }
+
     fn value_back(
-        &self,
+        &mut self,
         x: Expr,
         e: &'s Expression<'s>,
         given: &[Given<'s>],
@@ -563,7 +577,13 @@ impl<'s> Check<'s> {
             );
         }
         self.passes(&ft.params, given, (&shown, "but this method passes"), span)?;
-        Ok((Back::Value(x), Fact::bare(ft.ret.clone())))
+        let back = self.through_numbers(
+            Back::Value(x),
+            (&ft.params, &ft.ret),
+            &gets(given),
+            e.span(),
+        );
+        Ok((back, Fact::bare(ft.ret.clone())))
     }
 
     fn named_back(
@@ -595,7 +615,13 @@ impl<'s> Check<'s> {
         let gives = self.result_of(target)?;
         let shown = format!("`{n}`");
         self.passes(&sig.params, given, (&shown, "but this method passes"), span)?;
-        Ok((Back::Named(target), gives))
+        let back = self.through_numbers(
+            Back::Named(target),
+            (&sig.params, &sig.ret),
+            &gets(given),
+            at,
+        );
+        Ok((back, gives))
     }
 
     fn passes(
@@ -618,7 +644,7 @@ impl<'s> Check<'s> {
         }
         for (t, p) in given.iter().map(|g| g.fact.clone().held()).zip(params) {
             let t = &t;
-            if !self.t.taken_as(t, p) {
+            if !self.t.passed_as(t, p) {
                 return fail(
                     span,
                     "type-mismatch",
@@ -656,7 +682,7 @@ impl<'s> Check<'s> {
             let fact = &mut t.fact;
             let t = &held;
             let widened = |s: &mut Self| from.is_some_and(|from| s.widen(&from, t, &pt));
-            if !self.t.taken_as(t, &pt) && !widened(self) {
+            if !self.t.taken_as(t, &pt) && !widened(self) && !self.t.passed_as(t, &pt) {
                 return fail(
                     p.span,
                     "type-mismatch",
@@ -690,6 +716,10 @@ impl<'s> Check<'s> {
         }
         self.f().names.insert(sym, Name::Var(v));
     }
+}
+
+fn gets(given: &[Given<'_>]) -> Vec<Ty> {
+    given.iter().map(|g| g.fact.ty.clone()).collect()
 }
 
 fn no_async_back<T>(span: Span) -> C<T> {

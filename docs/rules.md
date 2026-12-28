@@ -5371,6 +5371,11 @@ if (late(open[0] ?? first)) { ... }
   `reduce`. The function gets the element and its index as `i64`; `reduce`'s
   gets the running value first. The element's type comes from the array, so
   `t => ...` needs no type.
+- A function that takes a `number` goes where whole numbers are given, as in
+  TypeScript, and gets each one as a `number`: `rows.map((row, i: number) =>
+  i / 2)` and `counts.map(halved)` with a `halved(x: number)`. The other way
+  round is refused, since a `number` need not be whole: `prices.map(f)` with an
+  `f(n: i64)`.
 - `filter`, `find` and `findLast` give the type that the test asked for, as in
   TypeScript: `rows.filter((r) => r !== null)` of a `(Row | null)[]` is a
   `Row[]`, and so is `rows.filter(isRow)` with a function that returns
@@ -7074,8 +7079,12 @@ export function run(n: i64): string {
 ### `never-in-functions`
 
 `never` is the type of what a function that always throws returns, and may be
-the type of a parameter. Nothing holds it, so no variable, field or list has
-it, and it does not cross to the host. As a type argument it says that a value
+the type of a parameter. Nothing holds it, so no field, list or `let` has
+it, and it does not cross to the host. A `const` may, to check that every case
+is handled: `const left: never = shape` compiles only where no kind of `shape`
+is left, in the `default` of a `switch` or after the last `if`, and otherwise
+the error names the kinds that are. `shape satisfies never` says the same
+without a name. As a type argument it says that a value
 is never there: a `Result<never>`, made by a function that only fails, goes
 where a `Result<i64>` is asked for.
 
@@ -8006,6 +8015,10 @@ export function f(): Item {
 ```
 
 ### `no-mapped-types`
+
+Where every key has the same type, `{ [K in Plan]: number }`, a `Record<Plan,
+number>` says it, and `tsw fix` writes that. A type that differs by key is
+written out.
 
 ```ts reject no-mapped-types
 type Point = { x: i64; y: i64 };
