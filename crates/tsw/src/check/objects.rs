@@ -474,7 +474,7 @@ impl<'s> Check<'s> {
         for &(i, _) in &all {
             if self.variants.remove(&i) && !tag.is_empty() {
                 let p = self.t.field_named(i, &tag).expect("each case has the tag");
-                let kind = self.t.only_value(&self.t.fields(i)[p].1);
+                let kind = self.t.only_value(&self.t.field(i, p).1);
                 let kind = kind.expect("a tag is one literal").shown();
                 let name = format!("{} ({tag} {kind})", self.t.unions[union].name);
                 Rc::make_mut(&mut self.t.structs[i]).name = name;

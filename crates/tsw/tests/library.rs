@@ -256,11 +256,6 @@ fn numbers_are_tested_by_their_own_names() {
         ),
         ("known-name", "Number.PI > x", "`Number` has no `PI` here"),
         ("known-name", "String.raw(s) === s", "fromCodePoint"),
-        (
-            "no-detached-method",
-            "xs.some(Number.isInteger)",
-            "`(x) => Number.isInteger(x)`",
-        ),
         ("type-mismatch", "Math.max(...s) > 1", "not string"),
         ("argument-count", "Math.max() > 1", "at least 1"),
         ("argument-count", "Number.isNaN(x, x)", "takes 1 argument"),
@@ -329,9 +324,9 @@ fn powers_and_the_functions_of_math_say_what_they_take() {
         ("return Math.fround(x);", "known-name", "toF32(x)"),
         ("return Math.sine(x);", "known-name", "sinh"),
         (
-            "const f = Math.sin; return f(x);",
+            "const f = Math.hypot; return f(x, x);",
             "no-detached-method",
-            "(x) => Math.sin(x)",
+            "(a, b) => Math.hypot(a, b)",
         ),
         (
             "let m: i64 = n; m **= 2; return m;",

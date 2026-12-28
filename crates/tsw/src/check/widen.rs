@@ -276,7 +276,7 @@ impl<'s> Check<'s> {
                         continue;
                     };
                     path.push(Step::Field(name.clone()));
-                    self.numbers_wanted(&self.t.fields(*a)[p].1, need, path, out);
+                    self.numbers_wanted(&self.t.field(*a, p).1, need, path, out);
                     path.pop();
                 }
             }

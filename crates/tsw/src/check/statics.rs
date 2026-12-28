@@ -103,6 +103,19 @@ fn lowest(op: MathOp, ty: &Ty, span: Span) -> Expr {
     Expr::new(kind, ty.clone(), span)
 }
 
+pub(crate) fn called_only<T>(name: &str, span: Span) -> C<T> {
+    let many = matches!(name, "Math.max" | "Math.min" | "Math.hypot");
+    let given = if many { "a, b" } else { "x" };
+    let made = format!("({given}) => {name}({given})");
+    let fix = many.then(|| (span, format!("(a: number, b: number) => {name}(a, b)")));
+    fail_fix(
+        span,
+        "no-detached-method",
+        format!("`{name}` is called, not taken as a value: `{made}`"),
+        fix,
+    )
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn space_of(&mut self, e: &'s Expression<'s>) -> C<Option<&'s str>> {
         let Expression::Identifier(id) = unparen(e) else {
@@ -161,14 +174,20 @@ impl<'s> Check<'s> {
                 let x = Expr::new(Kind::Int(v), Ty::I64, m.span).with(known);
                 Ok(Some(Expr { loose: true, ..x }))
             }
-            None if self.static_named(space, name) => fail(
-                m.span,
-                "no-detached-method",
-                format!(
-                    "`{space}.{name}` is called, not taken as a value: `(x) => {space}.{name}(x)`"
-                ),
-            ),
+            None if self.static_named(space, name) => {
+                called_only(&format!("{space}.{name}"), m.span)
+            }
             None => self.no_static(space, name, m.span),
+        }
+    }
+
+    pub(crate) fn only_called(&self, m: &StaticMemberExpression<'_>) -> C<()> {
+        let name = m.property.name.as_str();
+        match ident_of(&m.object) {
+            Some(space) if self.static_named(space, name) && !self.named_here(space) => {
+                called_only(&format!("{space}.{name}"), m.span)
+            }
+            _ => Ok(()),
         }
     }
 

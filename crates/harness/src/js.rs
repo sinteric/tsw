@@ -983,6 +983,7 @@ impl Printer<'_> {
             }
             Expression::TemplateLiteral(t) => self.template(t)?,
             Expression::Identifier(id) if id.name == "Error" => self.w("__Error"),
+            Expression::Identifier(id) if id.name == "parseF64" => self.w("__pnum"),
             Expression::Identifier(id) => self.w(&id.name),
             Expression::ThisExpression(_) => self.w("this"),
             Expression::UnaryExpression(u) => self.unary(u)?,
@@ -1230,9 +1231,17 @@ impl Printer<'_> {
                     return Err("only `map` gives calls to wait for".into());
                 };
                 self.w("__all_of(");
-                self.expr(&m.object)?;
+                let make = if is_named(&m.object, "Array") {
+                    self.w("__from(");
+                    self.arg(each.arguments.first().ok_or("`from` takes a list")?)?;
+                    self.w(")");
+                    each.arguments.get(1)
+                } else {
+                    self.expr(&m.object)?;
+                    each.arguments.first()
+                };
                 self.w(", ");
-                self.arg(each.arguments.first().ok_or("`map` takes a function")?)?;
+                self.arg(make.ok_or("a function begins each call")?)?;
                 self.w(")");
             }
             _ => return Err("`Promise.all` takes a list".into()),

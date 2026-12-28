@@ -39,7 +39,7 @@ impl<'s> Check<'s> {
         let all = self.t.members(ot);
         let has = |st: &usize| {
             let at = self.t.field_named(*st, name);
-            at.is_some_and(|i| matches!(self.t.fields(*st)[i].1, Ty::Method(_)))
+            at.is_some_and(|i| matches!(self.t.field(*st, i).1, Ty::Method(_)))
         };
         if matches!(ot, Ty::Null(..)) || all.is_empty() || !all.iter().all(has) {
             return None;
@@ -86,7 +86,7 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Call(func, out), sig.ret.clone(), c.span))
     }
 
-    fn through(&mut self, on: &Ty, name: &str, span: Span) -> C<FuncId> {
+    pub(crate) fn through(&mut self, on: &Ty, name: &str, span: Span) -> C<FuncId> {
         let on = on.plain();
         let made = self.through.iter().find(|t| t.on == on && t.name == name);
         if let Some(made) = made {

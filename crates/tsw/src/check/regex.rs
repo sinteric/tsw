@@ -173,7 +173,7 @@ impl<'s> Check<'s> {
             .t
             .field_named(st, "all")
             .expect("a match has its texts");
-        let (ty, span) = (self.t.fields(st)[i].1.clone(), x.span);
+        let (ty, span) = (self.t.field(st, i).1.clone(), x.span);
         Expr::new(Kind::Field(Box::new(x), i), ty, span)
     }
 
@@ -241,7 +241,7 @@ impl<'s> Check<'s> {
         if shown.contains(&name)
             && let Some(i) = self.t.field_named(st, name)
         {
-            let ty = self.t.fields(st)[i].1.clone();
+            let ty = self.t.field(st, i).1.clone();
             return Ok(Expr::new(Kind::Field(Box::new(on), i), ty, span));
         }
         self.no_pattern_part(kind, name, span)
@@ -627,7 +627,7 @@ impl<'s> Check<'s> {
                 .t
                 .field_named(st, "groups")
                 .expect("a match has groups");
-            params.push(self.t.fields(st)[i].1.there().clone());
+            params.push(self.t.field(st, i).1.there().clone());
         }
         let own = FnSig {
             params,

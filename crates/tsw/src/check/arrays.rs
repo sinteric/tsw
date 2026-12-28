@@ -3,7 +3,7 @@ use std::rc::Rc;
 use oxc_ast::ast::{CallExpression, Expression, StaticMemberExpression};
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Back, Bit, Each, EachOp, Expr, Kind, Lam, LamBody, Lib};
+use crate::ir::{Back, Bit, Each, EachOp, Expr, Kind, Lam, LamBody, Lib, LocalId};
 use crate::syntax::{flexible, unparen};
 use crate::types::{Num, Ty};
 
@@ -78,6 +78,9 @@ impl<'s> Check<'s> {
         {
             return self.sort_texts((on, m), c, all, exp);
         }
+        if method == "flatMap" {
+            self.one_or_many(all);
+        }
         if by_library(method, all) {
             return self.library_method("Array", (on, m), c, all, exp);
         }
@@ -126,7 +129,7 @@ impl<'s> Check<'s> {
     }
 
     fn join_array(&mut self, on: Expr, args: Counted<'_, 's>, span: Span) -> C<Expr> {
-        let on = self.as_texts(on);
+        let on = self.as_texts(on, span)?;
         let el = Fact::element(&on.ty).ty;
         if el != Ty::Str {
             return fail(
@@ -143,17 +146,19 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(Lib::JoinArray, out), Ty::Str, span))
     }
 
-    fn as_texts(&mut self, list: Expr) -> Expr {
-        match Fact::element(&list.ty).ty {
-            Ty::Lits(_) => self.elements_as(list, &Ty::Str),
-            ref el if *el != Ty::Str && self.t.written(el) => {
-                self.each_element(list, &Ty::Str, |_, one| {
-                    let span = one.span;
-                    Expr::new(Kind::Template(vec![Bit::Value(one)]), Ty::Str, span)
-                })
-            }
-            _ => list,
+    fn as_texts(&mut self, list: Expr, at: Span) -> C<Expr> {
+        let el = Fact::element(&list.ty).ty;
+        if matches!(el, Ty::Lits(_)) {
+            return Ok(self.elements_as(list, &Ty::Str));
         }
+        if el == Ty::Str || !self.has_text(&el, at) {
+            return Ok(list);
+        }
+        let (params, one) = self.one_element(&list);
+        let span = one.span;
+        let text = vec![Bit::Value(self.as_text(one, at)?)];
+        let text = Expr::new(Kind::Template(text), Ty::Str, span);
+        Ok(mapped(list, params, text, &Ty::Str))
     }
 
     pub(crate) fn elements_as(&mut self, list: Expr, want: &Ty) -> Expr {
@@ -170,23 +175,16 @@ impl<'s> Check<'s> {
         want: &Ty,
         change: impl FnOnce(&mut Self, Expr) -> Expr,
     ) -> Expr {
+        let (params, one) = self.one_element(&list);
+        let made = change(self, one);
+        mapped(list, params, made, want)
+    }
+
+    fn one_element(&mut self, list: &Expr) -> (Vec<LocalId>, Expr) {
         let el = Fact::element(&list.ty).ty;
-        let span = list.span;
         let params = vec![self.new_local(el.clone()), self.new_local(Ty::I64)];
-        let one = Expr::new(Kind::Local(params[0]), el, span);
-        let body = LamBody::Value(change(self, one));
-        let back = Back::Inline(Rc::new(Lam {
-            params,
-            ret: want.clone(),
-            body,
-        }));
-        let each = Each {
-            op: EachOp::Map,
-            list,
-            back,
-            start: None,
-        };
-        Expr::new(Kind::Each(Box::new(each)), Ty::arr(want.clone()), span)
+        let one = Expr::new(Kind::Local(params[0]), el, list.span);
+        (params, one)
     }
 
     fn array_search(
@@ -606,4 +604,20 @@ fn reduced(list: Expr, back: Back, start: Expr, span: Span) -> Expr {
         start: Some(start),
     };
     Expr::new(Kind::Each(Box::new(each)), ty, span)
+}
+
+fn mapped(list: Expr, params: Vec<LocalId>, made: Expr, ret: &Ty) -> Expr {
+    let span = list.span;
+    let back = Back::Inline(Rc::new(Lam {
+        params,
+        ret: ret.clone(),
+        body: LamBody::Value(made),
+    }));
+    let each = Each {
+        op: EachOp::Map,
+        list,
+        back,
+        start: None,
+    };
+    Expr::new(Kind::Each(Box::new(each)), Ty::arr(ret.clone()), span)
 }

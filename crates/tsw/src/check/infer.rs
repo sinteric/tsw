@@ -307,9 +307,11 @@ impl<'s> Check<'s> {
         let inside = self.jobs[job].gcx.clone();
         let r = self.in_gen(inside, |s| match s.jobs[job].work {
             Work::Fields { class, c } => s.no_field_type(class, c),
+            Work::Field { p, .. } => s.type_goes_round(p),
             _ => Self::needs_result(&name, span),
         });
         self.t.untyped.retain(|_, own| *own != f);
+        self.t.untyped_arrows.retain(|_, own| *own != f);
         self.told(r);
         self.t.unknown.insert(f);
     }
@@ -317,6 +319,7 @@ impl<'s> Check<'s> {
     fn finish(&mut self, func: FuncId, done: Option<(crate::ir::Func, Fact)>) {
         let open = self.open.remove(&func).is_some();
         self.t.untyped.retain(|_, own| *own != func);
+        self.t.untyped_arrows.retain(|_, own| *own != func);
         let Some((done, gives)) = done else {
             if open {
                 self.t.unknown.insert(func);

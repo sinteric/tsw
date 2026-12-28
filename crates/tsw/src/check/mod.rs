@@ -46,6 +46,7 @@ mod equal;
 mod expr;
 mod field_types;
 mod fit;
+mod flats;
 mod flow;
 mod formats;
 mod forms;
@@ -110,6 +111,7 @@ mod values;
 mod why;
 mod widen;
 mod wires;
+mod words;
 mod written;
 
 pub(crate) use arrays::is_array_method;
@@ -304,6 +306,8 @@ pub(crate) struct Frame<'s> {
     pub(crate) this: Option<LocalId>,
     pub(crate) class: Option<usize>,
     pub(crate) ctor: bool,
+    pub(crate) value_of: Option<(u32, &'s str)>,
+    pub(crate) runs_whole: Vec<&'s str>,
     pub(crate) bare: bool,
     pub(crate) asy: bool,
     pub(crate) inline: usize,
@@ -334,6 +338,8 @@ impl Frame<'_> {
             this: None,
             class: None,
             ctor: false,
+            value_of: None,
+            runs_whole: vec![],
             bare: false,
             asy: false,
             inline: 0,
@@ -435,6 +441,7 @@ pub(crate) struct Check<'s> {
     pub(crate) in_const: bool,
     pub(crate) getters: HashSet<Span>,
     pub(crate) assumed_there: HashSet<Span>,
+    pub(crate) flats: HashMap<Span, flats::Flat>,
     pub(crate) numbers: Vec<((u32, u32), Num)>,
     pub(crate) origins: Vec<Option<Origin<'s>>>,
     pub(crate) wide: HashSet<Span>,
@@ -574,6 +581,7 @@ impl<'s> Check<'s> {
             restated: HashMap::new(),
             getters: HashSet::new(),
             assumed_there: HashSet::new(),
+            flats: HashMap::new(),
             const_decls: HashMap::new(),
             defining: vec![],
             in_const: false,

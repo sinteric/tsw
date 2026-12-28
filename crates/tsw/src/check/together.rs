@@ -295,8 +295,17 @@ impl<'s> Check<'s> {
     }
 
     fn each_mapped(&mut self, c: &'s CallExpression<'s>) -> C<(Begun, Ty)> {
-        let map = match unparen(&c.callee) {
-            Expression::StaticMemberExpression(m) if m.property.name == "map" => m,
+        let args = Args::of(&c.arguments);
+        let given = args.counted()?;
+        let from = self.makes_from(c)?;
+        let (over, back) = match (unparen(&c.callee), given) {
+            (Expression::StaticMemberExpression(_), [over, back]) if from => (*over, *back),
+            (Expression::StaticMemberExpression(m), [back]) if m.property.name == "map" => {
+                (&m.object, *back)
+            }
+            (Expression::StaticMemberExpression(m), _) if m.property.name == "map" => {
+                return fail(c.span, "argument-count", "`map` takes one function");
+            }
             _ => {
                 return fail(
                     c.span,
@@ -304,10 +313,6 @@ impl<'s> Check<'s> {
                     format!("a call gives no list of promises: {FORMS}"),
                 );
             }
-        };
-        let args = Args::of(&c.arguments);
-        let [back] = args.counted()? else {
-            return fail(c.span, "argument-count", "`map` takes one function");
         };
         if let Expression::ArrowFunctionExpression(f) = unparen(back)
             && !f.r#async
@@ -318,11 +323,15 @@ impl<'s> Check<'s> {
                 "this function begins no call that `Promise.all` could wait for: write one call, `(x) => load(x)`, or an async function, `async (x) => { ... }`, with `await` inside",
             );
         }
-        let on = self.expr(&map.object, None)?;
-        let on = self.listed(on)?;
+        let on = if from {
+            self.listed_from(over, back, c.span)?
+        } else {
+            let on = self.expr(over, None)?;
+            self.listed(on)?
+        };
         if !matches!(on.ty, Ty::Array(..)) {
             return fail(
-                map.object.span(),
+                over.span(),
                 RULE,
                 format!(
                     "{} is no list to begin calls for: {FORMS}",
@@ -330,11 +339,12 @@ impl<'s> Check<'s> {
                 ),
             );
         }
+        let begins = Args::given(vec![back]);
         let called = Called {
             name: ALL,
             types: None,
-            args: &args,
-            on: Some((on, &map.object)),
+            args: &begins,
+            on: Some((on, over)),
             span: c.span,
         };
         let begins = self.library_function(called, None)?;

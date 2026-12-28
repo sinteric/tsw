@@ -16,7 +16,7 @@ use super::accessors::{getter, setter};
 use super::arrows::Given;
 use super::class::{CtorParams, Members, constructor};
 use super::decl::{Job, Work};
-use super::field_types::field_param;
+use super::field_types::{field_param, own_arrow};
 use super::resolve::Alias;
 use super::rest::Args;
 use super::{C, Check, Defaults, Fail, Fill, Frame, fail};
@@ -390,9 +390,10 @@ impl<'s> Check<'s> {
     pub(crate) fn nothing_set(&mut self, ci: usize) -> Vec<usize> {
         let st = self.t.classes[ci].st;
         let own = |i: &usize| self.t.classes[ci].owner[*i] == ci;
-        let own = (0..self.t.fields(st).len()).filter(own);
+        let fields = &self.t.structs[st].fields;
+        let own = (0..fields.len()).filter(own);
         let (out, must): (Vec<_>, Vec<_>) = own.partition(|i| self.t.left_out(st, *i));
-        let names = must.iter().map(|i| self.t.fields(st)[*i].0.clone());
+        let names = must.iter().map(|i| fields[*i].0.clone());
         let names = names.collect();
         self.f().flow.unset(names);
         out
@@ -410,10 +411,12 @@ impl<'s> Check<'s> {
                 && let (PropertyKey::StaticIdentifier(k), Some(v)) = (&p.key, &p.value)
                 && let Some(i) = fields.iter().position(|(n, _)| n == k.name.as_str())
             {
+                self.f().value_of = own_arrow(v).map(|f| (f.span.start, k.name.as_str()));
                 let r = match &fields[i].1 {
                     Ty::Void => Err(Fail::Told),
                     ty => self.expr_as(v, ty),
                 };
+                self.f().value_of = None;
                 if let Some(value) = self.told(r) {
                     let span = p.span;
                     let kind = StmtKind::Set(Place::Field(self.me(span), i), value);

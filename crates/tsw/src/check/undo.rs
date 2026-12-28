@@ -98,6 +98,7 @@ impl Check<'_> {
             && self.t.resources.len() == m.resources
             && self.consts.len() == m.consts
             && self.t.untyped.values().all(|f| *f < m.funcs)
+            && self.t.untyped_arrows.values().all(|f| *f < m.funcs)
     }
 
     pub(crate) fn undo(&mut self, m: &Mark) {
@@ -128,6 +129,7 @@ impl Check<'_> {
             self.open.remove(&f);
         }
         self.t.untyped.retain(|_, f| *f < m.funcs);
+        self.t.untyped_arrows.retain(|_, f| *f < m.funcs);
         self.field_values.retain(|(c, _), _| *c < m.classes);
         self.through.retain(|t| t.func < m.funcs);
         self.late.retain(|l| l.func < m.funcs);

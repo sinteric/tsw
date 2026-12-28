@@ -10,7 +10,7 @@ use crate::worldcheck::HOST_RULE;
 
 use super::calls::Counted;
 use super::temporal::TEMPORAL;
-use super::{C, Check, fail};
+use super::{C, Check, fail, fail_fix};
 
 pub(crate) const CONSOLE: &str = "console";
 pub(crate) const GIVEN: [&str; 2] = [CONSOLE, TEMPORAL];
@@ -117,6 +117,15 @@ impl<'s> Check<'s> {
                     Ty::Str,
                     a.span(),
                 )))
+            }
+            Some(t) if self.has_own_text(&t) => {
+                let text = self.text(a.span());
+                fail_fix(
+                    a.span(),
+                    "template-scalars",
+                    "`console` shows an object in its own way, not by its `toString`: say that you want the text, `String(...)`",
+                    Some((a.span(), format!("String({text})"))),
+                )
             }
             _ => self.printed(a).map(Bit::Value),
         }

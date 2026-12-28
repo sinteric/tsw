@@ -245,6 +245,15 @@ function tsw$Array$from$from<U>(places: { length: i64 }, make: (nothing: unknown
   return out;
 }
 
+function tsw$Array$from$_places(places: { length: i64 }): unknown[] {
+  const out: unknown[] = [];
+  const n = places.length;
+  for (let i = 0; i < n; i++) {
+    out.push(tsw$nothing());
+  }
+  return out;
+}
+
 function tsw$Array$from$copy<T>(xs: readonly T[]): T[] {
   return xs.slice();
 }

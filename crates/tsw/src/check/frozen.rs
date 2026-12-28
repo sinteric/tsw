@@ -372,7 +372,7 @@ impl<'s> Check<'s> {
                 let p = self.t.field_named(*st, &n)?;
                 opt |= self.t.left_out(*st, p);
                 column.push(Spot {
-                    ty: self.t.fields(*st)[p].1.deep(),
+                    ty: self.t.field(*st, p).1.deep(),
                     known: self.t.field_known(*st, p).cloned(),
                 });
             }

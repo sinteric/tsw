@@ -223,7 +223,10 @@ interface ReadonlyArray<T> {
   values(): IterableIterator<T>;
   entries(): IterableIterator<[i64, T]>;
   concat(...lists: (readonly T[])[]): T[];
-  join(this: readonly (string | number | boolean | decimal)[], separator?: string): string;
+  join(
+    this: readonly (string | number | boolean | decimal | Error | { toString(): string })[],
+    separator?: string,
+  ): string;
   flat<U>(this: readonly (readonly U[])[]): U[];
   with(index: i64, value: T): T[];
   toSpliced(start: i64, count?: i64, ...items: T[]): T[];
@@ -232,7 +235,7 @@ interface ReadonlyArray<T> {
   toSorted(this: readonly string[]): T[];
   forEach(visit: (value: T, index: i64) => void): void;
   map<U>(change: (value: T, index: i64) => U): U[];
-  flatMap<U>(change: (value: T, index: i64) => readonly U[]): U[];
+  flatMap<U>(change: (value: T, index: i64) => U | readonly U[]): U[];
   filter<U extends T>(keep: (value: T, index: i64) => value is U): U[];
   filter(keep: BooleanConstructor): NonNullable<T>[];
   filter(keep: (value: T, index: i64) => unknown): T[];

@@ -339,16 +339,22 @@ impl<'s> Check<'s> {
     }
 
     fn makes_each(&self, c: &'s CallExpression<'s>, args: &Args<'s>) -> C<()> {
-        let (first, make) = (args.plain[0], args.plain.get(1).map(|a| unparen(a)));
-        let Some(Expression::ArrowFunctionExpression(f)) = make else {
+        let [_, make, ..] = args.plain[..] else {
             return fail(
                 c.span,
                 "new-array",
                 format!(
-                    "`Array.from` makes a new list from a length and an arrow function that gives each value: `Array.from({}, (_, i) => ...)`",
-                    self.text(first.span()),
+                    "`Array.from` makes a new list from a length and a function that gives each value: `Array.from({}, (_, i) => ...)`",
+                    self.text(args.plain[0].span()),
                 ),
             );
+        };
+        self.place_unread(make)
+    }
+
+    fn place_unread(&self, make: &'s Expression<'s>) -> C<()> {
+        let Expression::ArrowFunctionExpression(f) = unparen(make) else {
+            return Ok(());
         };
         let nothing = f.params.items.first().map(|p| &p.pattern);
         if let Some(BindingPattern::BindingIdentifier(b)) = nothing
@@ -365,6 +371,38 @@ impl<'s> Check<'s> {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn makes_from(&mut self, c: &'s CallExpression<'s>) -> C<bool> {
+        let Expression::StaticMemberExpression(m) = unparen(&c.callee) else {
+            return Ok(false);
+        };
+        Ok(m.property.name == "from" && self.space_of(&m.object)? == Some("Array"))
+    }
+
+    pub(crate) fn listed_from(
+        &mut self,
+        from: &'s Expression<'s>,
+        make: &'s Expression<'s>,
+        span: Span,
+    ) -> C<Expr> {
+        if !matches!(unparen(from), Expression::ObjectExpression(_)) {
+            let x = self.expr(from, None)?;
+            return self.listed(x);
+        }
+        self.place_unread(make)?;
+        let name = self
+            .library_fn("Array$from", "_places")
+            .expect("the word `from` brings the part in");
+        let args = Args::given(vec![from]);
+        let called = Called {
+            name,
+            types: None,
+            args: &args,
+            on: None,
+            span,
+        };
+        self.library_function(called, None)
     }
 
     pub(crate) fn new_list(&mut self, e: &'s Expression<'s>) -> C<Option<&'s NewExpression<'s>>> {

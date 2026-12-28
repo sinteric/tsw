@@ -273,7 +273,8 @@ impl Gen<'_> {
             format!("[{}]", xs.join(", "))
         };
         let inner = self.call(depth);
-        let text = match self.pick(4) {
+        let text = match self.pick(5) {
+            4 => format!("Promise.all(Array.from({list}, ({v}) => {}))", inner.text),
             0 if inner.shown.is_some() => format!(
                 "Promise.all({list}.map(async ({v}) => {{ said.add(`in${{{v}}}`); const y = await {}; said.add(`out${{{v}}}`); return y; }}))",
                 inner.text

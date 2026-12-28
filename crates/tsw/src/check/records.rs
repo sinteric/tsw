@@ -230,7 +230,7 @@ impl<'s> Check<'s> {
             .t
             .field_named(st, "held")
             .expect("a record holds values");
-        let ty = self.t.fields(st)[at].1.clone();
+        let ty = self.t.field(st, at).1.clone();
         let ty = if ro == Ro::Mut { ty } else { ty.deep() };
         Expr::new(Kind::Field(Box::new(on), at), ty, span)
     }
@@ -250,6 +250,9 @@ impl<'s> Check<'s> {
         let nil = if own.kind == PARTIAL {
             Nil::Missing
         } else {
+            if value.nil().is_none() {
+                self.assumed_there.insert(span);
+            }
             Nil::Null
         };
         let x = self.record_call(("Map", "get"), own, vec![on, key], span)?;
@@ -662,7 +665,7 @@ impl<'s> Check<'s> {
             };
             let part = |i: usize| {
                 let on = Expr::new(Kind::Local(id), one.ty.clone(), span);
-                let ty = s.t.fields(st)[i].1.clone();
+                let ty = s.t.field(st, i).1.clone();
                 s.convert(
                     Expr::new(Kind::Field(Box::new(on), i), ty, span),
                     &to.args[i],

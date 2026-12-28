@@ -76,6 +76,15 @@ fn empty_list(e: &Expression<'_>) -> bool {
 
 impl<'s> Check<'s> {
     pub(crate) fn expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        if let Some(way) = self.flat_way(e) {
+            let hint = Self::flat_hint(e, exp);
+            let x = self.one_expr(e, hint.as_ref())?;
+            return self.as_list(x, way, exp);
+        }
+        self.one_expr(e, exp)
+    }
+
+    fn one_expr(&mut self, e: &'s Expression<'s>, exp: Option<&Ty>) -> C<Expr> {
         let x = self.expr_in(e, exp)?;
         let x = self.plain_flag(x);
         if x.ty.too_deep() {
@@ -975,13 +984,9 @@ impl<'s> Check<'s> {
             Ty::Param(_) => Ok(x),
             Ty::Mix(..) if any => Ok(x),
             t if self.holds_unknown(t) => Ok(self.unknown_text(x)),
-            Ty::Mix(..) => self.one_part_first(&x.ty, at),
+            Ty::Mix(..) => self.mixed_text(x, at),
             Ty::Never => Ok(self.convert(x, &Ty::Str)),
             t if self.dated(t).is_some() || self.patterned(t) == Some(PATTERN) => self.own_text(x),
-            t if self.t.error_class(t).is_some() => {
-                let span = x.span;
-                Ok(Expr::new(Kind::ErrorText(Box::new(x)), Ty::Str, span))
-            }
             Ty::Null(..) | Ty::NullLit => {
                 let msg = format!(
                     "{} may be {}, and only what is there can be written as text: {}, or use `??`",
@@ -991,14 +996,7 @@ impl<'s> Check<'s> {
                 );
                 self.fail_marked((at, "template-not-null"), &msg, at)
             }
-            t => fail(
-                at,
-                "template-scalars",
-                format!(
-                    "a string, a number, a decimal, a boolean or an error can be written as text, not {}: write a field of it",
-                    self.name(t)
-                ),
-            ),
+            _ => self.object_text(x, at),
         }
     }
 }

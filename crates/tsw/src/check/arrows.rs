@@ -6,7 +6,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind, Target};
-use crate::syntax::unparen;
+use crate::syntax::{builtin, unparen};
 use crate::types::{Fields, FnSig, Ro, Ty};
 
 use super::awaits::ALL_OR_EACH;
@@ -16,6 +16,7 @@ use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::{Body, Code};
 use super::rest::{Args, takes_rest};
+use super::statics::called_only;
 use super::stmt::NewVar;
 use super::targs::{Early, always_throws};
 use super::widen::Origin;
@@ -597,6 +598,9 @@ impl<'s> Check<'s> {
             return generic_value(n, at);
         }
         let Some(target) = self.named_target(n) else {
+            if builtin(n) {
+                return called_only(n, at);
+            }
             return fail(at, "known-name", format!("unknown `{n}`"));
         };
         let sig = self.target_sig(target);

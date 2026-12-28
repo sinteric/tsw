@@ -425,6 +425,9 @@ fn lowered<'a>(
         lower::named_walks(program, alloc);
     }
     lower::as_arrows(program, alloc).map_err(|e| text.at(e))?;
+    if lower::may_take(own) {
+        lower::as_functions(program, alloc);
+    }
     if own.contains(library::YIELD) {
         lower::one_by_one(program, alloc);
     }

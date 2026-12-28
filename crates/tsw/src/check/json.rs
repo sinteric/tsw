@@ -742,7 +742,7 @@ impl<'s> Check<'s> {
             unreachable!("a coder is an object of the library")
         };
         let at = self.t.field_named(st, name).expect("the library has it");
-        let ty = self.t.fields(st)[at].1.clone();
+        let ty = self.t.field(st, at).1.clone();
         Expr::new(Kind::Field(Box::new(again(r)), at), ty, r.span)
     }
 

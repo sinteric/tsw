@@ -73,6 +73,11 @@ below the code's `###` heading, and their errors carry the code above.
   `Math.min` `Infinity`, as in JavaScript; a list of an integer type cannot
   hold those, so an empty one stops the program. `Math.max(0, ...xs)` always
   has a number.
+- A function of `Math` for one number, or for two as `Math.pow`, is a value too:
+  `xs.map(Math.round)`, `const F = { floor: Math.floor }`. It takes and gives a
+  `number`. `Number.isInteger` and the three beside it, `parseF64`,
+  `encodeURIComponent` and `decodeURIComponent` are values the same way, see
+  [`no-detached-method`](#no-detached-method).
 - `Number.isInteger`, `Number.isSafeInteger`, `Number.isFinite` and
   `Number.isNaN` test a number.
 - `x ** y` and `Math.pow(x, y)` give a `number`, also of two whole numbers,
@@ -154,15 +159,19 @@ below the code's `###` heading, and their errors carry the code above.
   elements out, puts others in and gives what it took; without `count` it
   takes all from `start`. `toSpliced`, `with(i, x)`, `concat(ys, zs)`, `flat()`
   and `flatMap` give new lists. `concat` takes lists, so one value is
-  `concat([x])`, and `flat()` opens one level.
+  `concat([x])`, and `flat()` opens one level. The function given to `flatMap`
+  gives a list or one value, `xs.flatMap((x) => (x > 0 ? x * 2 : []))` and
+  `rows.flatMap((r) => r.note ?? [])`; one written `(x): T => ...` gives a list.
 - `new Array(n).fill(x)` is a list of `n` places that each hold `x`, and
   `Array.from({ length: n }, (_, i) => ...)` calls the function for each place,
+  an arrow or the name of a function,
   see [`new-array`](#new-array) and
   [`fill-shares-nothing`](#fill-shares-nothing). `Array.from(xs)` copies a
   list, and `Array.from(xs, f)` is `xs.map(f)`.
 - `xs.join(", ")` writes a list of strings, numbers, decimals or booleans as
   one text, each element as a template writes it. Without a separator it
-  puts `,` between them.
+  puts `,` between them. Objects with a `toString` are written first,
+  `xs.map(String).join()`.
 - A method that calls a function for each element looks at the list again
   before each call. An element that the function took out is not visited,
   where JavaScript would pass `undefined` for some of them.
@@ -658,6 +667,12 @@ A field takes its type from the value it starts with, `count = 0`, and becomes a
 with a literal is known to hold that one. A field writes its type when its value
 is `null` or `[]`, when the constructor sets it, and when its value needs the
 type of the field itself.
+
+A field may hold an arrow function that uses `this`, `add = (n: i64) => {
+this.count += n; };`. Unlike a method it is a value, `items.forEach(till.add)`,
+and `this` in it is always the object it was made for. Such a function stays in
+the program, and so does an object that holds one: a function for the host copies
+what it needs first, see [`no-capture-this`](#no-capture-this).
 
 ```ts example
 class Till {
@@ -2231,8 +2246,9 @@ export function shout(n: i64): string {
 
 ### `join-strings`
 
-`join` puts strings, numbers, decimals and booleans together as text.
-JavaScript writes an object as `[object Object]` and a `null` as nothing;
+`join` puts together what a template can write: strings, numbers, decimals,
+booleans, dates, errors and objects with a method `toString(): string`.
+JavaScript writes any other object as `[object Object]` and a `null` as nothing;
 here, say what each one is as text first.
 
 ```ts reject join-strings
@@ -2271,7 +2287,9 @@ export function count(n: i64): string {
 ### `template-scalars`
 
 A string, a number, a `decimal`, a boolean or an error can be written as text,
-in a template or with `String(x)`. Write the fields of an object one by one.
+in a template or with `String(x)`, and so can an object that has a method
+`toString(): string`, which is called then. Write the fields of any other object
+one by one.
 
 ```ts reject template-scalars
 type Point = { x: i64; y: i64 };
@@ -2346,7 +2364,9 @@ export function first(n: i64): i64 {
 `a[i] ?? 0`, or say with `!` that it is always there, `a[i]!`, which stops the
 program at that place when it is not. `tsw fix` writes the `!` where the code
 needs the element, also behind a variable that holds one:
-`const [r, g] = parts;` and then `r! + g!`.
+`const [r, g] = parts;` and then `r! + g!`. It does the same for a value read
+from a `Record`, `prices[name]! * 2`, and not for `map.get(name)` or for
+`parseF64(text)`, whose `null` a program has to answer for.
 
 `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` test a number, so
 one that may be missing is tested first, and the fix keeps what the program
@@ -7520,7 +7540,17 @@ export function f(): i64 {
 ### `no-detached-method`
 
 A method is called, never taken as a value: not of a class, nor of an object
-type that has one.
+type that has one. A field that holds an arrow function is a value.
+
+Functions of the language are called too, but for those that take one number or
+text, or two, and always the same: the functions of `Math`,
+`Number.isInteger` and the like, `parseF64`, `encodeURIComponent` and
+`decodeURIComponent`. `xs.map(String)` and `xs.filter(Boolean)` stand as they
+are. `Math.max`, `Math.min` and `Math.hypot` take any count, so they are written
+with the numbers they get, `(a, b) => Math.max(a, b)`: `xs.reduce(Math.max)` gives
+`NaN` in JavaScript, which passes the place and the list as well. `parseI64`
+takes a base, which `map` would fill with the place, so it is
+`(x) => parseI64(x)`.
 
 ```ts reject no-detached-method
 class Box {
@@ -7646,7 +7676,8 @@ export function f(): i64 {
 A field with no initializer holds nothing until the constructor's
 `this.f = ...` line, so the constructor reads it, or changes it with `+=`,
 only after that line. Until every such field is set, the constructor uses
-`this` only to read or set a field: it does not call a method on `this`, pass
+`this` only to read or set a field: it does not call a method on `this`, read a
+field that holds an arrow function which uses `this`, pass
 it, keep it in a name or take fields out of it with `const { f } = this`, in
 its own code or in a function it makes, since the code that gets `this` could
 read a field that holds nothing. A field's initializer reads only the fields
@@ -8650,7 +8681,9 @@ export async function names(ids: i64[]): Promise<string[]> {
 - What stands in the list are calls of `async` functions, of the program or of
   the host, methods and function values too, or another `Promise.all`. In
   `map` stands one call, `(id) => load(id)`, an `async` function, or the name
-  of one, `ids.map(load)`. An empty list is over at once.
+  of one, `ids.map(load)`. `Array.from(ids, load)` is the same, and
+  `Array.from({ length: 4 }, worker)` begins a call for each place. An empty
+  list is over at once.
 - For each answer the host puts back all that the waiting calls hold, so an
   answer costs more the more calls wait beside it. For thousands of items, go
   through them in parts of a few hundred, one `Promise.all` after another.

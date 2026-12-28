@@ -39,6 +39,7 @@ pub(crate) struct Types {
     pub(crate) asked: RefCell<Vec<FuncId>>,
     pub(crate) unknown: HashSet<FuncId>,
     pub(crate) untyped: HashMap<usize, FuncId>,
+    pub(crate) untyped_arrows: HashMap<(usize, usize), FuncId>,
 }
 
 pub(crate) struct Wire {
@@ -371,14 +372,34 @@ impl Types {
     }
 
     pub(crate) fn fields(&self, st: usize) -> &[(String, Ty)] {
+        if !self.untyped_arrows.is_empty() {
+            let own = self.untyped_arrows.iter().filter(|((s, _), _)| *s == st);
+            self.asked.borrow_mut().extend(own.map(|(_, func)| *func));
+        }
+        self.typed_fields(st)
+    }
+
+    fn typed_fields(&self, st: usize) -> &[(String, Ty)] {
         if let Some(func) = self.untyped.get(&st) {
             self.asked.borrow_mut().push(*func);
         }
         &self.structs[st].fields
     }
 
+    pub(crate) fn field(&self, st: usize, i: usize) -> &(String, Ty) {
+        if let Some(func) = self.untyped_arrows.get(&(st, i)) {
+            self.asked.borrow_mut().push(*func);
+        }
+        let field = &self.structs[st].fields[i];
+        if field.1 == Ty::Void {
+            self.typed_fields(st);
+        }
+        field
+    }
+
     pub(crate) fn field_named(&self, st: usize, name: &str) -> Option<usize> {
-        self.fields(st).iter().position(|(n, _)| n == name)
+        let mut names = self.structs[st].fields.iter();
+        names.position(|(n, _)| n == name)
     }
 
     pub(crate) fn left_out(&self, st: usize, i: usize) -> bool {
@@ -386,7 +407,7 @@ impl Types {
     }
 
     pub(crate) fn type_of_field(&self, st: usize, name: &str) -> Option<&Ty> {
-        Some(&self.fields(st)[self.field_named(st, name)?].1)
+        Some(&self.field(st, self.field_named(st, name)?).1)
     }
 
     pub(crate) fn kind_of(&self, u: usize, v: usize) -> Option<Value> {

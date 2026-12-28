@@ -402,7 +402,7 @@ impl<'s> Check<'s> {
             .field_named(st, name)
             .filter(|_| !hidden_part(kind, name))
         {
-            let ty = self.t.fields(st)[i].1.clone();
+            let ty = self.t.field(st, i).1.clone();
             return Ok(Expr::new(Kind::Field(Box::new(on), i), ty, span));
         }
         if self.library_fn(kind, name).is_some() {

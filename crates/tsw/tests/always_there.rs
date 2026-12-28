@@ -112,11 +112,39 @@ fn a_variable_that_starts_from_an_element_gets_the_mark_where_it_is_used() {
 }
 
 #[test]
+fn a_value_of_a_record_gets_the_mark() {
+    for (body, want) in [
+        ("take(r[s]);", "take(r[s]!);"),
+        ("take(r.a + 1);", "take(r.a! + 1);"),
+        ("rows[s].tags.push(s);", "rows[s]!.tags.push(s);"),
+        (
+            "const row = rows[s]; row.n = 1;",
+            "const row = rows[s]; row!.n = 1;",
+        ),
+        (
+            "const t = s.replace(/a/g, (c) => names[c]); take(t.length);",
+            "const t = s.replace(/a/g, (c) => names[c]!); take(t.length);",
+        ),
+    ] {
+        let within = |body: &str| {
+            format!(
+                "{HEAD}type Row = {{ n: i64; tags: string[] }};
+type Of<T> = Record<string, T>;
+function run(r: Of<i64>, rows: Of<Row>, names: Of<string>, s: string): void {{ {body} }}"
+            )
+        };
+        assert_eq!(fixed(&within(body)), within(want));
+    }
+}
+
+#[test]
 fn a_value_that_may_be_null_by_its_type_gets_no_mark() {
     for src in [
         "function f(xs: (i64 | null)[]): i64 { return xs[0] + 1; }",
         "function f(p: { a: i64 | null }): i64 { return p.a + 1; }",
-        "function f(r: Record<string, i64>): i64 { return r[\"a\"] + 1; }",
+        "function f(r: Record<string, i64 | null>): i64 { return r[\"a\"] + 1; }",
+        "function f(r: Partial<Record<\"a\" | \"b\", i64>>): i64 { return r.a + 1; }",
+        "function f(s: string): number { return parseF64(s) + 1; }",
         "function f(m: Map<string, i64>): i64 { return m.get(\"a\") + 1; }",
         "function f(xs: i64[]): i64 { const x: i64 | null = xs[0]; return x + 1; }",
         "function f(xs: i64[]): i64 { return xs.at(0) + 1; }",
