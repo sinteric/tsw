@@ -108,50 +108,31 @@ impl<'s> Check<'s> {
         }
         let at = self.new_local(on.ty.clone());
         let mut arms = vec![];
-        for (k, name) in names {
+        for (_, name) in &names {
             let on = Expr::new(Kind::Local(at), on.ty.clone(), on.span);
-            arms.push((k, self.member(on, &name, c.span)?));
+            arms.push(self.member(on, name, c.span)?);
         }
-        self.keyed_value((on, at), key, arms, c.span)
+        let (at_key, names): (Vec<usize>, Vec<String>) = names.into_iter().unzip();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (arms, ty) = self.one_type_for(arms, &names, (&c.object, c.span))?;
+        let arms = at_key.into_iter().zip(arms).collect();
+        Ok(self.keyed_value((on, at), key, (arms, ty), c.span))
     }
 
     pub(super) fn keyed_value(
-        &mut self,
+        &self,
         (on, at): (Expr, usize),
         key: Expr,
-        arms: Vec<(usize, Expr)>,
+        (arms, ty): (Vec<(usize, Expr)>, Ty),
         span: Span,
-    ) -> C<Expr> {
-        let mut ty: Option<Ty> = None;
-        for (_, x) in &arms {
-            let own = x.ty.clone().value();
-            let met = match &ty {
-                None => Some(own),
-                Some(t) => self.both_types(t, &own),
-            };
-            let Some(met) = met else {
-                let all = arms.iter().map(|(_, x)| (x.ty.clone(), span)).collect();
-                self.one_type_of(all, span)?;
-                return fail(
-                    span,
-                    RULE,
-                    format!(
-                        "this may be {} or {}, which are not told apart: read each field by its name",
-                        self.name(ty.as_ref().unwrap_or(&x.ty)),
-                        self.name(&x.ty)
-                    ),
-                );
-            };
-            ty = Some(met);
-        }
-        let ty = ty.unwrap_or(Ty::Never);
+    ) -> Expr {
         let known = arms.iter().map(|(_, x)| self.values(&self.own(x)));
         let known = known.reduce(|a, b| Some(a?.or(&b?))).flatten();
         let known = known.filter(|k: &Known| !self.every_value(&ty, k));
         let arms = arms.into_iter().map(|(k, x)| (k, self.convert(x, &ty)));
         let arms = arms.collect();
         let kind = Kind::Keyed(Box::new(Keyed { on, at, key, arms }));
-        Ok(Expr::new(kind, ty, span).with(known))
+        Expr::new(kind, ty, span).with(known)
     }
 
     pub(crate) fn keyed_now(

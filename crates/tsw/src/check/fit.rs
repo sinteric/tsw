@@ -11,7 +11,7 @@ use super::echoes::MAY_BE_NULL;
 use super::equal::MISSING;
 use super::flow::Fact;
 use super::unknown::is_unknown;
-use super::widen::{Origin, number_of};
+use super::widen::number_of;
 use super::{C, Check, fail, fail_fix};
 
 impl<'s> Check<'s> {
@@ -33,7 +33,8 @@ impl<'s> Check<'s> {
         if done.is_ok() {
             return done;
         }
-        if self.widen(&Origin::of(e), &ty, want) {
+        let from = self.written_at(e);
+        if self.widen_all(&from, &ty, want) {
             return Ok(self.assumed(want, e.span()));
         }
         match (ty, want.int()) {
