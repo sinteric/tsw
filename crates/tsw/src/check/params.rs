@@ -273,7 +273,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn meets_need(&self, what: &str, t: &Ty, need: &Ty, span: Span) -> C<()> {
-        if self.is_among(t, need) {
+        if self.is_among(t, need) || self.is_among(t, &need.deep()) {
             return Ok(());
         }
         fail(

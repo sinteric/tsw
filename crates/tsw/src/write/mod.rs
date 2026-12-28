@@ -46,7 +46,7 @@ mod order;
 mod origins;
 mod places;
 mod plan;
-mod reach;
+pub(crate) mod reach;
 mod regexes;
 mod shape;
 mod sort;

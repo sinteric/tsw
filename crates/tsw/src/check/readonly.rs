@@ -5,6 +5,7 @@ use crate::syntax::unparen;
 use crate::types::{Ro, Seal, Ty};
 
 use super::expr::root_ident;
+use super::lends::{KEPT, READONLY, SHALLOW};
 use super::{C, Check, Name, Var, fail, fail_fix};
 
 impl<'s> Check<'s> {
@@ -15,7 +16,7 @@ impl<'s> Check<'s> {
             t => t,
         };
         let fix = if fixable {
-            self.copy_text(text, got, want, 0)
+            self.copy_text(text, got, want)
         } else {
             None
         };
@@ -36,10 +37,14 @@ impl<'s> Check<'s> {
         }
         let shared = !g.readonly() && !has_ro(g);
         let kept = self.kept_root(text);
+        let more = self.readers.why();
         let why = if let Some(n) = kept {
+            let more = more.map_or_else(String::new, |more| format!(", and {more}"));
             format!(
-                "`{n}` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down"
+                "`{n}` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down{more}"
             )
+        } else if let Some(more) = more {
+            more.to_owned()
         } else if g.readonly() {
             "a readonly value cannot go where it could be changed".to_owned()
         } else if shared {
@@ -67,11 +72,7 @@ impl<'s> Check<'s> {
             (Some(f), None) => format!("copy it, `{f}`{place}"),
             (None, _) => format!("copy it into a new value{place}"),
         };
-        let rule = if kept.is_some() {
-            "kept-reads-only"
-        } else {
-            "readonly-value"
-        };
+        let rule = if kept.is_some() { KEPT } else { READONLY };
         fail_fix(
             span,
             rule,
@@ -91,7 +92,17 @@ impl<'s> Check<'s> {
         frozen.then_some(n)
     }
 
-    pub(crate) fn copy_text(&self, x: &str, from: &Ty, to: &Ty, depth: usize) -> Option<String> {
+    pub(crate) fn copy_text(&self, x: &str, from: &Ty, to: &Ty) -> Option<String> {
+        self.copy_within(x, (from, to), 0, &mut vec![])
+    }
+
+    fn copy_within(
+        &self,
+        x: &str,
+        (from, to): (&Ty, &Ty),
+        depth: usize,
+        inside: &mut Vec<usize>,
+    ) -> Option<String> {
         if self.t.assignable(from, to) {
             return Some(x.to_owned());
         }
@@ -109,7 +120,7 @@ impl<'s> Check<'s> {
                 } else {
                     format!("r{depth}")
                 };
-                let inner = self.copy_text(&v, fe, te, depth + 1)?;
+                let inner = self.copy_within(&v, (fe, te), depth + 1, inside)?;
                 let x = if is_path(x) {
                     x.to_owned()
                 } else {
@@ -126,17 +137,20 @@ impl<'s> Check<'s> {
                 if self.t.assignable(&Ty::Struct(*i, Ro::Parts), to) {
                     return Some(format!("{{ ...{x} }}"));
                 }
-                if !is_path(x) {
+                if !is_path(x) || inside.contains(i) {
                     return None;
                 }
+                inside.push(*i);
                 let mut parts = vec![format!("...{x}")];
                 for (n, ft) in &self.t.structs[*i].fields {
                     let read = ft.deep();
                     if !self.t.assignable(&read, ft) {
-                        let inner = self.copy_text(&format!("{x}.{n}"), &read, ft, depth)?;
+                        let inner =
+                            self.copy_within(&format!("{x}.{n}"), (&read, ft), depth, inside)?;
                         parts.push(format!("{n}: {inner}"));
                     }
                 }
+                inside.pop();
                 Some(format!("{{ {} }}", parts.join(", ")))
             }
             _ => None,
@@ -244,10 +258,9 @@ impl<'s> Check<'s> {
     pub(crate) fn shallow_copy(
         &self,
         a: &'s ArrayExpression<'s>,
-        arg: &'s Expression<'s>,
+        (arg, walked): (&'s Expression<'s>, bool),
         at: &Ty,
         el: &Ty,
-        whole: bool,
     ) -> C<()> {
         let Ty::Array(se, ..) = at else {
             unreachable!()
@@ -260,13 +273,16 @@ impl<'s> Check<'s> {
                 format!("expected elements of type {en}, got {sn}"),
             );
         }
-        let x = self.text(arg.span());
-        let (span, fix) = if whole {
-            (a.span, self.copy_text(x, at, &Ty::arr(el.clone()), 0))
+        let mut x = self.text(arg.span()).to_owned();
+        if walked {
+            x = format!("[...{x}]");
+        }
+        let (span, fix) = if a.elements.len() == 1 {
+            (a.span, self.copy_text(&x, at, &Ty::arr(el.clone())))
         } else {
             (
                 arg.span(),
-                self.copy_text(x, at, &Ty::Array(Box::new(el.clone()), Seal::Read, None), 0),
+                self.copy_text(&x, at, &Ty::Array(Box::new(el.clone()), Seal::Read, None)),
             )
         };
         let how = match &fix {
@@ -275,7 +291,7 @@ impl<'s> Check<'s> {
         };
         fail_fix(
             arg.span(),
-            "copy-is-shallow",
+            SHALLOW,
             format!(
                 "the copy `{}` is shallow: its elements are {sn}, and here they must be {en}; {how}",
                 self.text(a.span)

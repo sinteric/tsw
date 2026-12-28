@@ -64,6 +64,7 @@ mod json;
 mod keyed;
 mod labels;
 mod left_out;
+mod lends;
 mod library;
 mod listed;
 mod literal;
@@ -81,6 +82,8 @@ mod optional;
 mod params;
 mod parts;
 mod powers;
+mod read_here;
+mod reading;
 mod readonly;
 mod recall;
 mod records;
@@ -303,6 +306,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) lams: Vec<Rc<Lam>>,
     pub(crate) fns: Vec<LocalFn<'s>>,
     pub(crate) made: Vec<MadeLocal>,
+    pub(crate) read_here: Vec<read_here::ReadHere>,
     pub(crate) names: HashMap<SymbolId, Name>,
     pub(crate) this: Option<LocalId>,
     pub(crate) class: Option<usize>,
@@ -335,6 +339,7 @@ impl Frame<'_> {
             lams: vec![],
             fns: vec![],
             made: vec![],
+            read_here: vec![],
             names: HashMap::new(),
             this: None,
             class: None,
@@ -425,6 +430,8 @@ pub(crate) struct Check<'s> {
     pub(crate) changing: Vec<(u32, FnSig, Option<Ty>)>,
     pub(crate) beginners: HashMap<Begins, FuncId>,
     pub(crate) needs: Vec<FuncId>,
+    readers: lends::Readers,
+    held: HashMap<SymbolId, read_here::Held<'s>>,
     pub(crate) typing: Option<usize>,
     pub(crate) field_values: HashMap<(usize, &'s str), &'s Expression<'s>>,
     pub(crate) read_from: HashMap<Span, &'s Expression<'s>>,
@@ -475,6 +482,7 @@ pub(crate) struct Checked {
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<ir::FuncId>,
     pub(crate) stands: HashMap<ir::FuncId, ir::Stands>,
+    pub(crate) doubtful: HashSet<ir::FuncId>,
 }
 
 pub(crate) struct Input<'s> {
@@ -493,20 +501,20 @@ pub(crate) fn check<'s>(
     input: &Input<'s>,
 ) -> Result<Checked, Vec<CompileError>> {
     let faults = Check::faults_for_every_type(p, input);
-    let mut wide = HashSet::new();
+    let (mut wide, mut refused) = (HashSet::new(), lends::Refused::new());
     loop {
-        let mut cx = Check::new(input, wide);
+        let mut cx = Check::new(input, wide, refused);
         let exports = cx.program(p);
         if !cx.again {
             faults.join(&mut cx.diags);
             return cx.checked(exports);
         }
-        wide = cx.wide;
+        (wide, refused) = (cx.wide, cx.readers.refused());
     }
 }
 
 impl<'s> Check<'s> {
-    fn new(input: &Input<'s>, wide: HashSet<Span>) -> Check<'s> {
+    fn new(input: &Input<'s>, wide: HashSet<Span>, refused: lends::Refused) -> Check<'s> {
         Check {
             src: input.src,
             alloc: input.alloc,
@@ -570,6 +578,8 @@ impl<'s> Check<'s> {
             changing: vec![],
             beginners: HashMap::new(),
             needs: vec![],
+            readers: lends::Readers::new(refused),
+            held: HashMap::new(),
             typing: None,
             field_values: HashMap::new(),
             read_from: HashMap::new(),
@@ -612,7 +622,9 @@ impl<'s> Check<'s> {
             self.drop_echoes();
             return Err(self.diags);
         }
+        let doubtful = self.made_for_readers();
         let mut out = Checked {
+            doubtful,
             types: self.t.clone(),
             hosts: std::mem::take(&mut self.hosts),
             funcs: std::mem::take(&mut self.done),

@@ -10,6 +10,7 @@ use crate::types::Ty;
 
 use super::calls::{is_fn, no_type_args, plain_call};
 use super::flow::Fact;
+use super::lends::Callee;
 use super::rest::Args;
 use super::targs::{Around, Early};
 use super::together::adds_no_wait;
@@ -248,8 +249,10 @@ impl<'s> Check<'s> {
         }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
-        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, c.span)?;
-        Ok((self.wait_on(target, out, args), gives))
+        let to = Callee::value(&shown, fills.as_ref(), &sig.params).of(target);
+        let out = self.arguments(&to, args, early, c.span)?;
+        let ty = self.lent_result(&out.gives, gives.ty);
+        Ok((self.wait_on(target, out.values, args), Fact { ty, ..gives }))
     }
 
     fn wait_member(
@@ -295,9 +298,11 @@ impl<'s> Check<'s> {
         let gives = self.result_of(target)?;
         let shown = format!("`{method}`");
         let ps = &sig.params;
-        let rest = self.arguments(&shown, fills.as_ref(), ps, args, called.early, c.span)?;
-        let out = std::iter::once(on).chain(rest).collect();
-        Ok((self.wait_on(target, out, args), gives))
+        let to = Callee::value(&shown, fills.as_ref(), ps).of(target);
+        let rest = self.arguments(&to, args, called.early, c.span)?;
+        let ty = self.lent_result(&rest.gives, gives.ty);
+        let out = std::iter::once(on).chain(rest.values).collect();
+        Ok((self.wait_on(target, out, args), Fact { ty, ..gives }))
     }
 
     pub(crate) fn wait_value(
@@ -323,8 +328,16 @@ impl<'s> Check<'s> {
         }
         let fills = self.fills_named(callee);
         let ps = &sig.params;
-        let out = self.arguments(&shown, fills.as_ref(), ps, args, early, c.span)?;
-        Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
+        let shown = self.shown_callee(callee, k);
+        let to = Callee {
+            shown: &shown,
+            fills: fills.as_ref(),
+            ps,
+            runs: self.runs_named(callee),
+        };
+        let out = self.arguments(&to, args, early, c.span)?;
+        let ret = self.lent_result(&out.gives, sig.ret.clone());
+        Ok((Wait::Value(f, out.values), Fact::bare(ret)))
     }
 
     fn wait_on(&mut self, target: Target, out: Vec<Expr>, args: &Args<'s>) -> Wait {

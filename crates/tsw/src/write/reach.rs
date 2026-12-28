@@ -86,6 +86,24 @@ fn uses(checked: &Checked) -> Vec<Uses> {
     checked.funcs.iter().map(of).collect()
 }
 
+pub(crate) fn drop_unused(checked: &mut Checked) {
+    let doubtful = std::mem::take(&mut checked.doubtful);
+    if doubtful.is_empty() {
+        return;
+    }
+    let uses = uses(checked);
+    let mut left: Vec<FuncId> = (0..uses.len()).collect();
+    left.retain(|f| !doubtful.contains(f));
+    let mut used: HashSet<FuncId> = left.iter().copied().collect();
+    while let Some(f) = left.pop() {
+        let more = uses[f].funcs.iter().filter(|g| used.insert(**g));
+        left.extend(more);
+    }
+    for f in doubtful.difference(&used) {
+        checked.funcs[*f] = None;
+    }
+}
+
 fn value_type(checked: &Checked, f: FuncId) -> Option<usize> {
     match checked.funcs[f].as_ref()?.shape {
         Shape::Value { ty, .. } | Shape::Named { ty, .. } => Some(ty),

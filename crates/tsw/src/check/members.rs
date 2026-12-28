@@ -10,6 +10,7 @@ use crate::types::{Nil, Ro, Ty};
 use super::accessors::plain;
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
+use super::lends::Callee;
 use super::regex::PATTERN;
 use super::resolve::Alias;
 use super::rest::Args;
@@ -551,7 +552,8 @@ impl<'s> Check<'s> {
         );
         self.whole_class(&Ty::Struct(class.st, Ro::Mut))?;
         let ps = &class.ctor_params;
-        let out = self.arguments(&called, fills.as_ref(), ps, &args, early, x.span)?;
+        let to = Callee::value(&called, fills.as_ref(), ps).of(Target::Func(class.ctor));
+        let out = self.arguments(&to, &args, early, x.span)?.values;
         let ty = Ty::Struct(class.st, Ro::Mut);
         Ok(Expr::new(Kind::Call(class.ctor, out), ty, x.span))
     }

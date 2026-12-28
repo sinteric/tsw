@@ -13,6 +13,7 @@ use crate::types::{Nil, Rigid, Ty};
 use super::equal::Pair;
 use super::generic::{GenCx, GenKind};
 use super::keyed::written_key;
+use super::lends::Refused;
 use super::objlit::key_name;
 use super::params::Params;
 use super::unknown::is_unknown;
@@ -47,9 +48,9 @@ enum Own<'s> {
 
 impl<'s> Check<'s> {
     pub(crate) fn faults_for_every_type(p: &'s Program<'s>, input: &Input<'s>) -> Faults {
-        let mut wide = HashSet::new();
+        let (mut wide, mut refused) = (HashSet::new(), Refused::new());
         loop {
-            let mut cx = Check::new(input, wide);
+            let mut cx = Check::new(input, wide, refused);
             cx.rigid = true;
             if cx.declared(p).is_none() || !cx.diags.is_empty() {
                 return Faults::default();
@@ -73,7 +74,7 @@ impl<'s> Check<'s> {
                     all: cx.diags,
                 };
             }
-            wide = cx.wide;
+            (wide, refused) = (cx.wide, cx.readers.refused());
         }
     }
 

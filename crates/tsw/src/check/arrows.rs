@@ -15,6 +15,7 @@ use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::{Body, Code};
+use super::lends::{Callee, Runs};
 use super::rest::{Args, takes_rest};
 use super::statics::called_only;
 use super::stmt::NewVar;
@@ -28,7 +29,7 @@ pub(crate) struct Handed {
     pub(crate) keeps: Option<Fact>,
 }
 
-struct Inlined {
+pub(crate) struct Inlined {
     lam: Rc<Lam>,
     gives: Fact,
     keeps: Option<Fact>,
@@ -118,7 +119,7 @@ impl<'s> Check<'s> {
         (out, first)
     }
 
-    fn inline(
+    pub(crate) fn inline(
         &mut self,
         code: Code<'s>,
         given: &[Given<'s>],
@@ -425,10 +426,17 @@ impl<'s> Check<'s> {
         let def = &self.fr().fns[k];
         let (params, defaults) = (def.params.clone(), Rc::clone(&def.defaults));
         let shown = format!("`{name}`");
-        let out = self.arguments(&shown, Some(&defaults), &params, args, early, span)?;
+        let to = Callee {
+            shown: &shown,
+            fills: Some(&defaults),
+            ps: &params,
+            runs: self.runs_here(k),
+        };
+        let out = self.arguments(&to, args, early, span)?;
         let def = self.ready_local(k);
         let Fact { ty, known } = def.ret;
-        Ok(Expr::new(Kind::Inline(def.lam, out), ty, span).with(known))
+        let ty = self.lent_result(&out.gives, ty);
+        Ok(Expr::new(Kind::Inline(def.lam, out.values), ty, span).with(known))
     }
 
     pub(crate) fn back(
@@ -459,12 +467,31 @@ impl<'s> Check<'s> {
                 Some(Name::Gen(_)) => return generic_value(id.name.as_str(), id.span),
                 Some(Name::Lam(k)) => {
                     let def = self.ready_local(k);
-                    self.passes(&def.params, given, ("this function", "but gets"), span)?;
+                    let own = FnSig {
+                        params: def.params.clone(),
+                        ret: def.ret.ty.clone(),
+                        asy: false,
+                    };
+                    let shown = format!("`{}`", id.name);
+                    let but = "but gets";
+                    let at = (self.runs_here(k), &shown[..]);
+                    let read = self.as_reader(at, &own, &holds(given), id.span, |s| {
+                        s.passes(&own.params, given, (&shown, but), span)?;
+                        Ok(own.clone())
+                    })?;
+                    self.passes(&read.params, given, (&shown, but), span)?;
                     let lam = Rc::clone(&self.fr().lams[def.lam]);
                     keeps = self.guard_keeps(def.guard.as_ref(), &given[0].fact);
-                    let own = (&def.params[..], &def.ret.ty);
-                    let back = self.through_numbers(Back::Inline(lam), own, &gets(given), e.span());
-                    (back, def.ret)
+                    let own = (&read.params[..], &read.ret);
+                    let back = self.through_types(Back::Inline(lam), own, &gets(given), e.span());
+                    let known = def.ret.known;
+                    (
+                        back,
+                        Fact {
+                            ty: read.ret,
+                            known,
+                        },
+                    )
                 }
                 Some(Name::Var(v)) => {
                     let x = self.var_value(&v, id.span);
@@ -475,14 +502,15 @@ impl<'s> Check<'s> {
                             format!("`{}` is a value: pass a function, like `x => ...`", id.name),
                         );
                     }
+                    let x = self.held_as_reader(id, x, &holds(given), |s, shown, own| {
+                        s.passes(&own.params, given, (shown, "but gets"), span)
+                    })?;
                     self.value_back(x, e, given, span)?
                 }
                 None => {
                     let named = self.named_back(id.name.as_str(), id.span, given, span)?;
-                    if let Back::Named(Target::Func(f)) = &named.0 {
-                        keeps = self.guard_keeps(self.guards.get(f), &given[0].fact);
-                    }
-                    named
+                    keeps = named.keeps;
+                    (named.back, named.gives)
                 }
             },
             Expression::FunctionExpression(f) => {
@@ -543,7 +571,7 @@ impl<'s> Check<'s> {
         }
         let told = self.guard_keeps(guard.as_ref(), &ps[0].fact);
         let own = (&types[..], &made.gives.ty);
-        let back = self.through_numbers(Back::Inline(made.lam), own, &gets(given), f.span);
+        let back = self.through_types(Back::Inline(made.lam), own, &gets(given), f.span);
         Ok(Handed {
             back,
             gives: made.gives,
@@ -578,7 +606,7 @@ impl<'s> Check<'s> {
             );
         }
         self.passes(&ft.params, given, (&shown, "but this method passes"), span)?;
-        let back = self.through_numbers(
+        let back = self.through_types(
             Back::Value(x),
             (&ft.params, &ft.ret),
             &gets(given),
@@ -587,13 +615,7 @@ impl<'s> Check<'s> {
         Ok((back, Fact::bare(ft.ret.clone())))
     }
 
-    fn named_back(
-        &mut self,
-        n: &'s str,
-        at: Span,
-        given: &[Given<'s>],
-        span: Span,
-    ) -> C<(Back, Fact)> {
+    fn named_back(&mut self, n: &'s str, at: Span, given: &[Given<'s>], span: Span) -> C<Handed> {
         if self.gfns.contains_key(n) {
             return generic_value(n, at);
         }
@@ -618,14 +640,29 @@ impl<'s> Check<'s> {
         }
         let gives = self.result_of(target)?;
         let shown = format!("`{n}`");
-        self.passes(&sig.params, given, (&shown, "but this method passes"), span)?;
-        let back = self.through_numbers(
-            Back::Named(target),
-            (&sig.params, &sig.ret),
-            &gets(given),
-            at,
-        );
-        Ok((back, gives))
+        let runs = Runs::of(target);
+        let but = "but this method passes";
+        let read = self.as_reader((runs, &shown), &sig, &holds(given), at, |s| {
+            s.passes(&sig.params, given, (&shown, but), span)?;
+            Ok((*sig).clone())
+        })?;
+        self.passes(&read.params, given, (&shown, but), span)?;
+        let own = (&read.params[..], &read.ret);
+        let back = self.through_types(Back::Named(target), own, &gets(given), at);
+        let ty = if read.ret == sig.ret {
+            gives.ty
+        } else {
+            read.ret
+        };
+        let keeps = match target {
+            Target::Func(f) => self.guard_keeps(self.guards.get(&f), &given[0].fact),
+            Target::Host(_) => None,
+        };
+        Ok(Handed {
+            back,
+            gives: Fact { ty, ..gives },
+            keeps,
+        })
     }
 
     fn passes(
@@ -685,6 +722,10 @@ impl<'s> Check<'s> {
             let (from, held) = (t.from.clone(), t.fact.clone().held());
             let fact = &mut t.fact;
             let t = &held;
+            if let Some(read) = self.only_read_as(t, &pt) {
+                fact.ty = read;
+                continue;
+            }
             let widened = |s: &mut Self| from.is_some_and(|from| s.widen(&from, t, &pt));
             if !self.t.taken_as(t, &pt) && !widened(self) && !self.t.passed_as(t, &pt) {
                 return fail(
@@ -707,10 +748,9 @@ impl<'s> Check<'s> {
         if from.plain() != to.plain() {
             return String::new();
         }
-        format!(
-            ": a readonly value cannot go where it could be changed; write {}",
-            self.name(from)
-        )
+        let why = self.readers.why();
+        let why = why.unwrap_or("a readonly value cannot go where it could be changed");
+        format!(": {why}; write {}", self.name(from))
     }
 
     pub(crate) fn bind_var(&mut self, b: &'s BindingIdentifier<'s>, v: Var) {
@@ -720,6 +760,10 @@ impl<'s> Check<'s> {
         }
         self.f().names.insert(sym, Name::Var(v));
     }
+}
+
+fn holds(given: &[Given<'_>]) -> Vec<Ty> {
+    given.iter().map(|g| g.fact.clone().held()).collect()
 }
 
 fn gets(given: &[Given<'_>]) -> Vec<Ty> {

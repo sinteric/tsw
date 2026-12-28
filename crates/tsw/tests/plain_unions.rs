@@ -178,16 +178,18 @@ fn a_union_is_made_of_others_and_taken_apart() {
 
 #[test]
 fn a_kept_object_of_a_class_with_fields_that_change_stays_readonly() {
-    let body = "const show = (x: V | Tag): string => \"\";
+    let body = "const show = (x: V | Tag): string => { if (x instanceof Tag) { x.name = \"b\"; } return \"\"; };
 const t: V | Tag = n > 1 ? new Tag() : \"q\";
 later(() => show(t));";
     assert_eq!(
         told(body),
         [
-            "13:18 kept-reads-only: expected string | i64 | Tag, got string | Readonly<Tag>: `t` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down; copy it into a new value, or write `readonly` at every field of `Tag`"
+            "13:18 kept-reads-only: expected string | i64 | Tag, got string | Readonly<Tag>: `t` is used by a function the host keeps, and every later run shares it, so it is readonly all the way down, and `show` does more than read it, at 11:64; copy it into a new value, or write `readonly` at every field of `Tag`"
         ]
     );
-    let fixed = body.replace("Tag", "Fixed");
+    let reads = body.replace("x.name = \"b\";", "return x.name;");
+    assert_eq!(told(&reads), Vec::<String>::new());
+    let fixed = reads.replace("Tag", "Fixed");
     assert_eq!(told(&fixed), Vec::<String>::new());
 }
 

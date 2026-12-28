@@ -75,11 +75,6 @@ fn a_type_argument_that_does_not_keep_the_constraint_is_refused_where_it_is_give
             "outside-constraint: `K` of `pick` extends \"id\" | \"name\", and \"nam\" is not one",
         ),
         (
-            "function f<T extends { n: i64 }>(x: T): void { x.n = 1; }",
-            "const c: { readonly n: i64 } = { n: 1 };\nf(c);",
-            "outside-constraint: `T` of `f` extends { n: i64 }, and { readonly n: i64 } is not one",
-        ),
-        (
             "function f<T extends i64 = string>(x: T): T { return x; }",
             "",
             "outside-constraint: `T` extends i64, and string is not one",
@@ -114,6 +109,18 @@ export function run(): string { return label(1) + label([1]); }";
         panic!("{all:?}");
     };
     let start = "template-scalars: in `label<i64[]>` called at 2:51: ";
+    assert!(one.starts_with(start), "{one}");
+}
+
+#[test]
+fn a_generic_that_changes_a_readonly_field_names_the_use() {
+    let src = "function f<T extends { n: i64 }>(x: T): void { x.n = 1; }
+export function run(): void { const c: { readonly n: i64 } = { n: 1 }; f(c); }";
+    let all = told(src);
+    let [one] = all.as_slice() else {
+        panic!("{all:?}");
+    };
+    let start = "readonly-field-set-once: in `f<{ readonly n: i64 }>` called at 2:72: ";
     assert!(one.starts_with(start), "{one}");
 }
 

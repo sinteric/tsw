@@ -9,6 +9,7 @@ use crate::types::{Seal, Ty};
 use super::flow::Fact;
 
 use super::infer::Code;
+use super::lends::{Callee, Lent, Passed};
 use super::sigs::enough;
 use super::targs::Early;
 use super::{C, Check, Defaults, Fill, fail};
@@ -132,13 +133,17 @@ impl<'s> Check<'s> {
 
     pub(crate) fn arguments(
         &mut self,
-        shown: &str,
-        fills: Option<&Defaults<'s>>,
-        ps: &[Ty],
+        to: &Callee<'_, 's>,
         args: &Args<'s>,
         early: Early,
         span: Span,
-    ) -> C<Vec<Expr>> {
+    ) -> C<Passed> {
+        let Callee {
+            shown,
+            fills,
+            ps,
+            runs,
+        } = *to;
         let rest = takes_rest(fills);
         let fixed = ps.len() - usize::from(rest);
         let given = args.plain.len();
@@ -154,9 +159,11 @@ impl<'s> Check<'s> {
             );
         }
         let mut early = early.into_iter();
-        let mut out = vec![];
-        for (a, p) in args.plain.iter().zip(&ps[..fixed]) {
-            out.push(self.argument(a, p, early.next().flatten())?);
+        let (mut out, mut lent) = (vec![], vec![]);
+        for (param, (a, p)) in args.plain.iter().zip(&ps[..fixed]).enumerate() {
+            let (x, lends) = self.argument(a, (p, runs), early.next().flatten())?;
+            lent.extend(lends.then(|| Lent::new(param, a, p)));
+            out.push(x);
         }
         for (d, p) in fills
             .into_iter()
@@ -167,32 +174,23 @@ impl<'s> Check<'s> {
             out.push(self.filled(*d, p, span)?);
         }
         if rest {
-            out.push(self.rest_list((args, fixed), &ps[fixed], early, span)?);
+            out.push(self.rest_list((args, to), &mut lent, early, span)?);
         }
-        Ok(out)
-    }
-
-    fn argument(&mut self, a: &'s Expression<'s>, p: &Ty, early: Option<Expr>) -> C<Expr> {
-        match early {
-            Some(x) if self.t.assignable(&x.ty, p) => Ok(self.convert(x, p)),
-            _ => self.expr_as(a, p),
-        }
-    }
-
-    fn spread_as(&mut self, e: &'s Expression<'s>, xs: Expr, whole: &Ty) -> C<Expr> {
-        if self.t.assignable(&xs.ty, whole) {
-            return Ok(self.convert(xs, whole));
-        }
-        self.expr_as(e, whole)
+        Ok(Passed {
+            gives: self.lend(to, &lent, span)?,
+            values: out,
+        })
     }
 
     fn rest_list(
         &mut self,
-        (args, fixed): (&Args<'s>, usize),
-        list: &Ty,
+        (args, to): (&Args<'s>, &Callee<'_, 's>),
+        lent: &mut Vec<Lent<'s>>,
         mut early: impl Iterator<Item = Option<Expr>>,
         span: Span,
     ) -> C<Expr> {
+        let fixed = to.ps.len() - 1;
+        let list = &to.ps[fixed];
         let el = Fact::element(list).ty;
         let whole = Ty::Array(Box::new(el.clone()), Seal::Read, None);
         let mut pieces = vec![];
@@ -204,10 +202,13 @@ impl<'s> Check<'s> {
                     None => self.expr(e, Some(&whole))?,
                 };
                 let xs = self.spread_list(xs)?;
-                let xs = self.spread_as(e, xs, &whole)?;
+                let (xs, lends) = self.argument(e, (&whole, to.runs), Some(xs))?;
+                lent.extend(lends.then(|| Lent::new(fixed, e, &whole)));
                 Piece::Spread(self.elements_as(xs, &el))
             } else {
-                Piece::One(self.argument(e, &el, done)?)
+                let (x, lends) = self.argument(e, (&el, to.runs), done)?;
+                lent.extend(lends.then(|| Lent::new(fixed, e, &el)));
+                Piece::One(x)
             });
         }
         Ok(Expr::new(Kind::Array(pieces), list.clone(), span))

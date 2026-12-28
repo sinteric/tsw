@@ -22,6 +22,7 @@ use super::expr::spreads_arrays;
 use super::flow::Fact;
 use super::infer::Code;
 use super::json::Way;
+use super::lends::Callee;
 use super::params::param_named;
 use super::rest::Args;
 use super::targs::Around;
@@ -154,10 +155,11 @@ impl<'s> Check<'s> {
         let fills = self.fills_of(target).map(|f| f[own..].into());
         let shown = format!("`{}`", call_name(name));
         let was = std::mem::replace(&mut self.counts_in, inside);
-        let rest = self.arguments(&shown, fills.as_ref(), &given, args, early, span);
+        let to = Callee::value(&shown, fills.as_ref(), &given);
+        let rest = self.arguments(&to, args, early, span);
         self.counts_in = was;
         let rest = match rest {
-            Ok(rest) => rest,
+            Ok(rest) => rest.values,
             Err(f) => match &on {
                 Some((on, object))
                     if matches!(on.ty, Ty::Array(..))
@@ -747,7 +749,7 @@ mod tests {
             library_from: 0,
             world: None,
         };
-        let mut cx = Check::new(&input, [].into());
+        let mut cx = Check::new(&input, [].into(), [].into());
         cx.program(&ret.program);
         let plain = cx.gfns.iter().filter(|(_, f)| f.params.names.is_empty());
         let mut names: Vec<&str> = plain.map(|(n, _)| *n).collect();

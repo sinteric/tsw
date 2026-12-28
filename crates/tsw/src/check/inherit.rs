@@ -17,6 +17,7 @@ use super::arrows::Given;
 use super::class::{CtorParams, Members, constructor};
 use super::decl::{Job, Work};
 use super::field_types::{field_param, own_arrow};
+use super::lends::Callee;
 use super::resolve::Alias;
 use super::rest::Args;
 use super::{C, Check, Defaults, Fail, Fill, Frame, fail};
@@ -379,9 +380,10 @@ impl<'s> Check<'s> {
         let ci = self.fr().class.expect("a constructor has a class");
         let args = Args::of(&c.arguments);
         let (params, fills) = self.base_fills(ci);
-        let args = self.arguments("`super`", fills.as_ref(), &params, &args, vec![], c.span);
+        let to = Callee::value("`super`", fills.as_ref(), &params);
+        let args = self.arguments(&to, &args, vec![], c.span);
         self.f().before = None;
-        let args = self.told(args).unwrap_or_default();
+        let args = self.told(args).map_or(vec![], |args| args.values);
         out.push(self.init_call(args, c.span));
         self.first_values(ci, class, out);
         Ok(())

@@ -194,7 +194,7 @@ impl<'s> Check<'s> {
         self.as_hoisted(|s| s.define_local(id, Code::Fn(f), None, out))
     }
 
-    fn as_hoisted<T>(&mut self, make: impl FnOnce(&mut Self) -> C<T>) -> C<T> {
+    fn as_hoisted<T>(&mut self, make: impl FnOnce(&mut Self) -> T) -> T {
         let anywhere = self.flow_if_reached().only_values();
         let flow = std::mem::replace(&mut self.f().flow, anywhere);
         let made = make(self);
@@ -223,6 +223,12 @@ impl<'s> Check<'s> {
             self.pending(m, true);
             places.push(Ready { local, ty, typed });
         }
+        for (m, to) in group.iter().zip(&places) {
+            match m.made {
+                Made::Function(_) => self.as_hoisted(|s| s.note_member(m, to)),
+                Made::Arrow(_) => self.note_member(m, to),
+            }
+        }
         let from = self.done.len();
         for (m, to) in group.iter().zip(&places) {
             let made = match m.made {
@@ -241,6 +247,16 @@ impl<'s> Check<'s> {
         }
         self.all_change(group, from);
         Ok(())
+    }
+
+    fn note_member(&mut self, m: &Member<'s>, to: &Ready) {
+        let Ty::Fn(k) = to.ty else {
+            unreachable!("a function has a function type")
+        };
+        let sig = FnSig::clone(&self.t.fns[k]);
+        let ret = Some(sig.ret.clone());
+        let lift = self.named_lift(m.code, Some(m.id), sig, ret);
+        self.note_held(m.symbol(), lift);
     }
 
     fn pending(&mut self, m: &Member<'s>, now: bool) {

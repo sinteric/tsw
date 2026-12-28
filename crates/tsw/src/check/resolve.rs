@@ -243,7 +243,7 @@ impl<'s> Check<'s> {
         Ok(got)
     }
 
-    pub(crate) fn resolve(&mut self, t: &'s TSType<'s>) -> C<Ty> {
+    pub(crate) fn resolve_written(&mut self, t: &'s TSType<'s>) -> C<Ty> {
         Ok(match t {
             TSType::TSBooleanKeyword(_) => Ty::Bool,
             TSType::TSStringKeyword(_) => Ty::Str,

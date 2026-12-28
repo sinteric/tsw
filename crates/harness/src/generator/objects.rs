@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 mod generics;
 mod keyed;
+mod lent;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
@@ -84,6 +85,7 @@ struct Gen<'b> {
     unions: Vec<Union>,
     vars: Vec<Var>,
     lists: Vec<keyed::Listed>,
+    lenders: Vec<lent::Lender>,
     fresh: usize,
 }
 
@@ -96,6 +98,7 @@ pub fn generate_objects(bytes: &[u8]) -> String {
         unions: vec![],
         vars: vec![],
         lists: vec![],
+        lenders: vec![],
         fresh: 0,
     };
     g.program();
@@ -321,6 +324,9 @@ impl Gen<'_> {
         self.line(generics::HEAD);
         for _ in 0..1 + self.pick(3) {
             self.constant();
+        }
+        for _ in 0..1 + self.pick(3) {
+            self.lender();
         }
         self.line("export function run(n: i64): string {");
         self.line("const out: string[] = [];");
@@ -561,16 +567,21 @@ impl Gen<'_> {
         }
     }
 
-    fn literal(&mut self, of: &Record, tag: Option<(&str, &str)>) -> String {
+    fn fields_of(&mut self, of: &Record, n: &str) -> Vec<String> {
         let mut parts = vec![];
         for f in &of.fields {
             if f.ty.always().is_some() && self.chance(50) {
                 continue;
             }
-            let value = self.value(f.ty, "n");
+            let value = self.value(f.ty, n);
             let at = self.pick(parts.len() + 1);
             parts.insert(at, format!("{}: {value}", f.name));
         }
+        parts
+    }
+
+    fn literal(&mut self, of: &Record, tag: Option<(&str, &str)>) -> String {
+        let mut parts = self.fields_of(of, "n");
         if let Some((tag, kind)) = tag {
             let all: Vec<&str> = kind.split(" | ").collect();
             let (a, b) = (all[self.pick(all.len())], all[self.pick(all.len())]);
@@ -625,7 +636,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(21) {
+        match self.pick(24) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -675,6 +686,7 @@ impl Gen<'_> {
             13 => self.table(),
             14..=16 => self.generic(),
             17 | 18 => self.listed(),
+            19..=21 => self.lend(),
             _ => self.tagged(),
         }
     }
