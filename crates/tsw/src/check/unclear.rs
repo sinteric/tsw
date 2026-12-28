@@ -13,6 +13,7 @@ use super::assign::Gives;
 use super::assign_when::When;
 use super::flow::Fact;
 use super::members::not_null;
+use super::number_tests::is_plain;
 use super::{C, Check, fail_fix};
 
 const RULE: &str = "zero-is-not-missing";
@@ -46,6 +47,21 @@ fn stands_alone(e: &Expression<'_>) -> bool {
             | Expression::CallExpression(_)
             | Expression::ParenthesizedExpression(_)
     )
+}
+
+fn trimmed<'s>(e: &'s Expression<'s>) -> Option<(&'s Expression<'s>, &'s str)> {
+    let Expression::ChainExpression(c) = unparen(e) else {
+        return None;
+    };
+    let ChainElement::CallExpression(call) = &c.expression else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(m) = &call.callee else {
+        return None;
+    };
+    let name = m.property.name.as_str();
+    let trims = matches!(name, "trim" | "trimStart" | "trimEnd");
+    (trims && m.optional && !call.optional && is_plain(&m.object)).then_some((&m.object, name))
 }
 
 fn empty_of(t: &Ty) -> Option<(&'static str, &'static str)> {
@@ -87,7 +103,11 @@ impl<'s> Check<'s> {
             Ask::Or(e, l) => return self.clear_or(x, (e, l), said, empty),
         };
         let text = self.standing(e);
-        let shown = if counts_items(e) {
+        let shown = if let Some((on, trim)) = trimmed(e) {
+            let on = self.text(on.span());
+            let and = if same == "===" { "||" } else { "&&" };
+            format!("({on} {there} {and} {on}.{trim}() {same} \"\")")
+        } else if counts_items(e) {
             let more = if same == "===" { "===" } else { ">" };
             format!("({text} ?? 0) {more} 0")
         } else {
@@ -98,7 +118,7 @@ impl<'s> Check<'s> {
         } else {
             shown.clone()
         };
-        let other = if counts_items(e) {
+        let other = if counts_items(e) || trimmed(e).is_some() {
             format!("{text} {there}")
         } else {
             format!("({text} ?? {empty}) {same} {empty}")

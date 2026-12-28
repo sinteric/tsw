@@ -37,7 +37,7 @@ fn field_value<'s>(o: &'s ObjectExpression<'s>, name: &str) -> Option<&'s Expres
 }
 
 impl<'s> Check<'s> {
-    fn value_written(&self, e: &'s Expression<'s>) -> &'s Expression<'s> {
+    pub(crate) fn value_written(&self, e: &'s Expression<'s>) -> &'s Expression<'s> {
         let mut at = value_in(e);
         for _ in 0..MAX_DEPTH {
             let next = match at {

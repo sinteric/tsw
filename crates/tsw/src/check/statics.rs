@@ -10,7 +10,7 @@ use crate::known::{Known, Value};
 use crate::syntax::{ident_of, unparen};
 use crate::types::{Num, Ty};
 
-use super::calls::{Counted, takes};
+use super::calls::takes;
 use super::chain::is_equal;
 use super::flow::Fact;
 use super::given::{CONSOLE, LEVELS};
@@ -260,7 +260,17 @@ impl<'s> Check<'s> {
             _ if matches!(name, "parseInt" | "parseFloat") => {
                 return self.loose_parse(c, name, args.counted()?);
             }
-            _ => self.number_static(name, args.counted()?),
+            _ => {
+                let args = args.counted()?;
+                let got = args.first().and_then(|a| self.tried(|s| s.expr(a, None)));
+                let got = got.map(|x| x.ty);
+                if let ([x], Some(got)) = (args, &got) {
+                    self.tests_a_number(c, name, x, got)?;
+                }
+                let whole = got.is_some_and(|t| t.int().is_some());
+                let form = if whole { "whole" } else { "number" };
+                self.library_fn("Number", &format!("{name}${form}"))
+            }
         };
         let Some(name) = found else {
             return self.no_static(space, name, m.span);
@@ -283,15 +293,6 @@ impl<'s> Check<'s> {
             }
         }
         Ok(())
-    }
-
-    fn number_static(&mut self, name: &str, args: Counted<'_, 's>) -> Option<&'s str> {
-        let whole = args
-            .first()
-            .and_then(|a| self.tried(|s| s.expr(a, None)))
-            .is_some_and(|x| x.ty.int().is_some());
-        let form = if whole { "whole" } else { "number" };
-        self.library_fn("Number", &format!("{name}${form}"))
     }
 
     pub(crate) fn number_test<T>(&self, c: &CallExpression<'_>, name: &str, n: usize) -> C<T> {

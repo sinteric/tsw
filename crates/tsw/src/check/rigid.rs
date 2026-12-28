@@ -371,6 +371,19 @@ impl<'s> Check<'s> {
         }
     }
 
+    fn is_utility(&self, want: &Ty, kind: &str) -> bool {
+        let Ty::Param(p) = want.there() else {
+            return false;
+        };
+        matches!(&self.t.param(*p).rigid, Rigid::Made(name, _) if name == kind)
+    }
+
+    pub(crate) fn any_record(&self, e: &Expression<'_>, want: &Ty) -> bool {
+        let empty =
+            matches!(unparen(e), Expression::ObjectExpression(o) if o.properties.is_empty());
+        empty && self.is_utility(want, "Record")
+    }
+
     fn rigid_value(&self, on: &Ty, key: &Ty) -> Option<Ty> {
         let Ty::Param(p) = on else { return None };
         match self.t.param(*p).rigid {
@@ -407,7 +420,16 @@ impl<'s> Check<'s> {
         Ok(self.t.rigid(Rigid::At(on.clone(), key.clone()), bound))
     }
 
-    pub(crate) fn rigid_object(&mut self, o: &'s ObjectExpression<'s>) -> C<Option<Expr>> {
+    pub(crate) fn rigid_object(
+        &mut self,
+        o: &'s ObjectExpression<'s>,
+        want: Option<&Ty>,
+    ) -> C<Option<Expr>> {
+        if let Some(want) =
+            want.filter(|t| o.properties.is_empty() && self.is_utility(t, "Partial"))
+        {
+            return Ok(Some(Expr::new(Kind::Null, want.clone(), o.span)));
+        }
         let Some(ObjectPropertyKind::SpreadProperty(first)) = o.properties.first() else {
             return Ok(None);
         };
@@ -425,10 +447,17 @@ impl<'s> Check<'s> {
             match p {
                 ObjectPropertyKind::SpreadProperty(s) => self.rigid_spread(&whole, &s.argument)?,
                 ObjectPropertyKind::ObjectProperty(p) => {
-                    let Some(name) = key_name(&p.key).filter(|_| !p.key.is_computed()) else {
-                        return Ok(None);
+                    let want = match key_name(&p.key).filter(|_| !p.key.is_computed()) {
+                        Some(name) => self.rigid_field(&whole, name, p.span)?,
+                        None => {
+                            let key = p.key.as_expression();
+                            let want = key.map(|k| self.rigid_at(&whole, k, p.span));
+                            match want.transpose()?.flatten() {
+                                Some(want) => want,
+                                None => return Ok(None),
+                            }
+                        }
                     };
-                    let want = self.rigid_field(&whole, name, p.span)?;
                     self.expr_as(&p.value, &want)?;
                 }
                 ObjectPropertyKind::MethodProperty(_) => return Ok(None),

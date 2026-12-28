@@ -38,6 +38,10 @@ fn is_object(e: &Expression<'_>) -> bool {
     }
 }
 
+fn is_list(e: &Expression<'_>) -> bool {
+    matches!(unparen(e), Expression::ArrayExpression(_))
+}
+
 fn skip_arg(e: &Expression<'_>) -> bool {
     match e {
         Expression::ParenthesizedExpression(p) => skip_arg(&p.expression),
@@ -354,14 +358,25 @@ impl<'s> Check<'s> {
                 continue;
             }
             let hint = self.pattern_hint(pat, &env(takes.names(), &binds, &near));
+            let asked = match hint {
+                None => self.placed_literal(takes, pat, a, &near),
+                Some(_) => None,
+            };
+            let asks = asked.is_some();
+            if asks && self.asking {
+                continue;
+            }
             let hint = match self.needed(takes, pat, a, &binds) {
                 Some(need) => Some(need),
                 None if matches!(unparen(a), Expression::CallExpression(_)) => {
                     hint.or_else(|| self.call_hint(pat, &env(takes.names(), &binds, &near)))
                 }
-                None => hint.or_else(|| self.placed_literal(takes, pat, a, &near)),
+                None => hint.or(asked),
             };
+            let inside = asks || self.asking;
+            let before = std::mem::replace(&mut self.asking, inside);
             let got = hint.and_then(|t| self.tried(|s| s.expr(a, Some(&t))));
+            self.asking = before;
             let got = match got {
                 Some(x) => Some(x),
                 None => {
@@ -463,13 +478,27 @@ impl<'s> Check<'s> {
         a: &'s Expression<'s>,
         near: &Near,
     ) -> Option<Ty> {
-        let known: Vec<Ty> = near.iter().cloned().collect::<Option<_>>()?;
-        let chosen = |t: &Ty| matches!(t.there(), Ty::Lits(_) | Ty::Nums(..));
-        let literal = is_object(a) && known.iter().any(chosen);
-        let whole = literal && !known.iter().any(|t| self.t.open(t));
-        whole
-            .then(|| self.tried(|s| s.resolved_with(takes.own, &known, pat)))
-            .flatten()
+        if !is_object(a) && !is_list(a) {
+            return None;
+        }
+        let near: Option<Vec<Ty>> = near
+            .iter()
+            .map(|t| t.as_ref().map(|t| t.there().clone()))
+            .collect();
+        let near = near.filter(|all| !all.iter().any(|t| self.t.open(t)))?;
+        if !near.iter().any(|t| self.names_members(t)) {
+            return None;
+        }
+        self.tried(|s| s.resolved_with(takes.own, &near, pat))
+    }
+
+    fn names_members(&self, t: &Ty) -> bool {
+        match t.there() {
+            Ty::Lits(_) | Ty::Nums(..) | Ty::Union(..) => true,
+            Ty::Struct(st, _) => self.t.structs[*st].cls.is_none(),
+            Ty::Array(el, ..) => self.names_members(el),
+            _ => false,
+        }
     }
 
     fn walked_arg(
@@ -576,7 +605,8 @@ impl<'s> Check<'s> {
             let gives_way = b.as_ref().is_none_or(|b| {
                 let whole = *p.ty.there() == Ty::F64 && b.ty.there().int().is_some();
                 let only_null = itself == Some(i) && b.ty == *p.ty.there();
-                !b.held && !only_null && (whole || self.t.assignable(&b.ty, &p.ty))
+                let named = self.among(&p.ty, b.literal.as_ref()).is_some();
+                !b.held && !only_null && (whole || named || self.t.assignable(&b.ty, &p.ty))
             });
             if gives_way {
                 *b = Some(Bound::held(p.ty));

@@ -6,6 +6,13 @@ function put<T, K extends keyof T>(x: T, k: K, v: T[K]): T { x[k] = v; return x;
 function column<T, K extends keyof T>(xs: readonly T[], k: K): T[K][] { return xs.map((x) => x[k]); }
 function moved<T extends { readonly a: i64 }>(x: T, by: i64): T { return { ...x, a: x.a + by }; }
 function merged<T>(x: T, part: Partial<T>): T { return { ...x, ...part }; }
+function changed<T, K extends keyof T>(x: T, k: K, v: T[K]): T { return { ...x, [k]: v }; }
+function itself<T>(x: T): T { return x; }
+function grouped<T, K extends string>(xs: readonly T[], by: (x: T) => K): Record<K, T[]> {
+  const all = {} as Record<K, T[]>;
+  for (const x of xs) { (all[by(x)] ??= []).push(x); }
+  return all;
+}
 function least<T, K extends string | i64>(xs: readonly T[], by: (x: T) => K, or: T): T {
   let best = or;
   for (const x of xs) { if (by(x) < by(best)) { best = x; } }
@@ -48,7 +55,7 @@ impl Gen<'_> {
         let at = self.pick(v.of.fields.len());
         let f = v.of.fields[at].clone();
         let first = if v.of.class { 3 } else { 0 };
-        match first + self.pick(13 - first) {
+        match first + self.pick(16 - first) {
             0 => self.peeked(&v, &f),
             1 => self.put(&v, &f),
             2 => self.column(&v, &f),
@@ -61,6 +68,9 @@ impl Gen<'_> {
             9 => self.beside(&v, &f),
             10 => self.ordered(&v, &f),
             11 => self.renamed(&v),
+            12 => self.changed(&v, &f),
+            13 => self.placed(),
+            14 => self.grouped(&v, &f),
             _ => self.line(&format!("out.push(told({}.{}));", v.name, f.name)),
         }
     }
@@ -116,6 +126,45 @@ impl Gen<'_> {
             let value = format!("{{ ...{}, [{k}]: {at} }}", v.name);
             self.declare(&value, &v.of, false, v.exact);
         }
+    }
+
+    fn changed(&mut self, v: &Var, f: &Field) {
+        if !v.of.copies() || f.ty.always().is_some() {
+            return;
+        }
+        let value = self.value(f.ty, "n");
+        let value = format!("changed({}, \"{}\", {value})", v.name, f.name);
+        self.declare(&value, &v.of, false, v.exact);
+    }
+
+    fn placed(&mut self) {
+        let (_, r) = self.some_record();
+        let one = self.literal(&r, None);
+        if self.chance(50) {
+            self.declare(&format!("itself({one})"), &r, true, true);
+        } else {
+            let two = self.literal(&r, None);
+            let xs = self.name("xs");
+            self.line(&format!(
+                "const {xs}: {}[] = itself([{one}, {two}]);",
+                r.shown
+            ));
+            self.declare(&format!("{xs}[1]!"), &r, false, true);
+        }
+        let (words, by) = (self.name("words"), self.pick(9));
+        self.line(&format!(
+            "const {words}: ReadonlySet<\"a\" | \"b\" | \"c\"> = new Set([\"a\", n > {by} ? \"b\" : \"c\"]);"
+        ));
+        self.line(&format!(
+            "out.push(`${{[...{words}].join()}}${{{words}.has(\"b\")}}`);"
+        ));
+    }
+
+    fn grouped(&mut self, v: &Var, f: &Field) {
+        let (x, shown) = (&v.name, super::read("x", f));
+        self.line(&format!(
+            "for (const [k, xs] of Object.entries(grouped([{x}, {x}], (x) => `{shown}`))) {{ out.push(`${{k}}:${{xs.length}}`); }}"
+        ));
     }
 
     fn put(&mut self, v: &Var, f: &Field) {

@@ -217,7 +217,7 @@ impl<'s> Check<'s> {
         if let Some(t) = record {
             return self.record_literal(o, &t);
         }
-        if let Some(x) = self.rigid_object(o)? {
+        if let Some(x) = self.rigid_object(o, want)? {
             return Ok(x);
         }
         let given = o.properties.iter().rposition(|p| !worked_out(p));

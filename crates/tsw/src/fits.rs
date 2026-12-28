@@ -204,13 +204,24 @@ impl Types {
                 if let Ty::Param(q) = to
                     && let Rigid::At(other, all) = &self.param(*q).rigid
                 {
-                    return on == other && self.fits(key, all, value, by);
+                    let whole = on == other || value && self.each_field_fits(on, other, by);
+                    return whole && self.fits(key, all, value, by);
                 }
             }
             _ => {}
         }
         let bound = def.bound.as_ref();
         bound.is_some_and(|b| self.fits(b, to, value, by))
+    }
+
+    fn each_field_fits(&self, from: &Ty, to: &Ty, by: &mut Trust) -> bool {
+        let (Ty::Struct(from, _), Ty::Struct(to, _)) = (from, to) else {
+            return false;
+        };
+        self.fields(*from).iter().all(|(name, t)| {
+            let to = self.type_of_field(*to, name);
+            to.is_some_and(|to| self.fits(t, to, true, by))
+        })
     }
 
     fn fits_rigid(&self, from: &Ty, p: usize, by: &mut Trust) -> bool {
