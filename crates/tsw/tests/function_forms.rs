@@ -70,7 +70,7 @@ fn a_pattern_is_checked_part_by_part() {
 export function run(p: P, q: P | null, s: string): i64 {
   const { z } = p;
   const { x: a } = q;
-  const [b] = s;
+  const [b] = p;
   const [c, d] = [1];
   const { x: e = 3 } = p;
   return a + z;

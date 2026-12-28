@@ -36,9 +36,7 @@ impl Check<'_> {
         if tag.is_empty() || self.field(ot, name, span).is_ok() {
             return None;
         }
-        let (_, Ty::Lits(set)) = self.field(ot, &tag, span).ok()? else {
-            return None;
-        };
+        let (_, kinds) = self.field(ot, &tag, span).ok()?;
         let mut arms = vec![];
         let mut met: Option<Ty> = None;
         for st in self.t.members(ot) {
@@ -52,12 +50,22 @@ impl Check<'_> {
                 Some(was) => self.both_types(&was, &own)?,
                 None => own,
             });
-            for kind in self.tag_names(st, &tag) {
-                let k = self.t.lit_index(set, &kind)?;
+            for k in self.tag_places(st, &tag, &kinds)? {
                 arms.push((k, one.clone(), i, ty.clone()));
             }
         }
         Some(arms)
+    }
+
+    fn tag_places(&self, st: usize, tag: &str, kinds: &Ty) -> Option<Vec<usize>> {
+        match (self.t.type_of_field(st, tag)?, kinds) {
+            (Ty::Is(b), Ty::Bool) => Some(vec![usize::from(*b)]),
+            (Ty::Lits(_), Ty::Lits(set)) => {
+                let names = self.tag_names(st, tag);
+                names.iter().map(|n| self.t.lit_index(*set, n)).collect()
+            }
+            _ => None,
+        }
     }
 }
 

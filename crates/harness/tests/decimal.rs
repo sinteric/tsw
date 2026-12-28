@@ -307,18 +307,16 @@ fn to_fixed_digits_are_checked_when_compiling() {
         ("decimal(\"1\")", "-1", "to-fixed-digits"),
         ("decimal(\"1\")", "29", "to-fixed-digits"),
         ("decimal(\"1\")", "2.5", "to-fixed-digits"),
-        ("decimal(\"1\")", "d", "to-fixed-literal"),
-        ("decimal(\"1\")", "d + 1", "to-fixed-literal"),
         ("toF64(d)", "-1", "to-fixed-digits"),
         ("toF64(d)", "29", "to-fixed-digits"),
         ("toF64(d)", "2.5", "to-fixed-digits"),
-        ("toF64(d)", "d", "to-fixed-literal"),
-        ("toF64(d)", "d % 20", "to-fixed-literal"),
-        ("decimal(\"1\")", "places(d)", "to-fixed-literal"),
-        ("toF64(d)", "places(d)", "to-fixed-literal"),
+        ("decimal(\"1\")", "places(d)", "index-is-nullable"),
+        ("toF64(d)", "places(d)", "index-is-nullable"),
+        ("toF64(d)", "xs[0]", "index-is-nullable"),
+        ("toF64(d)", "\"2\"", "type-mismatch"),
     ] {
         let src = format!(
-            "export function shown(d: i64): i64 {{ return {on}.toFixed({arg}).length; }}\n"
+            "export function shown(d: i64, xs: i64[]): i64 {{ return {on}.toFixed({arg}).length; }}\n"
         );
         let Err(e) = tsw::compile(&src) else {
             panic!("toFixed({arg}) compiles");
@@ -332,11 +330,11 @@ fn places_is_checked_when_compiling() {
     for (body, rule) in [
         (
             "const p = places(d); return toF64(d).toFixed(p).length;",
-            Some("to-fixed-literal"),
+            Some("index-is-nullable"),
         ),
         (
             "const p = places(d); return decimal(\"1\").toFixed(p).length;",
-            Some("to-fixed-literal"),
+            Some("index-is-nullable"),
         ),
         (
             "const p = places(d); if (p === null) { return 0; } return p + 1;",

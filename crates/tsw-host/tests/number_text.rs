@@ -114,6 +114,8 @@ export function whole(x: i64, n: i64): string { return x.toString(n); }
 export function unsigned(x: u64, n: i64): string { return x.toString(n); }
 export function digits(x: number, n: i64): string { return x.toPrecision(n); }
 export function power(x: number, n: i64): string { return x.toExponential(n); }
+export function fixed(x: number, n: i64): string { return x.toFixed(n); }
+export function money(x: number, n: i64): string { return decimal(\"7.5\").toFixed(n) + x.toFixed(0); }
 ";
     programs(src, |p| {
         let mut stops = |name: &str, n: i64| {
@@ -137,6 +139,10 @@ export function power(x: number, n: i64): string { return x.toExponential(n); }
         }
         for n in [0, 101, -1, i64::MAX] {
             stops("digits", n);
+        }
+        for n in [-1, 29, i64::MIN, i64::MAX] {
+            stops("fixed", n);
+            stops("money", n);
         }
         for n in [-1, 101, i64::MIN] {
             stops("power", n);

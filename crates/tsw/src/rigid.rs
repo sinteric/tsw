@@ -49,6 +49,11 @@ impl Types {
         matches!(self.param(p).rigid, Rigid::Made(name, _) if name == kind)
     }
 
+    pub(crate) fn made_object(&self, p: usize) -> bool {
+        const MADE: [&str; 5] = ["Partial", "Required", "Pick", "Omit", "Record"];
+        matches!(self.param(p).rigid, Rigid::Made(name, _) if MADE.contains(&name.as_str()))
+    }
+
     pub(crate) fn keys_of_records(&self, key: &Ty) -> bool {
         match self.bound(key) {
             Ty::Str | Ty::Lits(_) => true,

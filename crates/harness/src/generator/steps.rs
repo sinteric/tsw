@@ -393,7 +393,18 @@ impl Gen<'_> {
             self.line(2, &format!("said.push({r}.done ? \"over\" : {shown});"));
         }
         let shown = gives.shown("x");
-        match self.pick(4) {
+        match self.pick(5) {
+            4 => {
+                let (a, b) = (self.name("a"), self.name("b"));
+                let (rest, had) = if self.pick(2) == 0 {
+                    ("...", format!("{b}.length"))
+                } else {
+                    ("", format!("{b} == null"))
+                };
+                self.line(2, &format!("const [{a}, {rest}{b}] = it;"));
+                self.line(2, &format!("said.push(`${{{a} == null}} ${{{had}}}`);"));
+                self.line(2, "said.push(it.next().done ? \"end\" : \"more\");");
+            }
             0 => self.line(
                 2,
                 &format!("said.push([...it].map((x) => {shown}).join(\"|\"));"),

@@ -263,11 +263,7 @@ fn a_loop_goes_over_an_object_by_its_class() {
         "for-of-arrays",
         "give the class a generator `*[Symbol.iterator]()",
     );
-    bad(
-        "const [x] = b;",
-        "destructure-names",
-        "take them from a list of it, `[...x]`",
-    );
+    bad("const [x] = new Plain();", "destructure-names", "Plain");
     bad(
         "const m: Bag<i64> | null = bag > 0 ? b : null; for (const x of m) {}",
         "index-is-nullable",

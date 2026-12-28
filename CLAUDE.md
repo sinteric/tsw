@@ -218,7 +218,10 @@ ready and throws in its `[result]` import.
     is one member for the types and one struct for each literal in
     `UnionDef::variants` (`check/split.rs`, `StructDef::part_of`), which the
     kinds, the host and JSON use. `check/by_kind.rs` reads a field that all
-    members have and store differently, as a `Kind::Keyed` on the tag.
+    members have and store differently, as a `Kind::Keyed` on the tag, a text or
+    a boolean. `check/destructure.rs` checks patterns: an array pattern over
+    anything but a list first makes a list of as many values as it names
+    (`Check::source_list`).
     `check/spreads.rs` checks a spread that gives its fields only sometimes,
     `...(note && { note })`. `Check::this_type` is the class that `this` names
     as a type.
@@ -980,6 +983,16 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/switch_values.ts` run them against Node, and
   `tests/corpus/changed_lists.ts` lists that change while an argument, a
   callback or a list literal is still being worked out.
+- `crates/tsw/tests/walk_patterns.rs`: patterns that take the first values of a
+  map, a set, a generator, a text and the rest that a loop goes over, what they
+  refuse, the `value` of a `next()` before a test, a function told from a
+  `Partial<T>` in a generic, and the size of a module.
+  `crates/tsw-host/tests/walk_patterns.rs`: on wasmi and on wasmtime, the oldest
+  key dropped in a kept function, a walk that goes on after an `await` and a
+  compaction, the memory of a loop that takes the first of a large map, and the
+  place where a computed count of `toFixed` stops the program.
+  `tests/corpus/first_of_walk.ts` runs them against Node, and generated programs
+  with maps and with generators use them too.
 - `crates/tsw/tests/local_circles.rs`: local functions that call each other or
   use what is declared below them, and what is refused.
   `crates/tsw-host/tests/local_circles.rs`: on wasmi and on wasmtime, such ones

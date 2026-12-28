@@ -370,7 +370,7 @@ pub(crate) fn used_by(src: &str, patterns: bool) -> String {
     if patterns || has_pattern(src) {
         todo.push(whole(lib.by_name[PATTERN]));
     }
-    if src.contains("...") {
+    if src.contains('[') {
         todo.push(whole(lib.by_name[CHARACTERS]));
     }
     if src.contains("unknown") || src.contains("catch") {

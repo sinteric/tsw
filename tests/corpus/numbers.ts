@@ -93,6 +93,13 @@ export function fixed(x: f64): string {
   return `${x.toFixed(1)} ${x.toFixed(4)} ${x.toFixed(7)} ${x.toFixed(12)} ${x.toFixed(17)} ${x.toFixed(25)}`;
 }
 
+export function fixedTo(x: f64, k: i64): string {
+  const digits = Math.abs(x) < 10 ? 3 : 1;
+  const whole = 7;
+  const known = `${x.toFixed(digits)} ${x.toFixed(Math.max(0, digits - 2))} ${whole.toFixed(digits)}`;
+  return `${known} ${x.toFixed(k)} ${x.toFixed(Math.floor(k / 2))}`;
+}
+
 export function fixedAt(x: f64, k: i64): string {
   const p = places(k);
   if (p === null) {

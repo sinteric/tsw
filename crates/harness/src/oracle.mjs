@@ -462,6 +462,7 @@ function __str(o, m, args) {
   if (typeof o === "number" && m === "toFixed") {
     const f = args[0];
     if (typeof f !== "bigint") throw new __Mixed("toFixed digits are " + typeof f);
+    if (f < 0n || f > 28n) __trap("toFixed keeps 0 to 28 digits");
     return o.toFixed(Number(f));
   }
   if (typeof o !== "string" && !(Array.isArray(o) && m === "join")) return o[m](...args);
@@ -643,6 +644,7 @@ class __Dec {
   toString() { return __Dec.__text(this.m, this.s); }
   toFixed(n) {
     __int(n, 0n, "toFixed");
+    if (n < 0n || n > 28n) __trap("toFixed keeps 0 to 28 digits");
     const r = this.round(n);
     return __Dec.__text(r.m * __P10(Number(n) - r.s), Number(n));
   }
