@@ -107,7 +107,7 @@ pub use world::{World, WorldExport, WorldFunc, WorldResource, WorldType, camel};
 
 #[cfg(feature = "compile")]
 pub use compiler::{
-    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, TurnAt, compile,
+    CompileError, Fix, Module, NumberAt, Options, Output, RUNTIME_HELPERS, TextAt, TurnAt, compile,
     compile_files, compile_files_for, compile_files_with, compile_for, compile_with,
 };
 #[cfg(feature = "compile")]

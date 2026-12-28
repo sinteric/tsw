@@ -10,7 +10,7 @@ use crate::wit::{
 };
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 8;
+pub const INTERFACE_FORMAT: u32 = 9;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -222,6 +222,7 @@ fn code(w: &Wit) -> u8 {
         Wit::Union(_) => 29,
         Wit::Tree(_) => 30,
         Wit::Node(_) => 31,
+        Wit::Never => 32,
     }
 }
 
@@ -330,7 +331,7 @@ fn read_type_name(r: &mut Reader<'_>) -> Option<Option<String>> {
 fn read_func(r: &mut Reader<'_>, depth: usize) -> Option<FuncType> {
     let params = read_fields(r, depth)?;
     let result = if flag(r)? {
-        Some(read_wit(r, depth)?)
+        Some(read_result(r, depth)?)
     } else {
         None
     };
@@ -339,6 +340,15 @@ fn read_func(r: &mut Reader<'_>, depth: usize) -> Option<FuncType> {
         result,
         is_async: flag(r)?,
     })
+}
+
+fn read_result(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
+    let mut after = r.r.clone();
+    if after.read_u8().ok()? == code(&Wit::Never) {
+        r.r = after;
+        return Some(Wit::Never);
+    }
+    read_wit(r, depth)
 }
 
 fn read_all(r: &mut Reader<'_>, depth: usize) -> Option<Vec<Wit>> {

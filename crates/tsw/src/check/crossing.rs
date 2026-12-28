@@ -11,6 +11,17 @@ impl Check<'_> {
         self.crossing_in(t, span, &mut vec![])
     }
 
+    pub(crate) fn crossing_result(&self, t: &Ty, span: Span) -> C<()> {
+        self.crossing_out(t, span, &mut vec![])
+    }
+
+    fn crossing_out(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> C<()> {
+        match t {
+            Ty::Never => Ok(()),
+            t => self.crossing_in(t, span, seen),
+        }
+    }
+
     fn crossing_in(&self, t: &Ty, span: Span, seen: &mut Vec<Ty>) -> C<()> {
         match t {
             Ty::Num(_)
@@ -28,10 +39,10 @@ impl Check<'_> {
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(k) => {
                 let ft = &self.t.fns[*k];
-                for p in ft.params.iter().chain([&ft.ret]) {
+                for p in &ft.params {
                     self.crossing_in(p, span, seen)?;
                 }
-                Ok(())
+                self.crossing_out(&ft.ret, span, seen)
             }
             Ty::Mix(all) => all.iter().try_for_each(|t| self.crossing_in(t, span, seen)),
             Ty::Method(_) => fail(
@@ -54,7 +65,7 @@ impl Check<'_> {
             Ty::Never => fail(
                 span,
                 "never-in-functions",
-                "`never` cannot cross to the host: give the result the type `void`",
+                "`never` crosses to the host only as what a function returns",
             ),
             Ty::NullLit => fail(
                 span,

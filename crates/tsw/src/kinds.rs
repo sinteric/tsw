@@ -51,7 +51,7 @@ impl Class {
                 let def = defs.get(*i as usize)?;
                 return Class::within(def, defs, left.checked_sub(1)?);
             }
-            Wit::Option(_) | Wit::Places | Wit::Union(_) => return None,
+            Wit::Option(_) | Wit::Places | Wit::Union(_) | Wit::Never => return None,
         })
     }
 }

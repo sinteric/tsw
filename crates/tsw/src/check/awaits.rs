@@ -249,7 +249,7 @@ impl<'s> Check<'s> {
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
         let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, c.span)?;
-        Ok((wait_on(target, out), gives))
+        Ok((self.wait_on(target, out, args), gives))
     }
 
     fn wait_member(
@@ -297,7 +297,7 @@ impl<'s> Check<'s> {
         let ps = &sig.params;
         let rest = self.arguments(&shown, fills.as_ref(), ps, args, called.early, c.span)?;
         let out = std::iter::once(on).chain(rest).collect();
-        Ok((wait_on(target, out), gives))
+        Ok((self.wait_on(target, out, args), gives))
     }
 
     pub(crate) fn wait_value(
@@ -327,6 +327,16 @@ impl<'s> Check<'s> {
         Ok((Wait::Value(f, out), Fact::bare(sig.ret.clone())))
     }
 
+    fn wait_on(&mut self, target: Target, out: Vec<Expr>, args: &Args<'s>) -> Wait {
+        match target {
+            Target::Func(f) => Wait::Call(f, out),
+            Target::Host(h) => {
+                self.note_texts(h, args);
+                Wait::Host(h, out)
+            }
+        }
+    }
+
     fn not_async<T>(&self, by: WaitedBy<'s>, c: &'s CallExpression<'s>, name: &str) -> C<T> {
         let a = match by {
             WaitedBy::Await(a) if !adds_no_wait(a) => a,
@@ -342,13 +352,6 @@ impl<'s> Check<'s> {
             format!("`{name}` is not async: call it without `await`"),
             Some((Span::new(a.span.start, c.span.start), String::new())),
         )
-    }
-}
-
-fn wait_on(target: Target, args: Vec<Expr>) -> Wait {
-    match target {
-        Target::Func(f) => Wait::Call(f, args),
-        Target::Host(h) => Wait::Host(h, args),
     }
 }
 

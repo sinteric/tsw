@@ -38,6 +38,7 @@ pub enum Wit {
     Union(Kinds),
     Tree(Tree),
     Node(u32),
+    Never,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

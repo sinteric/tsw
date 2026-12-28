@@ -5,6 +5,7 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 use crate::decops::{DEC_FLAGS, DEC_SIZE, MAX_SCALE};
 use crate::known::Value;
 use crate::layout::{F_ALLOC, F_LIFT_STR, MAX_BYTES, RET_AREA, STR_HEAD, TID_RAW, ma};
+use crate::sites::TrapKind;
 use crate::types::{Num, Ro, Ty};
 
 use super::Out;
@@ -931,6 +932,7 @@ impl<'c> Out<'c> {
             Ty::Lits(i) => self.lit_in(*i),
             Ty::Places => self.check_places(),
             Ty::Nums(n, vals) => self.check_choice(*n, vals),
+            Ty::Never => self.trap(TrapKind::Assert),
             Ty::Bool => {
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);

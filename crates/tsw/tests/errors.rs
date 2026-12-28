@@ -235,8 +235,12 @@ fn never_is_what_a_function_returns() {
             ),
             (&body("let x: never = n; return \"\";"), "`never` is only"),
             (
-                "export function f(): never { throw new Error(); }",
-                "cannot cross to the host",
+                "export function f(n: never): void {}",
+                "crosses to the host only as what a function returns",
+            ),
+            (
+                "declare function h(xs: never[]): void;\nexport function f(): void { h([]); }",
+                "only",
             ),
         ],
     );

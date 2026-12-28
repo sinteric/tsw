@@ -613,7 +613,7 @@ impl<'s> Check<'s> {
             self.crossing_ok(t, prm.span)?;
         }
         if let Some(rt) = code.ret() {
-            self.crossing_ok(&sig.ret, rt.span)?;
+            self.crossing_result(&sig.ret, rt.span)?;
         }
         Ok(())
     }
@@ -623,7 +623,7 @@ impl<'s> Check<'s> {
             let Some(func) = self.fns.get(f.name) else {
                 continue;
             };
-            let r = self.crossing_ok(&self.sigs[*func].ret, f.span);
+            let r = self.crossing_result(&self.sigs[*func].ret, f.span);
             self.told(r);
         }
     }

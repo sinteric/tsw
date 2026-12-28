@@ -105,10 +105,21 @@ pub struct TurnAt {
     pub turn: Turn,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextAt {
+    pub start: u32,
+    pub end: u32,
+    pub call: String,
+    pub param: String,
+    pub path: Vec<String>,
+    pub parts: Vec<String>,
+}
+
 pub struct Output {
     pub wasm: Vec<u8>,
     pub numbers: Vec<NumberAt>,
     pub turned: Vec<TurnAt>,
+    pub texts: Vec<TextAt>,
     pub interface: Interface,
     pub modules: Vec<Module>,
     pub sites: Vec<TrapSite>,
@@ -118,6 +129,7 @@ pub struct Module {
     pub path: String,
     pub numbers: Vec<NumberAt>,
     pub turned: Vec<TurnAt>,
+    pub texts: Vec<TextAt>,
 }
 
 pub(crate) type R<T> = Result<T, CompileError>;
@@ -196,9 +208,14 @@ impl Prelude {
             w.start -= bytes as u32;
             w.end -= bytes as u32;
         }
+        for t in &mut out.texts {
+            t.start -= bytes as u32;
+            t.end -= bytes as u32;
+        }
         for m in &mut out.modules {
             m.numbers.clone_from(&out.numbers);
             m.turned.clone_from(&out.turned);
+            m.texts.clone_from(&out.texts);
         }
         for s in &mut out.sites {
             s.start -= bytes;
@@ -263,6 +280,7 @@ pub fn compile_files_with(
             path: u.path.clone(),
             numbers: vec![],
             turned: vec![],
+            texts: vec![],
         })
         .collect();
     let unit = |start: u32| {
@@ -286,8 +304,17 @@ pub fn compile_files_with(
             turn: w.turn.clone(),
         });
     }
+    for t in &out.texts {
+        let (i, base) = unit(t.start);
+        modules[i].texts.push(TextAt {
+            start: t.start - base,
+            end: t.end - base,
+            ..t.clone()
+        });
+    }
     out.numbers = modules.last().map_or_else(Vec::new, |m| m.numbers.clone());
     out.turned = modules.last().map_or_else(Vec::new, |m| m.turned.clone());
+    out.texts = modules.last().map_or_else(Vec::new, |m| m.texts.clone());
     out.modules = modules;
     b.relocate_sites(&mut out.sites);
     Ok(with_sites(out))
@@ -479,6 +506,10 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
             wit: n.wit(),
         })
         .collect();
+    let texts: Vec<TextAt> = std::mem::take(&mut checked.texts)
+        .into_values()
+        .filter(|t| t.end as usize <= text.own)
+        .collect();
     let Written {
         wasm,
         interface,
@@ -511,6 +542,7 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         path: String::new(),
         numbers: numbers.clone(),
         turned: turned.clone(),
+        texts: texts.clone(),
     }];
     Ok(Output {
         sites,
@@ -518,6 +550,7 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         modules,
         numbers,
         turned,
+        texts,
         wasm,
     })
 }

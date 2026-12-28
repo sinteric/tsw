@@ -116,7 +116,7 @@ impl<'s> Check<'s> {
                 asy: true,
             });
         }
-        let ret = self.resolve(&rt.type_annotation)?;
+        let ret = self.result_type(&rt.type_annotation)?;
         Ok(FnSig {
             params,
             ret,

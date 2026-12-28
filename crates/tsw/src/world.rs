@@ -922,6 +922,7 @@ pub(crate) fn wit_ts(w: &Wit, named: Names<'_>) -> String {
         Wit::F64 => "f64".to_owned(),
         Wit::Decimal => "decimal".to_owned(),
         Wit::Places => "Places".to_owned(),
+        Wit::Never => "never".to_owned(),
         Wit::Bool => "boolean".to_owned(),
         Wit::String => "string".to_owned(),
         Wit::Date(kind) => format!("Temporal.{}", kind.name()),

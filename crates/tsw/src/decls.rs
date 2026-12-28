@@ -803,6 +803,10 @@ impl Reader<'_> {
             self.at += 1;
             return Ok(None);
         }
+        if self.is_word("never") {
+            self.at += 1;
+            return Ok(Some(Wit::Never));
+        }
         self.ty().map(Some)
     }
 
@@ -996,6 +1000,12 @@ impl Reader<'_> {
             };
             self.at += 1;
             return Ok(Wit::Choice(c));
+        }
+        if self.is_word("never") {
+            return Err(format!(
+                "line {}: `never` is only what a function gives, since no value has it",
+                self.line()
+            ));
         }
         let start = self.toks.get(self.at).map_or(0, |t| t.2);
         if self.peek_at(1) == Some(&Tok::Punct('<')) {

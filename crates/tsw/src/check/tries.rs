@@ -245,11 +245,17 @@ impl<'s> Check<'s> {
                 found => found.is_none(),
             },
             Expression::StaticMemberExpression(m) => {
-                matches!(unparen(&m.object), Expression::ThisExpression(_))
+                let own = matches!(unparen(&m.object), Expression::ThisExpression(_));
+                own || self.space_fn(unparen(&c.callee))?.is_some()
             }
             _ => false,
         };
-        Ok(plain && matches!(x.kind, Kind::Call(f, _) if self.says_never(f)))
+        Ok(plain
+            && match x.kind {
+                Kind::Call(f, _) => self.says_never(f),
+                Kind::Host(..) => true,
+                _ => false,
+            })
     }
 
     pub(crate) fn instance_value(&mut self, b: &'s BinaryExpression<'s>) -> C<Expr> {

@@ -9,6 +9,7 @@ use crate::world::WorldFunc;
 use crate::worldcheck::HOST_RULE;
 
 use super::calls::Counted;
+use super::rest::Args;
 use super::temporal::TEMPORAL;
 use super::{C, Check, fail, fail_fix};
 
@@ -86,6 +87,7 @@ impl<'s> Check<'s> {
         let text = Expr::new(Kind::Template(bits), Ty::Str, c.span);
         let name = format!("{CONSOLE}.{level}");
         let host = self.given(&name, vec![("text", Ty::Str)], Ty::Void, m.span)?;
+        self.note_texts(host, &Args::given(args.to_vec()));
         Ok(Expr::new(Kind::Host(host, vec![text]), Ty::Void, c.span))
     }
 
