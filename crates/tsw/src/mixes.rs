@@ -252,7 +252,19 @@ impl Types {
     pub(crate) fn compared(&self, t: &Ty) -> bool {
         self.parts(t)
             .iter()
-            .all(|t| t.compared() || matches!(t, Ty::Param(_)))
+            .all(|t| t.compared() || self.by_place(t) || matches!(t, Ty::Param(_)))
+    }
+
+    pub(crate) fn by_place(&self, t: &Ty) -> bool {
+        match t.there() {
+            Ty::Array(..) | Ty::Fn(_) | Ty::Union(..) | Ty::Cases(..) => true,
+            Ty::Struct(st, _) => {
+                let own = self.structs[*st].own.as_deref();
+                own.is_none_or(|own| own.kind != PATTERN && !DATES.contains(&own.kind))
+            }
+            Ty::Mix(all) => all.iter().any(|t| self.by_place(t)),
+            _ => false,
+        }
     }
 
     pub(crate) fn written(&self, t: &Ty) -> bool {

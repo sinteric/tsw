@@ -10,7 +10,7 @@ use oxc_span::Span;
 
 use crate::CompileError;
 use crate::files::{Spelling, unsealed};
-use crate::ir::{self, FuncId, HostId, Lam, LocalId};
+use crate::ir::{self, FuncId, HostId, Lam, LocalId, Stands};
 use crate::known::{Known, Value};
 use crate::leaves::Sharing;
 use crate::regex::Regex;
@@ -232,6 +232,7 @@ pub(crate) struct LocalFn<'s> {
     pub(crate) code: infer::Code<'s>,
     pub(crate) sets: Vec<LocalId>,
     pub(crate) flow: Flow,
+    pub(crate) mark: Option<LocalId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -406,6 +407,7 @@ pub(crate) struct Check<'s> {
     pub(crate) late: Vec<Late>,
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<FuncId>,
+    pub(crate) stands: HashMap<FuncId, Stands>,
     pub(crate) leaving: usize,
     pub(crate) changing: Vec<(u32, FnSig, Option<Ty>)>,
     pub(crate) beginners: HashMap<Begins, FuncId>,
@@ -455,6 +457,7 @@ pub(crate) struct Checked {
     pub(crate) regexes: Vec<Regex>,
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<ir::FuncId>,
+    pub(crate) stands: HashMap<ir::FuncId, ir::Stands>,
 }
 
 pub(crate) struct Input<'s> {
@@ -544,6 +547,7 @@ impl<'s> Check<'s> {
             late: vec![],
             together: None,
             passes: HashSet::new(),
+            stands: HashMap::new(),
             leaving: 0,
             changing: vec![],
             beginners: HashMap::new(),
@@ -605,6 +609,7 @@ impl<'s> Check<'s> {
             regexes: std::mem::take(&mut self.regexes),
             together: self.together,
             passes: std::mem::take(&mut self.passes),
+            stands: std::mem::take(&mut self.stands),
         };
         out.named = named::name_types(self, &out).map_err(|e| vec![e])?;
         Ok(out)

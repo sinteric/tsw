@@ -143,9 +143,8 @@ below the code's `###` heading, and their errors carry the code above.
   [`no-mixed-numbers`](#no-mixed-numbers).
 - `xs.includes(x)` tells whether an array holds `x`, and `xs.indexOf(x)`
   gives its first position as `i64`, or `-1`; `xs.lastIndexOf(x)` gives the
-  last. They compare numbers, strings,
-  booleans and string union members by value, and `includes` finds `NaN` as
-  JavaScript does. `xs.slice(start, end)` gives a copy of part of the array,
+  last. They compare as [`===`](#comparable-values) does, and `includes` finds
+  `NaN` as JavaScript does. `xs.slice(start, end)` gives a copy of part of the array,
   with JavaScript's rules: a negative bound counts from the end, and a bound
   past either end stops there. `includes`, `indexOf` and `lastIndexOf` take
   the position to start from as JavaScript does. `xs.reverse()` turns the array around in place
@@ -1281,27 +1280,95 @@ export function same(a: i64, b: i64): boolean {
 
 ### `comparable-values`
 
-`===` compares numbers, strings and booleans, and `<` orders numbers and
-strings. Two objects are compared field by field, and two dates with `equals`
-or `Temporal.PlainDate.compare`, which the fix writes.
+`===` compares two values of one type, and `<` orders numbers and strings.
+Numbers, strings, booleans and decimals are the same when their values are.
+Objects, lists and functions are the same when they are the very same one, as
+in JavaScript: a change made through one name is seen through the other. Two
+objects with equal fields are not the same, so compare the fields for that.
+
+- `Set`, the keys of a `Map`, `includes` and `indexOf` find objects, lists and
+  functions the same way.
+- A top-level function is one value wherever its name stands. A function made
+  inside another one is a new value each time its line runs, and each use of
+  its name gives that same value.
+- An object or a list that comes from the host is a new one each time, also
+  one that the program gave it before.
+- Two dates are compared with `equals` or `Temporal.PlainDate.compare`, and two
+  patterns by their text.
+
+```ts example
+type Row = { id: i64; done: boolean };
+type Listener = (row: Row) => void;
+
+class Rows {
+  #heard = new Set<Listener>();
+  #rows: Row[] = [];
+
+  onChange(f: Listener): () => boolean {
+    this.#heard.add(f);
+    return () => this.#heard.delete(f);
+  }
+
+  put(row: Row): void {
+    if (this.#rows.includes(row)) return;
+    this.#rows.push(row);
+    for (const f of this.#heard) f(row);
+  }
+}
+
+export function run(n: i64): string {
+  const rows = new Rows();
+  let sum = 0;
+  const add = (row: Row): void => {
+    sum += row.id;
+  };
+  const stop = rows.onChange(add);
+  rows.onChange(add);
+  const first: Row = { id: n, done: false };
+  rows.put(first);
+  rows.put(first);
+  rows.put({ ...first });
+  return `${sum} ${stop()} ${stop()}`;
+}
+```
 
 ```ts reject comparable-values
-type Point = { x: i64; y: i64 };
-
-export function same(n: i64): boolean {
-  const a: Point = { x: n, y: 1 };
-  const b: Point = { x: 1, y: 1 };
-  return a === b;
+export function sameDay(a: string, b: string): boolean {
+  const from = Temporal.PlainDate.from(a);
+  const to = Temporal.PlainDate.from(b);
+  return from === to;
 }
 ```
 
 ```ts fix comparable-values
+export function sameDay(a: string, b: string): boolean {
+  const from = Temporal.PlainDate.from(a);
+  const to = Temporal.PlainDate.from(b);
+  return from.equals(to);
+}
+```
+
+### `new-is-never-the-same`
+
+An object, a list or a function written on the spot is a new one, so nothing is
+the same as it: `a === { x: 1 }` and `xs === []` would always be false, and a
+`Set` would never have it. Compare the fields, or ask for the length.
+
+```ts reject new-is-never-the-same
 type Point = { x: i64; y: i64 };
 
-export function same(n: i64): boolean {
-  const a: Point = { x: n, y: 1 };
-  const b: Point = { x: 1, y: 1 };
-  return a.x === b.x && a.y === b.y;
+export function atStart(x: i64, y: i64): boolean {
+  const p: Point = { x, y };
+  return p === { x: 0, y: 0 };
+}
+```
+
+```ts fix new-is-never-the-same
+type Point = { x: i64; y: i64 };
+
+export function atStart(x: i64, y: i64): boolean {
+  const p: Point = { x, y };
+  return p.x === 0 && p.y === 0;
 }
 ```
 
@@ -2424,9 +2491,10 @@ export function run(n: i64): string {
 
 ### `search-compares-values`
 
-`includes` and `indexOf` compare values, so they search arrays of numbers,
-strings, booleans and string union members. For records and classes, say
-what matches with `some` or `findIndex`.
+`includes` and `indexOf` compare as `===` does, so they find an object only
+when the list holds that very one, and never one written on the spot. To find
+one by its fields, say what matches with `some` or `findIndex`. They do not
+search a list of decimals, dates or patterns.
 
 ```ts reject search-compares-values
 type P = { x: i64; y: i64 };
@@ -3044,30 +3112,26 @@ export function run(n: i64): string {
 
 ### `keys-are-values`
 
-A key is found by what it is, so a key of a `Map` and a value of a `Set` is a
-number, a string, a boolean, a string union or one of these with `null`. An
-object would be found only by being the same object, not one that looks the
-same, so use the field that tells one from another.
+A key of a `Map` and a value of a `Set` is a number, a string or a boolean, or
+an object, a list or a function, which is found with `===`, only by being the
+very same one. A decimal, a date, a pattern and an `unknown` are no keys, so
+use the text of a date, or what tells one from another.
 
 ```ts reject keys-are-values
-type User = { id: string; name: string };
-
-export function count(names: string[]): i64 {
-  const seen = new Set<User>();
-  for (const name of names) {
-    seen.add({ id: name, name });
+export function count(days: string[]): i64 {
+  const seen = new Set<Temporal.PlainDate>();
+  for (const day of days) {
+    seen.add(Temporal.PlainDate.from(day));
   }
   return seen.size;
 }
 ```
 
 ```ts fix keys-are-values
-type User = { id: string; name: string };
-
-export function count(names: string[]): i64 {
-  const seen = new Map<string, User>();
-  for (const name of names) {
-    seen.set(name, { id: name, name });
+export function count(days: string[]): i64 {
+  const seen = new Set<string>();
+  for (const day of days) {
+    seen.add(`${Temporal.PlainDate.from(day)}`);
   }
   return seen.size;
 }
@@ -6528,7 +6592,9 @@ export function f(n: i64): i64 {
 A regular expression, a match and what goes through a `Map`, a `Set` or a text
 stay in the program. Give the host the pattern's text, `x.source`, or a list of
 what was found, `[...x]`. An object type with a method stays there too: give
-the host one with a function in a field, `area: () => f64`.
+the host one with a function in a field, `area: () => f64`. So does a `Map` or
+a `Set` that finds objects or functions, since the host gets copies: give it a
+list, `[...s]`.
 
 ```ts reject stays-in-program
 export function words(text: string): RegExpExecArray | null {

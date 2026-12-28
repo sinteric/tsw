@@ -1,0 +1,1 @@
+5:10: `{ x: 0, y: 0 }` makes a new object, which is the same as no other one: compare the fields, `a.x === b.x` [new-is-never-the-same]

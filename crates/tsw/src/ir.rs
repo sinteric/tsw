@@ -96,6 +96,13 @@ pub(crate) enum Target {
     Host(HostId),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Stands {
+    Named(Target),
+    Wraps,
+    Marked,
+}
+
 pub(crate) struct Func {
     pub(crate) name: String,
     pub(crate) span: Span,

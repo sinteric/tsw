@@ -60,7 +60,7 @@ impl<'s> Check<'s> {
                 "indexOf" => "findIndex",
                 _ => "findLastIndex",
             };
-            self.compared_elements(&el, (method, some), m, c.span)?;
+            self.compared_elements(&el, (method, some), m, (all.plain.first().copied(), c.span))?;
         }
         if method == "fill"
             && let Some(value) = all.plain.first()
@@ -203,7 +203,12 @@ impl<'s> Check<'s> {
                 format!("{method} takes a value and, if you like, where to start"),
             );
         };
-        let x = self.elem_as(a, &Fact::element(&on.ty))?;
+        let el = Fact::element(&on.ty);
+        let el = Fact {
+            ty: el.ty.to_read(),
+            ..el
+        };
+        let x = self.elem_as(a, &el)?;
         let (lib, ty) = if method == "includes" {
             (Lib::Includes, Ty::Bool)
         } else {

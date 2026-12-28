@@ -1,1 +1,1 @@
-5:10: includes compares numbers, strings, booleans and string unions, not P: say what matches, `ps.some(x => ...)` [search-compares-values]
+5:10: `{ x: n, y: 2 }` makes a new object, which no list holds yet: say what matches, `ps.some(x => ...)` [search-compares-values]

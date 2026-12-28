@@ -7,7 +7,7 @@ use crate::ir::{Expr, FuncId, Kind};
 use crate::types::{Num, Own, Ro, Ty};
 
 use super::Out;
-use super::fixed::{Fixed, inside};
+use super::fixed::{Fixed, Thing, inside};
 
 const FEW: usize = 8;
 
@@ -16,13 +16,17 @@ enum Key {
     Bits(u64),
     Text(Rc<str>),
     Nothing,
+    Thing(Thing),
 }
 
 impl Key {
-    fn of(v: Fixed, t: &Ty) -> Option<Key> {
+    fn of(out: &Out<'_>, v: Fixed, t: &Ty) -> Option<Key> {
         let Some(v) = inside(v) else {
             return Some(Key::Nothing);
         };
+        if out.t.by_place(t) {
+            return out.thing(&v).map(Key::Thing);
+        }
         Some(match (v, t.there().num()) {
             (Fixed::Text(s), _) => Key::Text(s),
             (Fixed::Bits(b), Some(Num::F64)) => Key::float(f64::from_bits(b)),
@@ -43,6 +47,7 @@ impl Key {
             Key::Bits(b) => hash::bits(*b),
             Key::Text(s) => hash::text(s),
             Key::Nothing => hash::NOTHING,
+            Key::Thing(_) => 0,
         }
     }
 }
@@ -93,7 +98,7 @@ impl<'c> Out<'c> {
             _ => return None,
         };
         let Fixed::List(all) = self.whole(&given) else {
-            return args.first().and_then(|x| self.t.own(&x.ty)).map(|_| given);
+            return self.fixed_copy(&given);
         };
         let pairs = all.iter().map(|one| {
             Some(if map {
@@ -105,12 +110,19 @@ impl<'c> Out<'c> {
         self.fixed_table(pairs.collect::<Option<_>>()?, ty, &own)
     }
 
+    fn fixed_copy(&self, v: &Fixed) -> Option<Fixed> {
+        match self.whole(v) {
+            Fixed::Object(st, parts) => Some(Fixed::Object(*st, parts.iter().cloned().collect())),
+            _ => None,
+        }
+    }
+
     fn fixed_table(&self, pairs: Vec<(Fixed, Fixed)>, ty: &Ty, own: &Own) -> Option<Fixed> {
         self.takes(pairs.len())?;
         let mut places: HashMap<Key, usize> = HashMap::new();
         let (mut keys, mut held, mut marks) = (vec![], vec![], vec![]);
         for (key, value) in pairs {
-            let found = Key::of(key.clone(), &own.args[0])?;
+            let found = Key::of(self, key.clone(), &own.args[0])?;
             let mark = found.mark();
             match places.entry(found) {
                 Entry::Occupied(at) => held[*at.get()] = value,
@@ -128,6 +140,10 @@ impl<'c> Out<'c> {
             ("marks", ints(&marks)),
             ("moved", ints(&[])),
             ("walked", Fixed::Bits(1)),
+            (
+                "stale",
+                Fixed::Bits(u64::from(self.t.by_place(&own.args[0]))),
+            ),
         ];
         let Ty::Struct(st, _) = ty.plain() else {
             return None;

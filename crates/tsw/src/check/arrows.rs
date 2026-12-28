@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind, Target};
 use crate::syntax::unparen;
-use crate::types::{FnSig, Ty};
+use crate::types::{Fields, FnSig, Ro, Ty};
 
 use super::awaits::ALL_OR_EACH;
 use super::cond::Test;
@@ -308,11 +308,26 @@ impl<'s> Check<'s> {
             self.async_fits(code, k)?;
         }
         let k = self.local_fn(code, typed)?;
+        if self.sharing.values.contains(&code.span().start) {
+            self.mark_local(k, out);
+        }
         let fr = self.f();
         let defaults = Rc::clone(&fr.fns[k].defaults);
         fr.names.insert(sym, Name::Lam(k));
         self.local_defaults.insert(sym, defaults);
         Ok(())
+    }
+
+    fn mark_local(&mut self, k: usize, out: &mut Vec<Stmt>) {
+        let span = self.fr().fns[k].code.span();
+        let ty = Ty::Struct(self.inline_struct(Fields::default()), Ro::Mut);
+        let id = self.new_local(ty.clone());
+        let made = Expr::new(Kind::Object(vec![]), ty, span);
+        out.push(Stmt {
+            kind: StmtKind::Let(id, made),
+            span,
+        });
+        self.f().fns[k].mark = Some(id);
     }
 
     pub(crate) fn local_fn(&mut self, code: Code<'s>, typed: Option<usize>) -> C<usize> {
@@ -345,6 +360,7 @@ impl<'s> Check<'s> {
             code,
             sets: vec![],
             flow,
+            mark: None,
         });
         let goal = match want {
             Some(Ty::Void) if code.ret().is_none() => Goal::Nothing,

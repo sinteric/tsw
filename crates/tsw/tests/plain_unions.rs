@@ -164,8 +164,8 @@ fn a_union_is_made_of_others_and_taken_apart() {
             "11:11 comparable-values: cannot compare string | i64 with boolean",
         ),
         (
-            "const x = w === w;",
-            "11:11 comparable-values: string | i64[] | P may be i64[], which `===` does not compare: tell which kind it is first",
+            "const f = (x: string | Temporal.PlainDate): boolean => x === x;",
+            "11:56 comparable-values: string | Temporal.PlainDate may be Temporal.PlainDate, which `===` does not compare: tell which kind it is first",
         ),
         (
             "const x = parseJson<string | Temporal.PlainDate>(\"1\");",

@@ -7,6 +7,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{ByteOp, Expr, Kind, Lib, Piece, Target};
+use crate::known::{Known, Value};
 use crate::library::{CHARACTERS, PREFIX, call_name};
 use crate::regex::CHARACTER_TABLE;
 use crate::syntax::unparen;
@@ -16,6 +17,7 @@ use super::calls::Counted;
 use super::collections::walks;
 use super::cond::Test;
 use super::consts::not_constant;
+use super::equal::made_here;
 use super::expr::spreads_arrays;
 use super::flow::Fact;
 use super::infer::Code;
@@ -26,6 +28,8 @@ use super::targs::Around;
 use super::together::given;
 use super::widen::Origin;
 use super::{C, Check, fail, fail_fix};
+
+const SEARCH: &str = "search-compares-values";
 
 pub(crate) struct Called<'a, 's> {
     pub(crate) name: &'s str,
@@ -56,6 +60,11 @@ impl<'s> Check<'s> {
         exp: Option<&Ty>,
     ) -> C<Expr> {
         let method = m.property.name.as_str();
+        if matches!((kind, method), ("Map" | "Set", "has" | "get" | "delete"))
+            && let Some(key) = args.plain.first()
+        {
+            self.not_new(key, c.span)?;
+        }
         match self.library_fn(kind, method) {
             Some(name) => self.library_named(name, (on, m), c, args, exp),
             None => self.no_method(&on.ty, method, m.span),
@@ -443,18 +452,28 @@ impl<'s> Check<'s> {
         el: &Ty,
         (method, some): (&str, &str),
         m: &'s StaticMemberExpression<'s>,
-        span: Span,
+        (x, span): (Option<&Expression<'s>>, Span),
     ) -> C<()> {
-        if self.t.compared(&self.t.bound(el)) {
-            return Ok(());
+        let list = self.text(m.object.span());
+        if !self.t.compared(&self.t.bound(el)) {
+            return fail(
+                span,
+                SEARCH,
+                format!(
+                    "{method} does not compare {}: say what matches, `{list}.{some}(x => ...)`",
+                    self.name(el),
+                ),
+            );
         }
+        let Some((x, what)) = x.and_then(|x| Some((x, made_here(x)?))) else {
+            return Ok(());
+        };
         fail(
             span,
-            "search-compares-values",
+            SEARCH,
             format!(
-                "{method} compares numbers, strings, booleans and string unions, not {}: say what matches, `{}.{some}(x => ...)`",
-                self.name(el),
-                self.text(m.object.span()),
+                "`{}` makes a new {what}, which no list holds yet: say what matches, `{list}.{some}(x => ...)`",
+                self.text(x.span()),
             ),
         )
     }
@@ -581,6 +600,13 @@ impl<'s> Check<'s> {
             "tsw$found" => return self.found_in(args, c.span).map(Some),
             "tsw$foundBy" => (Lib::Found, Some(Ty::Bool)),
             "tsw$resume" => (Lib::Resume, Some(Ty::Void)),
+            "tsw$byPlace" => {
+                let key = self.expr(args[0], None)?;
+                let yes = self.t.by_place(&key.ty);
+                let known = Known::one(Value::Bool(yes));
+                let x = Expr::new(Kind::Bool(yes), Ty::Bool, c.span);
+                return Ok(Some(x.with(Some(known))));
+            }
             "tsw$queue" => {
                 let queue = self.library_object("Queue", c.span)?;
                 (Lib::Turns, Some(queue.or_null()))

@@ -4,7 +4,9 @@ use oxc_ast::ast::{ArrowFunctionExpression, BindingIdentifier, Expression, Ident
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Target, Way};
+use crate::ir::{
+    Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Stands, Target, Way,
+};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 use crate::typetab::Types;
@@ -47,6 +49,7 @@ pub(crate) struct Lift<'s> {
     named: Option<Span>,
     at: Span,
     goal: Goal,
+    mark: Option<LocalId>,
 }
 
 impl<'s> Check<'s> {
@@ -267,7 +270,7 @@ impl<'s> Check<'s> {
 
     fn lam_value(&mut self, j: usize, k: usize, way: Way, at: Span) -> C<Expr> {
         let def = &self.fr().fns[j];
-        let (code, flow) = (def.code, def.flow.clone());
+        let (code, flow, mark) = (def.code, def.flow.clone(), def.mark);
         let now = std::mem::replace(&mut self.f().flow, flow);
         let named = (way != Way::Shares).then_some(at);
         let made = self.lift(Lift {
@@ -279,6 +282,7 @@ impl<'s> Check<'s> {
             named,
             at,
             goal: Goal::Value,
+            mark,
         });
         self.f().flow = now;
         made
@@ -363,6 +367,7 @@ impl<'s> Check<'s> {
             named: me.filter(|_| again).map(|b| b.span),
             at: code.span(),
             goal: Goal::Value,
+            mark: None,
         })
     }
 
@@ -406,6 +411,7 @@ impl<'s> Check<'s> {
             named: None,
             at: code.span(),
             goal: Goal::Value,
+            mark: None,
         })
     }
 
@@ -562,6 +568,7 @@ impl<'s> Check<'s> {
             named: None,
             at: code.span(),
             goal,
+            mark: None,
         })?;
         Ok(self.adapted(x, &Ty::Fn(k)))
     }
@@ -710,6 +717,7 @@ impl<'s> Check<'s> {
             named,
             at,
             goal,
+            mark,
         } = l;
         let mut fr = Frame::new();
         fr.asy = sig.asy;
@@ -731,6 +739,13 @@ impl<'s> Check<'s> {
             why: self.sharing.why.get(&at.start).copied(),
         });
         self.frames.push(fr);
+        if let Some(id) = mark {
+            let outer = self.frames.len() - 1;
+            let ty = self.frames[outer - 1].locals[id].ty.clone();
+            let x = Expr::new(Kind::Local(id), ty.clone(), at);
+            self.captured(outer, ty, Src::Value(x));
+            self.stands.insert(func, Stands::Marked);
+        }
         let given: Vec<Given<'s>> = sig.params.iter().cloned().map(Given::bare).collect();
         let (params, mut first) = self.bind_given(code.params(), &given);
         if let Some(sym) = me {

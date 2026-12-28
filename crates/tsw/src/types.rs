@@ -290,6 +290,14 @@ impl Ty {
         }
     }
 
+    pub(crate) fn to_read(&self) -> Ty {
+        match self {
+            Ty::Array(el, _, k) => Ty::Array(Box::new(el.deep()), Seal::Read, k.clone()),
+            Ty::Null(t, n) => Ty::Null(Box::new(t.to_read()), *n),
+            t => t.deep(),
+        }
+    }
+
     pub(crate) fn told(&self) -> Ty {
         match self {
             Ty::Struct(i, _) => Ty::Struct(*i, Ro::Mut),
@@ -397,6 +405,7 @@ pub(crate) struct StructDef {
     pub(crate) name: String,
     pub(crate) shape: Shape,
     pub(crate) own: Option<Rc<Own>>,
+    pub(crate) table: bool,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) cls: Option<usize>,
     pub(crate) ro: Vec<bool>,

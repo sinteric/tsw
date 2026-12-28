@@ -443,6 +443,8 @@ impl<'s> Check<'s> {
             x => x,
         };
         match base {
+            Ty::Array(..) => Ok(inner.to_read()),
+            _ if self.in_library(span) => Ok(inner.deep()),
             Ty::Param(_) => {
                 let bound = self.t.bound(base);
                 let bound = (!self.t.any_type(base)).then(|| bound.deep());
@@ -479,10 +481,6 @@ impl<'s> Check<'s> {
                 )
             }
             Ty::Struct(..) | Ty::Union(..) => Ok(inner.deep()),
-            Ty::Array(el, _, k) => {
-                let list = Ty::Array(Box::new(el.deep()), Seal::Read, k.clone());
-                Ok(list.or(inner.nil()))
-            }
             _ => fail(
                 span,
                 "readonly-types",

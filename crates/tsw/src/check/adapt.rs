@@ -3,8 +3,8 @@ use std::rc::Rc;
 use oxc_span::Span;
 
 use crate::ir::{
-    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stmt,
-    StmtKind, Wait,
+    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stands,
+    Stmt, StmtKind, Target, Wait,
 };
 use crate::types::{FnSig, Ty};
 use crate::waits::waits;
@@ -82,6 +82,7 @@ impl Check<'_> {
             body,
         });
         self.passes.insert(func);
+        self.stands.insert(func, Stands::Wraps);
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
     }
 
@@ -116,6 +117,8 @@ impl Check<'_> {
             body: vec![Stmt { kind, span }],
         });
         self.passes.insert(func);
+        let stands = Stands::Named(Target::Host(h));
+        self.stands.insert(func, stands);
         func
     }
 

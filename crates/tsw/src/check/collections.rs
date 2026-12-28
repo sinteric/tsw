@@ -53,6 +53,8 @@ fn table_kind(kind: &str) -> bool {
     KINDS[..NAMED].contains(&kind)
 }
 
+const TABLE: &str = "tsw$Table";
+
 fn pairs(kind: &str) -> bool {
     matches!(kind, "Entries" | "Twice" | "Numbered")
 }
@@ -99,7 +101,13 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn note_own(&mut self, n: &str, made: &Ty, args: &[Ty]) {
-        let (Some(kind), Ty::Struct(st, _)) = (kind_named(n), made) else {
+        let Ty::Struct(st, _) = made else {
+            return;
+        };
+        if n == TABLE {
+            Rc::make_mut(&mut self.t.structs[*st]).table = true;
+        }
+        let Some(kind) = kind_named(n) else {
             return;
         };
         let shown = |s: &Self, i: usize| s.name(&args[i]);
@@ -160,15 +168,13 @@ impl<'s> Check<'s> {
         }
         let way = match self.dated(key) {
             Some(_) => "use its text, `${x}`",
-            None => {
-                "use what tells one from another, `x.id`, and keep the whole value in the `Map`"
-            }
+            None => "use what tells one from another",
         };
         fail(
             span,
             KEY_RULE,
             format!(
-                "a `Map` finds its keys, and a `Set` its values, by what they are: numbers, strings, booleans and string unions, not {shown}: {way}"
+                "a key of a `Map` and a value of a `Set` is a number, a string, a boolean, or an object, a list or a function that is found by being the same one, not {shown}: {way}"
             ),
         )
     }

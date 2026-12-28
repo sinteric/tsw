@@ -126,7 +126,7 @@ impl<'s> Check<'s> {
         let other = if ty == *x { y } else { x };
         let parts = self.t.parts(other).into_iter();
         let mut parts = parts.filter(|t| !nothing(t));
-        if let Some(t) = parts.find(|t| !t.compared()) {
+        if let Some(t) = parts.find(|t| !self.t.compared(t)) {
             return fail(
                 b.span,
                 "comparable-values",

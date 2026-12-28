@@ -215,9 +215,9 @@ interface ReadonlyArray<T> {
   readonly [index: number]: T;
   [Symbol.iterator](): IterableIterator<T>;
   at(index: i64): T | null;
-  includes(value: T, from?: i64): boolean;
-  indexOf(value: T, from?: i64): i64;
-  lastIndexOf(value: T, from?: i64): i64;
+  includes(value: Readonly<T>, from?: i64): boolean;
+  indexOf(value: Readonly<T>, from?: i64): i64;
+  lastIndexOf(value: Readonly<T>, from?: i64): i64;
   slice(start?: i64, end?: i64): T[];
   keys(): IterableIterator<i64>;
   values(): IterableIterator<T>;
@@ -323,8 +323,8 @@ declare const Array: ArrayConstructor;
 interface ReadonlyMap<K, V> {
   readonly size: i64;
   [Symbol.iterator](): IterableIterator<[K, V]>;
-  get(key: K): V | null;
-  has(key: K): boolean;
+  get(key: Readonly<K>): V | null;
+  has(key: Readonly<K>): boolean;
   keys(): IterableIterator<K>;
   values(): IterableIterator<V>;
   entries(): IterableIterator<[K, V]>;
@@ -333,7 +333,7 @@ interface ReadonlyMap<K, V> {
 
 interface Map<K, V> extends ReadonlyMap<K, V> {
   set(key: K, value: V): this;
-  delete(key: K): boolean;
+  delete(key: Readonly<K>): boolean;
   clear(): void;
 }
 
@@ -348,7 +348,7 @@ declare const Map: MapConstructor;
 interface ReadonlySet<T> {
   readonly size: i64;
   [Symbol.iterator](): IterableIterator<T>;
-  has(value: T): boolean;
+  has(value: Readonly<T>): boolean;
   keys(): IterableIterator<T>;
   values(): IterableIterator<T>;
   entries(): IterableIterator<[T, T]>;
@@ -364,7 +364,7 @@ interface ReadonlySet<T> {
 
 interface Set<T> extends ReadonlySet<T> {
   add(value: T): this;
-  delete(value: T): boolean;
+  delete(value: Readonly<T>): boolean;
   clear(): void;
 }
 

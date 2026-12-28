@@ -185,7 +185,7 @@ function tsw$Array$reduceRight$first<T>(xs: readonly T[], step: (total: T, value
   return total;
 }
 
-function tsw$Array$lastIndexOf<T>(xs: readonly T[], value: T, from?: i64): i64 {
+function tsw$Array$lastIndexOf<T>(xs: readonly T[], value: Readonly<T>, from?: i64): i64 {
   const n = xs.length;
   let i = n - 1;
   if (from != null && from < n) {
@@ -200,13 +200,13 @@ function tsw$Array$lastIndexOf<T>(xs: readonly T[], value: T, from?: i64): i64 {
   return -1;
 }
 
-function tsw$Array$indexOf<T>(xs: readonly T[], value: T, from: i64): i64 {
+function tsw$Array$indexOf<T>(xs: readonly T[], value: Readonly<T>, from: i64): i64 {
   const at = tsw$start(from, xs.length);
   const found = xs.slice(at).indexOf(value);
   return found < 0 ? found : found + at;
 }
 
-function tsw$Array$includes<T>(xs: readonly T[], value: T, from: i64): boolean {
+function tsw$Array$includes<T>(xs: readonly T[], value: Readonly<T>, from: i64): boolean {
   return xs.slice(from).includes(value);
 }
 

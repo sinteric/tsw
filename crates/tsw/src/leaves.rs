@@ -8,7 +8,7 @@ use oxc_ast::ast::{
     PropertyKey, SimpleAssignmentTarget, TSType, TSTypeName, VariableDeclarationKind,
     VariableDeclarator,
 };
-use oxc_semantic::{NodeId, Semantic, SymbolId};
+use oxc_semantic::{NodeId, Reference, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
 use crate::check::is_array_method;
@@ -39,6 +39,7 @@ pub(crate) struct Sharing {
     pub(crate) reaches_out: HashSet<u32>,
     pub(crate) match_loops: MatchLoops,
     pub(crate) chained: HashSet<u32>,
+    pub(crate) values: HashSet<u32>,
 }
 
 enum Use {
@@ -463,9 +464,40 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
+    fn many_values(&self, f: SymbolId) -> bool {
+        let scoping = self.sem.scoping();
+        let nodes = self.sem.nodes();
+        let mut values = scoping
+            .get_resolved_references(f)
+            .filter(|r| r.is_read())
+            .map(Reference::node_id)
+            .filter(|id| {
+                let (at, from) = self.climb(*id, nodes.kind(*id).span());
+                !self.called_at_once(at, from)
+            });
+        let Some(first) = values.next() else {
+            return false;
+        };
+        let declared = scoping.symbol_span(f);
+        let runs_again = |k: AstKind<'_>| {
+            k.is_iteration_statement()
+                || matches!(
+                    k,
+                    AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                )
+        };
+        let mut around = nodes
+            .ancestor_kinds(first)
+            .take_while(|k| !inside(k.span(), declared));
+        values.next().is_some() || around.any(runs_again)
+    }
+
     fn local_fn_refs(&self, f: &mut Found, params: &Params, out: &mut Sharing) {
         let sem = self.sem;
         for (s, (code, made_once)) in &f.local_fns {
+            if !made_once && self.many_values(*s) {
+                out.values.insert(code.start);
+            }
             let mut into = false;
             let mut goes = Goes::default();
             for r in sem.scoping().get_resolved_references(*s) {

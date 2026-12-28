@@ -256,6 +256,19 @@ ready and throws in its `[result]` import.
     be and a walk of one, `write/keys.rs` writes the hash of a key and the
     test of two (`Lib::Hash`, `Lib::Same`), and `hash.rs` has the hash in
     Rust too, for `write/tables.rs`, which lays out a constant one as data.
+    Objects, lists and functions are compared by place (`Types::by_place`): one
+    object has one address, a constant one too (`Out::things`), and none of its
+    types changes that. A function value has no single address, since each use of
+    its name makes a block, so `write/origins.rs` finds where it comes from
+    (`F_ORIGIN`, in a module that compares one): a top-level function by a number,
+    a block that only passes on by the function in it (`Stands::Wraps`), and a
+    function made inside another one, whose name is used as a value more than once
+    (`Sharing::values`), by an empty object that its line makes and each of its
+    blocks holds (`Stands::Marked`). A `Map` or a `Set` with such keys marks them
+    by address, so a copy of its table that a compaction makes is `stale`
+    (`StructDef::table`, `struct_case` in `write/module.rs`), as a constant one is
+    at first, and the first look in it works the marks out again
+    (`tsw$rehash`); it does not cross to the host.
     `Record`, `Partial` of one and the functions of `Object` are
     `lib/records.ts`: one with string keys is a `Map` inside, with string keys,
     and one whose keys are a string union or a union of whole numbers is a list
@@ -1124,6 +1137,14 @@ that `crates/harness/package-lock.json` pins.
   the budget of a walk, the memory of one that keys come to and leave, and a
   constant one. `tests/corpus/maps.ts`, `tests/corpus/maps_async.ts` and
   `tests/corpus/constant_maps.ts` run them against Node.
+- `crates/tsw/tests/same_one.rs`: which objects, lists and functions `===`, a
+  key and `includes` compare, a new one written on the spot, the fix of
+  `Object.is` and the size of a module that compares functions.
+  `crates/tsw-host/tests/same_one.rs`: on wasmi and on wasmtime, sets and maps of
+  objects and functions after an `await` and a compaction, during a walk, in a
+  kept function and as constants, what comes back from the host, and the memory
+  of a loop. `tests/corpus/same_one.ts` runs them against Node, and generated
+  programs have such keys too.
 - `crates/tsw/tests/generators.rs`: the errors and fixes of `function*` and
   `yield`, where a generator goes, and what a function that runs later may not
   do with one or with the walk of a map. `crates/tsw-host/tests/generators.rs`:

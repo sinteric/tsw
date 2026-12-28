@@ -11,6 +11,7 @@ use oxc_span::Span;
 
 use super::Out;
 use super::fncalls::HOST_FN;
+use super::stmt::element;
 use crate::layout::{
     ENV_TID, F_BLOB, F_COMPACT, F_FWD, F_GC, F_GIVE, F_HOLD, F_NEW_ERROR, F_PACK, F_REALLOC,
     F_RELF, F_RESET, F_THAW, F_UNPACK, G_BUDGET, G_DEPTH, G_HEAP, G_HEAP_BASE, G_HELD_LO, G_INBOX,
@@ -236,6 +237,7 @@ impl Out<'_> {
         for f in &help::bodies(regexes, self.regex_slots.len() as u32) {
             code.function(f);
         }
+        code.function(&self.origin_fn());
         for b in bodies {
             code.function(b);
         }
@@ -389,7 +391,24 @@ impl Out<'_> {
         for (k, (_, t)) in fs.iter().enumerate() {
             self.scan_field(&mut c, t, self.field_off(i, k), reloc);
         }
+        if !reloc && let Some(k) = self.stale_field(i) {
+            c.extend([
+                I::LocalGet(0),
+                I::I32Const(1),
+                I::I32Store(ma(self.field_off(i, k), 2)),
+            ]);
+        }
         c
+    }
+
+    fn stale_field(&self, st: usize) -> Option<usize> {
+        if !self.t.structs[st].table {
+            return None;
+        }
+        let keys = self.t.field_named(st, "keys")?;
+        let key = element(&self.t.fields(st)[keys].1);
+        let stale = self.t.field_named(st, "stale");
+        stale.filter(|_| self.t.by_place(key))
     }
 
     fn array_case(&self, el: &Ty, reloc: bool) -> Vec<I<'static>> {
@@ -571,6 +590,7 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I32], vec![ValType::I32]),
     ])
     .chain(help::types())
+    .chain([(vec![ValType::I32], vec![ValType::I32])])
     .collect()
 }
 
