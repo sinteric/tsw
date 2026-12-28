@@ -174,9 +174,10 @@ const MISTAKES: &[(&str, &str, &str)] = &[
     ("a", "gg", "the flag 'g' is there twice"),
     (
         "a",
-        "y",
-        "'y' is no flag here: the flags are 'g', 'i', 'm', 's' and 'u'",
+        "d",
+        "'d' is no flag here: the flags are 'g', 'i', 'm', 's', 'u' and 'y'",
     ),
+    ("a", "iy", "the flag 'y' goes together with 'g': 'gy'"),
 ];
 
 #[test]

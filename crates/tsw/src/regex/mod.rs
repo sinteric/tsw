@@ -17,6 +17,7 @@ pub(crate) struct Regex {
     pub(crate) source: String,
     pub(crate) flags: String,
     pub(crate) global: bool,
+    pub(crate) sticky: bool,
     pub(crate) names: Vec<Option<String>>,
     pub(crate) sure: Vec<bool>,
     graph: Graph,
@@ -38,6 +39,7 @@ impl Regex {
             source: lit.regex.pattern.text.to_string(),
             flags: lit.regex.flags.to_string(),
             global: lit.regex.flags.contains(RegExpFlags::G),
+            sticky: lit.regex.flags.contains(RegExpFlags::Y),
             sure: tree.node.sure(groups),
             names: tree.names,
             graph,
@@ -45,6 +47,6 @@ impl Regex {
     }
 
     pub(crate) fn function(&self, room: &mut Room<'_>) -> WFunction {
-        emit::function(&self.graph, room)
+        emit::function(&self.graph, self.sticky, room)
     }
 }

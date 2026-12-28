@@ -2560,9 +2560,11 @@ export function links(text: string): string[] {
   `string`. `m.index` is where it starts, `m.input` the text, and `m.groups` a
   readonly `Record` with the named groups that took part. `m.groups` may be
   missing, `m.groups?.year ?? ""`, and `m[1]` is shorter.
-- `p.source`, `p.flags`, `p.global`, `p.ignoreCase`, `p.multiline`, `p.dotAll`
-  and `p.unicode` tell how `p` is written, and `${p}` writes it whole.
-- The flags are `g`, `i`, `m`, `s` and `u`. Positions count UTF-16 units, as
+- `p.source`, `p.flags`, `p.global`, `p.ignoreCase`, `p.multiline`, `p.dotAll`,
+  `p.unicode` and `p.sticky` tell how `p` is written, and `${p}` writes it whole.
+- The flags are `g`, `i`, `m`, `s`, `u` and, beside `g`, `y`. With `gy` each
+  match starts where the one before it ended, and the first one at the start of
+  the text, so the matches end at the first character that does not fit. Positions count UTF-16 units, as
   for strings, but a pattern always reads whole characters, so
   `/^.$/.test("😀")` is `true` with and without `u`, which is so only with `u`
   in JavaScript. `\p{...}` follows Unicode 16.
@@ -2573,6 +2575,25 @@ export function links(text: string): string[] {
   run when it searches long, so a host that sets a budget can stop it.
 - A pattern and a match do not cross to the host; their texts do, see
   [`stays-in-program`](#stays-in-program).
+
+A loop over the matches of a pattern with `gy` cuts a formula, a query or
+another small language into its words, and where the last match ended tells
+whether all of the text was read:
+
+```ts example
+export function words(text: string): string[] {
+  const out: string[] = [];
+  let end = 0;
+  for (const m of text.matchAll(/\s*(\d+|[a-z]+|[-+*\/()])/gy)) {
+    out.push(m[1]);
+    end = m.index + m[0].length;
+  }
+  if (end < text.trimEnd().length) {
+    throw new Error(`"${text.slice(end).trim()}" is not expected at ${end}`);
+  }
+  return out;
+}
+```
 
 ### Patterns that come as text
 
@@ -2673,7 +2694,9 @@ runs: `test` and `exec` throw an `Error` when it has the flag `g`.
 
 `matchAll` and `replaceAll` go through every match, and JavaScript throws when
 their pattern has no flag `g`. For a pattern that comes from elsewhere, a
-parameter for one, they throw an `Error` here too.
+parameter for one, they throw an `Error` here too. The flag `y` alone makes a
+pattern remember its place in JavaScript, so it stands beside `g`, `/.../gy`,
+where the walk over the matches keeps the place.
 
 ```ts reject regex-needs-g
 export function words(text: string): i64 {
@@ -2790,14 +2813,14 @@ export function letters(text: string): string {
 
 ### `regex-left-out`
 
-Some parts of JavaScript's patterns are not in the language: the flags `y`,
+Some parts of JavaScript's patterns are not in the language: the flags
 `d` and `v`, flags for a part of a pattern (`(?i:a)`), two groups of one name, a
 back-reference together with the flag `i`, and half of a character
 (`\ud83d`), which no string holds.
 
 ```ts reject regex-left-out
 export function command(line: string): string {
-  const m = /\/(\w+)/y.exec(line);
+  const m = /^\/(\w+)/d.exec(line);
   return m === null ? "" : m[1];
 }
 ```

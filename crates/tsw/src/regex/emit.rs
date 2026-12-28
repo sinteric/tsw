@@ -96,7 +96,7 @@ fn reached(g: &Graph, from: Id, until: Option<usize>) -> Vec<Id> {
 }
 
 impl Plan {
-    fn of(g: &Graph) -> Plan {
+    fn of(g: &Graph, sticky: bool) -> Plan {
         let refers = g.ops.iter().any(|op| matches!(op, Op::Back { .. }));
         let order = Plan::from(g, g.entry, None);
         let mut into = vec![0; g.ops.len()];
@@ -157,7 +157,7 @@ impl Plan {
             counted: refers || !marks.is_empty(),
             marks,
             inside,
-            anchored: g.anchored(g.entry),
+            anchored: sticky || g.anchored(g.entry),
             refers,
         }
     }
@@ -172,8 +172,8 @@ impl Plan {
     }
 }
 
-pub(super) fn function(g: &Graph, room: &mut Room<'_>) -> WFunction {
-    let plan = Plan::of(g);
+pub(super) fn function(g: &Graph, sticky: bool, room: &mut Room<'_>) -> WFunction {
+    let plan = Plan::of(g, sticky);
     let mut e = Emit {
         g,
         plan: &plan,
@@ -343,9 +343,13 @@ impl Emit<'_, '_> {
                 self.b.i(I::I32And);
             }
             self.miss_if(Miss::To(out));
-            self.b.add1(START);
-            let by = self.to_label(round);
-            self.b.i(I::Br(by));
+            if self.plan.anchored {
+                self.b.k(0).i(I::Return);
+            } else {
+                self.b.add1(START);
+                let by = self.to_label(round);
+                self.b.i(I::Br(by));
+            }
             self.close();
             self.close();
         }

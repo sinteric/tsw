@@ -160,11 +160,15 @@ pub(super) fn read(lit: &RegExpLiteral<'_>) -> Read<Tree> {
 }
 
 fn check_flags(flags: RegExpFlags, span: Span) -> Read<()> {
+    if flags.contains(RegExpFlags::Y) && !flags.contains(RegExpFlags::G) {
+        return Err(Box::new(Refusal {
+            span,
+            rule: "regex-needs-g",
+            msg: "`y` goes together with `g`, `/.../gy`, for `text.matchAll(pattern)`, where each match starts at the end of the one before it: a pattern remembers no place by itself, so to look only at the start of a text, begin the pattern with `^`".to_owned(),
+            fix: Some((Span::empty(span.end), "g".to_owned())),
+        }));
+    }
     for (flag, why) in [
-        (
-            RegExpFlags::Y,
-            "`y` makes a regular expression remember where it stopped, so the same call can answer differently the next time: start the pattern with `^` and cut the text with `slice`",
-        ),
         (
             RegExpFlags::D,
             "`d` is not in the language: `index` says where the match starts",
