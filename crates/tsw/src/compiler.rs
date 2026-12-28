@@ -445,6 +445,9 @@ fn lowered<'a>(
     if own.contains("interface") {
         lower::as_records(program, alloc);
     }
+    if own.contains("Array") {
+        lower::as_lists(program, alloc);
+    }
     if own.contains("constructor") {
         lower::as_fields(program, alloc);
     }

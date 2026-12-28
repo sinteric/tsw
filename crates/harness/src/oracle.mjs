@@ -378,7 +378,7 @@ function __from(of, make) {
 }
 function __places(n) {
   if (n < 0n || n >= 1n << 32n) __trap("memory used up");
-  return new Array(Number(n));
+  return new Array(Number(n)).fill(null);
 }
 function __none(x) { return x === undefined ? null : x; }
 function __half(s) {

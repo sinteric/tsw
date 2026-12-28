@@ -61,6 +61,10 @@ impl Gen<'_> {
     }
 
     pub(super) fn list_made(&mut self) {
+        if self.chance(25) {
+            self.list_from_places();
+            return;
+        }
         let name = self.name("a");
         let _ = write!(self.out, "const {name} = ");
         if self.readable() == 0 || self.chance(30) {
@@ -69,6 +73,42 @@ impl Gen<'_> {
             self.list_from_list();
         }
         self.w(";\n");
+        self.arrays.push(name);
+    }
+
+    fn list_from_places(&mut self) {
+        let places = self.name("p");
+        if self.chance(50) {
+            let _ = write!(self.out, "const {places} = new Array<i64>(");
+        } else {
+            let held = ["(i64 | null)[]", "Array<i64 | null>"][self.pick(2)];
+            let _ = write!(self.out, "const {places}: {held} = new Array(");
+        }
+        self.expr(Ty::I64, 2);
+        self.w(" % 5);\n");
+        if self.chance(70) {
+            let (i, by) = (self.name("i"), 1 + self.pick(2));
+            let _ = write!(
+                self.out,
+                "for (let {i} = 0; {i} < {places}.length; {i} += {by}) {places}[{i}] = "
+            );
+            self.expr_at_once(Ty::I64, 1);
+            self.w(";\n");
+        }
+        if self.chance(40) {
+            let _ = write!(self.out, "if ({places}.length > 1) {places}[1] ??= ");
+            self.expr(Ty::I64, 1);
+            self.w(";\n");
+        }
+        let name = self.name("a");
+        let _ = write!(self.out, "const {name} = {places}");
+        if self.chance(50) {
+            self.w(".filter((x) => x !== null);\n");
+        } else {
+            self.w(".map((x) => x ?? ");
+            self.leaf(Ty::I64);
+            self.w(");\n");
+        }
         self.arrays.push(name);
     }
 

@@ -259,6 +259,7 @@ interface Array<T> extends ReadonlyArray<T> {
   shift(): T | null;
   unshift(...values: T[]): i64;
   splice(start: i64, count?: i64, ...items: T[]): T[];
+  fill<U>(this: (U | null)[], value: U): U[];
   fill(value: T, start?: i64, end?: i64): T[];
   reverse(): T[];
   sort(compare: (a: T, b: T) => i64): T[];
@@ -314,8 +315,8 @@ declare function encodeURIComponent(text: string): string;
 declare function decodeURIComponent(text: string): string;
 
 interface ArrayConstructor {
-  new (length: i64): { fill<T>(value: T): T[] };
-  new <T>(length: i64): { fill(value: T): T[] };
+  new (length: i64): { fill<T>(value: T): T[] } & null[];
+  new <T>(length: i64): (T | null)[];
   isArray(x: unknown): x is readonly unknown[];
   from<T>(values: Iterable<T>): T[];
   from<T, U>(values: Iterable<T>, change: (value: T, index: i64) => U): U[];

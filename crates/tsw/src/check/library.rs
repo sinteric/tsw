@@ -8,7 +8,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::{ByteOp, Expr, Kind, Lib, Piece, Target};
 use crate::known::{Known, Value};
-use crate::library::{CHARACTERS, PREFIX, call_name};
+use crate::library::{CHARACTERS, NEW_LIST, PREFIX, call_name};
 use crate::regex::CHARACTER_TABLE;
 use crate::syntax::unparen;
 use crate::types::{Nil, Num, Ty};
@@ -30,6 +30,7 @@ use super::together::given;
 use super::widen::Origin;
 use super::{C, Check, fail, fail_fix};
 
+const PLACES: &str = "new-array";
 const SEARCH: &str = "search-compares-values";
 
 pub(crate) struct Called<'a, 's> {
@@ -281,7 +282,7 @@ impl<'s> Check<'s> {
         let list = format!("[...{s}].map({f})");
         fail_fix(
             c.span,
-            "new-array",
+            PLACES,
             format!(
                 "`Array.from` changes the values of a list, and this is a string: take its characters first, `{list}`"
             ),
@@ -352,7 +353,7 @@ impl<'s> Check<'s> {
         let [_, make, ..] = args.plain[..] else {
             return fail(
                 c.span,
-                "new-array",
+                PLACES,
                 format!(
                     "`Array.from` makes a new list from a length and a function that gives each value: `Array.from({}, (_, i) => ...)`",
                     self.text(args.plain[0].span()),
@@ -373,7 +374,7 @@ impl<'s> Check<'s> {
         {
             return fail(
                 b.span,
-                "new-array",
+                PLACES,
                 format!(
                     "`{}` is what the place held before, and a new place holds nothing: use the index, `(_, i) => ...`",
                     b.name
@@ -425,22 +426,72 @@ impl<'s> Check<'s> {
         Ok(self.is_array(id)?.then_some(&**x))
     }
 
-    pub(crate) fn unfilled<T>(&self, x: &'s NewExpression<'s>) -> C<T> {
-        let Some(n) = x.arguments.first() else {
+    pub(crate) fn unfilled(&mut self, x: &'s NewExpression<'s>, exp: Option<&Ty>) -> C<Expr> {
+        let args = Args::of(&x.arguments);
+        let [n] = args.plain[..] else {
+            let from = x.callee.span().end;
+            let listed = self.text(Span::new(from, x.span.end));
+            let held = listed.find('(').map_or("", |at| &listed[at + 1..]);
+            let list = format!("[{}]", held.trim_end_matches(')').trim());
             return fail_fix(
                 x.span,
-                "new-array",
-                "a new empty list is `[]`",
-                Some((x.span, "[]".to_owned())),
+                PLACES,
+                format!("a new list with these values is `{list}`"),
+                Some((x.span, list)),
             );
         };
+        let asked = exp.and_then(|t| match t.there() {
+            Ty::Array(el, ..) => Some((**el).clone()),
+            _ => None,
+        });
+        let own = match x.type_arguments.as_deref() {
+            Some(types) => match &self.written_types(types)?[..] {
+                [one] if *one != Ty::Void => Some(one.clone()),
+                _ => {
+                    return fail(
+                        types.span,
+                        "type-argument-count",
+                        "a list holds one type: `new Array<string>(n)`",
+                    );
+                }
+            },
+            None => asked.clone(),
+        };
+        let Some(own) = own else {
+            return fail(
+                x.span,
+                PLACES,
+                format!(
+                    "say what the list holds: `new Array<string>({})`, whose places are `null` until they are set",
+                    self.text(n.span())
+                ),
+            );
+        };
+        if asked.is_some_and(|el| el.nil().is_none() && el != Ty::Unknown) {
+            return self.places_unset(x, n, &own);
+        }
+        let el = own.or_null();
+        let count = self.place_as(n)?;
+        let none = Expr::new(Kind::Null, el.clone(), x.span);
+        let Target::Func(func) = self.inst_fn(NEW_LIST[0], vec![el.clone()], x.span)? else {
+            unreachable!("the library is part of the program")
+        };
+        let kind = Kind::Call(func, vec![count, none]);
+        let mut made = Expr::new(kind, Ty::arr(el), x.span);
+        self.counted_first(&mut made, n.span())?;
+        Ok(made)
+    }
+
+    fn places_unset<T>(&self, x: &NewExpression<'s>, n: &'s Expression<'s>, own: &Ty) -> C<T> {
+        let n = self.text(n.span());
         fail(
             x.span,
-            "new-array",
+            PLACES,
             format!(
-                "`new Array` leaves its places empty, and a place always holds a value here: fill them at once, `{}.fill(0)`, make each one, `Array.from({{ length: {} }}, (_, i) => ...)`, or start from `[]` and `push`",
+                "the places of `new Array` are `null` until they are set, and each place of this list holds {}: fill them at once, `{}.fill(...)`, make each one, `Array.from({{ length: {n} }}, (_, i) => ...)`, start from `[]` and `push`, or say that a place may hold nothing, `({} | null)[]`",
+                self.name(own),
                 self.text(x.span),
-                self.text(n.span()),
+                self.name(own),
             ),
         )
     }
@@ -460,7 +511,7 @@ impl<'s> Check<'s> {
         let ([len], [value]) = (len.counted()?, value) else {
             return fail(
                 c.span,
-                "new-array",
+                PLACES,
                 "a list made with `new Array` takes its length, and `fill` the one value that goes in every place: `new Array(n).fill(0)`",
             );
         };
