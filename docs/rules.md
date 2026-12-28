@@ -1367,7 +1367,9 @@ export function sameDay(a: string, b: string): boolean {
 
 An object, a list or a function written on the spot is a new one, so nothing is
 the same as it: `a === { x: 1 }` and `xs === []` would always be false, and a
-`Set` would never have it. Compare the fields, or ask for the length.
+`Set` would never have it. Compare the fields, or ask for the length. A list
+that an `unknown` holds is new as well once it is read as a `readonly string[]`:
+compare what is in it.
 
 ```ts reject new-is-never-the-same
 type Point = { x: i64; y: i64 };
@@ -4171,6 +4173,17 @@ export function run(n: i64): i64 {
   is a type that a test can tell: `number`, `string`, a string union, a class,
   `readonly unknown[]` or `Readonly<Record<string, unknown>>`. An object made by
   a literal or from JSON is read with the last one.
+- A list whose elements a test can tell has a type of its own too:
+  `readonly string[]`, `readonly Size[]`, `readonly (string | null)[]`,
+  `readonly (readonly number[])[]`. A guard says it,
+  `(x: unknown): x is readonly string[]`, or `x as readonly string[]`, and both
+  look at every element. A whole number in an `unknown` is a `number`, so there
+  is no `readonly i64[]`.
+- The name that was tested goes on reading the list that is in the `unknown`,
+  with every change made to it since. `const tags = x;`, a field, an argument, a
+  result, a loop and a method get a list of their own as it is at that moment, so
+  `===` between one and another list is refused, see
+  [`new-is-never-the-same`](#new-is-never-the-same).
 - What comes out of one is read, not changed: the same list or record may be
   held under another type somewhere else.
 - `String(x)` and `${x}` write it as JavaScript does: `null`, `1,2` for a list,
@@ -4208,6 +4221,17 @@ export function outline(text: string): string {
   const read = parseJson<unknown>(text);
   return read.ok ? shown(read.value) : read.error;
 }
+
+function isTexts(x: unknown): x is readonly string[] {
+  return Array.isArray(x) && x.every((part) => typeof part === "string");
+}
+
+export function tags(text: string): string {
+  const read = parseJson<unknown>(text);
+  if (!read.ok || !isTexts(read.value)) return "no tags";
+  const own = [...read.value, "new"];
+  return own.toSorted().join(" ");
+}
 ```
 
 ### `unknown-holds-data`
@@ -4217,7 +4241,8 @@ typed object such as a `Row`, a typed list, a `Map` and a function look the same
 as any other of their kind, so nothing could give them their type back: keep
 them in a place of their own type, or put a literal with the fields to keep
 there. For the same reason `x as Row` is refused, and a field is read only after
-the program has said what the object is.
+the program has said what the object is. A list and another kind together,
+`string | readonly string[]`, are asked for one by one.
 
 ```ts reject unknown-holds-data
 type Row = { name: string; count: i64 };

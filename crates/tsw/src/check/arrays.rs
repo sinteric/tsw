@@ -240,6 +240,7 @@ impl<'s> Check<'s> {
             ..el
         };
         let x = self.elem_as(a, &el)?;
+        self.not_told(&x)?;
         let (lib, ty) = if method == "includes" {
             (Lib::Includes, Ty::Bool)
         } else {
@@ -333,7 +334,9 @@ impl<'s> Check<'s> {
             keeps,
         } = self.back(f, &given, want.as_ref(), goal, span)?;
         let kept = keeps.filter(|f| !matches!(f.ty, Ty::NullLit | Ty::Never));
-        let el = kept.unwrap_or(el);
+        let told = kept.as_ref().filter(|f| self.is_told(&el.ty, &f.ty));
+        let told = told.map(|f| f.ty.clone());
+        let el = kept.filter(|_| told.is_none()).unwrap_or(el);
         let mut known = None;
         let ty = match op {
             EachOp::ForEach => Ty::Void,
@@ -372,7 +375,11 @@ impl<'s> Check<'s> {
             back,
             start: None,
         };
-        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span).with(known))
+        let x = Expr::new(Kind::Each(Box::new(each)), ty, span).with(known);
+        match (op, told) {
+            (EachOp::Filter | EachOp::Find, Some(t)) => self.kept_lists(x, t),
+            _ => Ok(x),
+        }
     }
 
     fn sorts_own(&mut self, list: &Expr, m: &'s StaticMemberExpression<'s>, span: Span) -> C<()> {

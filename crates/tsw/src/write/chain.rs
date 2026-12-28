@@ -40,7 +40,7 @@ impl<'c> Out<'c> {
             Kind::Compare(op, l, r) => {
                 self.look_before(l, r);
                 self.look_at(r);
-                self.compare(*op, &l.ty);
+                self.compare(*op, &unfolded(&l.ty));
             }
             Kind::IsNull(a, equal) => {
                 self.expr(a);

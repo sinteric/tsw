@@ -11,6 +11,7 @@ use super::cond::Test;
 use super::expr::peel;
 use super::flow::{Fact, Flow, Owner, Path, owner};
 use super::regex::PATTERN;
+use super::unknown::holds_original;
 use super::widen::mixed;
 use super::{C, Check, fail, fail_fix};
 
@@ -343,6 +344,13 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn same_test(&mut self, b: &Pair<'s>, l: Expr, r: Expr) -> C<Test> {
+        let told = [&l, &r].map(|x| self.told_from(x).is_some());
+        for (x, other, by) in [(&l, &r, told[1]), (&r, &l, told[0])] {
+            if !by && !holds_original(&other.ty) {
+                self.not_told(x)?;
+            }
+        }
+        let (l, r) = (self.as_it_was(l), self.as_it_was(r));
         let any = [&l, &r].iter().any(|x| self.t.any_type(&x.ty));
         let (l, r) = match any {
             true => (l, r),
@@ -358,11 +366,12 @@ impl<'s> Check<'s> {
         let left = b.owner.clone().or_else(|| owner(&l));
         let right = owner(&r);
         let (mut same, mut other) = (self.fr().flow.clone(), self.fr().flow.clone());
-        for (e, mine, theirs, on) in [
+        let sides = [
             (b.left, &fl, &fr, left.as_ref()),
             (b.right, &fr, &fl, right.as_ref()),
-        ] {
-            if b.by_case && std::ptr::eq(e, b.right) {
+        ];
+        for ((e, mine, theirs, on), told) in sides.into_iter().zip(told) {
+            if told || b.by_case && std::ptr::eq(e, b.right) {
                 continue;
             }
             let cut = self.cut_chain(e).is_some();

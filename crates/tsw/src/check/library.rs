@@ -67,7 +67,15 @@ impl<'s> Check<'s> {
             self.not_new(key, c.span)?;
         }
         match self.library_fn(kind, method) {
-            Some(name) => self.library_named(name, (on, m), c, args, exp),
+            Some(name) => {
+                let x = self.library_named(name, (on, m), c, args, exp)?;
+                if let Kind::Call(_, given) = &x.kind
+                    && matches!(method, "has" | "get" | "delete" | "lastIndexOf")
+                {
+                    given.iter().skip(1).try_for_each(|x| self.not_told(x))?;
+                }
+                Ok(x)
+            }
             None => self.no_method(&on.ty, method, m.span),
         }
     }

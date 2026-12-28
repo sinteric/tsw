@@ -433,6 +433,11 @@ ready and throws in its `[result]` import.
     `unknown` is `Ty::Unknown`: `null` or such a box, over the kinds that a test
     finds again, which `mixes::unfolded` lists, so most rules see it as that
     `Ty::Mix`. `Ty::Made` in it is an object known only by its block's type.
+    A list of one type in it, `readonly string[]`, is told by a guard or by `as`:
+    its elements are boxes there, so `check/told_lists.rs` makes a list of them
+    with a function of `lib/unknown.ts` wherever the value goes on, and reads a
+    length, a place and `===` from the list that was there (`as_it_was`). A
+    function that captures such a name captures that list (`Var::told`).
     `check/unknown.rs` says what goes in, what comes out and what to write
     instead, and `check/forms.rs` writes its text and its JSON last, over the
     kinds that the finished program puts into an `unknown` anywhere.
@@ -1190,6 +1195,13 @@ that `crates/harness/package-lock.json` pins.
   values that a kept function holds and that go on after an `await` and a
   compaction, a wrong `as`, one that is thrown, JSON of any shape and the memory
   of a loop. `tests/corpus/unknown_*.ts` run them against Node.
+- `crates/tsw/tests/told_lists.rs`: an `unknown` that a guard or `as` says is a
+  `readonly string[]`, which types can be told, that it is only read and with
+  what it is compared, and the size of a module.
+  `crates/tsw-host/tests/told_lists.rs`: on wasmi and on wasmtime, such lists in
+  a kept function, after an `await` and a compaction, to the host, the place of a
+  stop and the memory of a loop. `tests/corpus/told_list*.ts` run them against
+  Node, and generated programs with `unknown` have them too.
 - `crates/tsw/tests/casts.rs`: what `as` and `satisfies` take and refuse, and
   the fix of `<T>x`. `crates/tsw-host/tests/casts.rs`: on wasmi and on wasmtime,
   a value of another type than `as` says stops the program, and a constant

@@ -240,6 +240,7 @@ impl<'s> Check<'s> {
                 loose: new.loose,
                 unset: new.unset,
                 pending: false,
+                told: None,
             },
         );
     }

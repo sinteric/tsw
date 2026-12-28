@@ -71,6 +71,10 @@ impl Types {
         if let Some(kept) = self.cast_members(t, to.there()) {
             return (Some(kept.clone()), self.other_members(t, &kept));
         }
+        if self.told_list(t, to.there()).is_some() {
+            let told = if t.readonly() { to.there() } else { t };
+            return (Some(told.clone()), Some(t.clone()));
+        }
         if !self.castable(t, to) {
             return (None, Some(t.clone()));
         }
@@ -152,6 +156,11 @@ impl<'s> Check<'s> {
             TSType::TSNullKeyword(_) => Ty::NullLit,
             ty => self.resolve(ty)?,
         };
+        if self.t.told_list(own, &ty).is_some() {
+            self.only_read(&ty, ta.type_annotation.span())?;
+            self.makes_told_list(own, &ty, p.span)?;
+            return Ok(Some(Guard { at, ty }));
+        }
         let none = ty == Ty::NullLit && own.nil().is_some();
         if !none && !self.t.castable(own, &ty) || !self.t.assignable(&ty, own) {
             if is_unknown(own) {
@@ -242,8 +251,10 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let cast = Kind::Cast(Box::new(whole()), told.ty.clone());
-        let cast = Expr::new(cast, told.ty.clone().opened().0, span);
+        let cast = match self.t.told_list(&ty, &told.ty) {
+            Some(el) => self.surely_told(whole(), &el),
+            None => self.cast_to(whole(), &told.ty, span),
+        };
         let sure = Expr::new(Kind::Sure(Box::new(cast)), Ty::Bool, span);
         Ok(Expr::new(Kind::All(vec![x, sure]), Ty::Bool, span))
     }
@@ -284,6 +295,7 @@ impl<'s> Check<'s> {
         };
         let whole = Fact::there(own);
         let owner = owner(own);
+        self.makes_told_list(&whole.ty, &guard.ty, x.span)?;
         let (yes, no) = self.t.guarded(&whole.ty, &guard.ty, Held::Where);
         let yes = self.told_fact(&whole, yes, &guard.ty);
         let no = if self.unknown_whole(&whole) {

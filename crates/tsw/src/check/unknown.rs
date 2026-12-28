@@ -3,7 +3,7 @@ use oxc_span::{GetSpan, Span};
 
 use crate::ir::Expr;
 use crate::mixes::{Sort, unfolded};
-use crate::types::{Nil, Ro, Ty};
+use crate::types::{Nil, Ro, Seal, Ty};
 
 use crate::syntax::unparen;
 
@@ -19,6 +19,14 @@ const SHOWN_RECORD: &str = "Readonly<Record<string, unknown>>";
 
 pub(crate) fn is_unknown(t: &Ty) -> bool {
     *t.there() == Ty::Unknown
+}
+
+fn is_any_list(t: &Ty) -> bool {
+    matches!(t, Ty::Array(el, ..) if **el == Ty::Unknown)
+}
+
+pub(crate) fn holds_original(t: &Ty) -> bool {
+    matches!(t.there(), Ty::Unknown | Ty::NullLit) || is_any_list(t.there())
 }
 
 impl<'s> Check<'s> {
@@ -42,6 +50,7 @@ impl<'s> Check<'s> {
         let nil = |n: Nil| whole.nil().is_some_and(|m| n.fits(m));
         if t.nil().is_none_or(nil)
             && (matches!(t.there(), Ty::NullLit | Ty::Unknown)
+                || self.told_from(got).is_some()
                 || self.part_taking(got, whole.there()).is_some()
                 || self.t.assignable(t.there(), whole.there()))
         {
@@ -133,6 +142,12 @@ impl<'s> Check<'s> {
             Ty::Array(el, ..) if **el == Ty::Unknown => {
                 format!("test `Array.isArray({text})`, which gives a `readonly unknown[]`")
             }
+            t if self.t.told_list(&Ty::Unknown, t).is_some() => {
+                let list = self.name(&t.deep());
+                return format!(
+                    ": say what its parts are, `{text} as {list}`, which stops the program when one is no such value, or ask a function that gives `value is {list}` first"
+                );
+            }
             t if self
                 .t
                 .record(t)
@@ -147,6 +162,20 @@ impl<'s> Check<'s> {
                 ),
                 _ => format!("test `{text} instanceof ...`"),
             },
+            Ty::Array(el, ..) if el.there().int().is_some() => {
+                let list = Ty::Array(Box::new(Ty::F64.or(el.nil())), Seal::Read, None);
+                return format!(
+                    ": a number in an `unknown` is an `f64`: write `{}`",
+                    self.name(&list)
+                );
+            }
+            Ty::Mix(all)
+                if all
+                    .iter()
+                    .any(|t| self.t.told_list(&Ty::Unknown, t).is_some()) =>
+            {
+                return ": ask for the list and for the other kinds one by one".to_owned();
+            }
             t => {
                 return format!(
                     ": no test tells that every part of it is {0}. JSON text is read as that type with `parseJson<{0}>(text)`",
@@ -159,7 +188,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn only_read(&self, want: &Ty, to: Span) -> C<()> {
         let there = want.there();
-        let list = matches!(there, Ty::Array(el, ..) if **el == Ty::Unknown);
+        let list = is_any_list(there) || self.t.told_list(&Ty::Unknown, there).is_some();
         let record = self.t.record(there);
         let record = record.is_some_and(|own| own.kind == RECORD && own.args[1] == Ty::Unknown);
         if (list || record) && !there.readonly() {
@@ -191,7 +220,7 @@ impl<'s> Check<'s> {
     fn told_from_unknown(&self, want: &Ty, text: &str) -> String {
         match want.int() {
             Some(n) => format!(
-                ": a number in an `unknown` is a `number`: write `{}({text} as number)`",
+                ": a number in an `unknown` is an `f64`: write `{}({text} as number)`",
                 n.conv(),
             ),
             None => self.unknown_as(want, text),

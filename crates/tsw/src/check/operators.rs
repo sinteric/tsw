@@ -471,7 +471,7 @@ impl<'s> Check<'s> {
                     names: vec![],
                 };
                 Ok(fr.flow.get(&root).cloned().unwrap_or_else(|| Fact {
-                    ty: fr.locals[v.id].ty.clone(),
+                    ty: v.told.clone().unwrap_or_else(|| fr.locals[v.id].ty.clone()),
                     known: v.known.clone(),
                 }))
             }
