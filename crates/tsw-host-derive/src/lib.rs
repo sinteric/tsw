@@ -163,8 +163,8 @@ fn record_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
-            fn takes(__class: ::tsw_host::Class) -> bool {
-                __class == ::tsw_host::Class::Shape
+            fn takes(__kind: &::tsw_host::Kind<'_>) -> bool {
+                __kind.is_record(&[#(#names),*])
             }
 
             #own
@@ -240,8 +240,8 @@ fn enum_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
-            fn takes(__class: ::tsw_host::Class) -> bool {
-                __class == ::tsw_host::Class::Text
+            fn takes(__kind: &::tsw_host::Kind<'_>) -> bool {
+                __kind.class() == ::tsw_host::Class::Text
             }
 
             fn named(__out: &mut ::std::vec::Vec<(::std::string::String, ::tsw_host::Wit)>) {
@@ -474,8 +474,8 @@ fn tagged_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
-            fn takes(__class: ::tsw_host::Class) -> bool {
-                __class == ::tsw_host::Class::Shape
+            fn takes(__kind: &::tsw_host::Kind<'_>) -> bool {
+                __kind.class() == ::tsw_host::Class::Shape
             }
 
             #own
@@ -554,8 +554,8 @@ fn union_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 )
             }
 
-            fn takes(__class: ::tsw_host::Class) -> bool {
-                #(<#tys as ::tsw_host::Value>::takes(__class))||*
+            fn takes(__kind: &::tsw_host::Kind<'_>) -> bool {
+                #(<#tys as ::tsw_host::Value>::takes(__kind))||*
             }
 
             #own
@@ -564,9 +564,9 @@ fn union_impl(input: &DeriveInput) -> syn::Result<Tokens> {
                 __r: &mut ::tsw_host::abi::Reader<'_, '_>,
                 __w: &::tsw_host::Wit,
             ) -> ::std::result::Result<Self, ::tsw_host::Error> {
-                __r.union(__w, |__class, __w, __r| {
+                __r.union(__w, |__kind, __w, __r| {
                     #(if !<#tys as ::tsw_host::Value>::ANY_KIND
-                        && <#tys as ::tsw_host::Value>::takes(__class)
+                        && <#tys as ::tsw_host::Value>::takes(__kind)
                     {
                         return <#tys as ::tsw_host::Value>::lift(__r, __w).map(#ty::#idents);
                     })*

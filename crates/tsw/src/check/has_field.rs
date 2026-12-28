@@ -1,9 +1,10 @@
 use oxc_ast::ast::{BinaryExpression, Expression};
 use oxc_span::GetSpan;
 
+use crate::apart::{Has, in_every_object};
 use crate::ir::Expr;
 use crate::syntax::unparen;
-use crate::telling::{Doubled, Has, in_every_object};
+use crate::telling::Doubled;
 use crate::types::{Ro, Ty};
 
 use super::cond::Test;

@@ -35,10 +35,13 @@ impl<'c> Out<'c> {
         self.own_tid(p)
     }
 
-    pub(crate) fn ids_made_as(&mut self, t: &Ty) -> Option<Vec<i32>> {
+    pub(crate) fn ids_made_as(&mut self, t: &Ty, by_fields: bool) -> Option<Vec<i32>> {
         let Ty::Struct(st, _) = t else {
             unreachable!("only objects are told apart by how they are made")
         };
+        if by_fields {
+            return Some(self.ids_come(&[*st]));
+        }
         self.made_ids(*st)
     }
 

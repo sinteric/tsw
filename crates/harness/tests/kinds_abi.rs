@@ -15,6 +15,11 @@ export function sizes(vs: (Value | null)[]): i64 {
 export function count(n: Node): i64 {
   return n.kids.reduce((s, k) => s + count(k), 1) + (n.up === null ? 0 : count(n.up));
 }
+
+export function first(x: { team: string } | { all: i64[]; id: i64 } | { id: i64; name: string }): i64 {
+  if (\"team\" in x) return x.team.length;
+  return \"all\" in x ? x.all.length + x.id : x.name.length * 10 + x.id;
+}
 ";
 
 struct Wasm {
@@ -121,6 +126,34 @@ fn a_kind_past_the_last_one_stops_the_program() {
         let mut flat = w.flat("size", &[Val::S64(1)]);
         flat[0] = W::I32(kind);
         assert!(w.run("size", &flat).is_err(), "{kind}");
+    }
+}
+
+#[test]
+fn objects_told_apart_by_a_field_stand_in_the_order_of_their_fields() {
+    let mut w = Wasm::new();
+    let record = |fields: Vec<(&str, Val)>| {
+        let all = fields.into_iter();
+        Val::Record(all.map(|(n, v)| (n.to_owned(), v)).collect())
+    };
+    let text = |s: &str| Val::String(s.into());
+    let all = Val::List(vec![Val::S64(5), Val::S64(6)]);
+    for (place, v, want) in [
+        (0, record(vec![("all", all), ("id", Val::S64(40))]), 42),
+        (
+            1,
+            record(vec![("id", Val::S64(3)), ("name", text("ab"))]),
+            23,
+        ),
+        (2, record(vec![("team", text("red"))]), 3),
+    ] {
+        let mut flat = w.flat("first", &[v]);
+        assert_eq!(flat[0].unwrap_i32(), place);
+        assert_eq!(w.run("first", &flat), Ok(want));
+        for past in [3, 255, -1] {
+            flat[0] = W::I32(past);
+            assert!(w.run("first", &flat).is_err(), "{past}");
+        }
     }
 }
 

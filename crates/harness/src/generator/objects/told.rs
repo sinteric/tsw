@@ -266,7 +266,7 @@ impl Gen<'_> {
             .collect();
         let has = own[self.pick(own.len())];
         let (y, k) = (self.name("y"), self.pick(5));
-        let line = match self.pick(9) {
+        let line = match self.pick(12) {
             0 => format!("out.push(`${{{xs}.filter((y) => \"{has}\" in y).length}}`);"),
             1 => {
                 format!("for (const y of {xs}) if (!(\"{has}\" in y)) out.push(show{name}(y, 1));")
@@ -291,6 +291,15 @@ impl Gen<'_> {
             ),
             7 => format!(
                 "const {y} = new Map<string, {name}>([[\"k\", {x}]]);\nfor (const [k, v] of {y}) out.push(k + show{name}(v, n));"
+            ),
+            8 => format!(
+                "const {y} = cell({x});\npoke{name}({x}, n);\nout.push(show{name}({y}.get(), n));\n{xs}.push({y}.get());"
+            ),
+            9 => format!(
+                "const {y}: ({name} | string | null)[] = [null, {x}, \"t\", ...{xs}];\nfor (const y of cell({y}).get()) out.push(y === null ? \"-\" : typeof y === \"string\" ? y : show{name}(y, n));"
+            ),
+            10 => format!(
+                "const {y} = cell(new Map<i64, {name}[]>([[n, {xs}]])).get().get(n) ?? [];\nout.push({y}.map((y) => show{name}(copy{name}(y, {k}), n)).join());"
             ),
             _ => format!(
                 "const {y} = {xs}.find((y) => \"{has}\" in y) ?? null;\nif ({y} !== null) out.push(show{name}({y}, n));"

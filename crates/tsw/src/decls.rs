@@ -600,7 +600,7 @@ impl Reader<'_> {
         if let Some(kinds) = whole.unclear_union() {
             let kinds = wit_ts(&Wit::Union(kinds.clone()), self.world.names());
             return Err(format!(
-                "line {line}: nothing tells the kinds of `{kinds}` apart: a union takes one kind of each, text, number, boolean, list, object, .., or cases that one field tells apart"
+                "line {line}: nothing tells the kinds of `{kinds}` apart: a union takes one kind of each, text, number, boolean, list, object, .., or objects that each have a field that the others lack, or cases that one field tells apart"
             ));
         }
         Ok(whole)

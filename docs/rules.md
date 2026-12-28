@@ -7048,6 +7048,13 @@ Promise.
   the program where it comes in. The host has one value of each kind to tell
   apart, so a Rust host takes an enum with `#[derive(Union)]`, whose cases each
   hold one value, or `Val`.
+- Objects told apart by the fields they have, `{ user: string } | { team:
+  string }`, are kinds of such a union too, one for each member, in the order of
+  their field names. Each has a field that the others lack. A Rust host holds
+  each in a case of its enum, a record of its own. A `Val` has exactly the fields
+  of one member, where one that may be left out may be missing; one that fits no
+  member is an error of the call, before it runs. An object with more fields goes
+  to the host with those of its member.
 - A type that holds itself, such as `type Node = { id: i64; kids: Node[] }`,
   crosses both ways as `Wit::Tree`, which holds the type once, with a
   `Wit::Node` where it comes again. Every object type, tuple and union on
@@ -7202,8 +7209,7 @@ stay in the program. Give the host the pattern's text, `x.source`, or a list of
 what was found, `[...x]`. An object type with a method stays there too: give
 the host one with a function in a field, `area: () => f64`. So does a `Map` or
 a `Set` that finds objects or functions, since the host gets copies: give it a
-list, `[...s]`. And so does a union whose members are told apart by the fields
-they have: give each member a `kind`.
+list, `[...s]`.
 
 ```ts reject stays-in-program
 export function words(text: string): RegExpExecArray | null {

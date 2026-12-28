@@ -5,7 +5,7 @@ use std::sync::Arc;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{SpanFieldwise, Timestamp, ZonedDateTime};
 use rust_decimal::Decimal;
-use tsw::{Class, DateKind, Field, FuncType, Kinds, MAX_DEEP, Pairs, Tree, Wit, param_name};
+use tsw::{Class, DateKind, Field, FuncType, Kind, Kinds, MAX_DEEP, Pairs, Tree, Wit, param_name};
 
 use crate::abi::{Params, ParamsOut, Reader, Writer};
 use crate::collections::{apart, each_once, key_count};
@@ -144,14 +144,12 @@ pub trait Value: Sized + 'static {
 
     fn wit() -> Wit;
 
-    fn takes(class: Class) -> bool {
+    fn takes(kind: &Kind<'_>) -> bool {
         let w = Self::wit();
+        let is = |w: &Wit| Kind::of(w, &[]).is_some_and(|own| own.same(kind));
         match &*w.opened() {
-            Wit::Union(kinds) => kinds
-                .members()
-                .iter()
-                .any(|w| Class::of(w, &[]) == Some(class)),
-            w => Class::of(w, &[]) == Some(class),
+            Wit::Union(kinds) => kinds.members().iter().any(is),
+            w => is(w),
         }
     }
 
@@ -233,7 +231,7 @@ impl<const N: usize> Value for Generic<N> {
         Wit::Handle(type_param(N))
     }
 
-    fn takes(_: Class) -> bool {
+    fn takes(_: &Kind<'_>) -> bool {
         true
     }
 
@@ -481,6 +479,17 @@ fn class_of(v: &Val) -> Option<Class> {
     })
 }
 
+fn is_kind(v: &Val, kind: &Kind<'_>) -> bool {
+    class_of(v) == Some(kind.class())
+        && match (kind.fields(), v) {
+            (Some(fs), Val::Record(vs)) => {
+                let there = |f: &Field| f.is_optional() || vs.iter().any(|(n, _)| *n == f.name);
+                known_fields(fs, vs) && fs.iter().all(there)
+            }
+            _ => true,
+        }
+}
+
 pub(crate) fn conforms(v: &Val, w: &Wit) -> bool {
     Conforming::default().to(v, w)
 }
@@ -538,9 +547,8 @@ impl Conforming<'_> {
             }
             (Wit::Union(kinds), v) => {
                 let defs = self.tree.map_or(&[][..], Tree::defs);
-                let own = class_of(v);
                 let mut all = kinds.members().iter();
-                all.find(|w| own.is_some() && Class::of(w, defs) == own)
+                all.find(|w| Kind::of(w, defs).is_some_and(|kind| is_kind(v, &kind)))
                     .is_some_and(|w| self.to(v, w))
             }
             (Wit::Tree(t), v) => self.inside(v, t, t.def()),
@@ -621,16 +629,16 @@ args!(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H);
 
 macro_rules! scalar {
     ($t:ty, $wit:ident, $m:ident) => {
-        scalar!($t, $wit, $m, |c| c == Class::Number);
+        scalar!($t, $wit, $m, Some(Class::Number));
     };
-    ($t:ty, $wit:ident, $m:ident, | $c:ident | $takes:expr) => {
+    ($t:ty, $wit:ident, $m:ident, $class:expr) => {
         impl Value for $t {
             fn wit() -> Wit {
                 Wit::$wit
             }
 
-            fn takes($c: Class) -> bool {
-                $takes
+            fn takes(kind: &Kind<'_>) -> bool {
+                $class == Some(kind.class())
             }
 
             fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -653,17 +661,17 @@ scalar!(u64, U64, u64);
 scalar!(f32, F32, f32);
 scalar!(i64, S64, s64);
 scalar!(f64, F64, f64);
-scalar!(bool, Bool, bool, |c| c == Class::Flag);
-scalar!(Decimal, Decimal, decimal, |c| c == Class::Decimal);
-scalar!(Places, Places, places, |_c| false);
+scalar!(bool, Bool, bool, Some(Class::Flag));
+scalar!(Decimal, Decimal, decimal, Some(Class::Decimal));
+scalar!(Places, Places, places, None::<Class>);
 
 impl Value for u8 {
     fn wit() -> Wit {
         Wit::U8
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Number
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Number
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -688,8 +696,8 @@ impl Value for String {
         Wit::String
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Text
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Text
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -706,8 +714,8 @@ impl<T: Value> Value for Vec<T> {
         Wit::List(Box::new(T::wit()))
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::List
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::List
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {
@@ -728,7 +736,7 @@ impl<T: Value> Value for Option<T> {
         Wit::Option(Box::new(T::wit()))
     }
 
-    fn takes(_: Class) -> bool {
+    fn takes(_: &Kind<'_>) -> bool {
         false
     }
 
@@ -753,8 +761,8 @@ impl<T: Value> Value for Box<T> {
         T::wit()
     }
 
-    fn takes(class: Class) -> bool {
-        T::takes(class)
+    fn takes(kind: &Kind<'_>) -> bool {
+        T::takes(kind)
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {
@@ -890,10 +898,7 @@ impl Val {
                 &mut Val::lower,
                 &mut Val::lower,
             ),
-            (Wit::Union(_), v) => {
-                let own = class_of(v);
-                wr.union(w, &|c| own == Some(c), |w, wr| v.lower(w, wr))
-            }
+            (Wit::Union(_), v) => wr.union(w, &|kind| is_kind(v, kind), |w, wr| v.lower(w, wr)),
             (Wit::Tree(_) | Wit::Node(_), v) => wr.tree(w, |w, wr| v.lower(w, wr)),
             _ => self.lower_plain(w, wr),
         }
@@ -1090,8 +1095,7 @@ impl<'a> Fitting<'a> {
                 open.push(x);
                 continue;
             }
-            let class = Class::of(x, &[]);
-            let Some(at) = left.iter().position(|y| Class::of(y, &[]) == class) else {
+            let Some(at) = x.kind_among(&left) else {
                 return false;
             };
             if !self.fit(x, left.remove(at)) {

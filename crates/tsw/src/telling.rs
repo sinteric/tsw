@@ -2,53 +2,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use oxc_span::Span;
 
+use crate::apart::{Has, telling};
 use crate::ir::{Expr, FuncId, Kind, NOWHERE, Part, Piece, Wait};
 use crate::mixes::unfolded;
 use crate::types::{Ro, Ty};
 use crate::typetab::Types;
-
-const IN_EVERY_OBJECT: [&str; 12] = [
-    "constructor",
-    "hasOwnProperty",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "toLocaleString",
-    "toString",
-    "valueOf",
-    "__defineGetter__",
-    "__defineSetter__",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "__proto__",
-];
-
-pub(crate) fn in_every_object(name: &str) -> bool {
-    IN_EVERY_OBJECT.contains(&name)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Has {
-    Always,
-    Maybe,
-    Never,
-}
 
 impl Types {
     pub(crate) fn telling(&self, all: &[usize]) -> Option<Vec<String>> {
         if !all.iter().all(|st| self.plain_struct(*st)) {
             return None;
         }
-        let mut told: Vec<String> = vec![];
-        for (name, _) in all.iter().flat_map(|st| self.fields(*st)) {
-            let has: Vec<Has> = all.iter().map(|st| self.has_field(*st, name)).collect();
-            let tells = has.contains(&Has::Never) && !has.contains(&Has::Maybe);
-            if tells && !told.contains(name) && !in_every_object(name) {
-                told.push(name.clone());
-            }
-        }
-        let mut apart = HashSet::new();
-        let differs = |st: &usize| apart.insert(self.told_fields(*st, &told));
-        all.iter().all(differs).then_some(told)
+        let names = all.iter().flat_map(|st| self.fields(*st));
+        let names = names.map(|(name, _)| name.as_str());
+        telling(all.len(), names, |i, name| self.has_field(all[i], name))
     }
 
     pub(crate) fn told_fields<'n>(&self, st: usize, told: &'n [String]) -> Vec<&'n str> {

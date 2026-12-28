@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use rust_decimal::Decimal;
-use tsw::{Class, Field, HOST_FN, MAX_DEEP, Tree, Wit, World};
+use tsw::{Field, HOST_FN, Kind, MAX_DEEP, Tree, Wit, World};
 
 use crate::dates::date_parts;
 use crate::engine::{Block, HostCall};
@@ -477,8 +477,8 @@ fn def_of<'t>(tree: &'t Tree, w: &Wit) -> Result<&'t Wit, Error> {
     }
 }
 
-fn class_in(tree: Option<&Tree>, w: &Wit) -> Option<Class> {
-    Class::of(w, tree.map_or(&[], Tree::defs))
+fn kind_in<'w>(tree: Option<&'w Tree>, w: &'w Wit) -> Option<Kind<'w>> {
+    Kind::of(w, tree.map_or(&[], Tree::defs))
 }
 
 fn closed<'w>(tree: Option<&Tree>, w: &'w Wit) -> Cow<'w, Wit> {
@@ -929,17 +929,17 @@ impl<'g, 's> Reader<'g, 's> {
     pub fn union<X>(
         &mut self,
         w: &Wit,
-        f: impl FnOnce(Class, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
+        f: impl FnOnce(&Kind<'_>, &Wit, &mut Reader<'_, '_>) -> Result<X, Error>,
     ) -> Result<X, Error> {
         let tree = self.on.map(|on| on.tree);
-        if let Some(class) = class_in(tree, w) {
-            return self.inner(|r| f(class, w, r));
+        if let Some(kind) = kind_in(tree, w) {
+            return self.inner(|r| f(&kind, w, r));
         }
         match w {
             Wit::Tree(_) | Wit::Node(_) => self.tree(w, |r, w| r.union(w, f)),
             Wit::Union(kinds) => self.case_in(kinds.members(), |c, r| {
-                let class = class_in(tree, c).ok_or_else(|| not_wit("one kind", c))?;
-                f(class, c, r)
+                let kind = kind_in(tree, c).ok_or_else(|| not_wit("one kind", c))?;
+                f(&kind, c, r)
             }),
             w => Err(not_wit("union", w)),
         }
@@ -1452,13 +1452,13 @@ impl<'a> Writer<'a> {
     pub fn union(
         &mut self,
         w: &Wit,
-        takes: &dyn Fn(Class) -> bool,
+        takes: &dyn Fn(&Kind<'_>) -> bool,
         f: impl FnOnce(&Wit, &mut Writer<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let tree = self.on.map(|on| on.tree);
-        let own = |w: &Wit| class_in(tree, w).is_some_and(takes);
+        let own = |w: &Wit| kind_in(tree, w).is_some_and(|kind| takes(&kind));
         match w {
-            w if class_in(tree, w).is_some() => f(w, self),
+            w if kind_in(tree, w).is_some() => f(w, self),
             Wit::Union(kinds) => {
                 let all = kinds.members();
                 let Some(at) = all.iter().position(own) else {

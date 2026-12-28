@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tsw::{Class, Field, FuncType, Interface, TrapSite, Tree, Wit, WorldExport, type_args};
+use tsw::{Class, Field, FuncType, Interface, Kind, TrapSite, Tree, Wit, WorldExport, type_args};
 
 use crate::abi;
 use crate::abi::{Params, ParamsOut, Reader, Writer};
@@ -325,8 +325,8 @@ impl<R: Resource> Value for Res<R> {
         Wit::Handle(R::name())
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Handle
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Handle
     }
 
     fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {
@@ -486,8 +486,8 @@ impl<A: Args, R: FnRet> Value for GuestFn<A, R> {
         Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Func
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Func
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {
@@ -559,8 +559,8 @@ impl<A: Args, R: FnRet> Value for HostFn<A, R> {
         Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Func
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Func
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {
@@ -629,8 +629,8 @@ impl<A: Args, R: FnRet> Value for Kept<A, R> {
         Wit::Func(Box::new(fn_type::<A, R>()))
     }
 
-    fn takes(class: Class) -> bool {
-        class == Class::Func
+    fn takes(kind: &Kind<'_>) -> bool {
+        kind.class() == Class::Func
     }
 
     fn named(out: &mut Vec<(String, Wit)>) {

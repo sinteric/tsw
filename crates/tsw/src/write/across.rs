@@ -129,7 +129,7 @@ impl Out<'_> {
         if !matches!(t, Ty::Mix(_)) {
             let object = self.tmp(ValType::I32);
             self.e(I::LocalSet(object));
-            self.by_make(object, arms, |s, at| {
+            self.by_make((object, t), arms, |s, at| {
                 s.arm_out(at, (object, &arms[at]), (addr, off, tag, first));
             });
             return;
@@ -139,7 +139,7 @@ impl Out<'_> {
             s.load(part, 0);
             let x = s.spill_to(part);
             if let Some(made) = s.t.arms_across(part) {
-                s.by_make(x, &made, |s, k| {
+                s.by_make((x, part), &made, |s, k| {
                     let at = arms.iter().position(|arm| *arm == made[k]);
                     let at = at.expect("each way to make an object is a kind of its own");
                     s.arm_out(at, (x, &arms[at]), (addr, off, tag, first));
@@ -169,10 +169,17 @@ impl Out<'_> {
         self.lower_mem(t, x, addr, off + first);
     }
 
-    fn by_make(&mut self, object: u32, made: &[Ty], mut each: impl FnMut(&mut Self, usize)) {
+    fn by_make(
+        &mut self,
+        (object, t): (u32, &Ty),
+        made: &[Ty],
+        mut each: impl FnMut(&mut Self, usize),
+    ) {
         self.e(I::LocalGet(object));
         let tid = self.held_tid();
-        let ids: Vec<Option<Vec<i32>>> = made.iter().map(|t| self.ids_made_as(t)).collect();
+        let by_fields = self.t.told_by_fields(t);
+        let ids = made.iter().map(|one| self.ids_made_as(one, by_fields));
+        let ids: Vec<Option<Vec<i32>>> = ids.collect();
         let mut order: Vec<usize> = (0..made.len()).collect();
         order.sort_by_key(|k| ids[*k].is_none());
         let last = order.len() - 1;

@@ -342,6 +342,10 @@ impl Types {
         self.unions[u].tag.is_empty() && self.unions[u].told.is_empty()
     }
 
+    pub(crate) fn told_by_fields(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Union(u, _) | Ty::Cases(u, ..) if !self.unions[*u].told.is_empty())
+    }
+
     pub(crate) fn plain_struct(&self, st: usize) -> bool {
         let def = &self.structs[st];
         def.cls.is_none() && def.shape == Shape::Object && def.own.is_none()

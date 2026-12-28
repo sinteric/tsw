@@ -244,7 +244,8 @@ ready and throws in its `[result]` import.
     is one member for the types and one struct for each literal in
     `UnionDef::variants` (`check/split.rs`, `StructDef::part_of`), which the
     kinds, the host and JSON use. A union without a tag is told apart by the
-    fields its members have, `UnionDef::told`: `telling.rs` finds those fields,
+    fields its members have, `UnionDef::told`: `apart.rs`, which the host's side
+    uses too, and `telling.rs` find those fields,
     `check/has_field.rs` checks `"and" in x`, which asks the type of the block
     in the wasm, and `check/objlit.rs` finds the member of a literal. An object
     may have more fields than its type, so once the program is checked
@@ -458,7 +459,8 @@ ready and throws in its `[result]` import.
     `check/named.rs` names the types that cross and `write/reach.rs` finds
     the host functions each export can reach, both for the interface.
         `crossed.rs` walks every type that crosses. A union of kinds is a
-    `Wit::Union(Kinds)`, its kinds in the order of their `Class` (`kinds.rs`), and a type
+    `Wit::Union(Kinds)`, its kinds in the order of their `Class` and objects of one in the order of
+    their field names (`kinds.rs`), and a type
     that holds itself a `Wit::Tree` (`trees.rs`): a table of the types on the way back to
     itself, each naming the others with `Wit::Node`, put into one form so
     that the same type written in two ways is equal. `check/crossing.rs` refuses what
@@ -799,7 +801,11 @@ ready and throws in its `[result]` import.
     `abi::Reader::tagged` and `abi::Writer::tagged` the layout. Two tagged
     unions fit when their kinds and each case's fields fit, in any order. A union of kinds, `string | i64`, crosses as `Wit::Union` and is a
     Rust enum with `#[derive(Union)]`, whose cases each hold one value, or the plain `Val` of
-    the kind it holds. A type that holds itself crosses as `Wit::Tree`
+    the kind it holds. Objects told apart by the fields they have are such a
+    union, with one case for each, a type with `#[derive(Record)]`:
+    `Value::takes(&Kind)` says whether a case is the one of a kind, for a record
+    by its exact field names, and a `Val::Record` that fits no member is an
+    `Error::Type`. A type that holds itself crosses as `Wit::Tree`
     and is a Rust type that does so through a `Vec` or a `Box`; the
     derives build its `Wit` with `own_wit` and its names with `own_name`, which
     know the type they are already in (`crates/tsw-host/src/own_wit.rs`), so a hand-written `Value`
@@ -1267,6 +1273,11 @@ that `crates/harness/package-lock.json` pins.
   stop, the memory of a loop and the errors of JSON. `tests/corpus/told_by_field*.ts`
   run them against Node, and so do the generated object types
   (`crates/harness/src/generator/objects/told.rs`).
+  `crates/tsw-host/tests/objects_by_field.rs`: on wasmi and on wasmtime, such
+  objects to and from the host, typed and as `Val`, in a world, in a kept
+  function, after an `await` and a compaction, the memory of a loop, and forms
+  or values that do not fit refused. `tests/corpus/crossing_by_field.ts` sends
+  them through a `Cell` next to Node.
 - `crates/tsw/tests/small_forms.rs`: arrows that pass an async call on, parts of
   an `as const` that keep their type, spreads that are there only sometimes,
   `this` as a type, a field whose type differs by kind, and the fixes of a

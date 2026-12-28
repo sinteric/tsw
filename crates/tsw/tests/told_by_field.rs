@@ -230,19 +230,42 @@ fn a_wider_object_that_fits_one_member_goes_in() {
 }
 
 #[test]
-fn it_stays_in_the_program() {
-    for src in [
-        "declare function show(n: N): void;\nexport function run(): void { show({ and: [] }); }",
-        "export function run(n: N): boolean { return \"and\" in n; }",
-        "export function run(): U[] { return []; }",
-    ] {
-        one_error(
-            &told(src),
-            "stays-in-program",
-            "is told apart by its fields and stays in the program",
-            src,
-        );
-    }
+fn it_crosses_as_one_union_whatever_the_order() {
+    let wit = |of: &str| {
+        let src = format!("export function run(x: {of}): boolean {{ return \"and\" in x; }}");
+        let out = tsw::compile(&src).unwrap_or_else(|e| panic!("{e}"));
+        let item = out.interface.export("run").expect("an export");
+        item.func.params[0].ty.clone()
+    };
+    let one = wit("{ and: i64[] } | { or: i64[]; id: i64 } | { not: string }");
+    let other = wit("{ not: string } | { and: i64[] } | { id: i64; or: i64[] }");
+    let tsw::Wit::Union(kinds) = &one else {
+        panic!("{one:?}")
+    };
+    let first = |w: &tsw::Wit| match w {
+        tsw::Wit::Record(fs) => fs[0].name.clone(),
+        w => panic!("{w:?}"),
+    };
+    let names: Vec<String> = kinds.members().iter().map(first).collect();
+    assert_eq!(names, ["and", "or", "not"]);
+    let tsw::Wit::Union(turned) = &other else {
+        panic!("{other:?}")
+    };
+    let names: Vec<String> = turned.members().iter().map(first).collect();
+    assert_eq!(names, ["and", "id", "not"]);
+    assert!(kinds.told_apart(&[]) && turned.told_apart(&[]));
+}
+
+#[test]
+fn an_object_with_the_fields_of_two_does_not_reach_the_host() {
+    one_error(
+        &told(
+            "declare function show(n: N): void;\nexport function run(): void { const no: N[] = []; const x = { and: no, or: no }; show(x); }",
+        ),
+        "one-member-at-a-time",
+        "",
+        "both",
+    );
 }
 
 #[test]

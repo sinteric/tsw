@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::files::unsealed;
-use crate::kinds::{Class, Kinds};
+use crate::kinds::{Kind, Kinds};
 use crate::known::Value;
 use crate::types::{Own, Ro, Ty};
 use crate::typetab::Types;
@@ -70,13 +70,14 @@ impl Types {
         if !self.kinds_across(t) {
             return None;
         }
-        let class = |t: &Ty| {
-            let w = self.final_wit(t);
-            w.and_then(|w| Class::of(&w, &[]))
-        };
-        let mut all = self.told_across(t);
-        all.sort_by_key(|t| class(t));
-        Some(all)
+        let all = self.told_across(t).into_iter();
+        let mut all: Vec<(Ty, Option<Wit>)> =
+            all.map(|t| (t.clone(), self.final_wit(&t))).collect();
+        all.sort_by_cached_key(|(_, w)| {
+            let kind = w.as_ref().and_then(|w| Kind::of(w, &[]));
+            kind.map(Kind::place)
+        });
+        Some(all.into_iter().map(|(t, _)| t).collect())
     }
 }
 
