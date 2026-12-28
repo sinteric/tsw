@@ -386,9 +386,9 @@ impl<'c> Out<'c> {
 
     fn string_search(&mut self, op: StrOp, args: &'c [Expr]) {
         let s = self.tmp(ValType::I32);
-        self.expr(&args[0]);
+        self.look_before(&args[0], &args[1]);
         self.e(I::LocalTee(s));
-        self.expr(&args[1]);
+        self.look_at(&args[1]);
         if op == StrOp::EndsWith {
             let t = self.tmp(ValType::I32);
             for i in [

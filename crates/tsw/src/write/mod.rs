@@ -34,6 +34,7 @@ mod expr;
 mod fixed;
 mod fncalls;
 mod groups;
+mod grow;
 mod iface;
 mod ints;
 mod keyed;
@@ -93,6 +94,7 @@ pub(crate) struct Out<'c> {
     pub(crate) uses_dec: bool,
     pub(crate) uses_numparse: bool,
     pub(crate) uses_ftos: bool,
+    pub(crate) uses_append: bool,
     pub(crate) uses_case: bool,
     pub(crate) order_at: Option<u32>,
     pub(crate) uses_inbox: bool,
@@ -147,6 +149,7 @@ pub(crate) struct Out<'c> {
     pub(crate) ret: Ty,
     pub(crate) func: Option<&'c Func>,
     pub(crate) vars: Vec<u32>,
+    pub(crate) own: HashMap<LocalId, u32>,
     pub(crate) shown: Vec<LocalId>,
     pub(crate) in_lams: u32,
     pub(crate) asy: Option<AsyncOut>,
@@ -219,6 +222,7 @@ impl<'c> Out<'c> {
             uses_dec: false,
             uses_numparse: false,
             uses_ftos: false,
+            uses_append: false,
             uses_case: false,
             order_at: None,
             uses_inbox: false,
@@ -273,6 +277,7 @@ impl<'c> Out<'c> {
             ret: Ty::Void,
             func: None,
             vars: vec![],
+            own: HashMap::new(),
             shown: vec![],
             in_lams: 0,
             asy: None,
@@ -394,6 +399,7 @@ impl<'c> Out<'c> {
         self.ret = ret.clone();
         self.func = None;
         self.vars.clear();
+        self.own.clear();
         self.shown.clear();
         self.in_lams = 0;
         self.asy = None;
@@ -426,6 +432,7 @@ impl<'c> Out<'c> {
             }
             self.n_params = at;
         }
+        self.find_grown(func);
     }
 
     pub(crate) fn var(&mut self, id: LocalId) -> u32 {

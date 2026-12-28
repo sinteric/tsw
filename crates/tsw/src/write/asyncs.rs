@@ -138,6 +138,7 @@ impl<'c> Out<'c> {
                 self.restore(id);
                 continue;
             }
+            self.settle(id);
             let (at, ty) = self.slot_for(id);
             let idx = self.var(id);
             for (k, v) in (0..).zip(ty.vals()) {

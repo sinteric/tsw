@@ -385,7 +385,7 @@ impl<'c> Out<'c> {
     fn lib(&mut self, lib: Lib, args: &'c [Expr], x: &Expr) {
         match lib {
             Lib::Length => {
-                self.exprs(args);
+                self.look_at(&args[0]);
                 self.e(if args[0].ty == Ty::Str {
                     I::Call(self.fb + F_SLEN)
                 } else {

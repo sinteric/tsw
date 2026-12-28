@@ -238,6 +238,9 @@ impl Out<'_> {
             code.function(f);
         }
         code.function(&self.origin_fn());
+        for f in &strops::growth(fb, self.uses_append) {
+            code.function(f);
+        }
         for b in bodies {
             code.function(b);
         }
@@ -590,7 +593,11 @@ fn helper_types() -> Vec<(Vec<ValType>, Vec<ValType>)> {
         (vec![ValType::I32], vec![ValType::I32]),
     ])
     .chain(help::types())
-    .chain([(vec![ValType::I32], vec![ValType::I32])])
+    .chain([
+        (vec![ValType::I32], vec![ValType::I32]),
+        (vec![ValType::I32; 3], vec![ValType::I32]),
+        (vec![ValType::I32], vec![]),
+    ])
     .collect()
 }
 

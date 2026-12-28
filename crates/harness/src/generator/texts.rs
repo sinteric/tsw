@@ -65,7 +65,7 @@ impl Gen<'_> {
     }
 
     fn stmt(&mut self) {
-        match self.pick(6) {
+        match self.pick(7) {
             0 => {
                 let v = self.name("s");
                 let x = self.text(2);
@@ -79,6 +79,7 @@ impl Gen<'_> {
                 self.counts.push(v);
             }
             2 => self.each_character(),
+            3 => self.grown(),
             _ => {
                 let x = match self.pick(4) {
                     0 | 1 => self.text(3),
@@ -102,6 +103,42 @@ impl Gen<'_> {
         let x = self.text(1);
         let _ = writeln!(self.out, "    out += {c} + {x};\n  }}");
         self.texts.pop();
+    }
+
+    fn grown(&mut self) {
+        let (g, h, seen, k) = (
+            self.name("g"),
+            self.name("h"),
+            self.name("seen"),
+            self.name("k"),
+        );
+        let (start, rounds) = (self.part(), self.pick(7));
+        let _ = write!(
+            self.out,
+            "  let {g} = {start};\n  let {h} = \"\";\n  const {seen}: string[] = [];\n  for (let {k} = 0; {k} < {rounds}; {k} += 1) {{\n"
+        );
+        for _ in 0..2 + self.pick(5) {
+            let x = self.part();
+            let s = match self.pick(12) {
+                0 => format!("{seen}.push({g});"),
+                1 => format!("{h} = {g};"),
+                2 => format!("if ({h}.length < 40) {h} += {g};"),
+                3 => format!("if ({g}.length < 40) {g} += {h};"),
+                4 => format!("{g} = {h};"),
+                5 => format!("if ({g}.length % 3 === 1) {g} += {x};"),
+                6 => format!("if ({g} !== {x}) {h} += {x};"),
+                7 => format!("{seen}.push(({g} += {x}));"),
+                8 => format!("{g} = {g} + {x} + `${{{k}}}`;"),
+                9 => format!("if ({k} % 3 === 1) continue;"),
+                10 => format!("if (!{g}.endsWith({x})) {h} += {h}.indexOf({x}) < 0 ? {x} : \"-\";"),
+                _ => format!("{g} += {x};"),
+            };
+            let _ = writeln!(self.out, "    {s}");
+        }
+        let _ = writeln!(
+            self.out,
+            "  }}\n  out += `|${{{g}}},${{{h}}},${{{seen}.join(\"/\")}}`;"
+        );
     }
 
     fn literal(&mut self) -> &'static str {

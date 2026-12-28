@@ -529,6 +529,13 @@ ready and throws in its `[result]` import.
     the body, and `write/steps.rs` writes `tsw$resume`, which goes on in the
     body that the block names. A loop over one ends it on every way out
     (`StmtKind::Close`).
+    `write/grow.rs` finds the string variables that a loop or a callback adds to,
+    `out += x`, and keeps beside each one the address of the block that it alone
+    holds. An addition then writes behind the text while the block has room, and
+    otherwise makes one twice as long (`append` in `strops.rs`). A read that may
+    keep the text ends that first and gives back the room (`Out::settle`); one
+    that only looks at it, a length, a comparison or a search, does not
+    (`Out::look_at`).
     `write/fixed.rs`
     evaluates module constants (`folds.rs` does the arithmetic) and lays them
     out in the data section. A constant that it cannot evaluate, one set by a
@@ -1040,6 +1047,12 @@ that `crates/harness/package-lock.json` pins.
   against Node, and generated programs use them too
   (`crates/harness/src/generator/lists.rs` and
   `crates/harness/src/generator/texts.rs`).
+- `crates/tsw/tests/grown_texts.rs`: only a text that a loop adds to brings the
+  code that grows one. `crates/tsw-host/tests/grown_texts.rs`: on wasmi and on
+  wasmtime, the memory of a text built in 30,000 rounds that also look at it, one
+  that a kept function holds and one that goes on after an `await` and a
+  compaction. `tests/corpus/grown_texts.ts` runs them against Node, and generated
+  programs with texts have them too.
 - `crates/tsw/tests/function_forms.rs`: the errors of functions without a
   written result, nested functions, patterns, rest parameters and a `switch`
   on values. `tests/corpus/inferred_*.ts`, `tests/corpus/local_functions*.ts`,

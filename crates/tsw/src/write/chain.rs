@@ -37,8 +37,8 @@ impl<'c> Out<'c> {
                 self.same_as_part(l, r, *op == B::StrictEquality);
             }
             Kind::Compare(op, l, r) => {
-                self.expr(l);
-                self.expr(r);
+                self.look_before(l, r);
+                self.look_at(r);
                 self.compare(*op, &l.ty);
             }
             Kind::IsNull(a, equal) => {
@@ -55,7 +55,7 @@ impl<'c> Out<'c> {
                 self.e(I::I32Const(1));
             }
             Kind::Truthy(a) => {
-                self.expr(a);
+                self.look_at(a);
                 self.truthy(&a.ty);
             }
             Kind::Short(s) => self.short(s, &x.ty),
