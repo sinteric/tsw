@@ -308,10 +308,10 @@ impl Gen<'_> {
                 self.kinds.push(kind);
             }
         }
-        for (i, sort) in [(0, Sort::Text), (3, Sort::Number)] {
-            if self.kinds.len() < 2 && self.kinds.iter().all(|k| k.sort != sort) {
-                self.kinds.push(KINDS[i]);
-            }
+        for sort in [Sort::Text, Sort::Number] {
+            let kind = KINDS.into_iter().find(|k| k.sort == sort);
+            let kind = kind.filter(|kind| self.goes_with(*kind));
+            self.kinds.extend(kind.filter(|_| self.kinds.len() < 2));
         }
         let tys: Vec<&str> = self.kinds.iter().map(|k| k.ty).collect();
         let _ = write!(self.out, "type V{k} = {};\n\n", tys.join(" | "));
