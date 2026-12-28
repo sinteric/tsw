@@ -68,5 +68,9 @@ wasmtime = { version = "51", default-features = false, features = ["cranelift", 
 [profile.release]
 debug = false
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
+debug = false
 opt-level = 2
