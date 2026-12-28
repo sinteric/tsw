@@ -292,6 +292,9 @@ impl<'s> Check<'s> {
                 Ty::Lits(_) => self.convert(on, &Ty::Str),
                 _ => on,
             };
+            if self.told_from(&on).is_some() {
+                return Ok(self.told_length(on));
+            }
             let count = on.ty.spots().map(|s| s.len() as f64);
             let known = count.map(|n| Known::of(vec![Value::num(n)], false));
             let kind = Kind::Lib(Lib::Length, vec![on]);
@@ -423,7 +426,13 @@ impl<'s> Check<'s> {
         if let Ty::Null(..) = on.ty {
             return self.maybe_null(&on.ty, c.object.span());
         }
-        let el = self.indexed(&on.ty, c.span)?.or_null();
+        let el = self.indexed(&on.ty, c.span)?;
+        if self.told_from(&on).is_some() {
+            let at = self.list_place(&c.expression)?;
+            let x = self.told_at(on, at, c.span);
+            return self.maybe_known(c, x);
+        }
+        let el = el.or_null();
         if self.past_the_end(&on) {
             self.assumed_there.insert(c.span);
         }

@@ -134,8 +134,8 @@ fn as_and_guards_tell_only_what_a_test_can() {
         ),
         (
             "const a = (v: unknown): v is string[] => Array.isArray(v);",
-            holds,
-            "a guard cannot tell",
+            read,
+            "`readonly string[]`",
         ),
         (
             "const a = (v: unknown): v is Record<string, unknown> => v !== null;",

@@ -310,6 +310,9 @@ impl<'s> Check<'s> {
         if ty == x.ty {
             return x.with(known);
         }
+        if let Some(el) = self.t.told_list(&x.ty, &ty) {
+            return self.as_told(x, &el, &ty).with(known);
+        }
         let (span, loose) = (x.span, x.loose);
         let x = Expr::new(Kind::Narrow(Box::new(x), check), ty, span).with(known);
         Expr { loose, ..x }
@@ -325,7 +328,11 @@ impl<'s> Check<'s> {
             root: Root::Local(v.id),
             names: vec![],
         };
-        self.narrowed(&p, x, l.cell)
+        let x = self.narrowed(&p, x, l.cell);
+        match &v.told {
+            Some(t) if x.ty == l.ty => self.seen_as(x, &Fact::bare(t.clone()), false),
+            _ => x,
+        }
     }
 
     fn ident_value(&mut self, id: &'s IdentifierReference<'s>, exp: Option<&Ty>) -> C<Expr> {

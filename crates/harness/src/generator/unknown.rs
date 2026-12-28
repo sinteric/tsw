@@ -51,7 +51,57 @@ function same<T>(x: T): T {
   return x;
 }
 
+const isText = (x: unknown): x is string => typeof x === \"string\";
+const isNumber = (x: unknown): x is number => typeof x === \"number\";
+const isTexts = (x: unknown): x is readonly string[] => Array.isArray(x) && x.every(isText);
+
+function isNumbers(x: unknown): x is readonly number[] {
+  return Array.isArray(x) && x.every(isNumber);
+}
+
+function isModes(x: unknown): x is readonly Mode[] {
+  if (!Array.isArray(x)) return false;
+  for (const y of x) if (!isMode(y)) return false;
+  return true;
+}
+
+function isRows(x: unknown): x is readonly (readonly number[])[] {
+  return Array.isArray(x) && x.every(isNumbers);
+}
+
+function isGaps(x: unknown): x is readonly (string | null)[] | null {
+  return x === null || (Array.isArray(x) && x.every((y) => y === null || isText(y)));
+}
+
 ";
+
+const LISTS: [Kind; 5] = [
+    Kind {
+        test: "isTexts(@)",
+        ty: "readonly string[]",
+        shown: "@.map((y) => y.toUpperCase()).join(\"+\")",
+    },
+    Kind {
+        test: "isNumbers(@)",
+        ty: "readonly number[]",
+        shown: "`${@.reduce((sum, y) => sum + y / 2, 0).toFixed(2)}`",
+    },
+    Kind {
+        test: "isModes(@)",
+        ty: "readonly Mode[]",
+        shown: "@.map((y) => (y === \"red\" ? \"R\" : `${y}`)).join()",
+    },
+    Kind {
+        test: "isRows(@)",
+        ty: "readonly (readonly number[])[]",
+        shown: "@.map((y) => `${y.length}:${(y[0] ?? 0) * 2}`).join()",
+    },
+    Kind {
+        test: "isGaps(@)",
+        ty: "readonly (string | null)[] | null",
+        shown: "`${@?.length ?? -1}${@?.map((y) => y ?? \"?\").join() ?? \"none\"}`",
+    },
+];
 
 #[derive(Clone, Copy)]
 struct Kind {
@@ -192,7 +242,7 @@ impl Gen<'_> {
     }
 
     fn value(&mut self, n: &str, depth: usize) -> String {
-        match self.pick(if depth < 3 { 19 } else { 9 }) {
+        match self.pick(if depth < 3 { 21 } else { 9 }) {
             0 => "null".to_owned(),
             1 => format!("`t${{{n} % 9}}`"),
             2 => format!("{n} % 50"),
@@ -216,6 +266,17 @@ impl Gen<'_> {
             ),
             16 => format!("read({:?})", TEXTS[self.pick(TEXTS.len())]),
             17 => ["[...words]", "{ ...counts }", "[...mixed]"][self.pick(3)].to_owned(),
+            18 => [
+                "[...words]",
+                "[1, 2.5]",
+                "[\"red\", 2, 1]",
+                "[[1], [], [2, 0.5]]",
+                "[\"x\", null]",
+                "[]",
+                "[[1], [\"a\"]]",
+            ][self.pick(7)]
+            .to_owned(),
+            19 => format!("[`t${{{n} % 9}}`, \"blue\", \"red\"]"),
             _ => format!("same<unknown>({})", self.value(n, depth + 1)),
         }
     }
@@ -289,7 +350,7 @@ impl Gen<'_> {
     }
 
     fn stmt(&mut self, n: &str, d: usize) {
-        match self.pick(if d < 3 { 17 } else { 11 }) {
+        match self.pick(if d < 3 { 21 } else { 12 }) {
             0 | 1 => {
                 let v = self.value(n, 0);
                 self.line(d, &format!("v = {v};"));
@@ -321,9 +382,11 @@ impl Gen<'_> {
             ),
             9 => self.line(d, "v = { v, n: out.length };"),
             10 => self.inside(d),
-            11 | 12 => self.tested(n, d),
-            13 => self.gathered(d),
-            14 => self.thrown(n, d),
+            11 => self.told(n, d),
+            12 | 13 => self.tested(n, d),
+            14 | 15 => self.gathered(d),
+            16 => self.thrown(n, d),
+            17..=18 => self.told(n, d),
             _ => {
                 let i = self.name("i");
                 self.line(d, &format!("for (let {i} = 0; {i} < 3; {i}++) {{"));
@@ -372,6 +435,64 @@ impl Gen<'_> {
             self.line(d + 1, "out += shown(v);");
         }
         self.line(d, "}");
+    }
+
+    fn told(&mut self, n: &str, d: usize) {
+        let kind = LISTS[self.pick(LISTS.len())];
+        let (test, m) = (kind.test.replace('@', "v"), self.name("m"));
+        let guard = kind.test.trim_end_matches("(@)");
+        let shown = |on: &str| kind.shown.replace('@', on);
+        let how = self.pick(6);
+        let gaps = kind.ty.ends_with("null");
+        match how {
+            0 => {
+                self.line(d, &format!("if ({test}) {{"));
+                self.line(d + 1, &format!("out += {};", shown("v")));
+                self.line(d + 1, &format!("const {m} = v;"));
+                let v = self.value(n, 1);
+                self.line(d + 1, &format!("v = {v};"));
+                self.line(d + 1, &format!("out += {} + json(v);", shown(&m)));
+                self.line(d, "}");
+            }
+            1 => self.line(
+                d,
+                &format!(
+                    "for (const {m} of all.filter({guard})) out += {};",
+                    shown(&m)
+                ),
+            ),
+            2 if !gaps => {
+                self.line(d, &format!("const {m} = all.find({guard}) ?? null;"));
+                self.line(d, &format!("if ({m} !== null) {{ out += {}; }}", shown(&m)));
+            }
+            3 => {
+                self.line(d, &format!("if ({test}) {{"));
+                self.line(d + 1, "const whole: unknown = v;");
+                self.line(d + 1, &format!("const {m} = whole as {};", kind.ty));
+                self.line(
+                    d + 1,
+                    &format!("out += {} + (v === whole ? \"=\" : \"!\");", shown(&m)),
+                );
+                self.line(d, "}");
+            }
+            4 => {
+                self.line(
+                    d,
+                    &format!(
+                        "const {m} = [v, ...all].map((x) => ({guard}(x) ? {} : \"-\"));",
+                        shown("x")
+                    ),
+                );
+                self.line(d, &format!("out += {m}.join(\";\");"));
+            }
+            _ => {
+                self.line(d, &format!("const {m}: unknown = {test} ? v : [\"else\"];"));
+                self.line(
+                    d,
+                    &format!("out += {test} && {m} === v ? json(v) : shown({m});"),
+                );
+            }
+        }
     }
 
     fn gathered(&mut self, d: usize) {

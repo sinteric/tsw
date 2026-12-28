@@ -195,7 +195,9 @@ impl<'s> Check<'s> {
                     ),
                 );
             }
-            (t, w) if is_unknown(t) => (super::parts::RULE, self.unknown_as(w, self.text(span))),
+            (t, w) if is_unknown(t) || self.is_told(t, w) => {
+                (super::parts::RULE, self.unknown_as(w, self.text(span)))
+            }
             (Ty::Null(_, _), Ty::Places) => {
                 (MAY_BE_NULL, format!(" ({})", self.how_to_check(t, span)))
             }
@@ -367,6 +369,10 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn convert(&self, got: Expr, want: &Ty) -> Expr {
+        let got = match want.there() {
+            Ty::Unknown => self.as_it_was(got),
+            _ => got,
+        };
         let (want, own) = &want.clone().opened();
         let form = own.as_ref().filter(|k| k.has_form());
         let form = form.map(|own| own.met_by(got.known.as_ref()));

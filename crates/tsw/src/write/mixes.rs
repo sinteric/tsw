@@ -376,6 +376,9 @@ impl<'c> Out<'c> {
         self.e(I::If(FLAG));
         self.e(I::LocalGet(x));
         self.by_part(t, FLAG, |s, part, x| {
+            if *part == Ty::Dec {
+                return s.e(I::I32Const(0));
+            }
             let (l, r) = (s.new_local(part), s.new_local(part));
             for (from, to) in [(x, l), (y, r)] {
                 s.e(I::LocalGet(from));

@@ -77,6 +77,9 @@ const RECORDS: [&str; 9] = [
     "tsw$Map$delete",
 ];
 pub(crate) const LIST_TEXT: &str = "tsw$listText";
+pub(crate) const LIST_TOLD: &str = "tsw$listTold";
+pub(crate) const LIST_SURE: &str = "tsw$listSure";
+const OF_UNKNOWN: [&str; 3] = [LIST_TEXT, LIST_TOLD, LIST_SURE];
 const PATTERN: &str = "tsw$RegExp";
 const PARSE: &str = "parseRegExp";
 const PARSE_JSON: &str = "parseJson";
@@ -374,7 +377,7 @@ pub(crate) fn used_by(src: &str, patterns: bool) -> String {
         todo.push(whole(lib.by_name[CHARACTERS]));
     }
     if src.contains("unknown") || src.contains("catch") {
-        todo.push(whole(lib.by_name[LIST_TEXT]));
+        todo.extend(OF_UNKNOWN.map(|n| whole(lib.by_name[n])));
     }
     if src
         .split("string")

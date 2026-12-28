@@ -13,6 +13,7 @@ impl Types {
             (Ty::Null(a, n), Ty::Null(b, m)) => n.fits(*m) && self.castable(a, b),
             (Ty::Null(a, _), b) => self.castable(a, b),
             (a, Ty::Null(b, _)) => self.castable(a, b),
+            (a, Ty::Mix(all)) if all.iter().any(|b| self.told_list(a, b).is_some()) => false,
             (Ty::Mix(all), b) => all.iter().any(|a| self.castable(a, b)),
             (a, Ty::Mix(all)) => all.iter().any(|b| self.castable(a, b)),
             (Ty::Str, Ty::Lits(_) | Ty::Forms(_)) | (Ty::Bool, Ty::Is(_)) => true,

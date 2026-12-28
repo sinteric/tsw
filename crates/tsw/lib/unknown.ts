@@ -6,3 +6,13 @@ function tsw$listText(xs: readonly unknown[]): string {
   }
   return out;
 }
+
+function tsw$listTold<T>(xs: readonly unknown[] | null): readonly T[] | null {
+  return xs === null ? null : xs.map((x) => x as T);
+}
+
+function tsw$listSure<T>(xs: readonly unknown[] | null): void {
+  for (const x of xs ?? []) {
+    const told = x as T;
+  }
+}

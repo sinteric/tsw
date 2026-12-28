@@ -110,6 +110,7 @@ mod text_types;
 mod there;
 mod through;
 mod together;
+mod told_lists;
 mod tries;
 mod tuple_lists;
 mod tuples;
@@ -186,6 +187,7 @@ pub(crate) struct Var {
     pub(crate) loose: bool,
     pub(crate) unset: Option<Unset>,
     pub(crate) pending: bool,
+    pub(crate) told: Option<Ty>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,6 +209,7 @@ impl Var {
             loose: false,
             unset: None,
             pending: false,
+            told: None,
         }
     }
 }

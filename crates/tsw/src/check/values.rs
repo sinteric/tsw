@@ -159,7 +159,10 @@ impl<'s> Check<'s> {
         let whole = Expr::new(Kind::Local(v.id), l.ty.clone(), span);
         let fact = parent.flow.get(&path).cloned();
         let known = fact.as_ref().and_then(|f| f.known.clone());
-        let x = match fact {
+        let is_told = |f: &Ty| self.t.told_list(&l.ty, f).is_some();
+        let told = fact.as_ref().map(|f| f.ty.clone()).filter(is_told);
+        let told = told.or_else(|| v.told.clone().filter(|_| fact.is_none()));
+        let x = match fact.filter(|_| told.is_none()) {
             Some(f) if f.ty != l.ty && !matches!(f.ty, Ty::NullLit | Ty::Never) => {
                 let check = l.cell || parent.flow.is_told(path.root);
                 Expr::new(Kind::Narrow(Box::new(whole), check), f.ty, span)
@@ -176,6 +179,7 @@ impl<'s> Check<'s> {
             frozen: copies || v.frozen,
             known,
             unset: None,
+            told,
             ..v.clone()
         })
     }

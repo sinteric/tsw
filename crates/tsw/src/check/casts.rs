@@ -62,15 +62,19 @@ impl<'s> Check<'s> {
         if tuple && matches!(x.ty, Ty::Array(..)) {
             return self.list_as_tuple(x, &want, a.span);
         }
-        let (own, known) = want.clone().opened();
+        if self.t.told_list(&x.ty, &want).is_some() {
+            self.only_read(&want, a.type_annotation.span())?;
+            self.makes_told_list(&x.ty, &want, a.span)?;
+            return Ok(self.cast_to(x, &want, a.span));
+        }
         let Err(why) = self.goes_in(&x, &want, a.expression.span(), false) else {
             let x = self.as_lits(x, Some(&want));
             let x = self.convert(x, &want);
+            let known = want.opened().1;
             return Ok(Expr { loose: false, ..x }.with(known));
         };
         if self.t.castable(&x.ty, &want) && self.may_be(&x, &want) {
-            let kind = Kind::Cast(Box::new(x), want);
-            return Ok(Expr::new(kind, own, a.span).with(known));
+            return Ok(self.cast_to(x, &want, a.span));
         }
         if self.was_unknown(&x) {
             let (at, to) = (a.expression.span(), a.type_annotation.span());
