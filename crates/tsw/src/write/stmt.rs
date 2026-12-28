@@ -344,9 +344,15 @@ impl<'c> Out<'c> {
         let (arr, i) = (self.var(f.held), self.var(f.at));
         let el = self.local_ty(f.item);
         let text = f.list.ty == Ty::Str;
+        let tuple = f.list.kind.as_listed();
+        self.shown.extend(tuple.map(|l| l.tuple));
         self.guarded_if(n > 0, |s| {
-            s.expr(&f.list);
-            s.e(I::LocalSet(arr));
+            if let Some(l) = tuple {
+                s.stmts(&l.first);
+            } else {
+                s.expr(&f.list);
+                s.e(I::LocalSet(arr));
+            }
             s.e(I::I64Const(0));
             s.e(I::LocalSet(i));
         });
@@ -357,9 +363,13 @@ impl<'c> Out<'c> {
         self.spend_round();
         let more = |s: &mut Self| {
             s.e(I::LocalGet(i));
-            s.e(I::LocalGet(arr));
-            s.e(I::I32Load(ma(0, 2)));
-            s.e(I::I64ExtendI32U);
+            if let Some(l) = tuple {
+                s.e(I::I64Const(l.count as i64));
+            } else {
+                s.e(I::LocalGet(arr));
+                s.e(I::I32Load(ma(0, 2)));
+                s.e(I::I64ExtendI32U);
+            }
             s.e(I::I64LtU);
         };
         if n > 0 {
@@ -373,6 +383,8 @@ impl<'c> Out<'c> {
         self.guarded_if(n > 0, |s| {
             if text {
                 s.next_character(arr, i);
+            } else if let Some(l) = tuple {
+                s.read_at(l, i);
             } else {
                 s.index_addr(arr, i, el);
                 s.load(el, 0);

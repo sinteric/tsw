@@ -202,6 +202,14 @@ pub(crate) struct Loop {
     pub(crate) body: Vec<Stmt>,
 }
 
+pub(crate) struct Listed {
+    pub(crate) tuple: LocalId,
+    pub(crate) first: Vec<Stmt>,
+    pub(crate) count: usize,
+    pub(crate) at: LocalId,
+    pub(crate) read: Expr,
+}
+
 pub(crate) struct ForOf {
     pub(crate) list: Expr,
     pub(crate) item: LocalId,
@@ -351,8 +359,18 @@ pub(crate) enum Kind {
     ErrorText(Box<Expr>),
     Await(Box<Wait>),
     After(Vec<Stmt>, Box<Expr>),
+    Listed(Box<Listed>),
     Begin(FuncId, Vec<Expr>),
     Generator(FuncId, Vec<LocalId>),
+}
+
+impl Kind {
+    pub(crate) fn as_listed(&self) -> Option<&Listed> {
+        match self {
+            Self::Listed(l) => Some(l),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) enum Bit {

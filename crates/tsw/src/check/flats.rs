@@ -110,17 +110,23 @@ impl<'s> Check<'s> {
             ) || *t == Ty::NullLit
                 || s.t.tuple(t).is_some()
         };
+        if self.t.tuple(&x.ty).is_some() {
+            return self.tuple_as_list(x);
+        }
         if many(self, x.ty.there()) {
             return Ok(x);
         }
-        if let Ty::Mix(..) = x.ty.there() {
-            let parts = self.t.parts(x.ty.there());
-            if parts.iter().any(|t| many(self, t)) {
-                return self.some_as_list(x, &parts);
-            }
-        }
+        let parts = match x.ty.there() {
+            mix @ Ty::Mix(..) => self.t.parts(mix),
+            _ => vec![],
+        };
+        let some = parts.iter().any(|t| many(self, t));
         if way == Flat::One || !matches!(x.ty, Ty::Null(..)) {
-            return self.list_of_one(x, want.as_ref());
+            return if some {
+                self.some_as_list(x, &parts)
+            } else {
+                self.list_of_one(x, want.as_ref())
+            };
         }
         let (ty, span) = (x.ty.clone(), x.span);
         let id = self.new_local(ty.clone());
@@ -130,7 +136,11 @@ impl<'s> Check<'s> {
         };
         let whole = || Box::new(Expr::new(Kind::Local(id), ty.clone(), span));
         let there = Expr::new(Kind::Narrow(whole(), false), ty.there().clone(), span);
-        let list = self.list_of_one(there, want.as_ref())?;
+        let list = if some {
+            self.some_as_list(there, &parts)?
+        } else {
+            self.list_of_one(there, want.as_ref())?
+        };
         let maybe = list.ty.clone().or(Some(Nil::Null));
         let is = Expr::new(Kind::IsNull(whole(), true), Ty::Bool, span);
         let none = Expr::new(Kind::Null, maybe.clone(), span);
@@ -162,9 +172,9 @@ impl<'s> Check<'s> {
             [one] => (*one).clone(),
             _ => self.t.mixed(ones.into_iter().cloned().collect()),
         };
-        if !self.t.same(&Fact::element(list).ty, &one) {
+        let Some(all) = self.met_types(&Fact::element(list).ty, &one) else {
             return Ok(x);
-        }
+        };
         let (ty, span) = (x.ty.clone(), x.span);
         let id = self.new_local(ty.clone());
         let first = Stmt {
@@ -174,10 +184,12 @@ impl<'s> Check<'s> {
         let whole = || Box::new(Expr::new(Kind::Local(id), ty.clone(), span));
         let is = Expr::new(Kind::Is(whole(), (*list).clone()), Ty::Bool, span);
         let many = Expr::new(Kind::Narrow(whole(), false), (*list).clone(), span);
+        let many = self.elements_as(many, &all);
         let one = Expr::new(Kind::Narrow(whole(), false), one, span);
-        let one = self.list_of_one(one, None)?;
-        let parts = [is, many, self.convert(one, list)];
-        let made = Expr::new(Kind::Pick(Box::new(parts)), (*list).clone(), span);
+        let one = self.list_of_one(one, Some(&all))?;
+        let gives = many.ty.clone();
+        let parts = [is, many, self.convert(one, &gives)];
+        let made = Expr::new(Kind::Pick(Box::new(parts)), gives, span);
         Ok(after(vec![first], Some(made), span))
     }
 }

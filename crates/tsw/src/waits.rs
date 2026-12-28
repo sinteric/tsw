@@ -241,7 +241,11 @@ impl Lift<'_> {
         }
     }
 
-    fn held(&mut self, x: Expr, early: &mut Early) -> Expr {
+    fn held(&mut self, mut x: Expr, early: &mut Early) -> Expr {
+        if let Kind::Listed(l) = &mut x.kind {
+            early.append(&mut l.first);
+            return x;
+        }
         if self.stays(&x) {
             return x;
         }
@@ -301,6 +305,12 @@ impl Lift<'_> {
                     self.stmt(s, early);
                 }
                 return self.lift(*x, early);
+            }
+            Kind::Listed(mut l) => {
+                for s in std::mem::take(&mut l.first) {
+                    self.stmt(s, early);
+                }
+                Kind::Listed(l)
             }
             Kind::Chain(first, steps) => self.chain(*first, steps, &ty, early),
             Kind::All(parts) => self.tests(parts, true, span, early),

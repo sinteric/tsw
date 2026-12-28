@@ -47,44 +47,45 @@ fn a_tuple_holds_as_many_values_as_its_type_names() {
 }
 
 #[test]
-fn a_value_of_a_tuple_is_read_by_a_number_written_in_place() {
+fn a_value_of_a_tuple_is_set_by_a_number_written_in_place() {
     let src = "export function run(n: i64): i64 {
   const t: [i64, string] = [n, \"x\"];
   const a = t[n];
   const b = t[2];
   const c = t[-1];
   t[2] = 5;
+  t[n] = 5;
   return t[0] + t[1].length + t.length;
 }
 ";
     assert_eq!(
         errors(src),
         [
-            "3:15 tuple-index",
             "4:13 tuple-index",
             "5:13 tuple-index",
             "6:3 tuple-index",
+            "7:5 tuple-index",
         ]
     );
 }
 
 #[test]
-fn a_tuple_is_not_a_list() {
+fn a_tuple_keeps_its_values_in_their_places() {
     let src = "export function run(n: i64): i64 {
   const t: [i64, i64] = [n, 2];
-  const a = t.map((x) => x + 1);
-  for (const x of t) { }
-  const b = [...t];
-  const [c, ...d] = t;
-  const e = { ...t };
-  const f: i64[] = t;
-  const g = Math.max(...t);
+  t.push(3);
+  t.sort((a, b) => a - b);
+  const [c, d, ...e] = t;
+  const f = { ...t };
+  const g: i64[] = t;
+  const h = [...t];
+  const i = h as [i64, i64];
   return 1;
 }
 ";
     let all = errors(src);
     let lines: Vec<&str> = all.iter().map(|e| &e[..1]).collect();
-    assert_eq!(lines, ["3", "4", "5", "6", "7", "8", "9"], "{all:?}");
+    assert_eq!(lines, ["3", "4", "5", "6", "7", "9"], "{all:?}");
 }
 
 #[test]

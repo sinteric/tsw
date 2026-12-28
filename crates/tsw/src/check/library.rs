@@ -161,10 +161,7 @@ impl<'s> Check<'s> {
         let rest = match rest {
             Ok(rest) => rest.values,
             Err(f) => match &on {
-                Some((on, object))
-                    if matches!(on.ty, Ty::Array(..))
-                        && self.wider_elements(object, &on.ty, args) =>
-                {
+                Some((on, object)) if self.wider_parts((name, *object), &on.ty, args) => {
                     return Ok(self.assumed(&gives.ty, span));
                 }
                 _ => return Err(f),
@@ -263,6 +260,9 @@ impl<'s> Check<'s> {
         let Some(text) = self.tried(|s| s.expr(first, None)) else {
             return Ok(None);
         };
+        if self.t.tuple(&text.ty).is_some() && args.plain.len() > 1 {
+            return self.copied_first(first.span(), "");
+        }
         if !matches!(text.ty, Ty::Str | Ty::Lits(_)) {
             return Ok(None);
         }
@@ -485,13 +485,30 @@ impl<'s> Check<'s> {
         Ok(())
     }
 
-    fn wider_elements(&mut self, list: &'s Expression<'s>, ty: &Ty, args: &Args<'s>) -> bool {
-        let el = &Fact::element(ty).ty;
-        if el.there().int().is_none() {
+    fn wider_parts(
+        &mut self,
+        (name, on): (&str, &'s Expression<'s>),
+        ty: &Ty,
+        args: &Args<'s>,
+    ) -> bool {
+        let el = Origin::of(on).element();
+        let parts = match (ty, self.t.own(ty)) {
+            (Ty::Array(..), _) => vec![(el, Fact::element(ty).ty)],
+            (_, Some(own)) if name.strip_prefix(PREFIX) == Some("Map$set") => {
+                let of = |i: usize| (el.field(&i.to_string()), own.args[i].clone());
+                vec![of(0), of(1)]
+            }
+            (_, Some(own)) if name.strip_prefix(PREFIX) == Some("Set$add") => {
+                vec![(el, own.args[0].clone())]
+            }
+            _ => return false,
+        };
+        if !parts.iter().any(|(_, t)| t.there().int().is_some()) {
             return false;
         }
-        let from = Origin::of(list).element();
-        args.after(0).any(|(a, spread)| {
+        let last = parts.len() - 1;
+        let mut given = args.after(0).enumerate();
+        given.any(|(i, (a, spread))| {
             let own = self.tried(|s| {
                 let x = s.expr(a, None)?;
                 Ok(if spread {
@@ -500,7 +517,8 @@ impl<'s> Check<'s> {
                     x.ty
                 })
             });
-            own.is_some_and(|own| self.widen(&from, el, &own))
+            let (from, el) = &parts[i.min(last)];
+            own.is_some_and(|own| self.widen(from, el, &own))
         })
     }
 

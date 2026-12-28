@@ -162,6 +162,8 @@ below the code's `###` heading, and their errors carry the code above.
   `concat([x])`, and `flat()` opens one level. The function given to `flatMap`
   gives a list or one value, `xs.flatMap((x) => (x > 0 ? x * 2 : []))` and
   `rows.flatMap((r) => r.note ?? [])`; one written `(x): T => ...` gives a list.
+  A list that holds lists beside single values, `(string | string[])[]`, is
+  opened with `xs.flatMap((x) => x)`.
 - `new Array(n).fill(x)` is a list of `n` places that each hold `x`, and
   `Array.from({ length: n }, (_, i) => ...)` calls the function for each place,
   an arrow or the name of a function,
@@ -3018,8 +3020,19 @@ export function pixels(size: keyof typeof PIXELS): i64 {
   what an arrow gives: for `function find<V>(all: [string, V][], key:
   string)`, `find([["a", 1], ["b", 2]], "b")` and `find(rows.map((r) =>
   [r.id, r]), "x")` need no types written.
-- A tuple is not a list: it has no `map`, `for...of` or `...t`. It crosses to
-  the host as a tuple, see
+- Where only reading is asked, a tuple is read as a list of its values: in
+  `for (const x of t)`, `[...t]`, `Math.max(...t)` and `new Set(t)`, and by the
+  methods that leave a list as it is, `t.map(f)`, `t.join()`, `t.includes(x)`,
+  `t.reduce(f, 0)`. Values of several kinds give a list of a union,
+  `(string | i64)[]`, and a whole number beside a `number` becomes one. A
+  method that would have to keep it as a list, `flatMap`, `findLast`,
+  `reduceRight` or `entries`, takes a copy, `[...t].entries()`.
+- `t[i]` with a place that is worked out gives such a value or `null`, as a
+  list does. `const [first, ...rest] = t` makes `rest` a tuple of the others.
+- `xs.map(f) as [i64, i64]` makes a tuple of a new list, and stops the program
+  when the list has another number of values. A list that has a name is copied,
+  `[...xs] as [i64, i64]`, since a tuple is kept in another form than a list.
+- A tuple crosses to the host as a tuple, see
   [Values that cross to the host](#values-that-cross-to-the-host).
 
 ```ts example
@@ -3043,13 +3056,17 @@ export function run(n: i64): string {
   const [low, high] = span([1, 2.5, n]);
   const found = find(entries, "b")?.count ?? 0;
   const size = find([["small", 1], ["large", 10]], "large") ?? 0;
-  return `${found} ${size} ${high - low}`;
+  const color: [i64, i64, i64] = [n, 128, 255];
+  const half = color.map((part) => idiv(part, 2)) as [i64, i64, i64];
+  return `${found} ${size} ${high - low} ${half.join()}`;
 }
 ```
 
 ### `tuple-values`
 
-A tuple is written with each of its values in order, as many as its type has.
+A tuple is written with each of its values in order, as many as its type has,
+and keeps them there: `push` would change how many there are, and `sort`
+moves them, so both ask for a list, `T[]`, or for a copy, `[...t].sort()`.
 
 ```ts reject tuple-values
 export function size(w: i64, h: i64): i64 {
@@ -3068,20 +3085,22 @@ export function size(w: i64, h: i64): i64 {
 ### `tuple-index`
 
 Each value of a tuple has its own type, so the compiler must know which one is
-read: `t[0]` with a number written in place, one the tuple has. Values that
-are read by a counted place share one type, and belong in a list.
+set: `t[0] = x` with a number written in place, one the tuple has. Values that
+are set by a counted place share one type, and belong in a list.
 
 ```ts reject tuple-index
-export function pick(i: i64): i64 {
+export function raise(i: i64): i64 {
   const steps: [i64, i64, i64] = [1, 5, 10];
-  return steps[i];
+  steps[i] = 20;
+  return steps[0];
 }
 ```
 
 ```ts fix tuple-index
-export function pick(i: i64): i64 {
+export function raise(i: i64): i64 {
   const steps: i64[] = [1, 5, 10];
-  return steps[i] ?? 0;
+  steps[i] = 20;
+  return steps[0]!;
 }
 ```
 

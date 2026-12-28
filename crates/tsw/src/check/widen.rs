@@ -1,5 +1,6 @@
 use oxc_ast::ast::{
-    ArrayExpressionElement, BindingIdentifier, CallExpression, Expression, ObjectPropertyKind,
+    ArrayExpressionElement, BindingIdentifier, CallExpression, Expression, NewExpression,
+    ObjectPropertyKind,
 };
 use oxc_semantic::SymbolId;
 use oxc_span::{GetSpan, Span};
@@ -102,6 +103,25 @@ fn made_in<'s>(make: &'s Expression<'s>, path: &[Step]) -> Option<(&'s Expressio
     }
 }
 
+fn makes(n: &NewExpression<'_>, class: &str) -> bool {
+    let named = matches!(unparen(&n.callee), Expression::Identifier(id) if id.name == class);
+    named && n.type_arguments.is_none()
+}
+
+fn map_part(method: &str, path: &[Step]) -> Option<Vec<Step>> {
+    let of = |place: &str, rest: &[Step]| {
+        let pair = [Step::Element, Step::Field(place.to_owned())];
+        Some([&pair, rest].concat())
+    };
+    match (method, path) {
+        ("get", rest) => of("1", rest),
+        ("values", [Step::Element, rest @ ..]) => of("1", rest),
+        ("keys", [Step::Element, rest @ ..]) => of("0", rest),
+        ("entries", path) => Some(path.to_vec()),
+        _ => None,
+    }
+}
+
 impl<'s> Check<'s> {
     fn places(
         &self,
@@ -181,6 +201,9 @@ impl<'s> Check<'s> {
                 let (e, path) = self.made_by(c, path)?;
                 go(e, &path)
             }
+            (Expression::NewExpression(n), Step::Element) if makes(n, "Map") || makes(n, "Set") => {
+                go(n.arguments.first()?.as_expression()?, path)
+            }
             _ => None,
         }
     }
@@ -193,6 +216,9 @@ impl<'s> Check<'s> {
         let Expression::StaticMemberExpression(m) = unparen(&c.callee) else {
             return None;
         };
+        if self.is_map(&m.object) {
+            return Some((&m.object, map_part(m.property.name.as_str(), path)?));
+        }
         let mut buf = vec![];
         let from_new = matches!(unparen(&m.object), Expression::NewExpression(_));
         let arg = |i: usize| c.arguments.get(i).and_then(|a| a.as_expression());
@@ -221,6 +247,24 @@ impl<'s> Check<'s> {
             "map" => made_in(arg(0)?, path),
             _ => None,
         }
+    }
+
+    fn is_map(&self, e: &'s Expression<'s>) -> bool {
+        let mut e = unparen(e);
+        for _ in 0..MAX_DEPTH {
+            e = match e {
+                Expression::NewExpression(n) => return makes(n, "Map"),
+                Expression::Identifier(id) => {
+                    let from = self.symbol(id).and_then(|sym| self.origin(sym));
+                    match from.filter(|from| from.path.is_empty()) {
+                        Some(from) => unparen(from.at),
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            };
+        }
+        false
     }
 
     fn origin(&self, sym: SymbolId) -> Option<&Origin<'s>> {

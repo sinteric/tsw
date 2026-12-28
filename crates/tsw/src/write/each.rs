@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use crate::ir::{Back, Each, EachOp, Target, Walked};
+use crate::ir::{Back, Each, EachOp, Listed, Target, Walked};
 use crate::layout::ma;
 use crate::types::Ty;
 
@@ -11,10 +11,15 @@ use super::calm::back_may_change_lists;
 use super::stmt::element;
 
 #[derive(Clone, Copy)]
-struct List {
-    at: u32,
+struct List<'c> {
+    over: Over<'c>,
     n: u32,
-    shrinks: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Over<'c> {
+    List { at: u32, shrinks: bool },
+    Tuple(&'c Listed),
 }
 
 struct Walk {
@@ -90,7 +95,7 @@ impl<'c> Out<'c> {
         own
     }
 
-    fn walk_open(&mut self, list: List, from: i32, el: &Ty) -> Walk {
+    fn walk_open(&mut self, list: List<'c>, from: i32, el: &Ty) -> Walk {
         let i = self.tmp(ValType::I32);
         let x = self.new_local(el);
         let at = self.tmp(ValType::I64);
@@ -106,20 +111,53 @@ impl<'c> Out<'c> {
         ] {
             self.e(op);
         }
-        if list.shrinks {
+        if let Over::List { at, shrinks: true } = list.over {
             self.e(I::LocalGet(i));
-            self.e(I::LocalGet(list.at));
+            self.e(I::LocalGet(at));
             self.e(I::I32Load(ma(0, 2)));
             self.e(I::I32GeU);
             self.e(I::BrIf(1));
         }
-        self.slot_addr(list.at, i, el);
-        self.load(el, 0);
-        self.set_vals(x, el);
         self.e(I::LocalGet(i));
         self.e(I::I64ExtendI32U);
         self.e(I::LocalSet(at));
+        match list.over {
+            Over::List { at, .. } => {
+                self.slot_addr(at, i, el);
+                self.load(el, 0);
+            }
+            Over::Tuple(l) => self.read_at(l, at),
+        }
+        self.set_vals(x, el);
         Walk { i, x, at }
+    }
+
+    pub(crate) fn read_at(&mut self, l: &'c Listed, at: u32) {
+        self.e(I::LocalGet(at));
+        self.set_local(l.at);
+        self.expr(&l.read);
+    }
+
+    fn over(&mut self, each: &'c Each) -> Over<'c> {
+        if let Some(l) = each.list.kind.as_listed() {
+            self.stmts(&l.first);
+            return Over::Tuple(l);
+        }
+        let at = self.held_list(&each.list);
+        let shrinks = back_may_change_lists(each);
+        Over::List { at, shrinks }
+    }
+
+    fn count_over(&mut self, over: Over<'c>) -> u32 {
+        match over {
+            Over::List { at, .. } => self.count_of(at),
+            Over::Tuple(l) => {
+                let n = self.tmp(ValType::I32);
+                self.e(I::I32Const(l.count as i32));
+                self.e(I::LocalSet(n));
+                n
+            }
+        }
     }
 
     fn walk_close(&mut self, w: &Walk) {
@@ -159,7 +197,7 @@ impl<'c> Out<'c> {
             self.sort(each, el);
             return;
         }
-        let at = self.held_list(&each.list);
+        let over = self.over(each);
         let held = self.hold(&each.back);
         let first = each.start.as_ref().map(|x| {
             self.expr(x);
@@ -167,11 +205,8 @@ impl<'c> Out<'c> {
             self.set_vals(acc, ty);
             acc
         });
-        let list = List {
-            at,
-            n: self.count_of(at),
-            shrinks: back_may_change_lists(each),
-        };
+        let n = self.count_over(over);
+        let list = List { over, n };
         let from = i32::from(each.op == EachOp::Reduce && first.is_none());
         let acc = first.unwrap_or_else(|| self.start_each(each.op, &list, el, ty));
         let w = self.walk_open(list, from, el);
@@ -206,7 +241,8 @@ impl<'c> Out<'c> {
             }
         }
         self.walk_close(&w);
-        if list.shrinks && each.op == EachOp::Map {
+        let shrinks = matches!(list.over, Over::List { shrinks: true, .. });
+        if shrinks && each.op == EachOp::Map {
             self.e(I::LocalGet(acc));
             self.e(I::LocalGet(w.i));
             self.e(I::I32Store(ma(0, 2)));
@@ -214,7 +250,7 @@ impl<'c> Out<'c> {
         self.get_vals(acc, ty);
     }
 
-    fn start_each(&mut self, op: EachOp, list: &List, el: &Ty, ty: &Ty) -> u32 {
+    fn start_each(&mut self, op: EachOp, list: &List<'c>, el: &Ty, ty: &Ty) -> u32 {
         let n = list.n;
         let made = match op {
             EachOp::Map => Some(self.new_array(element(ty), n, n)),
@@ -235,11 +271,7 @@ impl<'c> Out<'c> {
             EachOp::Reduce => {
                 self.e(I::LocalGet(n));
                 self.stop_if_zero();
-                let zero = self.tmp(ValType::I32);
-                self.e(I::I32Const(0));
-                self.e(I::LocalSet(zero));
-                self.slot_addr(list.at, zero, el);
-                self.load(el, 0);
+                self.first_of(list.over, el);
                 self.coerce(el, ty);
             }
             _ => {
@@ -251,6 +283,24 @@ impl<'c> Out<'c> {
         let acc = self.new_local(ty);
         self.set_vals(acc, ty);
         acc
+    }
+
+    fn first_of(&mut self, over: Over<'c>, el: &Ty) {
+        match over {
+            Over::List { at, .. } => {
+                let zero = self.tmp(ValType::I32);
+                self.e(I::I32Const(0));
+                self.e(I::LocalSet(zero));
+                self.slot_addr(at, zero, el);
+                self.load(el, 0);
+            }
+            Over::Tuple(l) => {
+                let zero = self.tmp(ValType::I64);
+                self.e(I::I64Const(0));
+                self.e(I::LocalSet(zero));
+                self.read_at(l, zero);
+            }
+        }
     }
 
     fn keep_if(&mut self, acc: u32, x: u32, el: &Ty, to: &Ty) {

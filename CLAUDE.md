@@ -254,7 +254,11 @@ ready and throws in its `[result]` import.
     `...(note && { note })`. `Check::this_type` is the class that `this` names
     as a type.
     A tuple is a struct whose `Shape` is `Tuple`, with fields `0`, `1`, ..;
-    `check/tuples.rs` checks its literals and indexes. `check/keyed.rs` checks
+    `check/tuples.rs` checks its literals and indexes, and `check/tuple_lists.rs`
+    reads one as a list: `tuple_as_list` makes a list of its values, and for a
+    loop or a callback `Kind::Listed` says how one value is read from the tuple
+    by its place, so that a change made in the loop is seen and no list is made.
+    It also makes a tuple of a new list for `as` (`list_as_tuple`). `check/keyed.rs` checks
     `p[key]` on an object, whose key names one of its fields: it reads each
     field that the key may name (`Kind::Keyed`), or sets one of a type that
     they share (`Place::Keyed`), and `write/keyed.rs` writes the choice. `Ty::Open` stands only
@@ -1266,6 +1270,16 @@ that `crates/harness/package-lock.json` pins.
   finds from them, a list checked twice leaving no function behind, `as
   const`, and one that crosses to the host. `tests/corpus/tuples.ts` runs them against
   Node, and generated object types have tuple fields.
+- `crates/tsw/tests/tuple_lists.rs`: what a tuple refuses as a list, the fixes
+  that copy, a new list given as a tuple with `as`, and a number in a new `Map`
+  or `Set` that becomes a `number` only where it must.
+  `crates/tsw-host/tests/tuple_lists.rs`: on wasmi and on wasmtime, tuples read
+  as lists in a kept function and around an `await` with a compaction, the place
+  of a stop where a list has another count, and the memory of a loop.
+  `tests/corpus/tuple_lists.ts`, `tests/corpus/tuple_waits.ts`,
+  `tests/corpus/wider_maps.ts` and `tests/corpus/mixed_flat.ts` run them against
+  Node, and so do the generated object types
+  (`crates/harness/src/generator/objects/pairs.rs`).
 - `crates/tsw/tests/collections.rs`: the errors and fixes of `Map` and `Set`,
   what a key may be, constant ones and the size of a module that reads one.
   `crates/tsw-host/tests/collections.rs`: on wasmi and on wasmtime, a kept

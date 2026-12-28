@@ -366,7 +366,7 @@ impl<'s> Check<'s> {
         )
     }
 
-    fn met(&mut self, a: &Ty, b: &Ty) -> Option<Ty> {
+    pub(crate) fn met(&mut self, a: &Ty, b: &Ty) -> Option<Ty> {
         let (Some((x, r)), Some((y, s))) = (self.t.tuple(a), self.t.tuple(b)) else {
             if let (Some(m), Some(n)) = (a.num(), b.num()) {
                 return mixed(m, n).map(Ty::Num);
@@ -391,7 +391,7 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn tuple_index(&mut self, on: &Ty, e: &'s Expression<'s>) -> C<f64> {
-        let at = self.expr_as(e, &Ty::I64)?;
+        let at = self.list_place(e)?;
         if let Some([Value::Num(i)]) = at.known.as_ref().map(|k| &k.vals[..]) {
             return Ok(f64::from_bits(*i));
         }
@@ -399,7 +399,7 @@ impl<'s> Check<'s> {
             unparen(e).span(),
             INDEX_RULE,
             format!(
-                "{} is a tuple, and each of its values has its own type: read one with a number written in place, `t[0]`, or name them, `const [a, b] = t`",
+                "{} is a tuple, and each of its values has its own type: set one with a number written in place, `t[0] = x`",
                 self.name(on)
             ),
         )

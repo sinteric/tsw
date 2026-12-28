@@ -84,6 +84,15 @@ fn two_names<'s>(p: &'s BindingPattern<'s>) -> Option<Vec<Option<&'s BindingPatt
     ap.elements.iter().map(one).collect()
 }
 
+fn part_origin<'s>(code: &'s Expression<'s>, part: &str) -> Origin<'s> {
+    let whole = Origin::of(code).element();
+    match part {
+        "_first" => whole.field("0"),
+        "_second" => whole.field("1"),
+        _ => whole,
+    }
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn free_name(&self, n: &str) -> bool {
         !(self.gtypes.contains_key(n)
@@ -395,7 +404,7 @@ impl<'s> Check<'s> {
         let mut asked = vec![];
         for part in parts {
             let x = self.part_of(&own, part, at(), span)?;
-            asked.push(Given::new(Fact::of(&x), Origin::of(code).element()));
+            asked.push(Given::new(Fact::of(&x), part_origin(code, part)));
             given.push(x);
         }
         let back = self.back(f, &asked, None, Goal::Nothing, span)?.back;
@@ -493,7 +502,7 @@ impl<'s> Check<'s> {
             let mut body = vec![];
             for ((name, part, _), frozen) in given.iter().zip(&frozen) {
                 let r = s.part_of(&own, part, at(), span).and_then(|x| {
-                    let from = From::part(x, *frozen);
+                    let from = From::item(x, part_origin(&f.right, part), *frozen);
                     s.bind(name, from, Holds::of(mutable), &mut body)
                 });
                 s.told(r);
