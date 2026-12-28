@@ -69,6 +69,10 @@ impl<'s> Check<'s> {
             }
             Some(Name::Lam(j)) => {
                 let deeper = self.frames.split_off(at);
+                let way = match (way, self.way_at(span)) {
+                    (Way::ToHost, _) | (_, Way::ToHost) => Way::ToHost,
+                    _ => Way::Leaves,
+                };
                 let made = self
                     .lam_fn_ty(j, None, span)
                     .and_then(|k| self.lam_value(j, k, way, span));
@@ -99,7 +103,7 @@ impl<'s> Check<'s> {
         let unset = v.unset.filter(|_| !parent.flow.is_filled(v.id));
         let start = self.frames[at].closure.as_ref().map_or(0, |c| c.start);
         if v.mutable && v.last >= start {
-            if way != Way::Shares || !l.cell {
+            if !way.shares() || !l.cell {
                 let name = self.text(span);
                 return self.stays_out(
                     at,
@@ -107,7 +111,7 @@ impl<'s> Check<'s> {
                     &format!("`{name}`, a variable that changes"),
                     "capture-const",
                     format!(
-                        "`{name}` changes: a function value that leaves its call sees a copy, so copy it into a `const` first, `const now = {name};`"
+                        "`{name}` changes, and a function that the host gets sees a copy: copy it into a `const` first, `const now = {name};`"
                     ),
                 );
             }
@@ -136,14 +140,14 @@ impl<'s> Check<'s> {
             }
             _ => whole,
         };
-        let leaves = way == Way::Leaves;
-        let ty = if leaves { x.ty.deep() } else { x.ty.clone() };
+        let copies = !way.shares();
+        let ty = if copies { x.ty.deep() } else { x.ty.clone() };
         let known = known.or_else(|| v.known.clone()).or(x.known.clone());
         Ok(Var {
             id: self.captured(at, ty, Src::Value(x)),
             mutable: false,
             ro_init: None,
-            frozen: leaves || v.frozen,
+            frozen: copies || v.frozen,
             known,
             unset: None,
             ..v.clone()
@@ -167,13 +171,13 @@ impl<'s> Check<'s> {
         let Some(outer) = self.find_this(at - 1, span)? else {
             return Ok(None);
         };
-        if way != Way::Shares {
+        if !way.shares() {
             return self.stays_out(
                 at,
                 span,
                 "`this`",
                 "no-capture-this",
-                "a function value that leaves its call does not use `this`: copy what it needs first, `const s = this.step;`"
+                "a function that the host gets does not use `this`: copy what it needs first, `const s = this.step;`"
                     .to_owned(),
             );
         }
@@ -197,7 +201,7 @@ impl<'s> Check<'s> {
         let c = c.expect("only a closure captures");
         let note = c.why.map_or(String::new(), |s| {
             format!(
-                " (the function leaves its call on {})",
+                " (the host gets the function on {})",
                 self.line(s, span.start)
             )
         });
@@ -209,7 +213,7 @@ impl<'s> Check<'s> {
             named,
             "local-function-stays",
             format!(
-                "`{name}` uses {what}, so it can only stay in its call, and here it leaves it: copy what `{name}` needs into a `const` first{note}"
+                "`{name}` uses {what}, so it stays in the program, and here the host gets it: copy what `{name}` needs into a `const` first{note}"
             ),
         )
     }
@@ -245,8 +249,11 @@ impl<'s> Check<'s> {
         Ok(own)
     }
 
-    fn ref_way(&self, span: Span) -> Way {
-        if self.sharing.shared_refs.contains(&span.start) {
+    fn way_at(&self, span: Span) -> Way {
+        let at = &span.start;
+        if self.sharing.to_host.contains(at) {
+            Way::ToHost
+        } else if self.sharing.shared.contains(at) && !self.sharing.left.contains(at) {
             Way::Shares
         } else {
             Way::Leaves
@@ -255,14 +262,14 @@ impl<'s> Check<'s> {
 
     pub(crate) fn local_fn_value(&mut self, j: usize, span: Span) -> C<Expr> {
         let k = self.lam_fn_ty(j, None, span)?;
-        self.lam_value(j, k, self.ref_way(span), span)
+        self.lam_value(j, k, self.way_at(span), span)
     }
 
     fn lam_value(&mut self, j: usize, k: usize, way: Way, at: Span) -> C<Expr> {
         let def = &self.fr().fns[j];
         let (code, flow) = (def.code, def.flow.clone());
         let now = std::mem::replace(&mut self.f().flow, flow);
-        let named = (way == Way::Leaves).then_some(at);
+        let named = (way != Way::Shares).then_some(at);
         let made = self.lift(Lift {
             code,
             me: None,
@@ -295,7 +302,7 @@ impl<'s> Check<'s> {
         match self.lookup(id)? {
             Some(Name::Lam(j)) => {
                 let own = self.lam_fn_ty(j, Some(k), id.span)?;
-                let x = self.lam_value(j, own, self.ref_way(id.span), id.span)?;
+                let x = self.lam_value(j, own, self.way_at(id.span), id.span)?;
                 Ok(Some(self.adapted(x, &Ty::Fn(k))))
             }
             Some(Name::Gen(_)) => generic_value(n, id.span),
@@ -352,7 +359,7 @@ impl<'s> Check<'s> {
             me: me.and_then(|b| b.symbol_id.get()),
             ret: (!open).then(|| sig.ret.clone()),
             sig,
-            way: self.arrow_way(code),
+            way: self.way_at(code.span()),
             named: me.filter(|_| again).map(|b| b.span),
             at: code.span(),
             goal: Goal::Value,
@@ -395,7 +402,7 @@ impl<'s> Check<'s> {
             me: None,
             sig,
             ret,
-            way: self.arrow_way(code),
+            way: self.way_at(code.span()),
             named: None,
             at: code.span(),
             goal: Goal::Value,
@@ -551,20 +558,12 @@ impl<'s> Check<'s> {
             me: me.and_then(|b| b.symbol_id.get()),
             ret: Some(sig.ret.clone()),
             sig,
-            way: self.arrow_way(code),
+            way: self.way_at(code.span()),
             named: None,
             at: code.span(),
             goal,
         })?;
         Ok(self.adapted(x, &Ty::Fn(k)))
-    }
-
-    fn arrow_way(&self, code: Code<'s>) -> Way {
-        if self.sharing.shared.contains(&code.span().start) {
-            Way::Shares
-        } else {
-            Way::Leaves
-        }
     }
 
     pub(crate) fn async_fits(&self, code: Code<'s>, k: usize) -> C<()> {
@@ -649,9 +648,9 @@ impl<'s> Check<'s> {
     }
 
     fn lift(&mut self, l: Lift<'s>) -> C<Expr> {
-        let func = self.reserve(Rc::new(l.sig.clone()));
         let at = l.at;
         if self.in_const && l.ret.as_ref().is_some_and(|t| !self.t.open(t)) {
+            let func = self.reserve(Rc::new(l.sig.clone()));
             let ty = Ty::Fn(self.t.fn_index(l.sig.clone()));
             self.push_job(func, Work::Value(Box::new(l)));
             return Ok(Expr::new(Kind::Closure(func), ty, at));
@@ -660,9 +659,42 @@ impl<'s> Check<'s> {
             return asked_early(at);
         }
         let outer = std::mem::replace(&mut self.in_const, false);
-        let made = self.value_code(func, l);
+        let made = match l.way {
+            Way::Leaves => self.lift_leaving(l),
+            _ => self.lift_as(l),
+        };
         self.in_const = outer;
-        let made = made?;
+        made
+    }
+
+    fn lift_leaving(&mut self, l: Lift<'s>) -> C<Expr> {
+        let key = (l.code.span().start, l.sig.clone(), l.ret.clone());
+        self.leaving += 1;
+        let copies = match self.changing.contains(&key) {
+            true => None,
+            false => self.tried(|s| s.lift_as(l.clone())),
+        };
+        let made = match copies {
+            Some(x) => Ok(x),
+            None => {
+                self.changing.push(key);
+                self.lift_as(Lift {
+                    way: Way::Changes,
+                    ..l
+                })
+            }
+        };
+        self.leaving -= 1;
+        if self.leaving == 0 {
+            self.changing.clear();
+        }
+        made
+    }
+
+    fn lift_as(&mut self, l: Lift<'s>) -> C<Expr> {
+        let func = self.reserve(Rc::new(l.sig.clone()));
+        let at = l.at;
+        let made = self.value_code(func, l)?;
         let ty = Ty::Fn(self.t.fn_index((*self.sigs[func]).clone()));
         self.done[func] = Some(made);
         Ok(Expr::new(Kind::Closure(func), ty, at))
@@ -722,7 +754,11 @@ impl<'s> Check<'s> {
         let made = Func {
             name: "function value".to_owned(),
             span: code.span(),
-            shape: Shape::Value { ty, caps },
+            shape: Shape::Value {
+                ty,
+                caps,
+                changes: way == Way::Changes,
+            },
             locals: fr.locals,
             lams: fr.lams,
             params,

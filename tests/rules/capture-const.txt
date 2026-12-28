@@ -1,1 +1,1 @@
-5:15: `count` changes: a function value that leaves its call sees a copy, so copy it into a `const` first, `const now = count;` (the function leaves its call on line 5) [capture-const]
+5:15: `count` changes, and a function that the host gets sees a copy: copy it into a `const` first, `const now = count;` (the host gets the function on line 5) [capture-const]

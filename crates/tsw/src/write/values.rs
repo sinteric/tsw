@@ -4,7 +4,9 @@ use wasm_encoder::{BlockType, Function as WFunction, Instruction as I, ValType};
 
 use crate::check::kept_in_env;
 use crate::ir::{Capture, Expr, FuncId, Shape, Src, Target};
-use crate::layout::{ENV_TID, F_ALLOC, F_THAW, ma};
+use crate::layout::{CHANGES, ENV_MARK, ENV_TID, F_ALLOC, F_THAW, G_SITE, ma};
+use crate::runtime::first_with_place;
+use crate::sites::TrapKind;
 use crate::types::{Ro, Ty};
 
 use super::Out;
@@ -27,8 +29,76 @@ impl<'c> Out<'c> {
         }
     }
 
+    fn changes(&self, f: FuncId) -> bool {
+        matches!(self.func(f).shape, Shape::Value { changes: true, .. })
+    }
+
+    fn mark_of(&mut self, f: FuncId, copied: &[u32]) {
+        if self.changes(f) {
+            let (site, _) = self.site(self.cur_span, TrapKind::Changes);
+            self.code.extend(site);
+            self.e(I::I32Const(CHANGES));
+            self.e(I::I32Or);
+            return;
+        }
+        let mark = self.tmp(ValType::I32);
+        self.e(I::I32Const(0));
+        self.e(I::LocalSet(mark));
+        for at in copied {
+            self.if_own_fn(*at);
+            self.e(I::LocalGet(*at));
+            self.e(I::I32Load(ma(ENV_MARK, 2)));
+            self.e(I::I32Const(0));
+            self.e(I::I32LtS);
+            self.e(I::If(BlockType::Empty));
+            self.e(I::LocalGet(*at));
+            self.e(I::I32Load(ma(ENV_MARK, 2)));
+            self.e(I::LocalSet(mark));
+            self.e(I::End);
+            self.e(I::End);
+        }
+        self.e(I::LocalGet(mark));
+    }
+
+    fn if_own_fn(&mut self, f: u32) {
+        self.e(I::LocalGet(f));
+        self.e(I::I32Const(3));
+        self.e(I::I32And);
+        self.e(I::I32Eqz);
+        self.e(I::If(BlockType::Empty));
+    }
+
+    pub(crate) fn pass_out(&mut self, f: u32) {
+        if !self.any_changes {
+            return;
+        }
+        let placed = !self.in_library && !self.cur_span.is_empty();
+        let (site, _) = self.site(self.cur_span, TrapKind::Changes);
+        self.if_own_fn(f);
+        self.e(I::LocalGet(f));
+        self.e(I::I32Load(ma(ENV_MARK, 2)));
+        self.e(I::I32Const(0));
+        self.e(I::I32LtS);
+        self.e(I::If(BlockType::Empty));
+        self.code.extend(site.clone());
+        if !placed {
+            let at = self.tmp(ValType::I32);
+            self.e(I::LocalTee(at));
+            self.e(I::LocalGet(f));
+            self.e(I::I32Load(ma(ENV_MARK, 2)));
+            self.code.extend(first_with_place(at));
+        }
+        self.code.extend([I::GlobalSet(G_SITE), I::Unreachable]);
+        self.e(I::End);
+        self.e(I::LocalGet(f));
+        self.code.extend(site);
+        self.e(I::I32Store(ma(ENV_MARK, 2)));
+        self.e(I::End);
+    }
+
     pub(crate) fn closure(&mut self, f: FuncId) {
         let mut copied = vec![];
+        let mut fns = vec![];
         for c in self.caps(f) {
             match &c.src {
                 Src::Me => {}
@@ -38,6 +108,7 @@ impl<'c> Out<'c> {
                     let at = self.new_local(&x.ty);
                     self.set_vals(at, &x.ty);
                     copied.extend((at..).zip(x.ty.vals()));
+                    fns.extend(matches!(x.ty.there(), Ty::Fn(_) | Ty::Method(_)).then_some(at));
                 }
             }
         }
@@ -49,10 +120,10 @@ impl<'c> Out<'c> {
         self.e(I::LocalTee(env));
         self.e(I::I32Const(slot));
         self.e(I::I32Store(ma(0, 2)));
-        if self.func(f).asy {
+        if self.any_changes {
             self.e(I::LocalGet(env));
-            self.e(I::I32Const(slot + 1));
-            self.e(I::I32Store(ma(4, 2)));
+            self.mark_of(f, &fns);
+            self.e(I::I32Store(ma(ENV_MARK, 2)));
         }
         for (k, (at, v)) in (1..).zip(copied) {
             self.e(I::LocalGet(env));
@@ -302,7 +373,9 @@ impl<'c> Out<'c> {
         self.go_on_in(slots.sub, |s| {
             s.frame_i32(slots.sub);
             s.frame_i32(slots.func);
-            s.e(I::I32Load(ma(4, 2)));
+            s.e(I::I32Load(ma(0, 2)));
+            s.e(I::I32Const(1));
+            s.e(I::I32Add);
             s.e(I::CallIndirect {
                 type_index,
                 table_index: 0,

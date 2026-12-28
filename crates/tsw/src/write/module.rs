@@ -204,7 +204,7 @@ impl Out<'_> {
         for f in &runtime::string_fns(fb) {
             code.function(f);
         }
-        for f in &runtime::hold_fns(fb) {
+        for f in &runtime::hold_fns(fb, self.any_changes) {
             code.function(f);
         }
         for f in &strops::bodies(fb) {

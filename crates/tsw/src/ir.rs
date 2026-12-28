@@ -48,8 +48,16 @@ pub(crate) struct Local {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Way {
-    Leaves,
     Shares,
+    Leaves,
+    ToHost,
+    Changes,
+}
+
+impl Way {
+    pub(crate) fn shares(self) -> bool {
+        matches!(self, Way::Shares | Way::Changes)
+    }
 }
 
 pub(crate) enum Src {
@@ -67,10 +75,19 @@ pub(crate) enum Shape {
     Plain,
     Constant,
     Through,
-    Ctor { this: LocalId },
-    Value { ty: usize, caps: Vec<Capture> },
+    Ctor {
+        this: LocalId,
+    },
+    Value {
+        ty: usize,
+        caps: Vec<Capture>,
+        changes: bool,
+    },
     Steps(usize),
-    Named { ty: usize, target: Target },
+    Named {
+        ty: usize,
+        target: Target,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

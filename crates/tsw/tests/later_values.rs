@@ -194,9 +194,10 @@ fn a_parameter_changes_and_what_else_keeps_its_value_does_not() {
             &["4:10 index-is-nullable"],
         ),
         (
-            "function last(a: () => i64, b: () => i64): () => i64 { a = b; return a; }",
-            "let c = 0;\nconst g = last(() => 1, () => c);\nc += 1;\nreturn g();",
-            &["4:31 capture-const"],
+            "declare function later(f: () => i64): void;
+function last(a: () => i64, b: () => i64): void { a = () => 2; later(b); }",
+            "let c = 0;\nlast(() => 1, () => c);\nc += 1;\nreturn c;",
+            &["5:21 capture-const"],
         ),
     ]);
 }

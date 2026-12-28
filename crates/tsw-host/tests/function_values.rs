@@ -238,7 +238,7 @@ export async function go(): Promise<i64> {
 }
 
 #[test]
-fn a_let_cannot_leave_its_call() {
+fn a_let_cannot_go_to_the_host() {
     let msg = refused(&format!(
         "{DECLS}export function go(v: i64): i64 {{
   let count: i64 = v;
@@ -246,8 +246,8 @@ fn a_let_cannot_leave_its_call() {
     count = count + x;
     return count;
   }};
-  const ops: Op[] = [bump];
-  return ops.length;
+  later(bump);
+  return count;
 }}
 "
     ));

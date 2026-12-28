@@ -26,10 +26,11 @@ pub enum TrapKind {
     Thrown,
     Whole,
     Deep,
+    Changes,
 }
 
 impl TrapKind {
-    const ALL: [TrapKind; 12] = [
+    const ALL: [TrapKind; 13] = [
         TrapKind::Overflow,
         TrapKind::Divide,
         TrapKind::Shift,
@@ -42,6 +43,7 @@ impl TrapKind {
         TrapKind::Thrown,
         TrapKind::Whole,
         TrapKind::Deep,
+        TrapKind::Changes,
     ];
 
     pub fn message(self) -> &'static str {
@@ -59,6 +61,9 @@ impl TrapKind {
             TrapKind::Whole => "a place in a list or a text, or a count, is not a whole number",
             TrapKind::Deep => {
                 "a value for the host is nested more than 128 deep, or it holds itself"
+            }
+            TrapKind::Changes => {
+                "a function for the host uses variables that change, and such a function stays in the program"
             }
         }
     }

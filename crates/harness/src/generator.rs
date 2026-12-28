@@ -4,6 +4,7 @@ mod dates;
 mod errors;
 mod forms;
 mod json;
+mod keepers;
 mod kinds;
 mod lists;
 mod maps;
@@ -19,6 +20,7 @@ mod unknown;
 
 pub use dates::generate_dates;
 pub use json::generate_json;
+pub use keepers::generate_keepers;
 pub use kinds::generate_kinds;
 pub use maps::generate_maps;
 pub use members::generate_members;

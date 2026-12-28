@@ -5217,25 +5217,67 @@ each(xs, (x) => {
 ```
 
 A function **leaves its call** when it is stored anywhere but a local `const`,
-returned, put in a field or an array, handed to the host, or passed to a
-parameter that lets it leave. Then it copies the variables and parameters it
-uses when it is made, and inside it they are readonly all the way down, as they
-are for a function the host keeps (see
-[`no-change-captured`](#no-change-captured) and
-[`kept-reads-only`](#kept-reads-only)). It does not use a variable or a
-parameter that changes later ([`capture-const`](#capture-const)), `this`
+returned, put in a field or an array, or passed to a parameter that lets it
+leave. It keeps the variables it uses, `this` among them, and may change them,
+as in TypeScript. Each call of the function around it makes new ones, and so
+does each round of a loop, for a variable of the `for` too:
+
+```ts
+function counter(): () => i64 {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+const next = counter();
+next();
+next();
+```
+
+Such a function stays **inside the program**: it lives as long as the call of
+the host that made it, its awaits included. A function that the **host gets**
+copies what it uses instead, since the host may run it when that call is long
+over. It does not use a variable that changes later
+([`capture-const`](#capture-const)), `this`
 ([`no-capture-this`](#no-capture-this)) or a local function that uses one
-([`local-function-stays`](#local-function-stays)).
+([`local-function-stays`](#local-function-stays)), and what it uses is readonly
+all the way down (see [`no-change-captured`](#no-change-captured) and
+[`kept-reads-only`](#kept-reads-only)).
+
+The compiler refuses a function that breaks these rules where it sees that the
+host gets it: written in the call of a host function, given by its name, or
+passed to a parameter that goes to the host. When a function comes another way,
+out of a variable, a field or another function, the program finds out while it
+runs. It then stops at the line that gives the function to the host, or, when
+an export or a callback returns it to the host, at the function itself. So it
+does when the function is only used by the one that the host gets:
+
+```ts
+const next = counter();
+later(() => next() + 1);
+```
+
+A function that leaves its call and uses nothing that changes goes to the host
+like any other. To give the host what one of the others works out, call it
+first:
+
+```ts
+const n = next();
+later(() => n + 1);
+```
 
 The compiler sees the whole program, so it works out each parameter from the
 body of its function: a parameter lets a function leave when the body stores
-it, returns it or passes it on in a way that leaves. For `x.each(f)` it looks
+it, returns it or passes it on in a way that leaves, and the host gets it when
+the body gives it to the host. For `x.each(f)` it looks
 at the method of the class when it knows the class, from `this` or from the
 type or the `new` that the variable was declared with. Otherwise it looks at
 every method with that name, of a class or written in an object, and `f` stays
 when it stays in all of them; it leaves when a field of an object type or a
 method of the host has that name too, since the function there may be any. An
-error names the line where the function leaves.
+error names the line where the host gets the function.
 
 Functions passed to array methods work as before:
 
@@ -5266,9 +5308,9 @@ if (late(open[0] ?? first)) { ... }
 - A local value or parameter with the name of a top-level function hides
   it: `load()` where `load` is an `i64` is an error, as in TypeScript, and
   so is `await load()` where `load` is a local function.
-- A function that leaves reads the variables it names where it is made: an
-  inner variable with the same name where it is stored or handed over does
-  not change it.
+- A function reads the variables it names where it is written: an inner
+  variable with the same name where it is stored or handed over does not
+  change it.
 - `sort` and `toSorted` take a function that compares two elements, such as
   `(a, b) => a - b`: a negative number puts `a` first, a positive one puts
   `b` first, and `0` (or `NaN`, as in JavaScript) keeps their order. The sort
@@ -5284,12 +5326,11 @@ if (late(open[0] ?? first)) { ... }
 
 ### `local-function-stays`
 
-A local function that changes a `let` variable around it can only stay in its
-call, so it is not stored, returned or kept. Make the value it needs a
-`const`, or keep the function in its call.
+A local function that uses a `let` variable around it that changes stays in the
+program, so it is not given to the host. Make the value it needs a `const`.
 
 ```ts reject local-function-stays
-type Step = () => i64;
+declare function later(f: () => i64): void;
 
 export function steps(n: i64): i64 {
   let count = n;
@@ -5297,19 +5338,19 @@ export function steps(n: i64): i64 {
     count += 1;
     return count;
   };
-  const all: Step[] = [bump];
-  return all.length;
+  later(bump);
+  return count;
 }
 ```
 
 ```ts fix local-function-stays
-type Step = () => i64;
+declare function later(f: () => i64): void;
 
 export function steps(n: i64): i64 {
   const start = n;
   const next = (): i64 => start + 1;
-  const all: Step[] = [next];
-  return all.length;
+  later(next);
+  return start;
 }
 ```
 
@@ -5568,8 +5609,7 @@ calls only the functions its own host gives (see
 - Pass any function value: an arrow, a local function, a top-level function's
   name, a host function's name, or a value held in a variable, a field or an
   array. The parameter types come from the declaration, so `(x) => ...` needs
-  no type. A function handed to the host leaves its call (see
-  [Function values](#function-values)).
+  no type.
 - The host may run the function while the call is still running, as
   `applyNow` does, or keep it and run it later, as `onPaid` does.
 - The function keeps a copy of each value it uses from around it, as the value
@@ -5581,6 +5621,13 @@ calls only the functions its own host gives (see
   it uses is a `readonly T[]` there and an object a `Readonly<T>`, and it
   passes them on only to places declared that way. A host's parameters are
   (see [Values that cross to the host](#values-that-cross-to-the-host)).
+- The compiler refuses a function that breaks these two rules where it sees it
+  go to the host. One that it does not see, because it comes out of a variable,
+  a field, a list or a call, stops the program (see
+  [Function values](#function-values)), whether it is given alone, inside a
+  record or a list, as the result of an export, or used by the function that is
+  given. The kind of the stop is "a
+  function for the host uses variables that change".
 - It can use a resource from around it and call its methods in every run. It
   keeps the resource's handle, so it does not `drop` the resource; the code
   that gave it the resource drops it once no run needs it.
@@ -5776,9 +5823,9 @@ export function show(n: i64): i64 {
 
 ### `capture-const`
 
-A function that leaves its call, such as one the host keeps, sees its copies,
-never later changes to a variable, so it only uses variables and parameters that
-do not change after it is made. Copy the value into a `const` first.
+A function that the host gets sees its copies, never later changes to a
+variable, so it only uses variables and parameters that do not change after it
+is made. Copy the value into a `const` first.
 
 ```ts reject capture-const
 declare function later(f: () => i64): void;
@@ -5805,7 +5852,7 @@ export function arm(n: i64): i64 {
 
 ### `no-change-captured`
 
-A function the host keeps changes only its copy of what it uses, and the copy
+A function the host gets changes only its copy of what it uses, and the copy
 is gone when the run ends. Return the result, or pass it to the host.
 
 ```ts reject no-change-captured
@@ -5871,8 +5918,8 @@ export function arm(n: i64): i64 {
 
 ### `no-capture-this`
 
-A function that leaves its call, such as one the host keeps, does not use
-`this`. Copy the fields it needs into `const` variables.
+A function that the host gets does not use `this`. Copy the fields it needs
+into `const` variables.
 
 ```ts reject no-capture-this
 declare function later(f: () => i64): void;

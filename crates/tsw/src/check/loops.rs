@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use oxc_ast::ast::{
-    BindingPattern, DoWhileStatement, Expression, ForOfStatement, ForStatement, ForStatementInit,
-    ForStatementLeft, WhileStatement,
+    BindingIdentifier, BindingPattern, DoWhileStatement, Expression, ForOfStatement, ForStatement,
+    ForStatementInit, ForStatementLeft, WhileStatement,
 };
 use oxc_span::{GetSpan, Span};
 
-use crate::ir::{Expr, ForOf, Kind, Loop, Stmt, StmtKind};
+use crate::ir::{Expr, ForOf, Kind, LocalId, Loop, Stmt, StmtKind};
 use crate::leaves::Set;
 use crate::types::Ty;
 
@@ -122,9 +122,15 @@ impl<'s> Check<'s> {
 
     pub(crate) fn for_stmt(&mut self, f: &'s ForStatement<'s>) -> C<StmtKind> {
         let mut out = vec![];
+        let mut renewed = vec![];
         match &f.init {
             None => {}
-            Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(v, &mut out)?,
+            Some(ForStatementInit::VariableDeclaration(v)) => {
+                self.var_decl(v, &mut out)?;
+                let names = v.declarations.iter();
+                let names = names.flat_map(|d| d.id.get_binding_identifiers());
+                renewed.extend(names.filter_map(|b| self.renewed(b)));
+            }
             Some(other) => {
                 let e = other.to_expression();
                 out.extend(self.expr_stmt(e)?);
@@ -145,7 +151,8 @@ impl<'s> Check<'s> {
                 let r = s.expr_stmt(u);
                 s.told(r)
             });
-            let step = step.unwrap_or_default();
+            let renewed = renewed.iter().map(|(id, span)| s.renew(*id, *span));
+            let step = renewed.chain(step.unwrap_or_default()).collect();
             let made = Loop {
                 test,
                 after: false,
@@ -159,6 +166,22 @@ impl<'s> Check<'s> {
             span: f.span,
         });
         Ok(StmtKind::Block(out))
+    }
+
+    fn renewed(&self, b: &BindingIdentifier<'s>) -> Option<(LocalId, Span)> {
+        let start = b.span.start;
+        self.sharing.renewed.get(&start)?;
+        let mut declared = self.fr().declared.iter().rev();
+        let (id, _) = declared.find(|(_, at)| *at == start)?;
+        Some((*id, b.span))
+    }
+
+    fn renew(&self, id: LocalId, span: Span) -> Stmt {
+        let now = Expr::new(Kind::Local(id), self.fr().locals[id].ty.clone(), span);
+        Stmt {
+            kind: StmtKind::Let(id, now),
+            span,
+        }
     }
 
     fn for_of_var(f: &'s ForOfStatement<'s>) -> C<(&'s BindingPattern<'s>, bool)> {

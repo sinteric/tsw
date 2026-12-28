@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use oxc_ast::AstKind;
@@ -24,8 +25,10 @@ pub(crate) struct Set {
 #[derive(Clone, Default)]
 pub(crate) struct Sharing {
     pub(crate) shared: HashSet<u32>,
-    pub(crate) shared_refs: HashSet<u32>,
+    pub(crate) left: HashSet<u32>,
+    pub(crate) to_host: HashSet<u32>,
     pub(crate) cells: HashSet<u32>,
+    pub(crate) renewed: HashSet<u32>,
     pub(crate) why: HashMap<u32, Span>,
     pub(crate) last: HashMap<u32, u32>,
     pub(crate) sets: Vec<Set>,
@@ -41,7 +44,71 @@ pub(crate) struct Sharing {
 enum Use {
     Stay,
     Leave(Span),
+    Host(Span),
     Into(Vec<SymbolId>, Span),
+    Inside(Vec<SymbolId>, Span),
+}
+
+#[derive(Default)]
+struct Params {
+    leave: HashMap<SymbolId, Span>,
+    to_host: HashMap<SymbolId, Span>,
+}
+
+impl Params {
+    fn judge(&self, u: &Use) -> Judged {
+        let (into, call) = match u {
+            Use::Stay => return Judged::Neither,
+            Use::Leave(s) => return Judged::Leaves(*s),
+            Use::Host(s) => return Judged::ToHost(*s),
+            Use::Into(into, call) | Use::Inside(into, call) => (into, call),
+        };
+        let mut given = into.iter().map(|p| self.to_host.get(p));
+        if let Some(Some(s)) = given.next()
+            && given.all(|s| s.is_some())
+        {
+            return Judged::ToHost(*s);
+        }
+        let left = |p| self.leave.get(p).or_else(|| self.to_host.get(p));
+        let left = into.iter().find_map(left);
+        match (left, u) {
+            (Some(s), _) => Judged::Leaves(*s),
+            (None, Use::Inside(..)) => Judged::Leaves(*call),
+            (None, _) => Judged::Stays,
+        }
+    }
+
+    fn learn(&mut self, p: SymbolId, u: &Use) -> bool {
+        let (all, s) = match self.judge(u) {
+            Judged::Stays | Judged::Neither => return false,
+            Judged::Leaves(s) => (&mut self.leave, s),
+            Judged::ToHost(s) => (&mut self.to_host, s),
+        };
+        let Entry::Vacant(at) = all.entry(p) else {
+            return false;
+        };
+        at.insert(match u {
+            Use::Into(_, call) | Use::Inside(_, call) => *call,
+            _ => s,
+        });
+        true
+    }
+}
+
+#[derive(Default)]
+struct Goes {
+    left: Option<Span>,
+    given: Option<Span>,
+}
+
+impl Goes {
+    fn learn(&mut self, j: &Judged) {
+        match j {
+            Judged::Leaves(s) => _ = self.left.get_or_insert(*s),
+            Judged::ToHost(s) => _ = self.given.get_or_insert(*s),
+            Judged::Stays | Judged::Neither => {}
+        }
+    }
 }
 
 struct Taken {
@@ -71,6 +138,7 @@ struct Walk<'a, 's> {
     fns: HashMap<NodeId, Taken>,
     by_key: HashMap<String, NodeId>,
     methods: HashMap<String, Vec<(NodeId, usize)>>,
+    of_host: HashSet<String>,
     unseen: HashSet<String>,
 }
 
@@ -84,10 +152,11 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
         fns: HashMap::new(),
         by_key: HashMap::new(),
         methods: HashMap::new(),
+        of_host: HashSet::new(),
         unseen: HashSet::new(),
     };
     w.collect_fns();
-    let leaves = w.param_leaves();
+    let params = w.params_given();
     let mut f = Found::default();
     let mut out = Sharing {
         last: last_sets(sem),
@@ -99,11 +168,19 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
         match n.kind() {
             AstKind::ArrowFunctionExpression(a) => {
                 let (at, from) = w.climb(n.id(), a.span);
-                match judge(w.use_at(at, from), &leaves) {
-                    _ if w.called_at_once(at, from) => f.todo.push(a.span),
-                    Judged::Stays => f.todo.push(a.span),
+                if w.names_const(at, from).is_some() {
+                    continue;
+                }
+                match params.judge(&w.use_at(at, from)) {
+                    _ if w.called_at_once(at, from) => f.todo.push(Todo::stays(a.span)),
+                    Judged::Stays => f.todo.push(Todo::stays(a.span)),
                     Judged::Leaves(s) => {
                         out.why.insert(a.span.start, s);
+                        f.todo.push(Todo::leaves(a.span));
+                    }
+                    Judged::ToHost(s) => {
+                        out.why.insert(a.span.start, s);
+                        out.to_host.insert(a.span.start);
                     }
                     Judged::Neither => {}
                 }
@@ -131,6 +208,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     if once {
                         out.recursive.insert(g.span.start);
                     }
+                    f.hoisted.insert(g.span.start);
                     out.needs.insert(g.span.start, w.needs(s, g.span));
                     out.uses.insert(g.span.start, w.uses(s));
                     let made_once = once || g.r#async || g.generator;
@@ -159,7 +237,7 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
             out.reaches_out.insert(code.start);
         }
     }
-    w.local_fn_refs(&mut f, &leaves, &mut out);
+    w.local_fn_refs(&mut f, &params, &mut out);
     w.spread(f, &mut out);
     out
 }
@@ -225,11 +303,28 @@ fn set_until(sem: &Semantic<'_>, set: NodeId, declared: u32) -> u32 {
     until
 }
 
+#[derive(Clone, Copy)]
+struct Todo {
+    code: Span,
+    stays: bool,
+}
+
+impl Todo {
+    fn stays(code: Span) -> Todo {
+        Todo { code, stays: true }
+    }
+
+    fn leaves(code: Span) -> Todo {
+        Todo { code, stays: false }
+    }
+}
+
 #[derive(Default)]
 struct Found {
     local_fns: HashMap<SymbolId, (Span, bool)>,
+    hoisted: HashSet<u32>,
     refs: Vec<(Span, SymbolId)>,
-    todo: Vec<Span>,
+    todo: Vec<Todo>,
     this: Vec<Span>,
     generics: Vec<(Span, SymbolId, bool)>,
 }
@@ -237,18 +332,8 @@ struct Found {
 enum Judged {
     Stays,
     Leaves(Span),
+    ToHost(Span),
     Neither,
-}
-
-fn judge(u: Use, leaves: &HashMap<SymbolId, Span>) -> Judged {
-    match u {
-        Use::Stay => Judged::Neither,
-        Use::Leave(s) => Judged::Leaves(s),
-        Use::Into(all, _) => match all.iter().find_map(|q| leaves.get(q)) {
-            Some(s) => Judged::Leaves(*s),
-            None => Judged::Stays,
-        },
-    }
 }
 
 impl<'s> Walk<'_, 's> {
@@ -325,8 +410,10 @@ impl<'s> Walk<'_, 's> {
 
     fn no_code_seen(&mut self, k: AstKind<'_>) {
         let name = match k {
-            AstKind::Function(f) if f.body.is_none() => f.id.as_ref().map(|b| b.name.to_string()),
-            AstKind::MethodDefinition(m) if m.value.body.is_none() => key_name(&m.key),
+            AstKind::MethodDefinition(m) if m.value.body.is_none() => {
+                self.of_host.extend(key_name(&m.key));
+                return;
+            }
             AstKind::TSPropertySignature(p) => key_name(&p.key),
             AstKind::PropertyDefinition(p) => key_name(&p.key),
             AstKind::ObjectProperty(p) if object_method(p).is_none() => key_name(&p.key),
@@ -355,97 +442,105 @@ impl<'s> Walk<'_, 's> {
         Some((d.id.get_binding_identifier()?.name.to_string(), &f.params))
     }
 
-    fn param_leaves(&self) -> HashMap<SymbolId, Span> {
-        let mut uses: HashMap<SymbolId, Vec<Use>> = HashMap::new();
+    fn params_given(&self) -> Params {
+        let mut uses: Vec<(SymbolId, Vec<Use>)> = vec![];
         for f in self.fns.values() {
             for p in f.params.iter().flatten() {
-                let mut seen = vec![];
-                uses.insert(*p, self.uses_of(*p, &mut seen));
+                uses.push((*p, self.uses_of(*p, &mut vec![])));
             }
         }
-        let mut leaves: HashMap<SymbolId, Span> = HashMap::new();
+        let mut params = Params::default();
         loop {
             let mut changed = false;
             for (p, us) in &uses {
-                if leaves.contains_key(p) {
-                    continue;
-                }
-                let at = us.iter().find_map(|u| match u {
-                    Use::Stay => None,
-                    Use::Leave(s) => Some(*s),
-                    Use::Into(all, s) => {
-                        let left = all.iter().any(|q| leaves.contains_key(q));
-                        left.then_some(*s)
-                    }
-                });
-                if let Some(s) = at {
-                    leaves.insert(*p, s);
-                    changed = true;
+                for u in us {
+                    changed |= params.learn(*p, u);
                 }
             }
             if !changed {
-                return leaves;
+                return params;
             }
         }
     }
 
-    fn local_fn_refs(&self, f: &mut Found, leaves: &HashMap<SymbolId, Span>, out: &mut Sharing) {
+    fn local_fn_refs(&self, f: &mut Found, params: &Params, out: &mut Sharing) {
         let sem = self.sem;
-        for (s, (arrow, made_once)) in &f.local_fns {
+        for (s, (code, made_once)) in &f.local_fns {
             let mut into = false;
-            let mut left = None;
+            let mut goes = Goes::default();
             for r in sem.scoping().get_resolved_references(*s) {
                 if !r.is_read() {
                     continue;
                 }
                 let span = sem.nodes().get_node(r.node_id()).kind().span();
                 let (at, from) = self.climb(r.node_id(), span);
-                match judge(self.use_at(at, from), leaves) {
+                let judged = params.judge(&self.use_at(at, from));
+                goes.learn(&judged);
+                match judged {
                     Judged::Stays => {
-                        out.shared_refs.insert(span.start);
+                        out.shared.insert(span.start);
                         into = true;
                     }
-                    Judged::Leaves(s) => {
+                    Judged::Leaves(s) => _ = out.why.insert(span.start, s),
+                    Judged::ToHost(s) => {
                         out.why.insert(span.start, s);
-                        left.get_or_insert(s);
+                        out.to_host.insert(span.start);
                     }
                     Judged::Neither => {}
                 }
-            }
-            match (made_once, left) {
-                (true, Some(s)) => {
-                    out.why.insert(arrow.start, s);
+                if !made_once {
+                    continue;
                 }
-                (true, None) => f.todo.push(*arrow),
-                (false, _) if into => f.todo.push(*arrow),
-                (false, _) => {}
+                for u in self.uses_around(r.node_id(), *s, &mut vec![*s]) {
+                    goes.learn(&params.judge(&u));
+                }
+            }
+            let Goes { left, given } = goes;
+            if let (true, Some(s)) = (made_once, given.or(left)) {
+                out.why.insert(code.start, s);
+            }
+            if let (true, Some(_)) = (made_once, given) {
+                out.to_host.insert(code.start);
+                continue;
+            }
+            if left.is_some() {
+                f.todo.push(Todo::leaves(*code));
+            }
+            if into || (*made_once && left.is_none()) {
+                f.todo.push(Todo::stays(*code));
             }
         }
     }
 
     fn spread(&self, mut f: Found, out: &mut Sharing) {
         let scoping = self.sem.scoping();
-        while let Some(a) = f.todo.pop() {
-            if !out.shared.insert(a.start) {
+        while let Some(Todo { code: a, stays }) = f.todo.pop() {
+            let seen = match stays {
+                true => &mut out.shared,
+                false => &mut out.left,
+            };
+            if !seen.insert(a.start) {
                 continue;
             }
             for (span, s) in &f.refs {
                 if !inside(a, *span) || inside(a, scoping.symbol_span(*s)) {
                     continue;
                 }
-                if let Some((inner, _)) = f.local_fns.get(s) {
-                    f.todo.push(*inner);
+                if let Some((code, _)) = f.local_fns.get(s) {
+                    f.todo.push(Todo { code: *code, stays });
                     continue;
                 }
                 let flags = scoping.symbol_flags(*s);
                 let declared = scoping.symbol_span(*s).start;
-                let given = flags.is_function_scoped_declaration();
-                let changes = match given {
-                    true => out.last.contains_key(&declared),
-                    false => !flags.is_const_variable(),
+                let last = out.last.get(&declared);
+                let changes = match f.hoisted.contains(&a.start) {
+                    true if !flags.is_function_scoped_declaration() => !flags.is_const_variable(),
+                    true => last.is_some(),
+                    false => last.is_some_and(|last| *last >= a.start),
                 };
                 if flags.is_variable() && changes {
                     out.cells.insert(declared);
+                    out.renewed.extend((!stays).then_some(declared));
                 }
             }
         }
@@ -508,19 +603,53 @@ impl<'s> Walk<'_, 's> {
             }
             let span = self.sem.nodes().get_node(r.node_id()).kind().span();
             let (at, from) = self.climb(r.node_id(), span);
-            if let AstKind::VariableDeclarator(d) = self.sem.nodes().parent_kind(at)
-                && d.init.as_ref().is_some_and(|i| i.span() == from)
-                && matches!(
-                    self.sem.nodes().parent_kind(self.sem.nodes().parent_id(at)),
-                    AstKind::VariableDeclaration(v) if v.kind == VariableDeclarationKind::Const
-                )
-                && let Some(b) = d.id.get_binding_identifier()
-                && let Some(alias) = b.symbol_id.get()
-            {
-                out.extend(self.uses_of(alias, seen));
-                continue;
+            match self.names_const(at, from) {
+                Some(alias) => out.extend(self.uses_of(alias, seen)),
+                None => out.push(self.use_at(at, from)),
             }
-            out.push(self.use_at(at, from));
+            out.extend(self.uses_around(r.node_id(), s, seen));
+        }
+        out
+    }
+
+    fn names_const(&self, at: NodeId, from: Span) -> Option<SymbolId> {
+        let nodes = self.sem.nodes();
+        let AstKind::VariableDeclarator(d) = nodes.parent_kind(at) else {
+            return None;
+        };
+        let AstKind::VariableDeclaration(v) = nodes.parent_kind(nodes.parent_id(at)) else {
+            return None;
+        };
+        let whole = d.init.as_ref().is_some_and(|i| i.span() == from);
+        let name = d.id.get_binding_identifier();
+        let name = name.filter(|_| whole && v.kind == VariableDeclarationKind::Const)?;
+        name.symbol_id.get()
+    }
+
+    fn uses_around(&self, r: NodeId, s: SymbolId, seen: &mut Vec<SymbolId>) -> Vec<Use> {
+        let nodes = self.sem.nodes();
+        let declared = self.sem.scoping().symbol_span(s);
+        let mut out = vec![];
+        for id in nodes.ancestor_ids(r) {
+            let kind = nodes.kind(id);
+            if inside(kind.span(), declared) {
+                break;
+            }
+            let named = match kind {
+                AstKind::ArrowFunctionExpression(a) => {
+                    let (at, from) = self.climb(id, a.span);
+                    let named = self.names_const(at, from);
+                    if named.is_none() {
+                        out.push(self.use_at(at, from));
+                    }
+                    named
+                }
+                AstKind::Function(f) => f.id.as_ref().and_then(|b| b.symbol_id.get()),
+                _ => None,
+            };
+            if let Some(f) = named {
+                out.extend(self.uses_of(f, seen));
+            }
         }
         out
     }
@@ -554,7 +683,24 @@ impl<'s> Walk<'_, 's> {
             {
                 Use::Stay
             }
-            _ => Use::Leave(from),
+            _ => self.use_inside(at, from).unwrap_or(Use::Leave(from)),
+        }
+    }
+
+    fn use_inside(&self, at: NodeId, from: Span) -> Option<Use> {
+        let nodes = self.sem.nodes();
+        let parent = nodes.parent_node(at);
+        let whole = match parent.kind() {
+            AstKind::ObjectProperty(p) if p.value.span() == from => nodes.parent_node(parent.id()),
+            AstKind::ConditionalExpression(c) if c.test.span() != from => parent,
+            AstKind::ArrayExpression(_) | AstKind::LogicalExpression(_) => parent,
+            _ => return None,
+        };
+        let (at, from) = self.climb(whole.id(), whole.kind().span());
+        match self.use_at(at, from) {
+            Use::Stay | Use::Leave(_) => None,
+            Use::Host(s) => Some(Use::Host(s)),
+            Use::Into(all, s) | Use::Inside(all, s) => Some(Use::Inside(all, s)),
         }
     }
 
@@ -604,6 +750,9 @@ impl<'s> Walk<'_, 's> {
             {
                 self.param_use(&format!("{PREFIX}Map${}", m.property.name), i, call)
             }
+            Expression::StaticMemberExpression(m) if self.in_namespace(&m.object) => {
+                Use::Host(call)
+            }
             Expression::StaticMemberExpression(m) => {
                 let class = match unparen(&m.object) {
                     Expression::ThisExpression(_) => self.class_name(at),
@@ -618,15 +767,16 @@ impl<'s> Walk<'_, 's> {
                 }
             }
             Expression::Identifier(id) => {
-                let found = self
-                    .sem
-                    .scoping()
-                    .get_reference(id.reference_id())
-                    .symbol_id()
-                    .map(|s| self.sem.scoping().symbol_declaration(s))
-                    .and_then(|decl| self.fns.get(&decl))
-                    .and_then(|f| f.at(i).copied().flatten());
-                match found {
+                let Some(decl) = self.declaration(id) else {
+                    return Use::Leave(call);
+                };
+                if let AstKind::Function(f) = self.sem.nodes().kind(decl)
+                    && f.body.is_none()
+                {
+                    return Use::Host(call);
+                }
+                let f = self.fns.get(&decl);
+                match f.and_then(|f| f.at(i).copied().flatten()) {
                     Some(p) => Use::Into(vec![p], call),
                     None => Use::Leave(call),
                 }
@@ -635,9 +785,29 @@ impl<'s> Walk<'_, 's> {
         }
     }
 
+    fn declaration(&self, id: &IdentifierReference<'_>) -> Option<NodeId> {
+        let scoping = self.sem.scoping();
+        let symbol = scoping.get_reference(id.reference_id()).symbol_id()?;
+        Some(scoping.symbol_declaration(symbol))
+    }
+
+    fn in_namespace(&self, e: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = unparen(e) else {
+            return false;
+        };
+        let declared = self.declaration(id).map(|d| self.sem.nodes().kind(d));
+        matches!(declared, Some(AstKind::TSNamespaceDeclaration(_)))
+    }
+
     fn method_use(&self, method: &str, i: usize, call: Span) -> Use {
-        let Some(all) = self.methods.get(method) else {
-            return Use::Leave(call);
+        let (seen, of_host) = (self.methods.get(method), self.of_host.contains(method));
+        let Some(all) = seen.filter(|_| !of_host) else {
+            let only = seen.is_none() && of_host && !self.unseen.contains(method);
+            return if only {
+                Use::Host(call)
+            } else {
+                Use::Leave(call)
+            };
         };
         let mut into = vec![];
         for (f, on) in all {
@@ -655,12 +825,7 @@ impl<'s> Walk<'_, 's> {
     }
 
     fn class_of(&self, id: &IdentifierReference<'_>) -> Option<String> {
-        let sym = self
-            .sem
-            .scoping()
-            .get_reference(id.reference_id())
-            .symbol_id()?;
-        let decl = self.sem.scoping().symbol_declaration(sym);
+        let decl = self.declaration(id)?;
         let named = |t: &TSType<'_>| match t {
             TSType::TSTypeReference(r) => match &r.type_name {
                 TSTypeName::IdentifierReference(n) => Some(n.name.to_string()),

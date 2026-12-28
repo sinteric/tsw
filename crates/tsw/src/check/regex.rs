@@ -670,7 +670,11 @@ impl<'s> Check<'s> {
         self.done[func] = Some(Func {
             name: "function value".to_owned(),
             span,
-            shape: Shape::Value { ty: k, caps },
+            shape: Shape::Value {
+                ty: k,
+                caps,
+                changes: false,
+            },
             params: vec![0],
             locals,
             lams: vec![],

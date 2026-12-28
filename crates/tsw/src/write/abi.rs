@@ -399,6 +399,9 @@ impl<'c> Out<'c> {
             }
             Ty::Null(x, _) => self.lower_option(x, v, addr, off),
             _ => {
+                if let Ty::Fn(_) = t {
+                    self.pass_out(v);
+                }
                 self.get(addr);
                 self.get(v);
                 self.e(I::I32Store(ma(off, 2)));
@@ -839,7 +842,9 @@ impl<'c> Out<'c> {
 
     pub(crate) fn lower_args(&mut self, params: &[Ty]) {
         let total: usize = params.iter().map(|t| self.cflat(t).len()).sum();
+        let given = self.any_changes && params.iter().any(|t| matches!(t, Ty::Fn(_)));
         if total <= MAX_FLAT_PARAMS
+            && !given
             && params
                 .iter()
                 .all(|t| matches!(t, Ty::Num(_) | Ty::Bool | Ty::Res(_) | Ty::Fn(_)))
@@ -877,6 +882,9 @@ impl<'c> Out<'c> {
             self.lower_mem(t, v, blk, 0);
             self.flat_from_mem(t, blk, 0);
         } else {
+            if let Ty::Fn(_) = t {
+                self.pass_out(v);
+            }
             for j in 0..t.vals().len() as u32 {
                 self.get(v + j);
             }
@@ -1030,6 +1038,11 @@ impl<'c> Out<'c> {
         if !is_compound(ret) {
             if let Ty::Lits(i) = ret {
                 self.lit_out(*i);
+            }
+            if let Ty::Fn(_) = ret {
+                let f = self.spill_to(ret);
+                self.pass_out(f);
+                self.get(f);
             }
             return ret.vals();
         }

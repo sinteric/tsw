@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Source, generate, generate_dates, generate_json, generate_kinds, generate_maps,
-    generate_members, generate_objects, generate_patterns, generate_records, generate_steps,
-    generate_texts, generate_together, generate_unknown, split,
+    Source, generate, generate_dates, generate_json, generate_keepers, generate_kinds,
+    generate_maps, generate_members, generate_objects, generate_patterns, generate_records,
+    generate_steps, generate_texts, generate_together, generate_unknown, split,
 };
 
 #[derive(Debug)]
@@ -102,6 +102,7 @@ fn generator(seed: u64) -> fn(&[u8]) -> String {
         4 => generate_kinds,
         6 => generate_steps,
         7 => generate_maps,
+        8 => generate_keepers,
         10 => generate_patterns,
         11 => generate_dates,
         12 => generate_members,
