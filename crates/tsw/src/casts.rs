@@ -15,7 +15,15 @@ impl Types {
             (a, Ty::Null(b, _)) => self.castable(a, b),
             (Ty::Mix(all), b) => all.iter().any(|a| self.castable(a, b)),
             (a, Ty::Mix(all)) => all.iter().any(|b| self.castable(a, b)),
-            (Ty::Str, Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => true,
+            (Ty::Str, Ty::Lits(_) | Ty::Forms(_)) | (Ty::Bool, Ty::Is(_)) => true,
+            (Ty::Forms(a), Ty::Forms(b)) => {
+                let (a, b) = (a.forms(), b.forms());
+                a.iter().any(|a| b.iter().any(|b| a.compares(b)))
+            }
+            (Ty::Forms(all), Ty::Lits(set)) | (Ty::Lits(set), Ty::Forms(all)) => {
+                let mut own = self.lits[*set].members.iter();
+                own.any(|m| all.takes(&(**m).into()))
+            }
             (Ty::Lits(a), Ty::Lits(b)) => {
                 let kept = &self.lits[*b].members;
                 self.lits[*a].members.iter().any(|m| kept.contains(m))

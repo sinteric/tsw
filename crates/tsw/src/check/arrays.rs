@@ -74,7 +74,7 @@ impl<'s> Check<'s> {
         }
         if let "sort" | "toSorted" = method
             && all.counted().is_ok_and(<[_]>::is_empty)
-            && matches!(el, Ty::Str | Ty::Lits(_))
+            && matches!(el, Ty::Str | Ty::Lits(_) | Ty::Forms(_))
         {
             return self.sort_texts((on, m), c, all, exp);
         }
@@ -97,6 +97,9 @@ impl<'s> Check<'s> {
                 None
             }
         };
+        if typed.is_none() && (method == "map" || !self.t.holds_literals(&on.ty)) {
+            self.plain_templates(all);
+        }
         let exp = typed.as_ref().or(exp);
         let (args, span) = (all.counted()?, c.span);
         match method {
@@ -514,6 +517,11 @@ impl<'s> Check<'s> {
                 self.expr_as(start, &ty)?
             }
         };
+        let known = match exp {
+            Some(Ty::Forms(_)) => exp.and_then(|t| t.clone().opened().1),
+            _ => x.known.clone(),
+        };
+        let x = Expr { known, ..x };
         let known = self.tried(|s| s.reduce_from(f, (&x, start), &el, span));
         let back = match known {
             Some(back) => back,
@@ -533,8 +541,8 @@ impl<'s> Check<'s> {
     ) -> C<Expr> {
         let from = Origin::of(code).element();
         let el = Given::new(Fact::element(&list.ty), from.clone());
-        let ty = el.fact.ty.clone();
-        let sum = Given::new(Fact::bare(ty.clone()), from.clone());
+        let ty = el.fact.clone().held();
+        let sum = Given::new(Fact::bare(ty.clone()).opened(), from.clone());
         let given = [sum, el, Given::bare(Ty::I64)];
         let known = self.tried(|s| s.back(f, &given, Some(&ty), Goal::Value, span));
         let own = known.or_else(|| self.tried(|s| s.back(f, &given, None, Goal::Value, span)));
@@ -559,7 +567,8 @@ impl<'s> Check<'s> {
             back: made.back,
             start: None,
         };
-        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span))
+        let (ty, known) = ty.opened();
+        Ok(Expr::new(Kind::Each(Box::new(each)), ty, span).with(known))
     }
 
     fn whole_reduce(
@@ -580,7 +589,8 @@ impl<'s> Check<'s> {
     }
 
     fn reduce_given((x, start): (&Expr, &'s Expression<'s>), el: &Given<'s>) -> [Given<'s>; 3] {
-        let sum = Given::new(Fact::bare(x.ty.clone()), Origin::of(start));
+        let sum = Fact::bare(total(x)).opened();
+        let sum = Given::new(sum, Origin::of(start));
         [sum, el.clone(), Given::bare(Ty::I64)]
     }
 
@@ -606,7 +616,7 @@ impl<'s> Check<'s> {
         el: &Given<'s>,
         span: Span,
     ) -> C<Back> {
-        let ty = &x.ty;
+        let ty = &total(x);
         if matches!(ty, Ty::Void | Ty::NullLit) {
             return fail(x.span, "null-with-a-type", "the start value needs a type");
         }
@@ -625,15 +635,22 @@ impl<'s> Check<'s> {
     }
 }
 
+fn total(start: &Expr) -> Ty {
+    match &start.known {
+        Some(k) if k.has_form() => start.ty.clone().held_to(Some(k)),
+        _ => start.ty.clone(),
+    }
+}
+
 fn reduced(list: Expr, back: Back, start: Expr, span: Span) -> Expr {
-    let ty = start.ty.clone();
+    let (ty, known) = total(&start).opened();
     let each = Each {
         op: EachOp::Reduce,
         list,
         back,
         start: Some(start),
     };
-    Expr::new(Kind::Each(Box::new(each)), ty, span)
+    Expr::new(Kind::Each(Box::new(each)), ty, span).with(known)
 }
 
 fn mapped(list: Expr, params: Vec<LocalId>, made: Expr, ret: &Ty) -> Expr {

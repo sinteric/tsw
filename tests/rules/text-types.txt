@@ -1,0 +1,1 @@
+1:16: a part of a text type is `string`, `number`, `i64`, `boolean`, a text type or a union of texts and numbers, not i64 | null [text-types]

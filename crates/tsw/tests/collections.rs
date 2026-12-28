@@ -269,3 +269,27 @@ fn a_constant_one_brings_only_what_reads_it() {
     let made = "export function run(s: string): boolean {\n  const stop = new Set([\"a\", \"b\"]);\n  return stop.has(s);\n}\n";
     assert!(size(held) + 1500 < size(made));
 }
+
+#[test]
+fn a_list_of_two_maps_with_other_key_types_is_refused() {
+    for (one, other) in [
+        ("Map<string, i64>", "Map<\"a\" | \"b\", i64>"),
+        ("Set<string>", "Set<\"a\">"),
+        ("Record<string, i64[]>", "Record<`${i64}-${i64}`, i64[]>"),
+        ("Temporal.PlainDate", "Temporal.PlainTime"),
+    ] {
+        let src = format!(
+            "export function run(a: {one}, b: {other}): i64 {{ const c = [a, b]; return c.length; }}\n"
+        );
+        let e = refused(&src);
+        assert_eq!(e.rule, Some("type-mismatch"), "{e}");
+        assert!(e.msg.contains("share one type"), "{e}");
+    }
+    let e = refused(
+        "type A = { readonly next: A | null; readonly v: 1 | 2 };
+type B = { readonly next: B | null; readonly v: 3 };
+export function run(a: A, b: B): i64 { const c = [a, b]; return c.length; }
+",
+    );
+    assert_eq!(e.rule, Some("type-mismatch"), "{e}");
+}

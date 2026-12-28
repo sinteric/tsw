@@ -1,6 +1,7 @@
 use oxc_ast::ast::{
     CallExpression, Expression, ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
-    StaticMemberExpression, TSIndexSignature, TSSignature, TSType, UnaryExpression, UnaryOperator,
+    StaticMemberExpression, TSIndexSignature, TSSignature, TSType, TSTypeName, UnaryExpression,
+    UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
 
@@ -18,6 +19,7 @@ use super::library::Called;
 use super::numbers::int_literal;
 use super::objlit::key_name;
 use super::rest::Args;
+use super::targs::bare;
 use super::widen::Origin;
 use super::{C, Check, fail, fail_fix};
 
@@ -106,22 +108,45 @@ impl<'s> Check<'s> {
         }
     }
 
+    pub(crate) fn part_of_record(&mut self, whole: &'s TSType<'s>) -> C<Option<Ty>> {
+        let TSType::TSTypeReference(r) = bare(whole) else {
+            return Ok(None);
+        };
+        let named = matches!(&r.type_name, TSTypeName::IdentifierReference(id)
+            if id.name == RECORD && self.free_name(RECORD));
+        let args = r.type_arguments.as_ref().filter(|_| named);
+        let Some([key, value]) = args.map(|a| &a.params[..]) else {
+            return Ok(None);
+        };
+        match self.resolve(key)? {
+            key @ Ty::Forms(_) => {
+                let value = self.resolve(value)?;
+                self.partial_of(vec![key, value], r.span).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn partial_record(&mut self, whole: &Ty, span: Span) -> C<Ty> {
         let own = self.t.record(whole.there()).expect("a record");
-        if own.args[1].nil().is_some() {
+        let made = self.partial_of(own.args, span)?;
+        let made = if whole.readonly() { made.deep() } else { made };
+        Ok(made.or(whole.nil()))
+    }
+
+    fn partial_of(&mut self, args: Vec<Ty>, span: Span) -> C<Ty> {
+        if args[1].nil().is_some() {
             return fail(
                 span,
                 "one-missing-value",
                 format!(
                     "a key may be left out of {}, and its value may be `null` too: keep one of them, `Record<K, V | null>` or `Partial<Record<K, V>>`",
-                    Self::note_record(PARTIAL, [&own.args[0], &own.args[1]].map(|t| self.name(t)))
+                    Self::note_record(PARTIAL, [&args[0], &args[1]].map(|t| self.name(t)))
                         .expect("a record")
                 ),
             );
         }
-        let made = self.record_kind(PARTIAL, own.args, span)?;
-        let made = if whole.readonly() { made.deep() } else { made };
-        Ok(made.or(whole.nil()))
+        self.record_kind(PARTIAL, args, span)
     }
 
     pub(crate) fn index_type(&mut self, ix: &'s TSIndexSignature<'s>) -> C<Ty> {
@@ -144,6 +169,7 @@ impl<'s> Check<'s> {
         super::resolve::array_of(value.clone(), span)?;
         let kind = match &key {
             Ty::Str => RECORD,
+            Ty::Forms(all) if all.all_open() => RECORD,
             Ty::Lits(_) => KEYED,
             Ty::Nums(n, _) if !n.is_float() => KEYED,
             Ty::Param(_) if self.t.keys_of_records(&key) => {
@@ -156,13 +182,17 @@ impl<'s> Check<'s> {
                     Ty::Num(_) | Ty::Nums(..) => {
                         format!(": use `Map<{shown}, {}>`", self.name(&value))
                     }
+                    Ty::Forms(_) => format!(
+                        ", since a text named in it would always be there and one of a form not: write `Partial<Record<{shown}, {}>>`",
+                        self.name(&value)
+                    ),
                     _ => String::new(),
                 };
                 return fail(
                     span,
                     KEYS_RULE,
                     format!(
-                        "the keys of a `Record` are strings, a string union or a union of whole numbers, not {shown}{instead}"
+                        "the keys of a `Record` are strings, a string union, a text type or a union of whole numbers, not {shown}{instead}"
                     ),
                 );
             }
@@ -588,9 +618,10 @@ impl<'s> Check<'s> {
             from => (x, from),
         };
         let fits = from.as_ref().is_some_and(|from| {
-            from.args[0] == m.own.args[0]
-                && self.t.assignable(&from.args[1], &m.own.args[1])
-                && self.t.stored_alike(&from.args[1], &m.own.args[1])
+            (0..2).all(|i| {
+                let (from, to) = (&from.args[i], &m.own.args[i]);
+                self.t.assignable(from, to) && self.t.stored_alike(from, to)
+            })
         });
         let Some(from) = from.filter(|_| fits) else {
             return fail(
@@ -896,14 +927,15 @@ impl<'s> Check<'s> {
         let own = self.t.own(&made.ty).expect("a `Map`");
         let kind = match &own.args[0] {
             Ty::Str if part == "_from" => RECORD,
-            Ty::Str | Ty::Lits(_) => some,
+            Ty::Forms(all) if part == "_from" && all.all_open() => RECORD,
+            Ty::Str | Ty::Lits(_) | Ty::Forms(_) => some,
             Ty::Nums(n, _) if !n.is_float() => some,
             t => {
                 return fail(
                     c.span,
                     KEYS_RULE,
                     format!(
-                        "the keys of a `Record` are strings, a string union or a union of whole numbers, not {}: make a `Map` of it",
+                        "the keys of a `Record` are strings, a string union, a text type or a union of whole numbers, not {}: make a `Map` of it",
                         self.name(t)
                     ),
                 );

@@ -402,7 +402,9 @@ fn the_world_refuses_types_known_only_at_run_time() {
         panic!("the world was built");
     };
     assert!(
-        m.contains("only a record, a choice of numbers or a union of kinds, or an enum"),
+        m.contains(
+            "only a record, a choice of numbers, a text type or a union of kinds, or an enum"
+        ),
         "{m}"
     );
 
@@ -412,7 +414,9 @@ fn the_world_refuses_types_known_only_at_run_time() {
         panic!("the world was built");
     };
     assert!(
-        m.contains("only a record, a choice of numbers or a union of kinds, or an enum"),
+        m.contains(
+            "only a record, a choice of numbers, a text type or a union of kinds, or an enum"
+        ),
         "{m}"
     );
 

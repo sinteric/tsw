@@ -11,7 +11,7 @@ use crate::types::{Ro, StructDef, Ty};
 
 use super::Out;
 use super::across::Trees;
-use super::shape::{MAX_FLAT_PARAMS, Sig, is_compound};
+use super::shape::{MAX_FLAT_PARAMS, Sig, is_compound, is_text};
 
 #[derive(Clone)]
 pub(crate) struct Import {
@@ -253,7 +253,7 @@ impl<'c> Out<'c> {
             || params
                 .iter()
                 .chain([ret])
-                .any(|t| *t == Ty::Str || is_compound(t))
+                .any(|t| is_text(t) || is_compound(t))
             || params
                 .iter()
                 .any(|t| matches!(t, Ty::Lits(_) | Ty::Nums(..) | Ty::Bool | Ty::Places))

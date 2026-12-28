@@ -90,9 +90,14 @@ fn env<'s>(params: &[&'s str], binds: &Binds, near: &[Option<Ty>]) -> Vec<(&'s s
     .collect()
 }
 
+fn near(placed: &Binds) -> Near {
+    let types = placed.iter();
+    types.map(|b| b.as_ref().map(|b| b.ty.clone())).collect()
+}
+
 #[derive(Clone, Copy)]
-struct Pat<'s> {
-    ty: Option<&'s TSType<'s>>,
+pub(crate) struct Pat<'s> {
+    pub(crate) ty: Option<&'s TSType<'s>>,
     left_out: bool,
 }
 
@@ -133,7 +138,7 @@ impl<'s> Pats<'s> {
         }
     }
 
-    fn at(&self, i: usize, spread: bool) -> Option<Pat<'s>> {
+    pub(crate) fn at(&self, i: usize, spread: bool) -> Option<Pat<'s>> {
         self.each.get(i).copied().or_else(|| {
             let whole = self.rest?;
             Some(Pat::typed(if spread {
@@ -169,7 +174,7 @@ pub(crate) struct Takes<'a, 's> {
 }
 
 impl<'s> Takes<'_, 's> {
-    fn names(&self) -> &[&'s str] {
+    pub(crate) fn names(&self) -> &[&'s str] {
         &self.own.names
     }
 
@@ -321,10 +326,8 @@ impl<'s> Check<'s> {
             return Ok((bound(binds), early));
         }
         let placed = self.place_types(takes, span);
-        let near: Near = placed
-            .iter()
-            .map(|b| b.as_ref().map(|b| b.ty.clone()))
-            .collect();
+        let near = near(&placed);
+        self.mark_templates(takes, args);
         let (mut arrows, mut skipped) = (vec![], false);
         for (k, (a, spread)) in args.after(0).enumerate() {
             let at = k + usize::from(takes.around.on.is_some());
@@ -453,7 +456,9 @@ impl<'s> Check<'s> {
         let needs = takes.own.needs(i)?;
         let written = matches!(
             unparen(a),
-            Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+            Expression::ObjectExpression(_)
+                | Expression::ArrayExpression(_)
+                | Expression::TemplateLiteral(_)
         );
         if !written || binds[i].is_some() || mentions(needs, &open(takes.names(), binds, |_| false))
         {
@@ -494,7 +499,7 @@ impl<'s> Check<'s> {
 
     fn names_members(&self, t: &Ty) -> bool {
         match t.there() {
-            Ty::Lits(_) | Ty::Nums(..) | Ty::Union(..) => true,
+            Ty::Lits(_) | Ty::Nums(..) | Ty::Forms(_) | Ty::Union(..) => true,
             Ty::Struct(st, _) => self.t.structs[*st].cls.is_none(),
             Ty::Array(el, ..) => self.names_members(el),
             _ => false,
@@ -1152,6 +1157,7 @@ impl<'s> Check<'s> {
             (Ty::Lits(set), Value::Str(s)) => self.t.lit_index(*set, s).is_some(),
             (Ty::Is(is), Value::Bool(b)) => is == b,
             (Ty::Nums(_, all), v @ Value::Num(_)) => all.contains(v),
+            (Ty::Forms(all), v) => v.form().is_some_and(|f| all.takes(&f)),
             _ => false,
         };
         literal?.vals.iter().all(one).then_some(names)

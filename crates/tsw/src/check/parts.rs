@@ -22,6 +22,7 @@ impl<'s> Check<'s> {
                 s == Sort::Function
             }
             Expression::StringLiteral(_) => s == Sort::Literal,
+            Expression::TemplateLiteral(_) => matches!(s, Sort::Text | Sort::Literal),
             Expression::NumericLiteral(_) => matches!(s, Sort::Number(_)),
             Expression::UnaryExpression(u) => {
                 u.operator == UnaryOperator::UnaryNegation && matches!(s, Sort::Number(_))
@@ -47,6 +48,7 @@ impl<'s> Check<'s> {
             all.find(|t| {
                 self.fits_lits(&there, t).is_some()
                     || self.fits_nums(&there, t)
+                    || self.fits_forms(&there, t)
                     || self.fits_flag(&there, t)
             })
         })

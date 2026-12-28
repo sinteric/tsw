@@ -22,6 +22,7 @@ use super::left_out::{no_expression, no_unary};
 use super::members::nothing;
 use super::regex::PATTERN;
 use super::resolve::too_deep_msg;
+use super::text_types::quasi;
 use super::widen::{Origin, number_of};
 use super::{C, Check, Fail, Frame, Name, Unset, Var, fail, fail_fix};
 
@@ -134,7 +135,9 @@ impl<'s> Check<'s> {
             }
             Expression::StringLiteral(s) => self.text_lit(s, exp),
             Expression::RegExpLiteral(r) => self.regex(r),
-            Expression::TemplateLiteral(t) => self.template(t),
+            Expression::TemplateLiteral(t) => {
+                self.template(t, exp.is_some_and(|t| self.takes_form(t)))
+            }
             Expression::Identifier(id) => self.ident_value(id, exp),
             Expression::UnaryExpression(u) => self.unary(u, exp),
             Expression::BinaryExpression(b) => self.binary(b, exp),
@@ -929,34 +932,32 @@ impl<'s> Check<'s> {
         Ok(self.elements_as(at, el))
     }
 
-    fn template(&mut self, t: &'s TemplateLiteral<'s>) -> C<Expr> {
+    pub(crate) fn template(&mut self, t: &'s TemplateLiteral<'s>, formed: bool) -> C<Expr> {
+        let formed = self.templates.get(&t.span).copied().unwrap_or(formed);
         let mut bits = vec![];
+        let mut texts = vec![];
+        let mut parts = vec![];
         for (i, q) in t.quasis.iter().enumerate() {
-            let Some(cooked) = q.value.cooked.as_ref() else {
-                return fail(
-                    q.span,
-                    "whole-characters",
-                    "this template has an invalid escape",
-                );
-            };
-            let Some(text) = cooked.as_str() else {
-                return fail(
-                    q.span,
-                    "whole-characters",
-                    "this template has a lone surrogate (`\\uD800`-`\\uDFFF` without its pair); write the whole character",
-                );
-            };
+            let text = quasi(q)?;
             if t.expressions.is_empty() {
                 return self.string(Some(text), t.span);
             }
             if !text.is_empty() {
                 bits.push(Bit::Text(text.to_owned()));
             }
+            texts.push(text);
             if let Some(e) = t.expressions.get(i) {
-                bits.push(Bit::Value(self.printed(e)?));
+                let x = self.expr(e, None)?;
+                if formed {
+                    parts.push(self.part_forms(&x));
+                }
+                bits.push(Bit::Value(self.as_text(x, e.span())?));
             }
         }
-        let known = self.constant_text(t);
+        let known = match self.constant_text(t) {
+            None if formed => self.known_form(&texts, &parts),
+            known => known,
+        };
         Ok(Expr::new(Kind::Template(bits), Ty::Str, t.span).with(known))
     }
 

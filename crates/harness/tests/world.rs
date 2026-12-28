@@ -428,7 +428,7 @@ fn reading_declarations_names_the_line() {
         ),
         (
             "type T = string[];\n",
-            "line 1: `T` names a record, a set of texts in quotes, a set of numbers, a union of cases that one field tells apart or a union of kinds, `string | f64`",
+            "line 1: `T` names a record, a set of texts in quotes, a set of numbers, a text type, a union of cases that one field tells apart or a union of kinds, `string | f64`",
         ),
         (
             "type T = string | i64 | null;\n",

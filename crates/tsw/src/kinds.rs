@@ -25,7 +25,7 @@ impl Class {
 
     fn within(w: &Wit, defs: &[Wit], left: usize) -> Option<Class> {
         Some(match w {
-            Wit::String | Wit::Enum(..) => Class::Text,
+            Wit::String | Wit::Enum(..) | Wit::Form(_) => Class::Text,
             Wit::S8
             | Wit::S16
             | Wit::S32

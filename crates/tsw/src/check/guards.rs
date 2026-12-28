@@ -80,7 +80,9 @@ impl Types {
                 objects.next().cloned().unwrap_or_else(|| t.clone())
             }
             Ty::Mix(..) => t.clone(),
-            Ty::Lits(_) | Ty::Nums(..) | Ty::Is(_) if held == Held::Where => t.clone(),
+            Ty::Lits(_) | Ty::Nums(..) | Ty::Forms(_) | Ty::Is(_) if held == Held::Where => {
+                t.clone()
+            }
             to => to.clone(),
         };
         (Some(kept), Some(t.clone()))

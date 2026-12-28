@@ -56,7 +56,7 @@ impl Types {
 
     pub(crate) fn keys_of_records(&self, key: &Ty) -> bool {
         match self.bound(key) {
-            Ty::Str | Ty::Lits(_) => true,
+            Ty::Str | Ty::Lits(_) | Ty::Forms(_) => true,
             Ty::Nums(n, _) => !n.is_float(),
             Ty::Param(p) => !matches!(self.param(p).rigid, Rigid::Named(..)),
             _ => false,

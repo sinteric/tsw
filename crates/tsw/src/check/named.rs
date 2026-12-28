@@ -82,7 +82,7 @@ impl<'s> Naming<'_, 's> {
             Ty::Lits(i) if types.lits[*i].name.is_some() => {
                 self.shape(t.clone(), &types.lits_name(*i), []);
             }
-            Ty::Nums(..) | Ty::Mix(_) if !self.seen.contains(&t.plain()) => {
+            Ty::Nums(..) | Ty::Forms(_) | Ty::Mix(_) if !self.seen.contains(&t.plain()) => {
                 let t = t.plain();
                 match self.alias_of(&t) {
                     Some(name) => self.shape(t.clone(), name, &types.parts(&t)),

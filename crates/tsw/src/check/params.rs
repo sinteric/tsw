@@ -306,7 +306,8 @@ impl<'s> Check<'s> {
             _ => false,
         };
         let t = self.t.bound(t);
-        let long = matches!(t, Ty::Str | Ty::Lits(_) | Ty::Array(..)) || self.t.tuple(&t).is_some();
+        let long = matches!(t, Ty::Str | Ty::Lits(_) | Ty::Forms(_) | Ty::Array(..))
+            || self.t.tuple(&t).is_some();
         only && self.t.structs[*st].shape == Shape::Object && long
     }
 
@@ -350,6 +351,6 @@ impl<'s> Check<'s> {
 fn plain(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Is(_)
+        Ty::Str | Ty::Lits(_) | Ty::Forms(_) | Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Is(_)
     )
 }

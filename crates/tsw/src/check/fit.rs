@@ -108,8 +108,16 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn elem_as(&mut self, e: &'s Expression<'s>, want: &Fact) -> C<Expr> {
+        if let Some(x) = self.formed_as(e, want) {
+            return Ok(x);
+        }
         let x = self.expr_as(e, &want.ty)?;
         self.within(x, want)
+    }
+
+    pub(crate) fn formed_as(&mut self, e: &'s Expression<'s>, want: &Fact) -> Option<Expr> {
+        want.known.as_ref().filter(|k| k.has_form())?;
+        self.tried(|s| s.expr_as(e, &want.clone().held()))
     }
 
     pub(crate) fn within(&self, x: Expr, want: &Fact) -> C<Expr> {
@@ -162,6 +170,7 @@ impl<'s> Check<'s> {
         if self.t.assignable(&got.ty, want)
             || self.fits_lits(&fact, want).is_some()
             || self.fits_nums(&fact, want)
+            || self.fits_forms(&fact, want)
             || self.fits_flag(&self.own_flag(got), want)
         {
             return Ok(());
@@ -358,9 +367,12 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn convert(&self, got: Expr, want: &Ty) -> Expr {
-        let (want, _) = &want.clone().opened();
+        let (want, own) = &want.clone().opened();
+        let form = own.as_ref().filter(|k| k.has_form());
+        let form = form.map(|own| own.met_by(got.known.as_ref()));
         if got.ty == *want {
-            return got;
+            let known = form.or_else(|| got.known.clone());
+            return Expr { known, ..got };
         }
         if *want.there() == Ty::Unknown && unfolded(want) == unfolded(&got.ty) {
             return Expr {
@@ -382,7 +394,7 @@ impl<'s> Check<'s> {
         let loose = got.loose && !mix;
         let known = match number_of(&got.ty) {
             Some(_) if !mix => got.known.clone(),
-            _ => None,
+            _ => form.or_else(|| got.known.clone().filter(|k| !mix && k.has_form())),
         };
         let x = Expr::new(Kind::Fit(Box::new(got)), want.clone(), span);
         Expr { loose, ..x }.with(known)

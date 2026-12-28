@@ -506,6 +506,7 @@ impl<'s> Check<'s> {
                 };
                 Ty::Lits(self.t.lit_set(vals.iter().filter_map(text).collect()))
             }
+            _ if known.is_some_and(Known::has_form) => ty.clone().held_to(known),
             [Value::Num(_), ..] => match ty.there().num() {
                 Some(n) => Ty::nums(n, vals),
                 None => return ty.clone(),

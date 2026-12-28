@@ -63,7 +63,7 @@ pub(crate) fn lasting(x: &Expr) -> Option<Known> {
         t => t.num().is_some(),
     };
     let known = x.known.as_ref().filter(|k| !k.fresh && !k.is_empty());
-    known.filter(|_| number).map(Known::kept)
+    known.filter(|k| number || k.has_form()).map(Known::kept)
 }
 
 fn copy_part(c: Copied, st: usize, takes: Vec<Moved>) -> Part {
@@ -824,7 +824,8 @@ impl<'s> Check<'s> {
             _ => {}
         }
         let own = x.known.as_ref().filter(|k| !k.fresh && !k.is_empty());
-        let own = own.filter(|_| x.ty.there().num().is_none()).cloned();
+        let own = own.filter(|k| x.ty.there().num().is_none() && !k.has_form());
+        let own = own.cloned();
         let ty = match self.known_type(&x.ty, own.as_ref()) {
             t if t == x.ty => t.value(),
             t => t,

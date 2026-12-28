@@ -10,7 +10,7 @@ use crate::types::{Num, Ro, Ty};
 
 use super::Out;
 use super::across::Way;
-use super::shape::{CasesAt, MAX_FLAT_PARAMS, Sig, align_to, is_compound, tag_width};
+use super::shape::{CasesAt, MAX_FLAT_PARAMS, Sig, align_to, is_compound, is_text, tag_width};
 
 pub(crate) type Emit<'a, 'c> = &'a dyn Fn(&mut Out<'c>);
 
@@ -366,7 +366,7 @@ impl<'c> Out<'c> {
                 self.lit_out(*i);
                 self.enum_store(*i, off);
             }
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 self.get(addr);
                 self.get(v);
                 self.e(I::I32Const(STR_HEAD));
@@ -564,13 +564,14 @@ impl<'c> Out<'c> {
                 self.enum_load(*i, off);
                 self.lit_in(*i);
             }
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 self.uses_inbox = true;
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
                 self.get(addr);
                 self.e(I::I32Load(ma(off + 4, 2)));
                 self.e(I::Call(self.fb + F_LIFT_STR));
+                self.check_text(t);
             }
             Ty::Dec => self.lift_decimal(addr, off),
             Ty::Places => {
@@ -729,7 +730,7 @@ impl<'c> Out<'c> {
                 self.get(addr);
                 self.enum_load(*i, off);
             }
-            Ty::Str | Ty::Array(..) => {
+            Ty::Str | Ty::Forms(_) | Ty::Array(..) => {
                 self.get(addr);
                 self.e(I::I32Load(ma(off, 2)));
                 self.get(addr);
@@ -797,7 +798,7 @@ impl<'c> Out<'c> {
                 let po = self.payload_off(x);
                 self.flat_to_mem(x, flat, addr, off + po);
             }
-            Ty::Str | Ty::Array(..) => {
+            Ty::Str | Ty::Forms(_) | Ty::Array(..) => {
                 self.flat_word(&Ty::Res(0), flat, addr, off);
                 self.flat_word(&Ty::Res(0), flat, addr, off + 4);
             }
@@ -872,7 +873,7 @@ impl<'c> Out<'c> {
     }
 
     fn lower_flat(&mut self, t: &Ty, v: u32) {
-        if *t == Ty::Str {
+        if is_text(t) {
             self.get(v);
             self.e(I::I32Const(STR_HEAD));
             self.e(I::I32Add);
@@ -898,7 +899,7 @@ impl<'c> Out<'c> {
     pub(crate) fn call_import(&mut self, idx: u32, params: &[Ty], ret: &Ty) {
         self.lower_args(params);
         let rf = self.cflat(ret);
-        if *ret == Ty::Str {
+        if is_text(ret) {
             self.e(I::I32Const(RET_AREA));
             self.call_host(idx);
             self.uses_inbox = true;
@@ -907,6 +908,7 @@ impl<'c> Out<'c> {
             self.e(I::I32Const(RET_AREA));
             self.e(I::I32Load(ma(4, 2)));
             self.e(I::Call(self.fb + F_LIFT_STR));
+            self.check_text(ret);
         } else if rf.len() > 1 {
             let blk = self.scratch(ret);
             self.get(blk);
@@ -924,6 +926,18 @@ impl<'c> Out<'c> {
     pub(crate) fn call_host(&mut self, idx: u32) {
         self.e(I::Call(idx));
         self.passed_on(true);
+    }
+
+    fn check_text(&mut self, t: &Ty) {
+        let Ty::Forms(all) = t else {
+            return;
+        };
+        let text = self.tmp(ValType::I32);
+        self.e(I::LocalTee(text));
+        self.has_form(all);
+        self.e(I::I32Eqz);
+        self.trap_if();
+        self.get(text);
     }
 
     fn check_scalar(&mut self, t: &Ty) {
@@ -963,11 +977,12 @@ impl<'c> Out<'c> {
 
     fn lift_param(&mut self, t: &Ty, at: u32) {
         let flat = self.cflat(t);
-        if *t == Ty::Str {
+        if is_text(t) {
             self.uses_inbox = true;
             self.get(at);
             self.get(at + 1);
             self.e(I::Call(self.fb + F_LIFT_STR));
+            self.check_text(t);
         } else if is_compound(t) {
             let blk = self.scratch(t);
             let n = flat.len() as u32;
@@ -1025,7 +1040,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn lowered(&self, ret: &Ty) -> Vec<ValType> {
         let flat = self.cflat(ret);
-        if *ret == Ty::Str || flat.len() > 1 {
+        if is_text(ret) || flat.len() > 1 {
             return vec![ValType::I32];
         }
         if is_compound(ret) { flat } else { ret.vals() }
@@ -1033,7 +1048,7 @@ impl<'c> Out<'c> {
 
     fn lower_result(&mut self, ret: &Ty) -> Vec<ValType> {
         let rf = self.cflat(ret);
-        if *ret == Ty::Str {
+        if is_text(ret) {
             self.e(I::Call(self.fb + crate::layout::F_SRET));
             return vec![ValType::I32];
         }

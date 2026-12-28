@@ -397,7 +397,7 @@ interface ObjectConstructor {
   hasOwn(record: object, key: string | number): boolean;
   fromEntries<K extends string | number, V>(
     entries: Iterable<readonly [K, V]>,
-  ): string extends K ? Record<string, V> : Partial<Record<K, V>>;
+  ): {} extends Record<K, V> ? Record<K, V> : Partial<Record<K, V>>;
   groupBy<K extends string | number, T>(
     values: readonly T[],
     key: (value: T, index: i64) => K,

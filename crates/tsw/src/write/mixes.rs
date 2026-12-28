@@ -160,7 +160,8 @@ impl<'c> Out<'c> {
             (Ty::Mix(..), to) => self.holds_parts(from, to),
             (Ty::Made, to) => self.told_by_id(to),
             (Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..), to) => self.made_as_one(from, to),
-            (Ty::Str, Ty::Lits(set)) => self.is_lit(*set),
+            (Ty::Str | Ty::Forms(_), Ty::Lits(set)) => self.is_lit(*set),
+            (Ty::Str | Ty::Forms(_), Ty::Forms(all)) => self.has_form(all),
             (Ty::Num(n), Ty::Nums(_, vals)) => {
                 let x = self.is_among(*n, vals);
                 self.e(I::LocalGet(x));

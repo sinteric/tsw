@@ -2,6 +2,7 @@ use oxc_ast::ast::{RegExpFlags, RegExpLiteral};
 use wasm_encoder::Function as WFunction;
 
 mod emit;
+mod forms;
 mod graph;
 pub(crate) mod help;
 mod set;

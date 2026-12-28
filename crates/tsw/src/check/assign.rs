@@ -372,7 +372,13 @@ impl<'s> Check<'s> {
         let (mut old, mut may_be_null) = (None, false);
         let x = match op {
             None => match rhs {
-                Rhs::Code(r) => self.put_code(from, r, &Fact::bare(declared))?,
+                Rhs::Code(r) => {
+                    let held = Fact::new(declared.clone(), v.known.clone());
+                    match self.formed_as(r, &held) {
+                        Some(x) => x,
+                        None => self.put_code(from, r, &Fact::bare(declared))?,
+                    }
+                }
                 Rhs::Made(x) => {
                     let at = x.span;
                     self.put(from, x, &declared, at)?

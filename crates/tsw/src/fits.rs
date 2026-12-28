@@ -61,6 +61,9 @@ fn holds(from: Option<&Known>, to: Option<&Known>) -> bool {
 pub(crate) fn narrowed(from: &Ty, known: Option<&Known>, to: &Ty) -> Ty {
     match to.there() {
         Ty::Nums(..) => from.clone().held_to(known),
+        Ty::Forms(_) if *from.there() == Ty::Str => {
+            known.map_or_else(|| from.clone(), |k| Ty::formed(k).or(from.nil()))
+        }
         _ => from.clone(),
     }
 }
@@ -127,6 +130,12 @@ impl Types {
             }
             (Ty::Lits(a), Ty::Lits(b)) => self.lits_fit(*a, *b),
             (Ty::Lits(_), Ty::Str) => value,
+            (Ty::Lits(set), Ty::Forms(all)) => {
+                let mut own = self.lits[*set].members.iter();
+                value && own.all(|m| all.takes(&(**m).into()))
+            }
+            (Ty::Forms(_), Ty::Str) => true,
+            (Ty::Forms(a), Ty::Forms(b)) => a.forms().iter().all(|f| b.takes(f)),
             (Ty::Num(n), Ty::Num(Num::F64)) => value && !n.is_float(),
             (Ty::Nums(n, _), Ty::Num(m)) => n == m || value && mixed(*n, *m) == Some(*m),
             (Ty::Nums(n, a), Ty::Nums(m, b)) => {
@@ -459,7 +468,12 @@ impl Types {
 
     fn literals_in(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
         match t {
-            Ty::Lits(_) | Ty::Nums(..) | Ty::Is(_) | Ty::Union(..) | Ty::Cases(..) => true,
+            Ty::Lits(_)
+            | Ty::Nums(..)
+            | Ty::Forms(_)
+            | Ty::Is(_)
+            | Ty::Union(..)
+            | Ty::Cases(..) => true,
             Ty::Array(el, _, elems) => elems.is_some() || self.literals_in(el, seen),
             Ty::Null(t, _) => self.literals_in(t, seen),
             Ty::Mix(..) => self.parts(t).iter().any(|t| self.literals_in(t, seen)),

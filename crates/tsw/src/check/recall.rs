@@ -44,13 +44,13 @@ fn passes(done: &[Option<Func>]) -> Vec<Pass<'_>> {
 
 impl Check<'_> {
     pub(crate) fn no_memory(&mut self) {
-        if self.recalls.is_empty() || !self.regexes.iter().any(|r| r.global) {
+        if self.patterns.recalls.is_empty() || !self.patterns.all.iter().any(|r| r.global) {
             return;
         }
         let passes = passes(&self.done);
         let mut asks: HashMap<(usize, usize), (Span, &str)> = HashMap::new();
         for p in passes.iter().filter(|p| p.to.1 == 0) {
-            if let (Some(from), Some(method)) = (p.from, self.recalls.get(&p.to.0)) {
+            if let (Some(from), Some(method)) = (p.from, self.patterns.recalls.get(&p.to.0)) {
                 asks.insert(from, (p.x.span, *method));
             }
         }

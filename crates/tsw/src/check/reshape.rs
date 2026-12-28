@@ -2,8 +2,9 @@ use oxc_ast::ast::TSType;
 use oxc_span::{GetSpan, Span};
 
 use crate::fits::part;
-use crate::known::Value;
+use crate::known::{Known, Value};
 use crate::mixes::Sort;
+use crate::textform::{TextForm, TextForms};
 use crate::types::{Fields, Nil, Num, Ro, Ty};
 
 use super::objects::bare;
@@ -54,6 +55,11 @@ impl<'s> Check<'s> {
         };
         if args.len() != shape.0 {
             return counted(n, shape.1, span);
+        }
+        if n == "Partial"
+            && let Some(some) = self.part_of_record(&args[0])?
+        {
+            return Ok(Some(some));
         }
         let mut given = vec![];
         for a in args {
@@ -254,6 +260,10 @@ impl<'s> Check<'s> {
                 let one = |m: String| Ty::Lits(self.t.lit_set(vec![m]));
                 all.into_iter().map(one).collect()
             }
+            Ty::Forms(all) => {
+                let one = |f: &TextForm| Ty::formed(&Known::one(Value::of_form(f)));
+                all.forms().iter().map(one).collect()
+            }
             Ty::Nums(n, vals) => {
                 let one = |v: &Value| Ty::nums(*n, std::slice::from_ref(v));
                 vals.iter().map(one).collect()
@@ -355,11 +365,23 @@ impl<'s> Check<'s> {
 
     fn one_text(&mut self, all: &[(Ty, Span)]) -> Ty {
         let mut members: Vec<String> = vec![];
+        let mut open: Vec<TextForm> = vec![];
         for (t, _) in all {
-            let Ty::Lits(set) = t else { return Ty::Str };
+            let set = match t {
+                Ty::Lits(set) => set,
+                Ty::Forms(own) => {
+                    open.extend(own.forms().iter().cloned());
+                    continue;
+                }
+                _ => return Ty::Str,
+            };
             let new = self.t.lits[*set].members.iter();
             let new: Vec<String> = new.filter(|m| !members.contains(m)).cloned().collect();
             members.extend(new);
+        }
+        if !open.is_empty() {
+            open.extend(members.iter().map(|m| m.as_str().into()));
+            return Ty::Forms(TextForms::listed(open));
         }
         Ty::Lits(self.t.lit_set(members))
     }

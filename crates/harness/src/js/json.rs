@@ -157,6 +157,15 @@ fn shape(ty: &TSType) -> Shape {
             _ => return Err("this literal as a type is not described".into()),
         },
         TSType::TSTypeReference(r) => reference(r)?,
+        TSType::TSTemplateLiteralType(t) => {
+            let texts = t.quasis.iter().map(|q| {
+                let text = q.value.cooked.as_ref().and_then(|c| c.as_str());
+                json_string(text.unwrap_or(""))
+            });
+            let texts: Vec<String> = texts.collect();
+            let parts = listed(t.types.iter())?;
+            format!("[\"form\", [{}], [{parts}]]", texts.join(", "))
+        }
         other => return Err(format!("cannot describe the type at {:?}", other.span())),
     })
 }

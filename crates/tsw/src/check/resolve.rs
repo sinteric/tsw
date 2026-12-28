@@ -66,8 +66,12 @@ fn undefined_part<T>(all: &[TSType<'_>], at: usize) -> C<T> {
 
 impl<'s> Check<'s> {
     fn single_lit(&mut self, l: &TSLiteralType<'_>) -> C<Ty> {
-        let s = match &l.literal {
-            TSLiteral::StringLiteral(s) => s,
+        let text = match &l.literal {
+            TSLiteral::StringLiteral(s) => match s.value.as_str() {
+                Some(text) => text,
+                None => return fail(s.span, "whole-characters", LONE),
+            },
+            TSLiteral::TemplateLiteral(t) => super::text_types::quasi(&t.quasis[0])?,
             TSLiteral::BooleanLiteral(b) => return Ok(Ty::Is(b.value)),
             TSLiteral::NumericLiteral(n) => return self.single_num(n, false, l.span),
             TSLiteral::UnaryExpression(u)
@@ -84,10 +88,7 @@ impl<'s> Check<'s> {
                 );
             }
         };
-        let Some(v) = s.value.as_str() else {
-            return fail(s.span, "whole-characters", LONE);
-        };
-        Ok(Ty::Lits(self.t.lit_set(vec![v.to_owned()])))
+        Ok(Ty::Lits(self.t.lit_set(vec![text.to_owned()])))
     }
 
     fn single_num(&self, n: &NumericLiteral<'_>, neg: bool, span: Span) -> C<Ty> {
@@ -310,6 +311,7 @@ impl<'s> Check<'s> {
             TSType::TSLiteralType(l) => self.single_lit(l)?,
             TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
+            TSType::TSTemplateLiteralType(t) => self.text_type(t)?,
             other => return self.bad_form(other),
         })
     }
@@ -469,7 +471,13 @@ impl<'s> Check<'s> {
                 let made = self.rigid_made("Readonly", vec![base.clone()], bound);
                 Ok(made.or(inner.nil()))
             }
-            Ty::Num(_) | Ty::Nums(..) | Ty::Str | Ty::Lits(_) | Ty::Bool | Ty::Is(_)
+            Ty::Num(_)
+            | Ty::Nums(..)
+            | Ty::Str
+            | Ty::Lits(_)
+            | Ty::Forms(_)
+            | Ty::Bool
+            | Ty::Is(_)
                 if self.in_instance() =>
             {
                 Ok(inner)
@@ -655,9 +663,6 @@ fn instead_of(t: &TSType<'_>) -> &'static str {
         }
         TSType::TSTypePredicate(_) => {
             "`x is T` is the result of a function that is called by its name: a function type says `boolean`"
-        }
-        TSType::TSTemplateLiteralType(_) => {
-            "a type is not put together from text: write `string`, or the texts it may be, `\"a\" | \"b\"`"
         }
         TSType::TSObjectKeyword(_) => {
             "`object` does not say what the value holds: write its fields, `{ name: string }`, or `Record<string, T>` for keys that come while the program runs"

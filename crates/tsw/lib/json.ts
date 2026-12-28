@@ -402,6 +402,19 @@ function tsw$readString(r: tsw$JsonIn): string {
   return tsw$wordRead(r);
 }
 
+function tsw$readFormed<F>(r: tsw$JsonIn, what: string): string {
+  const text = tsw$readString(r);
+  if (!tsw$hasForm<F>(text)) {
+    throw tsw$unlike(r, r.from, what);
+  }
+  return text;
+}
+
+function tsw$readFormedName<F>(r: tsw$JsonIn): string | null {
+  const text = tsw$wordRead(r);
+  return tsw$hasForm<F>(text) ? text : null;
+}
+
 function tsw$readName<K>(r: tsw$JsonIn, what: string): K {
   tsw$readWord(r, what);
   const key = tsw$jsonName<K>(r);

@@ -35,7 +35,14 @@ impl Out<'_> {
                 self.cast(a, part);
                 self.boxed(part);
             }
-            (Ty::Str | Ty::Lits(_), Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => self.coerce(from, to),
+            (Ty::Str | Ty::Lits(_) | Ty::Forms(_), Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => {
+                self.coerce(from, to);
+            }
+            (Ty::Lits(set), Ty::Forms(all)) => {
+                self.widen(*set);
+                self.check_form(all);
+            }
+            (Ty::Str | Ty::Forms(_), Ty::Forms(all)) => self.check_form(all),
             (_, Ty::Nums(n, vals)) => {
                 let given = from.num().expect("only a number is one of some");
                 self.one_of_numbers(given, vals);
@@ -123,9 +130,8 @@ impl Out<'_> {
                 let part = all.iter().find(|b| self.t.castable(a, b))?;
                 self.fixed_box(self.fixed_cast(v, a, part)?, part)
             }
-            (Ty::Str | Ty::Lits(_), Ty::Lits(_)) | (Ty::Bool, Ty::Is(_)) => {
-                self.fixed_as(v, from, to)
-            }
+            (Ty::Str | Ty::Lits(_) | Ty::Forms(_), Ty::Lits(_) | Ty::Forms(_))
+            | (Ty::Bool, Ty::Is(_)) => self.fixed_as(v, from, to),
             (_, Ty::Nums(n, vals)) => {
                 let Fixed::Bits(x) = v else { return None };
                 let x = f64::from_bits(folds::converted(*n, Num::F64, x)?);

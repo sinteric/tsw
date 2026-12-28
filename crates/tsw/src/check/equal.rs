@@ -430,7 +430,7 @@ impl<'s> Check<'s> {
             mine.clone().not_null()
         };
         let known = match (self.values(mine), self.values(theirs)) {
-            (Some(a), Some(b)) => Some(a.only(|v| b.vals.contains(v))),
+            (Some(a), Some(b)) => Some(a.shared(&b)),
             (Some(a), None) => Some(a),
             (None, b) => b.map(|k| Known {
                 fresh: k.fresh && !maybe(&mine.ty),
@@ -449,9 +449,7 @@ impl<'s> Check<'s> {
             return self.other_part(mine, theirs);
         }
         let theirs_all = self.values(theirs)?;
-        let [only] = &theirs_all.vals[..] else {
-            return None;
-        };
+        let only = theirs_all.single()?;
         if matches!(theirs.ty, Ty::Null(..)) {
             return None;
         }

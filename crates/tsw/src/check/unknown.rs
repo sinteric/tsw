@@ -120,7 +120,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn unknown_as(&self, want: &Ty, text: &str) -> String {
         let how = match want.there() {
-            Ty::Str | Ty::Lits(_) => format!("test `typeof {text} === \"string\"`"),
+            Ty::Str | Ty::Lits(_) | Ty::Forms(_) => format!("test `typeof {text} === \"string\"`"),
             Ty::Num(n) if !n.is_float() => {
                 format!(
                     "test `typeof {text} === \"number\"`, and convert it, `{}({text})`",

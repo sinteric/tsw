@@ -308,7 +308,7 @@ ready and throws in its `[result]` import.
     at first, and the first look in it works the marks out again
     (`tsw$rehash`); it does not cross to the host.
     `Record`, `Partial` of one and the functions of `Object` are
-    `lib/records.ts`: one with string keys is a `Map` inside, with string keys,
+    `lib/records.ts`: one whose keys are strings or a text type is a `Map` inside,
     and one whose keys are a string union or a union of whole numbers is a list
     with a value for each member, found by the member's place (`Lib::Rank`), beside the order its
     literal named them in. `check/records.rs` checks their types, literals,
@@ -413,6 +413,14 @@ ready and throws in its `[result]` import.
     `1 | 2 | 3`, is `Ty::Nums` (`types.rs`), the type of a place only: a value
     read from it is a plain number with the numbers it may be as its `known`,
     so it calculates as one.
+    A text type, `` `${number}-${number}` ``, is `Ty::Forms` (`textform.rs`), the
+    type of a place only as well: a value read from it is a string with
+    `Value::Form` in its `known`. `TextForms::has` cuts a text in any way that
+    fits, as the regular expression that `regex/forms.rs` writes into the module
+    does; `formfits.rs` says what the compiler takes, by the first cut as `tsc`
+    does, and what a test may tell apart. `check/text_types.rs` makes such a type
+    and the form of a template, and `check/plain_texts.rs` finds the templates of
+    a generic call that `tsc` reads as plain strings.
     A union of kinds, `string | number`, is `Ty::Mix` (`mixes.rs`), a list of
     its types with one of each `Sort`; `| null` stays outside it. A value of one
     is the address of a box whose type says which kind it holds, and an object
@@ -798,6 +806,10 @@ ready and throws in its `[result]` import.
     it, and the host refuses a number that is not among them, both ways; one
     that comes in all the same stops the program. `name_type` names one for a
     world.
+    A text type, `` `${number}-${number}` ``, crosses as `Wit::Form(TextForms)` and
+    is a `String` at the host, `Val::String`; `TextForms::forms` and
+    `TextForm::parts` tell what it may be, and all that holds of a union of
+    numbers above holds of it.
     A tuple crosses as `Wit::Tuple` and is a Rust tuple of up to 8 parts, a
     `Map` as `Wit::Map(MapKind, key, value)` and is an `IndexMap` or a
     `BTreeMap`, a `Record` the same with a `Dict` around it, a `Partial` of one
@@ -808,7 +820,7 @@ ready and throws in its `[result]` import.
     one in every run. `crates/tsw-host/src/collections.rs` and
     `crates/tsw-host/src/dates.rs` hold them. `world()` refuses a key that is not
     a number, a boolean, a string or an enum, or one of those or `null`, and a
-    `Record`'s key that is not a string, an enum or a union of whole numbers. A key twice, a `Record`
+    `Record`'s key that is not a string, an enum, a text type or a union of whole numbers. A key twice, a `Record`
     without one of its named keys and a date that is none stop the program where
     they come in, and the host refuses them from the program; a date or a
     duration past what `jiff` holds is an `Error::Type`. The compiler writes `tsw::ABI_VERSION` into each
@@ -972,7 +984,7 @@ that `crates/harness/package-lock.json` pins.
   the heap overwritten and the frame copied back.
 - `crates/harness/tests/generated.rs`: the same comparison over random
   programs, with parts in every integer type and in `f32`, and three in
-  sixteen made of object types (`crates/harness/src/generator/objects.rs`): fields in
+  seventeen made of object types (`crates/harness/src/generator/objects.rs`): fields in
   any order, wider objects where fewer fields are asked, `readonly` fields,
   unions with any tag, optional fields read with `?.` and set with `??=`,
   spreads that leave fields out or are there only sometimes and `...rest`; and
@@ -981,27 +993,30 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/errors.rs`), and one in eight that changes,
   reads and walks `Map`s and `Set`s of every kind of key
   (`crates/harness/src/generator/maps.rs`) or `Record`s of each form
-  (`crates/harness/src/generator/records.rs`), and one in sixteen with dates of
+  (`crates/harness/src/generator/records.rs`), and one in seventeen with dates of
   every kind in lists, objects and generic calls
-  (`crates/harness/src/generator/dates.rs`), and one in sixteen with random
+  (`crates/harness/src/generator/dates.rs`), and one in seventeen with random
   regular expressions, written or read with `parseRegExp`, over random texts
-  (`crates/harness/src/generator/patterns.rs`), and one in sixteen that reads
+  (`crates/harness/src/generator/patterns.rs`), and one in seventeen that reads
   JSON texts, whole, cut short and changed, into random types and writes them
-  again (`crates/harness/src/generator/json.rs`), and one in sixteen with unions
+  again (`crates/harness/src/generator/json.rs`), and one in seventeen with unions
   of random kinds, changed and tested in every way
-  (`crates/harness/src/generator/kinds.rs`), and one in sixteen with `unknown`
+  (`crates/harness/src/generator/kinds.rs`), and one in seventeen with `unknown`
   values of every kind, inside each other, tested, thrown and sent through JSON
-  (`crates/harness/src/generator/unknown.rs`), and one in sixteen with classes of
+  (`crates/harness/src/generator/unknown.rs`), and one in seventeen with classes of
   random fields, getters, setters and static members, private ones too, called
   through an interface next to objects written as literals
-  (`crates/harness/src/generator/members.rs`), and one in sixteen with
+  (`crates/harness/src/generator/members.rs`), and one in seventeen with
   generators that go over each other, leave early, throw and wait
-  (`crates/harness/src/generator/steps.rs`), and one in sixteen with async
+  (`crates/harness/src/generator/steps.rs`), and one in seventeen with async
   functions that begin others in `Promise.all`, written, mapped and inside each
   other, change what they share, throw and are refused
-  (`crates/harness/src/generator/together.rs`), and one in sixteen with functions
+  (`crates/harness/src/generator/together.rs`), and one in seventeen with functions
   that keep and change the variables around them, returned, stored, inside each
-  other and in loops (`crates/harness/src/generator/keepers.rs`);
+  other and in loops (`crates/harness/src/generator/keepers.rs`), and one in
+  seventeen with random text types, their unions and the texts put into them,
+  whole, changed and read from JSON
+  (`crates/harness/src/generator/text_types.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -1144,6 +1159,16 @@ that `crates/harness/package-lock.json` pins.
   `crates/harness/tests/choice_abi.rs`: such a number stops the program when
   a host lets it in. `tests/corpus/number_unions.ts` runs them against Node, and generated
   programs have them as fields, as keys and in JSON.
+- `crates/tsw/tests/text_types.rs`: which texts and templates a text type takes,
+  in generic calls too, what a test of one tells, what it is made of and the
+  size of a module. `crates/tsw-host/tests/text_types.rs`: on wasmi and on
+  wasmtime, texts to and from the host, typed and as `Val`, in a world, in a kept
+  function, after an `await` and a compaction, the place where `as` stops, the
+  memory of a loop, records with such keys, and random texts that the module and
+  the host judge alike.
+  `crates/harness/tests/form_abi.rs`: a text without the form stops the program
+  when a host lets it in. `tests/corpus/text_types*.ts` run them against Node, and
+  generated programs have them (`crates/harness/src/generator/text_types.rs`).
 - `crates/tsw-host/tests/await_parts.rs`: on wasmi and on wasmtime, an `await`
   inside expressions, with a compaction at each wait: what was worked out before
   it, a host that refuses there, the place of a stop after it and the budget of

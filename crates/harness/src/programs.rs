@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::{
     Source, generate, generate_dates, generate_json, generate_keepers, generate_kinds,
     generate_maps, generate_members, generate_objects, generate_patterns, generate_records,
-    generate_steps, generate_texts, generate_together, generate_unknown, split,
+    generate_steps, generate_text_types, generate_texts, generate_together, generate_unknown,
+    split,
 };
 
 #[derive(Debug)]
@@ -95,7 +96,7 @@ fn bytes(seed: u64, n: usize) -> Vec<u8> {
 }
 
 fn generator(seed: u64) -> fn(&[u8]) -> String {
-    match seed % 16 {
+    match seed % 17 {
         1 | 5 | 9 => generate_objects,
         2 => generate_json,
         3 => generate_texts,
@@ -109,6 +110,7 @@ fn generator(seed: u64) -> fn(&[u8]) -> String {
         13 => generate_unknown,
         14 => generate_together,
         15 => generate_records,
+        16 => generate_text_types,
         _ => generate,
     }
 }

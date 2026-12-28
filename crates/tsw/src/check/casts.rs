@@ -21,6 +21,7 @@ const RULE: &str = "as-checks-one-value";
 fn takes_hint(e: &Expression<'_>) -> bool {
     match unparen(e) {
         Expression::NumericLiteral(_)
+        | Expression::TemplateLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::ArrayExpression(_)
         | Expression::ObjectExpression(_)

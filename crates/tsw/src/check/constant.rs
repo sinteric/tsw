@@ -18,12 +18,13 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text_of(v: &Value) -> String {
     match v {
         Value::Str(s) => s.to_string(),
         Value::Num(bits) => number_text(f64::from_bits(*bits)),
         Value::Bool(b) => b.to_string(),
         Value::Regex(_, text) => text.to_string(),
+        Value::Form(_) => unreachable!("a constant is one text"),
     }
 }
 
@@ -37,7 +38,7 @@ fn int32(v: f64) -> i32 {
 
 fn combined(op: B, l: &Value, r: &Value) -> Option<Value> {
     let (Some(a), Some(b)) = (number(l), number(r)) else {
-        let whole = format!("{}{}", text(l), text(r));
+        let whole = format!("{}{}", text_of(l), text_of(r));
         let kept = op == B::Addition && whole.len() <= MAX_FOLD;
         return kept.then(|| Value::Str(whole.into()));
     };
@@ -72,7 +73,7 @@ impl<'s> Check<'s> {
         for (i, q) in t.quasis.iter().enumerate() {
             whole.push_str(q.value.cooked.as_ref()?.as_str()?);
             if let Some(e) = t.expressions.get(i) {
-                whole.push_str(&text(&self.constant_at(e, depth + 1)?));
+                whole.push_str(&text_of(&self.constant_at(e, depth + 1)?));
             }
             if whole.len() > MAX_FOLD {
                 return None;
