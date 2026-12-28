@@ -188,6 +188,11 @@ fn instanceof_asks_what_can_be() {
     );
 }
 
+fn marked(src: &str) -> bool {
+    let out = tsw::compile(src).expect(src);
+    out.sites.iter().any(|s| s.kind == tsw::TrapKind::Changes)
+}
+
 #[test]
 fn a_callback_leaves_when_one_method_of_that_name_keeps_it() {
     let sums = "interface Rows { each(f: (n: i64) => void): void }
@@ -199,14 +204,25 @@ export function run(): i64 {
   return sum;
 }";
     assert!(told(sums).is_empty());
+    let stays = marked(sums);
+    assert!(!stays, "it only runs during the call");
     let keeps = format!(
         "{sums}
 class Kept {{ f: ((n: i64) => void) | null = null; each(f: (n: i64) => void): void {{ this.f = f; }} }}"
     );
-    let all = told(&keeps);
-    assert!(all[0].contains(" capture-const: `sum` changes: a function value"));
+    assert!(marked(&keeps));
     let field = format!("{sums}\ntype Other = {{ each: (f: (n: i64) => void) => void }};");
-    assert!(told(&field)[0].contains(" capture-const: "));
+    assert!(marked(&field));
+    let given = format!(
+        "{sums}
+declare function later(f: (n: i64) => void): void;
+class Kept {{ each(f: (n: i64) => void): void {{ later(f); }} }}"
+    );
+    assert!(marked(&given));
+    let host = "declare class Rows { each(f: (n: i64) => void): void; }
+declare function rows(): Rows;
+export function run(): i64 { let sum = 0; rows().each((n) => { sum += n; }); return sum; }";
+    assert!(told(host)[0].contains(" capture-const: `sum` changes, and a function that the host"));
 }
 
 #[test]

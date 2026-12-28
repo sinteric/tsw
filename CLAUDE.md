@@ -26,7 +26,8 @@ every call and every point that can stop, and ends with a custom section
 `tsw.sites` that maps each site to its file, line, column and kind (integer
 overflow, division by zero, shift count, number conversion, assertion, stopped
 inside a call, budget used up, memory used up, an error that nothing caught, a place or a
-count that is not a whole number, a value for the host nested too deep). A site's value is its place
+count that is not a whole number, a value for the host nested too deep, a
+function for the host that uses variables which change). A site's value is its place
 in the table, counting from 1, times 16, plus 1 plus the kind's code, so the
 low four bits name the kind even in a module without the section, and a stop
 with no source place, like memory used up, has place 0 and its kind.
@@ -399,6 +400,19 @@ ready and throws in its `[result]` import.
     it: it follows a variable, a list or an object back to the numbers it
     started with, marks them, and the body is checked again from the start,
     or the whole program when they are in a module constant.
+    `leaves.rs` finds where each function value goes (`Sharing`): it stays in its
+    call, leaves it, or goes to the host. The checker makes a value of it in one
+    of the ways of `ir::Way`: one that stays shares the variables around it, one
+    that the host gets copies them, and one that leaves is first tried with
+    copies and, when it uses something that changes, made with shared variables
+    (`Way::Changes`). The host must never hold such a one, since every later run
+    shares the held values: `Shape::Value::changes` marks it, its block's second
+    word is then negative (`mark_of` in `write/values.rs`), and so is that of a
+    function that captured one, `pass_out` stops the program where one goes to
+    the host, and `__hold` looks through what a function reaches
+    (`functions_first` in `runtime.rs`). A module without such a function has
+    none of this. A `for` whose variable such a function uses makes a new one
+    each round (`Check::renew`).
     `check/nested.rs` says where a `function` inside a function is made: before
     the statement that first uses it, after what it uses is declared.
     `check/there.rs` knows what the text reads as always there, an element of a
@@ -891,7 +905,9 @@ that `crates/harness/package-lock.json` pins.
   (`crates/harness/src/generator/steps.rs`), and one in sixteen with async
   functions that begin others in `Promise.all`, written, mapped and inside each
   other, change what they share, throw and are refused
-  (`crates/harness/src/generator/together.rs`);
+  (`crates/harness/src/generator/together.rs`), and one in sixteen with functions
+  that keep and change the variables around them, returned, stored, inside each
+  other and in loops (`crates/harness/src/generator/keepers.rs`);
   `TSW_GEN_CASES` sets how many (300 by default).
 - `crates/harness/tests/tsc.rs`: `tsc --strict` with tsw's library over the
   samples, the corpus, the bench apps, the `fix` and `example` blocks of
@@ -957,6 +973,14 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/changed_parameters.ts`, `tests/corpus/class_fields_from_values.ts`
   and `tests/corpus/parameter_fields.ts` run them against Node, and generated
   programs use them too.
+- `crates/tsw/tests/own_variables.rs`: a function that changes the variables
+  around it, refused in every place where the host is seen to get it and kept
+  inside the program, and no trace of it in a module without one.
+  `crates/tsw-host/tests/own_variables.rs`: on wasmi and on wasmtime, such
+  functions across awaits and compactions, what they gave handed to the host,
+  and the place of the stop when the host gets one alone, inside a record, a
+  list, a map or a class, through another function or as a result.
+  `tests/corpus/own_variables.ts` runs them against Node.
 - `crates/tsw/tests/assigned_values.rs`: a change inside a larger expression
   without its own parentheses, a test that sets, what the value of a change may
   be, one right after another, a place marked `!`, the fix of a loop of `exec`,
@@ -1026,7 +1050,8 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/static_members.ts` run them against Node.
 - `crates/tsw/tests/interface_methods.rs`: the errors of `implements`, of the
   methods that an object type may have, of methods in object literals and of
-  `instanceof`, and when a callback given to such a method leaves its call.
+  `instanceof`, and when a callback given to such a method leaves its call
+  or goes to the host.
   `crates/tsw-host/tests/interface_methods.rs`: on wasmi and on wasmtime, a
   stop inside such a call with its call stack, the budget it spends and async
   ones that wait for the host. `tests/corpus/methods_in_types.ts` runs them
@@ -1426,7 +1451,7 @@ that `crates/harness/package-lock.json` pins.
   they copied, a staying function sharing a `let`, a value held in a
   variable handed to the host and run later, async values awaited while the
   host answers later, and the errors for a `let` used by a function that
-  leaves and a nullable value called unchecked; an async value held in a
+  goes to the host and a nullable value called unchecked; an async value held in a
   variable is handed to the host, kept, started and completed.
 - `crates/tsw/tests/readonly_values.rs`: where a list written `readonly` goes,
   an object literal made for a readonly place, and functions whose types

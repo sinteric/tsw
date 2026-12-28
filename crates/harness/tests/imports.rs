@@ -777,8 +777,5 @@ fn a_line_in_a_message_names_the_file_it_is_in() {
     let main = "import { go } from \"./a.ts\";\nexport function f(): i64 {\n  return go();\n}\n";
     let e = reject(&[("main.ts", main), ("a.ts", go)]).to_string();
     assert!(e.starts_with("a.ts:6:20: `n` changes"), "{e}");
-    assert!(
-        e.contains("(the function leaves its call on line 5)"),
-        "{e}"
-    );
+    assert!(e.contains("(the host gets the function on line 5)"), "{e}");
 }

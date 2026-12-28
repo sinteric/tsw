@@ -249,6 +249,7 @@ impl<'c> Out<'c> {
     pub(crate) fn needs_wrapper(&self, params: &[Ty], ret: &Ty) -> bool {
         let flat: usize = params.iter().map(|t| self.cflat(t).len()).sum();
         flat > MAX_FLAT_PARAMS
+            || self.any_changes && matches!(ret, Ty::Fn(_))
             || params
                 .iter()
                 .chain([ret])

@@ -1,1 +1,1 @@
-9:24: `bump` uses `count`, a variable that changes, so it can only stay in its call, and here it leaves it: copy what `bump` needs into a `const` first (the function leaves its call on line 9) [local-function-stays]
+9:9: `bump` uses `count`, a variable that changes, so it stays in the program, and here the host gets it: copy what `bump` needs into a `const` first (the host gets the function on line 9) [local-function-stays]

@@ -110,6 +110,7 @@ pub(crate) struct Out<'c> {
     pub(crate) call_fns: HashMap<usize, u32>,
     pub(crate) trees: Trees,
     pub(crate) keep_idx: Option<u32>,
+    pub(crate) any_changes: bool,
     pub(crate) fb: u32,
     pub(crate) fn_at: Vec<FnAt>,
     pub(crate) n_lifts: u32,
@@ -163,6 +164,11 @@ impl Built {
     }
 }
 
+fn any_changes(funcs: &[Option<Func>]) -> bool {
+    let mut shapes = funcs.iter().flatten().map(|f| &f.shape);
+    shapes.any(|s| matches!(s, Shape::Value { changes: true, .. }))
+}
+
 pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool) -> R<Written> {
     let crossing = Crossing::of(checked);
     let (places, widenings) = Places::of(checked, &crossing);
@@ -206,6 +212,7 @@ pub(crate) fn write(checked: &Checked, src: &str, library: u32, call_stack: bool
         call_fns: HashMap::new(),
         trees: Trees::default(),
         keep_idx: None,
+        any_changes: any_changes(&checked.funcs),
         fb: 0,
         fn_at: vec![],
         n_lifts: 0,

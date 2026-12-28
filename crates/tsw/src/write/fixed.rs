@@ -470,12 +470,9 @@ impl<'c> Out<'c> {
 
     fn function_place(&mut self, f: FuncId) -> usize {
         let slot = self.fn_at[f].slot.expect("a function value has a slot") as i32;
-        let next = if self.func(f).asy { slot + 1 } else { 0 };
         let at = self.room(HEAD as usize + 8);
-        let words = [ENV_TID + slot, slot, next];
-        let words = words.map(i32::to_le_bytes);
-        self.data[at..at + 4].copy_from_slice(&words[0]);
-        self.data[at + HEAD as usize..][..8].copy_from_slice(words[1..].as_flattened());
+        self.data[at..at + 4].copy_from_slice(&(ENV_TID + slot).to_le_bytes());
+        self.data[at + HEAD as usize..][..4].copy_from_slice(&slot.to_le_bytes());
         at + HEAD as usize
     }
 

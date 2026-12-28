@@ -69,7 +69,11 @@ impl Check<'_> {
         self.done[func] = Some(Func {
             name: "function value".to_owned(),
             span,
-            shape: Shape::Value { ty: k, caps },
+            shape: Shape::Value {
+                ty: k,
+                caps,
+                changes: false,
+            },
             params: (0..want.params.len()).collect(),
             locals,
             lams: vec![],
@@ -102,6 +106,7 @@ impl Check<'_> {
             shape: Shape::Value {
                 ty: k,
                 caps: vec![],
+                changes: false,
             },
             params: (0..sig.params.len()).collect(),
             locals: sig.params.iter().map(plain).collect(),
