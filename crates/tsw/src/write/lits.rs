@@ -191,8 +191,8 @@ impl Out<'_> {
         }
         match (from, to) {
             (Ty::Lits(a), Ty::Lits(b)) => self.held_to(*a, *b),
-            (Ty::Lits(a), Ty::Str) => self.widen(*a),
-            (Ty::Str, Ty::Lits(b)) => self.find_lit(*b),
+            (Ty::Lits(a), Ty::Str | Ty::Forms(_)) => self.widen(*a),
+            (Ty::Str | Ty::Forms(_), Ty::Lits(b)) => self.find_lit(*b),
             (Ty::Bool, Ty::Is(b)) => self.is_flag(*b),
             (Ty::Never, _) => self.trap(TrapKind::Assert),
             (Ty::Mix(..), Ty::Mix(..)) => self.mixed_as(from, to),

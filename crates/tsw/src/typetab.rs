@@ -120,6 +120,7 @@ impl Types {
             Ty::Nums(_, vals) => Known::listed(Rc::clone(vals)).shown(" | "),
             Ty::Bool => "boolean".into(),
             Ty::Str => "string".into(),
+            Ty::Forms(all) => all.ts(),
             Ty::Dec => "decimal".into(),
             Ty::Places => "Places".into(),
             Ty::Void => "void".into(),
@@ -272,6 +273,7 @@ impl Types {
             Ty::Fn(k) => Ty::Fn(self.bare_fn(k)),
             Ty::Method(k) => Ty::Method(self.bare_fn(k)),
             Ty::Nums(n, _) => Ty::Num(n),
+            Ty::Forms(_) => Ty::Str,
             Ty::Array(el, seal, elems) => Ty::Array(Box::new(self.bare(&el)), seal, elems),
             Ty::Null(t, n) => Ty::Null(Box::new(self.bare(&t)), n),
             t => t,
@@ -510,6 +512,9 @@ impl Types {
     }
 
     pub(crate) fn takes_key(&self, keys: &Ty, name: &str) -> bool {
+        if let Ty::Forms(all) = keys {
+            return all.takes(&name.into());
+        }
         let names = self.key_names(keys);
         names.is_none_or(|all| all.iter().any(|n| n == name))
     }

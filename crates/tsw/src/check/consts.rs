@@ -532,7 +532,10 @@ impl<'s> Check<'s> {
         let Ty::Array(el, seal, _) = want else {
             return Ok(None);
         };
-        if !seal.readonly() || !matches!(**el, Ty::Str | Ty::Lits(_)) || self.in_const {
+        if !seal.readonly()
+            || !matches!(**el, Ty::Str | Ty::Lits(_) | Ty::Forms(_))
+            || self.in_const
+        {
             return Ok(None);
         }
         if self.lookup(id)?.is_some() {
@@ -544,7 +547,8 @@ impl<'s> Check<'s> {
         let Some(def) = self.consts[k].clone().filter(|def| !def.computed) else {
             return Ok(None);
         };
-        let texts = matches!(&def.ty, Ty::Array(own, ..) if matches!(**own, Ty::Str | Ty::Lits(_)));
+        let text = |t: &Ty| matches!(t, Ty::Str | Ty::Lits(_) | Ty::Forms(_));
+        let texts = matches!(&def.ty, Ty::Array(own, ..) if text(own));
         if !texts || self.t.assignable(&def.ty.deep(), want) {
             return Ok(None);
         }

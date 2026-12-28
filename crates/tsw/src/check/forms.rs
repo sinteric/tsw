@@ -110,7 +110,7 @@ impl Check<'_> {
 
     fn kind_found(&self, t: &Ty) -> Option<Ty> {
         Some(match t {
-            Ty::Str | Ty::Lits(_) => Ty::Str,
+            Ty::Str | Ty::Lits(_) | Ty::Forms(_) => Ty::Str,
             Ty::Num(_) | Ty::Nums(..) => Ty::F64,
             Ty::Bool | Ty::Is(_) => Ty::Bool,
             Ty::Dec => Ty::Dec,

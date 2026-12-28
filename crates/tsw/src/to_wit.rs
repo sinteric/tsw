@@ -140,6 +140,7 @@ impl Making<'_> {
             }
             Ty::Bool => Wit::Bool,
             Ty::Str => Wit::String,
+            Ty::Forms(all) => Wit::Form(all.clone()),
             Ty::Array(el, ..) => Wit::List(Box::new(self.wit(el)?)),
             Ty::Null(x, _) => Wit::Option(Box::new(self.wit(x)?)),
             Ty::Struct(i, _) if let Some(own) = &self.t.structs[*i].own => self.wit_own(own)?,
@@ -227,7 +228,7 @@ impl Making<'_> {
                     bools = true;
                     b.to_string()
                 }
-                Value::Num(_) | Value::Regex(..) => return None,
+                Value::Num(_) | Value::Form(_) | Value::Regex(..) => return None,
             };
             cases.push((kind, self.wit_fields(*st, Some(&def.tag))?));
         }

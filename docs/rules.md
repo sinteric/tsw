@@ -186,7 +186,8 @@ below the code's `###` heading, and their errors carry the code above.
   [Object types](#object-types).
 - A union of string literals, `type Size = "small" | "large"`, see
   [String unions](#string-unions), and one of numbers, `1 | 2 | 3`, see
-  [Number unions](#number-unions). A union of kinds, `string | number`, see
+  [Number unions](#number-unions). A text of one form, `` `${number}px` ``, see
+  [Text types](#text-types). A union of kinds, `string | number`, see
   [Unions of kinds](#unions-of-kinds).
 - A type can be made from another one, `keyof T`, `T["name"]`, `typeof x`,
   `Partial<T>`, `Pick<T, "a">`, see
@@ -778,9 +779,10 @@ export function start(): i64 {
 
 A type is a name, an array, a tuple, a function type, a union with `null`, a
 union of strings, of numbers, of object types with a `kind` or of kinds,
-`string | number`, or one [made from other types](#types-made-from-other-types). A tuple type
-names a fixed number of values. In the methods of a class `this` is a type too,
-the class itself, for a method that gives `this` back: `where(p: string): this`.
+`string | number`, a [text type](#text-types) or one
+[made from other types](#types-made-from-other-types). A tuple type names a
+fixed number of values. In the methods of a class `this` is a type too, the
+class itself, for a method that gives `this` back: `where(p: string): this`.
 
 ```ts reject known-type-form
 type Line = [string, ...i64[]];
@@ -3426,6 +3428,9 @@ export async function run(n: i64): Promise<i64> {
   `{ 1: "low", 2: "mid", 3: "high" }`, `r[level]`, `r[1]`, and `[-1]: v` for a
   number below zero. `Object.keys` and `Object.entries` give such a key as
   text, `"1"`, as in TypeScript.
+- `` Record<`${number}-${number}`, i64> ``, whose keys are a [text type](#text-types),
+  is a `Record<string, i64>` whose keys all have the form: `r[month]` is
+  `i64 | null`, and a key without the form is an error.
 - `Partial<Record<Status, i64>>` may leave keys out: `r[status]` is a value
   that may be missing.
 - `r[key] += 1` counts only in a record that has a value for every key. In the
@@ -3498,8 +3503,11 @@ export function cheapest(seats: i64): string {
 
 ### `record-keys`
 
-The keys of a `Record` are strings, a string union or a union of whole numbers.
-For other keys use a `Map`, which keeps them as they are.
+The keys of a `Record` are strings, a string union, a [text type](#text-types)
+or a union of whole numbers. For other keys use a `Map`, which keeps them as
+they are. A type of keys that names some texts and has a form too,
+`` "none" | `slot${i64}` ``, is for a `Partial<Record<K, V>>`: a named key would
+always be there, and one of a form may be missing.
 
 `Object.keys`, `values` and `entries` take a record or a module constant. Any
 other object may hold more fields than its type says, and so may a constant
@@ -3808,6 +3816,90 @@ export function shown(n: i64): string {
 }
 ```
 
+## Text types
+
+- ``type YearMonth = `${number}-${number}` `` is a type whose values are the
+  texts with that form, `"2024-01"` among them. A part between `${` and `}`
+  is `string`, `number`, `i64`, `boolean`, another text type, or a union of
+  texts or of numbers: `` `${"top" | "left"}-${i64}` ``. A type without such a
+  part, `` `abc` ``, is that one text.
+- `${number}` stands for a number as a program writes it, `12`, `-0.5` or
+  `1e+21`, and also `NaN` and `Infinity`; `01` is one too, and ` 1` and `0x1`
+  are not. `${i64}` stands for digits, with a `-` before them or not, and
+  `${string}` for any text, `""` too.
+- A text written in the program is checked when it compiles, and so is a
+  template: `` `${year}-${month}` `` is a `YearMonth` when `year` and `month`
+  are numbers. Where the place asks for a `string` or for nothing, a template
+  is a `string`, as in TypeScript.
+- A text that is known only when the program runs becomes one with `as`:
+  `text as YearMonth` stops the program at that line when the text has another
+  form, see [`as` and `satisfies`](#as-and-satisfies). A function with the
+  result `text is YearMonth` can test first, see
+  [Type guards](#type-guards).
+- A value of one is a string wherever a string goes, in `+`, `===`, `.slice`,
+  as a key of a `Map` or an element of a `Set`. What `month + "!"` gives is a
+  `string` again.
+- One goes with texts and with other types in a union, `` "auto" |
+  `${number}px` ``. After `if (width !== "auto")` it is `` `${number}px` ``.
+  Two text types are not told apart by a test, since they are both strings.
+- `parseJson` reads one, and a text of another form is an error with its line
+  and path. The host gets the form with the type, and a text that the host
+  gives is checked before it goes in, see
+  [Values that cross to the host](#values-that-cross-to-the-host).
+
+```ts example
+type YearMonth = `${number}-${number}`;
+type Width = "auto" | `${number}px`;
+type Entry = { month: YearMonth; width: Width };
+
+function monthOf(year: i64, month: i64): YearMonth {
+  return `${year}-${month}`;
+}
+
+function shown(width: Width): string {
+  if (width === "auto") return "as wide as it needs";
+  const written: `${number}px` = width;
+  return written.replace("px", " pixels");
+}
+
+export function entries(n: i64): string {
+  const all: Entry[] = [
+    { month: "2024-01", width: "auto" },
+    { month: monthOf(2024, n), width: `${n}px` },
+  ];
+  const padded = `2025-${String(n).padStart(2, "0")}` as YearMonth;
+  const lines = all.map((e) => `${e.month}: ${shown(e.width)}`);
+  return [...lines, padded].join(", ");
+}
+```
+
+### `text-types`
+
+A part of a text type is one that has a single way to be written. `null` is
+not written in a text, and the numbers in one are `number` or `i64`, whatever
+their size in the program. The type parameter of a generic function may be any
+text, so write `string` in its place. A text type stands for at most 1,000
+forms, since each union inside it multiplies them; write `string` for one of its
+parts when it would have more.
+
+```ts reject text-types
+type Tag = `v${i64 | null}`;
+
+export function tag(n: i64): i64 {
+  const t: Tag = `v${n}`;
+  return t.length;
+}
+```
+
+```ts fix text-types
+type Tag = `v${i64}` | "none";
+
+export function tag(n: i64): i64 {
+  const t: Tag = n > 0 ? `v${n}` : "none";
+  return t.length;
+}
+```
+
 ## Unions of kinds
 
 - `string | number` is a type whose values are strings and numbers. The kinds
@@ -3987,8 +4079,8 @@ export function size(n: i64): i64 {
   name for it, `[] as string[]` or `n as number`. A narrower one is checked
   when the program runs, and a value that is not a `T` stops the program there,
   as `x!` does for `null`: `cell as string` for a `string | i64`, `text as
-  Size` for a union of strings, `n as 1 | 2 | 3`, `shape as Dot` for one
-  member of a union, `named as Box` for a class and `e as NotFound` for an
+  Size` for a union of strings, `` text as `${number}px` ``, `n as 1 | 2 | 3`,
+  `shape as Dot` for one member of a union, `named as Box` for a class and `e as NotFound` for an
   error.
 - What is checked is the value itself, by its kind, its tag or its class, and
   not what is inside it, see [`as-checks-one-value`](#as-checks-one-value). `as`
@@ -6520,7 +6612,7 @@ export function heavyItems(text: string): string {
 - For `{"id": 7, "to": null, "items": [{"name": "nut", "count": 2.5}]}` this
   gives `line 1, items[0].count: expected a whole number, not 2.5`.
 - `T` may hold strings, booleans, every number type, `decimal`, string unions,
-  `| null`, lists, tuples, object types and unions of them that a field tells
+  text types, `| null`, lists, tuples, object types and unions of them that a field tells
   apart, unions of kinds that JSON writes each in its own way, `Record`, `Partial` of one, and the types of `Temporal` as their
   texts. Types may hold themselves. Others are refused, see
   [`json-types`](#json-types).
@@ -6762,8 +6854,8 @@ Promise.
   object type is a `record` with the same fields in the same order, `T | null`
   is `option<T>`, and so is a field or parameter written with `?`, a string
   union is an `enum` whose cases are its members in order, a union of numbers
-  is `Wit::Choice`, a number with the numbers it may be, and a resource is
-  its handle. A `tsw::Field` is a field or a parameter: its name, its type and
+  is `Wit::Choice`, a number with the numbers it may be, a text type is
+  `Wit::Form`, a string with the forms it may have, and a resource is its handle. A `tsw::Field` is a field or a parameter: its name, its type and
   whether it is written with `?`. A union written in place has no name,
   `Wit::Enum(None, ..)`, and is written in place again. `Output::interface` lists
   every import and export of the module with these types, the parameters'
@@ -6880,7 +6972,7 @@ Promise.
   in the cell until `s.set(...)`.
 - Flat values: a record is its fields' flat values in order, a list is a
   pointer and a count, an `enum` is one `i32`, the position of its case, a
-  union of numbers is its number, and
+  union of numbers is its number, a text type is a string, and
   `T | null` is an `i32`, 0 for `null` and 1 for a
   value, followed by the flat values of `T` (zeros for `null`). When a
   function's parameters come to more than 16 flat values, the caller writes
@@ -6907,8 +6999,8 @@ Promise.
   bytes of a string. The program checks every list that comes in: a pointer
   and a count that `cabi_realloc` did not give out together stop the program,
   and so do an option discriminant other than 0 or 1, flat or in memory, and
-  an `enum` position past its last case and a number that a union of numbers
-  does not have. A `bool` that comes in, flat or in
+  an `enum` position past its last case, a number that a union of numbers
+  does not have and a text without the form of its text type. A `bool` that comes in, flat or in
   memory, is `true` for any value but 0. Strings inside records and
   lists are checked as every string is.
 - What the program writes for the host, an argument or a result, stays valid
@@ -8504,7 +8596,8 @@ gives its functions to the namespace `app`, and the program declares them in
 `World::declarations` writes the world as text: each `record` and `enum`
 first as a `type` under its world name, `type row = { id: i64; name: string };`
 and `type tone = "quiet" | "loud";`, a union of numbers that a host names
-as `type priority = 1 | 2 | 3;`, then each resource as a `declare class`,
+as `type priority = 1 | 2 | 3;` and a text type as
+``type width = "auto" | `${number}px`;``, then each resource as a `declare class`,
 each import as a `declare function` (one `declare namespace` block for each
 interface), and last each export as `export declare function`, the function
 the host calls and the app defines. A world with `export *;` ends with

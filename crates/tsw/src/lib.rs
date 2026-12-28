@@ -3,6 +3,7 @@ mod iface;
 mod kinds;
 mod sites;
 mod templates;
+mod textform;
 mod trees;
 mod typenames;
 mod version;
@@ -33,6 +34,8 @@ mod files;
 mod fits;
 #[cfg(feature = "compile")]
 mod folds;
+#[cfg(feature = "compile")]
+mod formfits;
 #[cfg(feature = "compile")]
 mod hash;
 #[cfg(feature = "compile")]
@@ -96,6 +99,7 @@ pub use sites::{
     THROW, THROWN_GLOBAL, Thrown, TrapKind, TrapSite, call_stack, lookup_site, site_kind,
     site_number, stack_sites, strip_sites, thrown, trap_site, trap_sites,
 };
+pub use textform::{Hole, TextForm, TextForms};
 pub use trees::{MAX_DEEP, Pairs, Tree};
 pub use typenames::{fill_name, list_name, type_args};
 pub use version::{ABI_VERSION, abi_version};

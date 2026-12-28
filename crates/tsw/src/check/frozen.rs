@@ -75,6 +75,11 @@ impl<'s> Check<'s> {
         match unparen(e) {
             Expression::ArrayExpression(a) => self.frozen_list(a, exp),
             Expression::ObjectExpression(o) => self.frozen_object(o, exp),
+            Expression::TemplateLiteral(t) => {
+                let x = self.template(t, true)?;
+                let known = x.known.clone().map(|k| Known { fresh: false, ..k });
+                Ok(x.with(known))
+            }
             _ => {
                 let number = |t: &Ty| match t {
                     Ty::Null(t, _) => t.num().is_some(),
@@ -349,10 +354,25 @@ impl<'s> Check<'s> {
         let mut ids = vec![];
         for s in all {
             match s.ty {
-                Ty::Struct(st, _) if self.t.structs[st].cls.is_none() => ids.push(st),
+                Ty::Struct(st, _) if self.no_class_or_own(st) => ids.push(st),
                 _ => return None,
             }
         }
+        if self.shared_now.contains(&ids) {
+            return None;
+        }
+        self.shared_now.push(ids.clone());
+        let one = self.shared_fields(&ids);
+        self.shared_now.pop();
+        one
+    }
+
+    fn no_class_or_own(&self, st: usize) -> bool {
+        let def = &self.t.structs[st];
+        def.cls.is_none() && def.own.is_none()
+    }
+
+    fn shared_fields(&mut self, ids: &[usize]) -> Option<usize> {
         let names: Vec<String> = self.t.fields(ids[0]).iter().map(|f| f.0.clone()).collect();
         if ids.iter().any(|st| self.t.fields(*st).len() != names.len()) {
             return None;
@@ -368,7 +388,7 @@ impl<'s> Check<'s> {
         for n in names {
             let mut column = vec![];
             let mut opt = false;
-            for st in &ids {
+            for st in ids {
                 let p = self.t.field_named(*st, &n)?;
                 opt |= self.t.left_out(*st, p);
                 column.push(Spot {

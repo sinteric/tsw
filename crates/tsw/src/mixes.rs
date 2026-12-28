@@ -101,7 +101,7 @@ pub(crate) fn every_kind() -> Ty {
 impl Types {
     pub(crate) fn sort(&self, t: &Ty) -> Option<Sort> {
         Some(match t {
-            Ty::Str => Sort::Text,
+            Ty::Str | Ty::Forms(_) => Sort::Text,
             Ty::Lits(_) => Sort::Literal,
             Ty::Num(n) | Ty::Nums(n, _) => Sort::Number(*n),
             Ty::Bool | Ty::Is(_) => Sort::Flag,
@@ -274,7 +274,7 @@ impl Types {
 
     pub(crate) fn written(&self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::Lits(_) | Ty::Num(_) | Ty::Nums(..) => true,
+            Ty::Str | Ty::Lits(_) | Ty::Forms(_) | Ty::Num(_) | Ty::Nums(..) => true,
             Ty::Places | Ty::Dec | Ty::Bool | Ty::Is(_) => true,
             Ty::Mix(..) => self.parts(t).iter().all(|t| self.written(t)),
             _ => false,

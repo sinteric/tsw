@@ -4,13 +4,14 @@ use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{BinaryReader, Parser, Payload};
 
 use crate::kinds::Kinds;
+use crate::textform::{Hole, TextForm, TextForms};
 use crate::trees::Tree;
 use crate::wit::{
     Choices, DateKind, Field, FuncType, Interface, Item, MapKind, Tag, WIT_DEPTH, WIT_SIZE, Wit,
 };
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 9;
+pub const INTERFACE_FORMAT: u32 = 10;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 
@@ -165,6 +166,18 @@ impl Writer {
                     self.out.extend(v.to_bits().to_le_bytes());
                 }
             }
+            Wit::Form(all) => {
+                self.count(all.forms().len());
+                for form in all.forms() {
+                    let (start, more) = form.parts();
+                    self.text(start);
+                    self.count(more.len());
+                    for (hole, after) in more {
+                        self.out.push(hole as u8);
+                        self.text(after);
+                    }
+                }
+            }
             Wit::Tuple(parts) => self.all(parts),
             Wit::Map(_, k, v) => {
                 self.wit(k);
@@ -223,6 +236,7 @@ fn code(w: &Wit) -> u8 {
         Wit::Tree(_) => 30,
         Wit::Node(_) => 31,
         Wit::Never => 32,
+        Wit::Form(_) => 33,
     }
 }
 
@@ -384,6 +398,19 @@ fn read_tree(r: &mut Reader<'_>, depth: usize) -> Option<Tree> {
     Tree::among(&r.tables[table].defs, at)
 }
 
+fn read_forms(r: &mut Reader<'_>) -> Option<TextForms> {
+    let mut all = Vec::new();
+    for _ in 0..r.count()? {
+        let mut form = TextForm::from(&*text(r)?);
+        for _ in 0..r.count()? {
+            let hole = *Hole::ALL.get(usize::from(r.r.read_u8().ok()?))?;
+            form = form.then(&hole.into()).then(&(&*text(r)?).into());
+        }
+        all.push(form);
+    }
+    TextForms::new(all)
+}
+
 fn read_wit(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
     if depth > WIT_DEPTH {
         return None;
@@ -441,6 +468,7 @@ fn read_wit(r: &mut Reader<'_>, depth: usize) -> Option<Wit> {
         27 => Wit::Date(DateKind::named(&text(r)?)?),
         29 => Wit::Union(Kinds::in_order(read_all(r, depth + 1)?)),
         30 => Wit::Tree(read_tree(r, depth + 1)?),
+        33 => Wit::Form(read_forms(r)?),
         31 if r.in_table => Wit::Node(r.count()?),
         _ => return None,
     })

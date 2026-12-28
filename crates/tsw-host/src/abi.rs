@@ -12,6 +12,7 @@ use crate::error::Error;
 use crate::val::{FnAt, FuncRef, MAX_PLACES, Places, Ret, Val};
 
 pub const MAX_FLAT_PARAMS: usize = 16;
+const MOST_SHOWN: usize = 40;
 
 pub trait Memory {
     fn memory(&mut self) -> &mut [u8];
@@ -71,7 +72,7 @@ fn flat_each(w: &Wit, out: &mut impl FnMut(RawTy)) {
             out(RawTy::I64);
             out(RawTy::I64);
         }
-        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => {
+        Wit::String | Wit::Form(_) | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => {
             out(RawTy::I32);
             out(RawTy::I32);
         }
@@ -211,7 +212,7 @@ fn case_of<P>(cs: &[P], i: u32) -> Result<&P, Error> {
 pub fn flat_len(w: &Wit) -> usize {
     match w {
         Wit::Never => 0,
-        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) | Wit::Decimal => 2,
+        Wit::String | Wit::Form(_) | Wit::List(_) | Wit::Set(_) | Wit::Map(..) | Wit::Decimal => 2,
         Wit::Tuple(ws) => ws.iter().map(flat_len).sum(),
         Wit::Date(kind) => date_parts(*kind).iter().map(flat_len).sum(),
         Wit::Record(fs) => fs.iter().map(|f| flat_len(&f.ty)).sum(),
@@ -251,7 +252,7 @@ pub fn size_align(w: &Wit) -> (u32, u32) {
             let n = tag_size(cs.len());
             (n, n)
         }
-        Wit::String | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => (8, 4),
+        Wit::String | Wit::Form(_) | Wit::List(_) | Wit::Set(_) | Wit::Map(..) => (8, 4),
         Wit::Record(fs) => layout(fs.iter().map(|f| &f.ty)),
         Wit::Tuple(ws) => layout(ws),
         Wit::Date(kind) => layout(date_parts(*kind)),
@@ -424,6 +425,22 @@ fn number_fits(w: &Wit, x: f64) -> Result<(), Error> {
         Wit::F64 => Ok(()),
         Wit::Choice(c) if c.base() == Wit::F64 => no_choice(c.has(x), &x, w),
         w => Err(not_wit("f64", w)),
+    }
+}
+
+fn text_fits(w: &Wit, text: &str) -> Result<(), Error> {
+    match w {
+        Wit::String => Ok(()),
+        Wit::Form(all) if all.has(text) => Ok(()),
+        Wit::Form(_) => {
+            let form = World::default().ts_type(w);
+            let start: String = text.chars().take(MOST_SHOWN).collect();
+            let more = if start.len() < text.len() { ".." } else { "" };
+            Err(Error::ty(format!(
+                "{start:?}{more} has not the form {form}"
+            )))
+        }
+        w => Err(not_wit("string", w)),
     }
 }
 
@@ -731,11 +748,13 @@ impl<'g, 's> Reader<'g, 's> {
     }
 
     pub fn string(&mut self, w: &Wit) -> Result<String, Error> {
-        if *w != Wit::String {
+        if !matches!(w, Wit::String | Wit::Form(_)) {
             return Err(not_wit("string", w));
         }
         let (p, n) = self.pair()?;
-        utf8(read(self.g, p, n)?)
+        let text = utf8(read(self.g, p, n)?)?;
+        text_fits(w, &text)?;
+        Ok(text)
     }
 
     pub fn bytes(&mut self, w: &Wit) -> Result<Vec<u8>, Error> {
@@ -1233,9 +1252,7 @@ impl<'a> Writer<'a> {
     }
 
     pub fn string(&mut self, w: &Wit, s: &str) -> Result<(), Error> {
-        if *w != Wit::String {
-            return Err(not_wit("string", w));
-        }
+        text_fits(w, s)?;
         let n = u32::try_from(s.len()).map_err(|_| Error::ty("string over 4 GiB"))?;
         let p = realloc(self.g, 1, n)?;
         write(self.g, p, s.as_bytes())?;

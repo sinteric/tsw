@@ -385,8 +385,8 @@ impl Check<'_> {
         {
             let was = ruled_out_of.and_then(|was| self.values(was));
             let on = self.with_part(&o.ty, name, &|v| match &was {
-                Some(was) => holds.vals.contains(v) || !was.vals.contains(v),
-                None => holds.vals.contains(v),
+                Some(was) => holds.may_be(v) || !was.may_be(v),
+                None => holds.may_be(v),
             });
             if on != o.ty {
                 let one = match self.t.members(&on)[..] {
@@ -544,6 +544,7 @@ impl Check<'_> {
             Ty::Bool => vec![Value::Bool(true), Value::Bool(false)],
             Ty::Is(b) => vec![Value::Bool(*b)],
             Ty::Nums(_, vals) => return Some(Known::listed(Rc::clone(vals))),
+            Ty::Forms(all) => all.forms().iter().map(Value::of_form).collect(),
             Ty::Lits(set) => {
                 let ms = &self.t.lits[*set].members;
                 ms.iter().map(|m| Value::Str(m.as_str().into())).collect()

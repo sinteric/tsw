@@ -13,6 +13,7 @@ use crate::layout::{F_ALLOC, N_HELPERS, STACK_AT};
 use crate::regex::Regex;
 use crate::sites::{STACK_SLOTS, TrapSite};
 use crate::sitetable::SiteTable;
+use crate::textform::TextForms;
 use crate::types::{Ro, Ty};
 use crate::typetab::Types;
 use crate::widenings::Widenings;
@@ -75,6 +76,7 @@ use origins::Origins;
 use places::Places;
 use plan::{FnAt, HostAt, Import, Job};
 use ran::Ran;
+use regexes::Slot;
 use shape::Sig;
 use throws::Throws;
 use trial::Trial;
@@ -99,7 +101,8 @@ pub(crate) struct Out<'c> {
     pub(crate) order_at: Option<u32>,
     pub(crate) uses_inbox: bool,
     pub(crate) regexes: &'c [Regex],
-    pub(crate) regex_slots: Vec<usize>,
+    pub(crate) regex_slots: Vec<Slot>,
+    pub(crate) form_at: HashMap<TextForms, Vec<usize>>,
     pub(crate) regex_at: HashMap<usize, i32>,
     pub(crate) lit_ids: LitIds,
     pub(crate) lit_texts: Option<u32>,
@@ -228,6 +231,7 @@ impl<'c> Out<'c> {
             uses_inbox: false,
             regexes: &checked.regexes,
             regex_slots: vec![],
+            form_at: HashMap::new(),
             regex_at: HashMap::new(),
             lit_ids: lit_ids(&checked.types),
             lit_texts: None,

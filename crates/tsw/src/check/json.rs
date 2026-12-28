@@ -380,9 +380,14 @@ impl<'s> Check<'s> {
             fail(span, TYPES_RULE, format!("{place}: {why}"))
         };
         match &plain {
-            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Dec | Ty::Lits(_) | Ty::Is(_) => {
-                Ok(())
-            }
+            Ty::Num(_)
+            | Ty::Nums(..)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Dec
+            | Ty::Lits(_)
+            | Ty::Forms(_)
+            | Ty::Is(_) => Ok(()),
             Ty::Param(_) | Ty::Unknown => Ok(()),
             Ty::Array(el, ..) => self.json_in(el, &format!("{at}[0]"), span, seen),
             Ty::Null(t, _) => self.json_in(t, at, span, seen),
@@ -488,6 +493,12 @@ impl<'s> Check<'s> {
             }
             Ty::Bool => self.library_made("tsw$readBoolean", vec![], vec![r], span)?,
             Ty::Str => self.library_made("tsw$readString", vec![], vec![r], span)?,
+            Ty::Forms(all) => {
+                let what = text(format!("a text like {}", all.ts()));
+                let types = vec![plain.clone()];
+                let made = self.library_made("tsw$readFormed", types, vec![r, what], span)?;
+                return Ok(self.convert(Expr::new(made.kind, plain.clone(), span), ty));
+            }
             Ty::Dec => self.library_made("tsw$readDecimal", vec![], vec![r], span)?,
             Ty::Null(t, _) => {
                 let types = vec![(**t).clone()];
@@ -526,6 +537,9 @@ impl<'s> Check<'s> {
                 self.library_made(&name, vec![key, value], vec![r, all], span)
             }
             "Partial" => self.library_made(&name, vec![key, value], vec![r], span),
+            _ if matches!(key, Ty::Forms(_)) => {
+                self.library_made("tsw$Partial$readJson", vec![key, value], vec![r], span)
+            }
             _ => self.library_made(&name, vec![value], vec![r], span),
         }
     }
@@ -680,6 +694,12 @@ impl<'s> Check<'s> {
 
     fn name_reader(&mut self, ty: &Ty, r: &Expr) -> C<Vec<Stmt>> {
         let mut b = Body::new(r.span);
+        if matches!(ty, Ty::Forms(_)) {
+            let types = vec![ty.clone()];
+            let name = self.library_made("tsw$readFormedName", types, vec![again(r)], r.span)?;
+            b.add(StmtKind::Return(Some(name)));
+            return Ok(b.out);
+        }
         let names = self.t.key_names(ty).expect("a name is one of a union");
         for (m, one) in names.into_iter().zip(self.key_consts(ty, r.span)) {
             let test = self.json_part("tsw$readIs", vec![again(r), b.text(m)])?;
@@ -709,6 +729,7 @@ impl<'s> Check<'s> {
             let own = self.json_form(part);
             shown.push(match part {
                 Ty::Lits(set) => one_of(&self.t.lits[*set].members),
+                Ty::Forms(all) => format!("a text like {}", all.ts()),
                 _ => own.shown().to_owned(),
             });
             let test = b.is_form(form, own);

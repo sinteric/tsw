@@ -7,6 +7,7 @@ use crate::mixes::unfolded;
 use crate::types::Ty;
 
 use super::Out;
+use super::shape::is_text;
 
 const JOIN_FROM: usize = 4;
 
@@ -82,13 +83,13 @@ impl<'c> Out<'c> {
             }
             Ty::Num(n) if same => self.num_eq(*n, equal),
             Ty::Num(n) => self.num_order(*n, op),
-            Ty::Str if same => {
+            Ty::Str | Ty::Forms(_) if same => {
                 self.e(I::Call(self.fb + F_STREQ));
                 if !equal {
                     self.e(I::I32Eqz);
                 }
             }
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 self.e(I::Call(self.fb + F_SCMP));
                 self.e(I::I32Const(0));
                 self.e(match op {
@@ -169,7 +170,7 @@ impl<'c> Out<'c> {
             Ty::Null(t, _) if t.is_ptr() => {
                 let p = self.tmp(ValType::I32);
                 self.e(I::LocalTee(p));
-                if **t == Ty::Str {
+                if is_text(t) {
                     self.e(I::If(BlockType::Result(ValType::I32)));
                     self.e(I::LocalGet(p));
                     self.truthy(t);
@@ -190,7 +191,7 @@ impl<'c> Out<'c> {
                 self.e(I::Select);
             }
             Ty::Num(n) => self.num_truthy(*n),
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 self.e(I::I32Load(ma(0, 2)));
                 self.e(I::I32Const(0));
                 self.e(I::I32Ne);

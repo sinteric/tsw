@@ -519,6 +519,7 @@ impl Conforming<'_> {
                     && apart(es.iter().map(|(a, _)| a))
                     && key_count(*kind, k).is_none_or(|all| all == es.len())
             }
+            (Wit::Form(all), Val::String(s)) => all.has(s),
             (Wit::Choice(c), Val::S64(x)) => c.base() == Wit::S64 && c.has_whole(*x),
             (Wit::Choice(c), Val::F64(x)) => c.base() == Wit::F64 && c.has(*x),
             (Wit::Func(_), Val::Func(f)) => {
@@ -914,7 +915,7 @@ impl Val {
             (Wit::Decimal, Val::Decimal(d)) => wr.decimal(w, *d),
             (Wit::Places, Val::Places(n)) => wr.places(w, *n),
             (Wit::Enum(..), Val::Enum(x)) => wr.case(w, x),
-            (Wit::String, Val::String(s)) => wr.string(w, s),
+            (Wit::String | Wit::Form(_), Val::String(s)) => wr.string(w, s),
             (Wit::Date(_), Val::PlainDate(d)) => wr.plain_date(w, *d),
             (Wit::Date(_), Val::PlainTime(t)) => wr.plain_time(w, *t),
             (Wit::Date(_), Val::PlainDateTime(t)) => wr.plain_date_time(w, *t),
@@ -1045,6 +1046,7 @@ impl<'a> Fitting<'a> {
             }
             (Wit::Handle(n), Wit::Handle(m)) => subst(n, self.args) == *m,
             (Wit::S64 | Wit::F64, Wit::Choice(c)) => c.base() == *host,
+            (Wit::String, Wit::Form(_)) => true,
             (Wit::Tree(x), Wit::Tree(y)) => {
                 self.met.met(host, prog) || self.fit(&x.body(), &y.body())
             }

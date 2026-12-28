@@ -1,6 +1,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::kinds::Kinds;
+use crate::textform::TextForms;
 use crate::trees::Tree;
 use crate::world::{Names, WorldType};
 
@@ -28,6 +29,7 @@ pub enum Wit {
     Func(Box<FuncType>),
     Enum(Option<String>, Vec<String>),
     Choice(Choices),
+    Form(TextForms),
     Tagged(Option<String>, Tag, Vec<(String, Vec<Field>)>),
     Decimal,
     Places,

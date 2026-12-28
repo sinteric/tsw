@@ -84,6 +84,7 @@ mod operators;
 mod optional;
 mod params;
 mod parts;
+mod plain_texts;
 mod powers;
 mod read_here;
 mod reading;
@@ -105,6 +106,7 @@ mod strings;
 mod switch;
 mod targs;
 mod temporal;
+mod text_types;
 mod there;
 mod through;
 mod together;
@@ -451,6 +453,8 @@ pub(crate) struct Check<'s> {
     pub(crate) read_from: HashMap<Span, &'s Expression<'s>>,
     pub(crate) trials: usize,
     pub(crate) asking: bool,
+    pub(crate) templates: HashMap<Span, bool>,
+    pub(crate) shared_now: Vec<Vec<usize>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
     pub(crate) done: Vec<Option<ir::Func>>,
     pub(crate) named: HashMap<(ir::Target, usize), FuncId>,
@@ -476,9 +480,7 @@ pub(crate) struct Check<'s> {
     pub(crate) heads: HashMap<(usize, u32), Flow>,
     pub(crate) refused_loops: HashSet<(usize, u32)>,
     pub(crate) frames: Vec<Frame<'s>>,
-    pub(crate) regexes: Vec<Regex>,
-    pub(crate) regex_at: HashMap<&'s str, usize>,
-    pub(crate) recalls: HashMap<usize, &'s str>,
+    pub(crate) patterns: regex::Patterns<'s>,
 }
 
 pub(crate) struct Checked {
@@ -600,6 +602,8 @@ impl<'s> Check<'s> {
             read_from: HashMap::new(),
             trials: 0,
             asking: false,
+            templates: HashMap::new(),
+            shared_now: vec![],
             gives: HashMap::new(),
             done: vec![],
             named: HashMap::new(),
@@ -625,9 +629,7 @@ impl<'s> Check<'s> {
             heads: HashMap::new(),
             refused_loops: HashSet::new(),
             frames: vec![],
-            regexes: vec![],
-            regex_at: HashMap::new(),
-            recalls: HashMap::new(),
+            patterns: regex::Patterns::default(),
         }
     }
 
@@ -655,7 +657,7 @@ impl<'s> Check<'s> {
             numbers: std::mem::take(&mut self.numbers).into_iter().collect(),
             texts: std::mem::take(&mut self.texts),
             widenings: std::mem::take(&mut self.widenings),
-            regexes: std::mem::take(&mut self.regexes),
+            regexes: std::mem::take(&mut self.patterns.all),
             together: self.together,
             passes: std::mem::take(&mut self.passes),
             stands: std::mem::take(&mut self.stands),

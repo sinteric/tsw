@@ -141,6 +141,7 @@ impl World {
             let body = match &*t.ty.opened() {
                 Wit::Enum(_, cases) => enum_ts(cases),
                 Wit::Choice(c) => c.ts(),
+                Wit::Form(all) => all.ts(),
                 Wit::Record(fs) => record_ts(fs, self.names()),
                 Wit::Tagged(_, tag, cs) => tagged_ts(tag, cs, self.names()),
                 Wit::Union(kinds) => union_ts(kinds, Way::Neither, self.names()),
@@ -934,6 +935,7 @@ pub(crate) fn wit_ts(w: &Wit, named: Names<'_>) -> String {
         | Wit::Union(_)
         | Wit::Tree(_) => moved_ts(w, Way::Neither, named),
         Wit::Choice(c) => named.own(w).unwrap_or_else(|| c.ts()),
+        Wit::Form(all) => named.own(w).unwrap_or_else(|| all.ts()),
         Wit::Record(fs) => {
             let name = named.own(w).or_else(|| named.fitted(w));
             name.unwrap_or_else(|| record_ts(fs, named))

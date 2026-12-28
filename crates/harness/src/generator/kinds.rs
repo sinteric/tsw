@@ -53,7 +53,16 @@ impl Kind {
     }
 }
 
-const KINDS: [Kind; 20] = [
+const KINDS: [Kind; 21] = [
+    Kind {
+        sort: Sort::Text,
+        ty: "`v${i64}`",
+        test: "typeof @ === \"string\"",
+        made: ["`v${(#) % 9}`", "\"v12\""],
+        fixed: "\"v7\"",
+        shown: "@.slice(1)",
+        json: true,
+    },
     Kind {
         sort: Sort::Text,
         ty: "string",
@@ -514,11 +523,11 @@ impl Gen<'_> {
         }
         let c = self.name("c");
         if self.pick(2) == 0 {
-            self.line(d, &format!("const {c} = cell<V{k}>(v);"));
+            self.line(d, &format!("const {c}: Cell<V{k}> = cell<V{k}>(v);"));
             self.line(d, &format!("{c}.set(all[{}] ?? {c}.get());", self.at % 3));
             self.line(d, &format!("v = {c}.get();"));
         } else {
-            self.line(d, &format!("const {c} = cell<V{k}[]>(all);"));
+            self.line(d, &format!("const {c}: Cell<V{k}[]> = cell<V{k}[]>(all);"));
             self.line(d, &format!("all.push(v, ...{c}.get());"));
             self.line(d, "all.splice(4);");
         }

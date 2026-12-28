@@ -186,7 +186,7 @@ impl<'c> Out<'c> {
                     self.e(I::I32Or);
                 }
             }
-            Ty::Str => self.e(I::Call(self.fb + F_STREQ)),
+            Ty::Str | Ty::Forms(_) => self.e(I::Call(self.fb + F_STREQ)),
             Ty::Mix(..) => self.same_mix(el, nan_is_nan),
             _ => self.same_place(el),
         }

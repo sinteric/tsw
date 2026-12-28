@@ -139,7 +139,7 @@ impl<'s> Check<'s> {
 
     pub(crate) fn other_part(&self, mine: &Fact, theirs: &Fact) -> Option<Fact> {
         let gone = self.values(theirs)?;
-        if gone.vals.len() != 1 || theirs.ty.nil().is_some() {
+        if gone.single().is_none() || theirs.ty.nil().is_some() {
             return None;
         }
         let whole = |t: &Ty| {

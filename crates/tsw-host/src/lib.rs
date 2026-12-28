@@ -31,8 +31,8 @@ pub use program::{Export, Program, Run, Task};
 pub use rust_decimal::Decimal;
 pub use scope::Scope;
 pub use tsw::{
-    ABI_VERSION, Choices, Class, DateKind, Field, FuncType, Kinds, MAX_DEEP, MapKind, Tag,
-    TrapKind, Tree, Wit, WorldFunc,
+    ABI_VERSION, Choices, Class, DateKind, Field, FuncType, Hole, Kinds, MAX_DEEP, MapKind, Tag,
+    TextForm, TextForms, TrapKind, Tree, Wit, WorldFunc,
 };
 pub use tsw_host_derive::{Enum, Record, Tagged, Union};
 pub use val::{

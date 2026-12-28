@@ -7,6 +7,7 @@ use oxc_span::Span;
 use crate::known::{Known, Value};
 use crate::layout::ma;
 use crate::mixes::every_kind;
+use crate::textform::TextForms;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Ro {
@@ -105,6 +106,7 @@ pub(crate) enum Ty {
     Fn(usize),
     Method(usize),
     Lits(usize),
+    Forms(TextForms),
     Is(bool),
     Places,
     Unknown,
@@ -141,7 +143,7 @@ impl Ty {
     pub(crate) fn compared(&self) -> bool {
         matches!(
             self,
-            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Lits(_)
+            Ty::Num(_) | Ty::Nums(..) | Ty::Bool | Ty::Str | Ty::Lits(_) | Ty::Forms(_)
         )
     }
 
@@ -152,14 +154,26 @@ impl Ty {
         Ty::Nums(base, vals.into())
     }
 
+    pub(crate) fn formed(known: &Known) -> Ty {
+        Ty::Forms(TextForms::listed(known.vals.iter().filter_map(Value::form)))
+    }
+
+    fn placed(&self) -> bool {
+        matches!(self, Ty::Nums(..) | Ty::Forms(_))
+    }
+
     pub(crate) fn opened(self) -> (Ty, Option<Known>) {
         let held = |vals: Rc<[Value]>| Some(Known::listed(vals));
         match self {
             Ty::Nums(n, vals) => (Ty::Num(n), held(vals)),
-            Ty::Null(t, nil) => match *t {
-                Ty::Nums(n, vals) => (Ty::Num(n).or(Some(nil)), held(vals)),
-                t => (Ty::Null(Box::new(t), nil), None),
-            },
+            Ty::Forms(all) => (
+                Ty::Str,
+                held(all.forms().iter().map(Value::of_form).collect()),
+            ),
+            Ty::Null(t, nil) if t.placed() => {
+                let (t, known) = t.opened();
+                (t.or(Some(nil)), known)
+            }
             t => (t, None),
         }
     }
@@ -169,6 +183,7 @@ impl Ty {
         let nil = self.nil();
         match (self.there(), vals) {
             (Ty::Num(n), Some(k)) => Ty::nums(*n, &k.vals).or(nil),
+            (Ty::Str, Some(k)) if k.has_form() => Ty::formed(k).or(nil),
             _ => self,
         }
     }
@@ -264,6 +279,7 @@ impl Ty {
         matches!(
             self,
             Ty::Str
+                | Ty::Forms(_)
                 | Ty::Dec
                 | Ty::Struct(..)
                 | Ty::Union(..)

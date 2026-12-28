@@ -205,7 +205,7 @@ impl<'o, 'c> Reading<'o, 'c> {
     fn pointed(&mut self, t: &Ty, p: u32) -> Result<Fixed, Unheld> {
         self.stands(t)?;
         match t {
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 if let Some(text) = self.texts.get(&p) {
                     return Ok(Fixed::Text(Rc::clone(text)));
                 }

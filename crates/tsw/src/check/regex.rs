@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{Argument, CallExpression, Expression, RegExpLiteral, StaticMemberExpression};
@@ -31,6 +32,13 @@ const TAKERS: [&str; 6] = [
 const ONLY_PATTERNS: [&str; 3] = ["match", "matchAll", "search"];
 pub(super) const MEMORY_RULE: &str = "regex-no-memory";
 const GLOBAL_RULE: &str = "regex-needs-g";
+
+#[derive(Default)]
+pub(crate) struct Patterns<'s> {
+    pub(super) all: Vec<Regex>,
+    pub(super) at: HashMap<&'s str, usize>,
+    pub(super) recalls: HashMap<usize, &'s str>,
+}
 
 fn refused(r: Refusal) -> Fail {
     let Refusal {
@@ -100,19 +108,20 @@ impl<'s> Check<'s> {
 
     pub(crate) fn regex(&mut self, lit: &'s RegExpLiteral<'s>) -> C<Expr> {
         let text = self.text(lit.span);
-        let id = match self.regex_at.get(text) {
+        let id = match self.patterns.at.get(text) {
             Some(id) => *id,
             None => {
-                self.regexes
+                self.patterns
+                    .all
                     .push(Regex::read(lit).map_err(|r| refused(*r))?);
-                self.regex_at.insert(text, self.regexes.len() - 1);
-                self.regexes.len() - 1
+                self.patterns.at.insert(text, self.patterns.all.len() - 1);
+                self.patterns.all.len() - 1
             }
         };
         let ty = self
             .pattern_type()
             .expect("a program with a pattern holds its types");
-        let Regex { source, flags, .. } = &self.regexes[id];
+        let Regex { source, flags, .. } = &self.patterns.all[id];
         let shown = format!("/{source}/{flags}");
         let known = Known::one(Value::Regex(id, shown.into()));
         Ok(Expr::new(Kind::Regex(id), ty, lit.span).with(Some(known)))
@@ -121,7 +130,7 @@ impl<'s> Check<'s> {
     pub(super) fn known_patterns(&self, x: &Expr) -> Option<Vec<&Regex>> {
         let known = x.known.as_ref().filter(|k| !k.is_empty())?;
         let one = |v: &Value| match v {
-            Value::Regex(id, _) => Some(&self.regexes[*id]),
+            Value::Regex(id, _) => Some(&self.patterns.all[*id]),
             _ => None,
         };
         known.vals.iter().map(one).collect()
@@ -360,7 +369,7 @@ impl<'s> Check<'s> {
         if form == "given"
             && let Kind::Call(to, _) = made.kind
         {
-            self.recalls.insert(to, method);
+            self.patterns.recalls.insert(to, method);
         }
     }
 

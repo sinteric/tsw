@@ -33,7 +33,8 @@ impl Check<'_> {
             | Ty::Void
             | Ty::Dec
             | Ty::Places
-            | Ty::Lits(_) => Ok(()),
+            | Ty::Lits(_)
+            | Ty::Forms(_) => Ok(()),
             Ty::Array(el, ..) => self.crossing_in(el, span, seen),
             Ty::Null(x, _) => self.crossing_in(x, span, seen),
             Ty::Struct(i, _) => self.crossing_struct(*i, span, seen),

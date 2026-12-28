@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::kinds::Kinds;
+use crate::textform::{Hole, TextForm, TextForms};
 use crate::trees::loops_bare;
 use crate::typenames::fill_name;
 use crate::wit::{Choices, DateKind, Field, FuncType, MapKind, Tag, WIT_DEPTH, Wit};
@@ -11,6 +12,7 @@ enum Tok {
     Word(String),
     Text(String),
     Num(String),
+    Form(TextForm),
     Punct(char),
     Arrow,
 }
@@ -40,6 +42,15 @@ fn literals(arms: &[Arm]) -> Option<Vec<String>> {
         _ => None,
     });
     Some(members.collect::<Option<Vec<_>>>()?.concat())
+}
+
+fn formed(arms: &[Arm]) -> Option<TextForms> {
+    let forms = arms.iter().flat_map(|a| match a {
+        Arm::Ty(Wit::Enum(None, ms)) => ms.iter().map(|m| m.as_str().into()).collect(),
+        Arm::Ty(Wit::Form(all)) => all.forms().to_vec(),
+        _ => vec![],
+    });
+    TextForms::new(forms)
 }
 
 fn numbers(arms: &[Arm]) -> Option<Choices> {
@@ -90,7 +101,7 @@ fn union(mut arms: Vec<Arm>, line: usize) -> Result<Wit, String> {
     }
     let (tagged, rest): (Vec<Arm>, Vec<Arm>) =
         arms.into_iter().partition(|a| matches!(a, Arm::Case(..)));
-    let is_text = |a: &Arm| matches!(a, Arm::Ty(Wit::Enum(None, _)));
+    let is_text = |a: &Arm| matches!(a, Arm::Ty(Wit::Enum(None, _) | Wit::Form(_)));
     let is_number = |a: &Arm| matches!(a, Arm::Ty(Wit::Choice(_)));
     let (texts, rest): (Vec<Arm>, Vec<Arm>) = rest.into_iter().partition(is_text);
     let (nums, rest): (Vec<Arm>, Vec<Arm>) = rest.into_iter().partition(is_number);
@@ -102,7 +113,8 @@ fn union(mut arms: Vec<Arm>, line: usize) -> Result<Wit, String> {
         all.extend(tagged.into_iter().map(Arm::alone));
     }
     if !texts.is_empty() {
-        all.extend(literals(&texts).map(|ms| Wit::Enum(None, ms)));
+        let set = literals(&texts).map(|ms| Wit::Enum(None, ms));
+        all.extend(set.or_else(|| formed(&texts).map(Wit::Form)));
     }
     if !nums.is_empty() {
         all.extend(numbers(&nums).map(Wit::Choice));
@@ -119,6 +131,33 @@ fn union(mut arms: Vec<Arm>, line: usize) -> Result<Wit, String> {
 
 struct Lexed {
     toks: Vec<(Tok, usize, usize)>,
+}
+
+fn template(text: &str) -> Option<(TextForm, usize)> {
+    let mut form = TextForm::from("");
+    let mut own = String::new();
+    let mut it = text.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        match c {
+            '`' => return Some((form.then(&own.as_str().into()), i + 1)),
+            '\n' => return None,
+            '\\' => own.push(match it.next()?.1 {
+                'n' => '\n',
+                'r' => '\r',
+                d => d,
+            }),
+            '$' if it.next_if(|(_, d)| *d == '{').is_some() => {
+                let (name, _) = text[i + 2..].split_once('}')?;
+                let hole = Hole::named(name.trim())?;
+                form = form.then(&own.as_str().into()).then(&hole.into());
+                own.clear();
+                let end = i + 2 + name.len();
+                while it.next_if(|(j, _)| *j <= end).is_some() {}
+            }
+            c => own.push(c),
+        }
+    }
+    None
 }
 
 fn lex(text: &str) -> Result<Lexed, String> {
@@ -159,6 +198,15 @@ fn lex(text: &str) -> Result<Lexed, String> {
                 it.next();
             }
             toks.push((Tok::Word(text[i..end].to_owned()), line, i));
+            continue;
+        }
+        if c == '`' {
+            let (form, end) = template(&text[i + 1..]).ok_or_else(|| {
+                format!("line {line}: a text type is written `${{number}}-${{string}}` between backticks, with `string`, `number` or `i64` in its parts")
+            })?;
+            let end = i + 1 + end;
+            while it.next_if(|(j, _)| *j < end).is_some() {}
+            toks.push((Tok::Form(form), line, i));
             continue;
         }
         if c == '"' {
@@ -276,6 +324,7 @@ impl Reader<'_> {
         let got = match self.toks.get(self.at).map(|t| &t.0) {
             Some(Tok::Word(w)) => format!("`{w}`"),
             Some(Tok::Text(s)) => format!("\"{s}\""),
+            Some(Tok::Form(f)) => f.ts(),
             Some(Tok::Num(n)) => n.clone(),
             Some(Tok::Punct(c)) => format!("`{c}`"),
             Some(Tok::Arrow) => "`=>`".to_owned(),
@@ -587,9 +636,9 @@ impl Reader<'_> {
             return Ok(Wit::Enum(Some(shown), members));
         }
         match union(arms, line)? {
-            w @ (Wit::Record(_) | Wit::Choice(_) | Wit::Union(_)) => Ok(w),
+            w @ (Wit::Record(_) | Wit::Choice(_) | Wit::Form(_) | Wit::Union(_)) => Ok(w),
             _ => Err(format!(
-                "line {line}: `{n}` names a record, a set of texts in quotes, a set of numbers, a union of cases that one field tells apart or a union of kinds, `string | f64`"
+                "line {line}: `{n}` names a record, a set of texts in quotes, a set of numbers, a text type, a union of cases that one field tells apart or a union of kinds, `string | f64`"
             )),
         }
     }
@@ -993,6 +1042,13 @@ impl Reader<'_> {
             let w = Wit::Enum(None, vec![s.clone()]);
             self.at += 1;
             return Ok(w);
+        }
+        if let Some(Tok::Form(form)) = self.peek() {
+            let Some(all) = TextForms::new([form.clone()]) else {
+                return self.fail("a text type with a part that is not `string` alone");
+            };
+            self.at += 1;
+            return Ok(Wit::Form(all));
         }
         if let Some(Tok::Num(n)) = self.peek() {
             let Some(c) = one_number(n) else {

@@ -216,7 +216,7 @@ impl<T: 'static> Host<T> {
         let mut uses = Vec::new();
         for (n, t) in &self.types {
             let fits = match &*t.opened() {
-                Wit::Record(_) | Wit::Choice(_) | Wit::Union(_) => true,
+                Wit::Record(_) | Wit::Choice(_) | Wit::Form(_) | Wit::Union(_) => true,
                 Wit::Enum(Some(e), _) | Wit::Tagged(Some(e), ..) => {
                     e == n || type_args(e).is_some_and(|(base, _)| base == n)
                 }
@@ -224,7 +224,7 @@ impl<T: 'static> Host<T> {
             };
             if !fits {
                 return Err(Error::World(format!(
-                    "`name_type` names `{n}` {t:?}, and only a record, a choice of numbers or a union of kinds, or an enum or a tagged union of that name, takes a name"
+                    "`name_type` names `{n}` {t:?}, and only a record, a choice of numbers, a text type or a union of kinds, or an enum or a tagged union of that name, takes a name"
                 )));
             }
             fits_world(t)?;
@@ -422,7 +422,7 @@ fn handles_in(w: &Wit, out: &mut Vec<String>) {
 fn record_key(k: &Wit) -> bool {
     match k {
         Wit::Choice(c) => c.base() == Wit::S64,
-        k => matches!(k, Wit::String | Wit::Enum(..)),
+        k => matches!(k, Wit::String | Wit::Enum(..) | Wit::Form(_)),
     }
 }
 
@@ -473,7 +473,7 @@ fn names_fit(w: &World, t: &Wit) -> Result<(), Error> {
 fn keys_fit(w: &Wit) -> Result<(), Error> {
     let why = match w {
         Wit::Map(MapKind::Record | MapKind::Partial, k, _) if !record_key(k) => {
-            "a key of a `Record` is text, one of a string union or one of a union of whole numbers"
+            "a key of a `Record` is text, one of a string union, a text type or one of a union of whole numbers"
         }
         Wit::Map(_, k, _) | Wit::Set(k) if !key_ok(k) => {
             "a key of a `Map` and a value of a `Set` is a number, a boolean, text or one of a string union, or one of these or `null`"

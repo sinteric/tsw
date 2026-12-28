@@ -151,6 +151,24 @@ impl<'s> Check<'s> {
         nil && base && f.known.as_ref().is_some_and(all)
     }
 
+    fn form_mismatch(&self, got: &Ty, known: Option<&Known>, want: &Ty, span: Span) -> String {
+        let all = self.values(&Fact::bare(want.there().clone()));
+        let never = known.zip(all).is_some_and(|(k, all)| !k.meets(&all));
+        let example = match never {
+            true => String::new(),
+            false => format!(
+                ": where the text has that form, say so with `{} as {}`, which stops the program at that line when it does not",
+                self.text(span),
+                self.name(want.there())
+            ),
+        };
+        format!(
+            "expected {}, got {}{example}",
+            self.name(want),
+            self.held_name(got, known)
+        )
+    }
+
     pub(crate) fn as_lits(&self, x: Expr, want: Option<&Ty>) -> Expr {
         let Some(set) = want.and_then(|t| self.fits_lits(&Fact::of(&x), t)) else {
             return x;
@@ -248,6 +266,9 @@ impl<'s> Check<'s> {
                 self.name(want),
                 self.held_name(t, known)
             ),
+            (t, _) if matches!((t, want.there()), (Ty::Str | Ty::Lits(_), Ty::Forms(_))) => {
+                self.form_mismatch(got, known, want, span)
+            }
             _ => return Ok(()),
         };
         fail(span, "known-literal", msg)

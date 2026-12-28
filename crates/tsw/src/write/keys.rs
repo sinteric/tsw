@@ -36,7 +36,7 @@ impl<'c> Out<'c> {
 
     pub(crate) fn hash_of(&mut self, t: &Ty) {
         match t {
-            Ty::Str => {
+            Ty::Str | Ty::Forms(_) => {
                 self.e(I::Call(self.fb + F_SHASH));
                 return;
             }

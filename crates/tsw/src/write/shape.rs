@@ -20,6 +20,10 @@ pub(crate) fn align_to(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
 
+pub(crate) fn is_text(t: &Ty) -> bool {
+    matches!(t, Ty::Str | Ty::Forms(_))
+}
+
 pub(crate) fn is_compound(t: &Ty) -> bool {
     matches!(
         t,
@@ -46,7 +50,7 @@ impl Out<'_> {
         match t {
             Ty::Void | Ty::NullLit | Ty::Never => vec![],
             Ty::Num(n) | Ty::Nums(n, _) => vec![n.val()],
-            Ty::Str | Ty::Array(..) => vec![ValType::I32; 2],
+            Ty::Str | Ty::Forms(_) | Ty::Array(..) => vec![ValType::I32; 2],
             Ty::Dec => vec![ValType::I64; 2],
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.cflat(&w.flat()),
             t if self.t.is_tree(t) => vec![ValType::I32],
@@ -166,7 +170,7 @@ impl Out<'_> {
                 let w = self.enum_width(*i);
                 (w, w)
             }
-            Ty::Str | Ty::Array(..) => (8, 4),
+            Ty::Str | Ty::Forms(_) | Ty::Array(..) => (8, 4),
             Ty::Struct(i, _) if let Some(w) = self.t.wires.get(i) => self.size_align(&w.flat()),
             t if self.t.is_tree(t) => (4, 4),
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Mix(_) => self.block_layout(t),

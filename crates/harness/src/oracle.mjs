@@ -764,6 +764,10 @@ function __keys(s) {
   const [kind, a] = __shape(s);
   return kind === "either" ? a.flatMap(__keys) : kind === "is" ? [a] : kind === "among" ? a.map(String) : [];
 }
+function __formish(s) {
+  const [kind, a] = __shape(s);
+  return kind === "either" ? a.some(__formish) : kind === "form";
+}
 function __fields(x, shape) {
   if (x.fields === undefined) __unfit();
   const [kind, a, partial, of] = shape;
@@ -777,9 +781,10 @@ function __fields(x, shape) {
     }
     return out;
   }
-  const keys = a === null || __shape(a)[0] === "text" ? null : __keys(a);
+  const open = a !== null && __formish(a);
+  const keys = a === null || open || __shape(a)[0] === "text" ? null : __keys(a);
   for (const [k, v] of x.fields) {
-    if (keys !== null && !keys.includes(k)) continue;
+    if (open ? !__formed(k, a) : keys !== null && !keys.includes(k)) continue;
     if (Object.hasOwn(out, k)) __unfit();
     put(k, __fit(v, of));
   }
@@ -817,11 +822,31 @@ function __single(word) {
   const same = !/^-?\d+$/.test(word) || __plain(Number(__f32s(f))) === String(__exact(word)[0]).replace("-", "");
   return Number.isFinite(f) && same ? f : __unfit();
 }
+function __writtenAs(how) {
+  const [kind, a, b] = __shape(how);
+  const plain = (s) => String(s).replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&");
+  const any = (all) => "(?:" + all.join("|") + ")";
+  switch (kind) {
+    case "text": return "[^]*";
+    case "whole": return "-?[0-9]+";
+    case "f64": return "(?:[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?|NaN|-?Infinity)";
+    case "flag": return any(["true", "false"]);
+    case "is": return plain(a);
+    case "among": return any(a.map(plain));
+    case "either": return any(a.map(__writtenAs));
+    case "form": return a.map((text, i) => plain(text) + (i < b.length ? __writtenAs(b[i]) : "")).join("");
+    default: throw new Error("a text type has no part of the kind " + kind);
+  }
+}
+function __formed(x, how) {
+  return typeof x === "string" && new RegExp("^" + __writtenAs(how) + "$", "u").test(x);
+}
 function __fit(x, how) {
   const shape = __shape(how);
   const [kind, a, b] = shape;
   switch (kind) {
     case "text": return x.text ?? __unfit();
+    case "form": return __formed(x.text, shape) ? x.text : __unfit();
     case "flag": return x.word === "true" || (x.word !== "false" && __unfit());
     case "null": return x.word === "null" ? null : __unfit();
     case "is": return (typeof a === "string" ? x.text === a : x.word === String(a)) ? a : __unfit();
@@ -875,10 +900,11 @@ function __meant(x, all) {
   if (x === null || x === undefined) return ["null"];
   const rest = shapes.filter(([kind]) => kind !== "null");
   const plain = typeof x === "object" && !Array.isArray(x) && !(x instanceof __Dec);
-  return rest.find(([kind, a]) => {
+  return rest.find(([kind, a, b]) => {
     switch (kind) {
       case "is": return a === x;
       case "text": return typeof x === "string";
+      case "form": return __formed(x, ["form", a, b]);
       case "flag": return typeof x === "boolean";
       case "list": case "tuple": return Array.isArray(x);
       case "date": case "record": return plain;
@@ -897,6 +923,7 @@ function __is(x, how) {
     case "null": return nothing;
     case "unknown": return true;
     case "text": return typeof x === "string";
+    case "form": return __formed(x, ["form", a, b]);
     case "flag": return typeof x === "boolean";
     case "is": return a === x;
     case "among": return number && a.some((v) => v == x);
@@ -952,7 +979,7 @@ function __written(x, how, gap, lead, deep) {
   const named = (k, v) => JSON.stringify(k) + (gap === "" ? ":" : ": ") + v;
   switch (kind) {
     case "null": return "null";
-    case "text": case "is": case "flag": case "f64": return JSON.stringify(x);
+    case "text": case "form": case "is": case "flag": case "f64": return JSON.stringify(x);
     case "f32": return Number.isFinite(x) ? __f32s(x === 0 ? 0 : x) : "null";
     case "whole": case "decimal": case "among": return String(x);
     case "date": return JSON.stringify(String(x));

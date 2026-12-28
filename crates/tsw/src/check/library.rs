@@ -691,6 +691,7 @@ impl<'s> Check<'s> {
             "tsw$answered" => (Lib::Answered, Some(Ty::I64)),
             "tsw$wake" => (Lib::Wake, Some(Ty::Void)),
             "tsw$begin" => return Ok(Some(self.begun(args[0])?.0)),
+            "tsw$hasForm" => return self.form_call(c, args).map(Some),
             "tsw$gave" => return self.given_as(c, args).map(Some),
             "tsw$spend" => (Lib::Spend, Some(Ty::Void)),
             "tsw$characters" => {

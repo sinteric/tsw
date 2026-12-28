@@ -436,12 +436,19 @@ impl<'c> Out<'c> {
                 let Fixed::Bits(id) = v else { return None };
                 self.set_ids(*b).contains(&(id as i32)).then_some(v)?
             }
+            (from @ Ty::Lits(_), Ty::Forms(_)) => {
+                let text = self.fixed_as(v, from, &Ty::Str)?;
+                self.fixed_as(text, &Ty::Str, to)?
+            }
+            (Ty::Str | Ty::Forms(_), Ty::Forms(all)) => {
+                matches!(&v, Fixed::Text(s) if all.has(s)).then_some(v)?
+            }
             (Ty::Lits(a), Ty::Str) => {
                 let Fixed::Bits(id) = v else { return None };
                 let mut all = self.t.lits[*a].members.iter();
                 Fixed::Text(all.find(|m| self.lit_id(m) == id as i32)?.as_str().into())
             }
-            (Ty::Str, Ty::Lits(b)) => {
+            (Ty::Str | Ty::Forms(_), Ty::Lits(b)) => {
                 let Fixed::Text(s) = v else { return None };
                 self.t.lit_index(*b, &s)?;
                 Fixed::Bits(self.lit_id(&s) as u64)
