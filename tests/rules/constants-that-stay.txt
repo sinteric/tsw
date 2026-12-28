@@ -1,0 +1,1 @@
+9:7: `NEXT` holds a function that may change what it keeps, or hands it out to be changed, at 4:5, and a constant never changes: call `counter()` inside a function, where the value is used, or let the function only read what it keeps [constants-that-stay]

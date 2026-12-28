@@ -122,8 +122,8 @@ impl<'c> Out<'c> {
     }
 
     fn call(&mut self, f: FuncId, args: &'c [Expr]) {
-        if let Some(at) = self.fixed_at(f) {
-            self.e(I::I32Const(at));
+        self.read_after(f);
+        if self.fixed_read(f) || self.read_made(f) {
             return;
         }
         self.exprs(args);

@@ -99,7 +99,6 @@ impl<'c> Out<'c> {
         self.fb = self.imports.len() as u32;
         self.place_fns();
         self.origins = self.origins();
-        self.fix_constants();
         let jobs = self.jobs(exports);
         if self.together.is_some() {
             let waits = jobs.iter().filter_map(|job| match job {

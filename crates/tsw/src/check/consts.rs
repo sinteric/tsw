@@ -3,6 +3,7 @@ use oxc_ast::ast::{
     IdentifierReference, NewExpression, ObjectExpression, ObjectPropertyKind, UnaryOperator,
     VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
+use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, Span};
 
 use std::rc::Rc;
@@ -35,7 +36,15 @@ pub(crate) struct ConstDef<'s> {
     pub(crate) ty: Ty,
     pub(crate) written: bool,
     pub(crate) known: Option<Known>,
-    held: Option<FuncId>,
+    pub(crate) held: Option<FuncId>,
+    pub(crate) computed: bool,
+}
+
+fn parted(def: C<ConstDef<'_>>) -> (Option<ConstDef<'_>>, C<()>) {
+    match def {
+        Ok(def) => (Some(def), Ok(())),
+        Err(e) => (None, Err(e)),
+    }
 }
 
 fn holds_object(t: &Ty) -> bool {
@@ -44,6 +53,22 @@ fn holds_object(t: &Ty) -> bool {
         t => matches!(
             t,
             Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..) | Ty::Array(..)
+        ),
+    }
+}
+
+fn written_out(x: &Expr) -> bool {
+    match &x.kind {
+        Kind::Neg(x) => matches!(x.kind, Kind::Int(_) | Kind::Float(_)),
+        kind => matches!(
+            kind,
+            Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool(_)
+                | Kind::Str(_)
+                | Kind::Dec(_)
+                | Kind::Null
+                | Kind::Lit(_)
         ),
     }
 }
@@ -59,12 +84,13 @@ impl<'s> Check<'s> {
         }
     }
 
-    pub(crate) fn module_consts(&mut self, decls: &[&'s VariableDeclaration<'s>], late: bool) {
+    pub(crate) fn module_consts(
+        &mut self,
+        decls: &[&'s VariableDeclaration<'s>],
+    ) -> Vec<&'s VariableDeclarator<'s>> {
+        let mut later = vec![];
         for v in decls {
             if v.kind != VariableDeclarationKind::Const {
-                if late {
-                    continue;
-                }
                 let r = fail(
                     v.span,
                     "no-module-variables",
@@ -74,15 +100,27 @@ impl<'s> Check<'s> {
                 continue;
             }
             for d in v.declarations.iter().filter(|d| const_fn(v, d).is_none()) {
-                if d.init.as_ref().is_some_and(|e| self.holds_function(e)) == late {
-                    let r = self.module_const(d);
-                    self.told(r);
+                if d.init.as_ref().is_some_and(|e| self.holds_function(e)) {
+                    later.push(d);
+                    continue;
+                }
+                match self.module_const(d) {
+                    Err(Fail::Computed(_)) => later.push(d),
+                    r => _ = self.told(r),
                 }
             }
         }
+        later
     }
 
-    fn module_const(&mut self, d: &'s VariableDeclarator<'s>) -> C<()> {
+    pub(crate) fn later_consts(&mut self, later: Vec<&'s VariableDeclarator<'s>>) {
+        for d in later {
+            let r = self.module_const(d);
+            self.told(r);
+        }
+    }
+
+    pub(crate) fn module_const(&mut self, d: &'s VariableDeclarator<'s>) -> C<()> {
         let BindingPattern::BindingIdentifier(b) = &d.id else {
             return fail(
                 d.span,
@@ -99,14 +137,25 @@ impl<'s> Check<'s> {
             return Ok(());
         }
         self.defining.push(d);
-        let def = self.const_def_with_needs(d, b.span, name);
+        let def = self.on_its_own(|s| {
+            s.promise(d, b.span, name)?;
+            if let Some(init) = d.init.as_ref().filter(|_| s.fns_known) {
+                s.constants_first(|all| all.visit_expression(init));
+            }
+            s.const_def_with_needs(d, b.span, name)
+        });
         self.defining.pop();
-        if self.const_names.contains_key(name) {
+        if let Some(k) = self.const_names.get(name).copied() {
+            if self.tops.promised.contains_key(&d.span.start) {
+                let (def, r) = parted(def);
+                self.consts[k] = def;
+                return r;
+            }
             return def.map(|_| ());
         }
         let (def, r) = match def {
-            Ok(def) => (Some(def), Ok(())),
-            Err(e) => (None, Err(e)),
+            Err(e @ Fail::Computed(_)) => return Err(e),
+            def => parted(def),
         };
         if let Some(def) = def.as_ref().filter(|def| !def.written) {
             self.note_origin(b, Some(Origin::of(def.init)));
@@ -138,21 +187,24 @@ impl<'s> Check<'s> {
         span: Span,
         name: &'s str,
     ) -> C<ConstDef<'s>> {
-        let before = std::mem::take(&mut self.needs);
-        let def = loop {
+        loop {
+            let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
+            self.t.asked();
             let def = self.const_def(d, span, name);
-            let needs = std::mem::take(&mut self.needs);
+            let mut needs = std::mem::take(&mut self.needs);
+            needs.extend(self.t.asked());
             let jobs = needs.iter().filter_map(|f| self.open.get(f).copied());
             let jobs: Vec<usize> = jobs.collect();
-            if def.is_ok() || jobs.is_empty() {
-                break def;
+            if jobs.is_empty() {
+                return def;
             }
+            self.forget_within(d.span, told);
+            self.numbers.truncate(numbers);
+            self.drop_values(made);
             for job in jobs {
                 self.run_with_needs(job);
             }
-        };
-        self.needs = before;
-        def
+        }
     }
 
     fn holds_function(&self, e: &Expression<'s>) -> bool {
@@ -193,19 +245,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn const_def(
-        &mut self,
-        d: &'s VariableDeclarator<'s>,
-        span: Span,
-        name: &'s str,
-    ) -> C<ConstDef<'s>> {
-        let Some(init) = &d.init else {
-            return fail(
-                d.span,
-                "constants-from-literals",
-                "a constant needs a value",
-            );
-        };
+    pub(crate) fn free_for_const(&self, name: &str, span: Span) -> C<()> {
         let taken = self.const_names.contains_key(name)
             || self.host_fns.contains_key(name)
             || builtin(name)
@@ -214,12 +254,43 @@ impl<'s> Check<'s> {
         if taken {
             return taken_name(span, name);
         }
-        self.const_shape(init, Some(d))?;
+        Ok(())
+    }
+
+    fn const_def(
+        &mut self,
+        d: &'s VariableDeclarator<'s>,
+        span: Span,
+        name: &'s str,
+    ) -> C<ConstDef<'s>> {
+        let Some(init) = &d.init else {
+            return fail(d.span, "constants-with-a-value", "a constant needs a value");
+        };
+        if !self.tops.promised.contains_key(&d.span.start) {
+            self.free_for_const(name, span)?;
+        }
+        let shape = self.const_shape(init, Some(d));
+        if let Err(Fail::Computed(at)) = shape
+            && !self.fns_known
+        {
+            return not_constant(at);
+        }
         let want = match &d.type_annotation {
             Some(ta) => Some(self.resolve(&ta.type_annotation)?),
             None => None,
         };
-        let (frame, x) = self.apart(init, want.as_ref(), true)?;
+        let m = self.mark();
+        let literal = shape.and_then(|()| self.apart(init, want.as_ref(), true));
+        let (frame, x) = match literal {
+            Err(Fail::Computed(at)) => {
+                self.undo(&m);
+                return match self.fns_known {
+                    true => self.computed(d, name, init, want),
+                    false => not_constant(at),
+                };
+            }
+            r => r?,
+        };
         if want.is_none() && x.ty == Ty::NullLit {
             return fail(
                 d.span,
@@ -229,32 +300,60 @@ impl<'s> Check<'s> {
         }
         let written = want.is_some();
         let ty = want.unwrap_or_else(|| x.ty.clone().value());
-        let held = holds_object(&ty);
-        if matches!(ty, Ty::Fn(_) | Ty::Res(_) | Ty::Void) || !held && self.holds_function(init) {
-            return fail(
-                d.span,
-                "constants-from-literals",
-                "a module constant holds a value made of literals",
-            );
+        let whole = holds_object(&ty);
+        if matches!(ty, Ty::Fn(_) | Ty::Res(_) | Ty::Void) || !whole && self.holds_function(init) {
+            self.undo(&m);
+            return match self.fns_known {
+                true => self.computed(d, name, init, written.then_some(ty)),
+                false => not_constant(d.span),
+            };
         }
+        let held = whole || !written_out(&x);
         widenings::in_expr(&self.t, &x, &mut self.widenings);
         let known = x.known.clone().filter(|_| !written);
-        let held = held.then(|| self.held_const(name, d.span, frame, x, ty.deep()));
+        let promised = self.tops.promised.get(&d.span.start).copied();
+        let place = promised.or_else(|| held.then(|| self.held_place(&ty.deep())));
+        if let Some(func) = place {
+            self.fill_held(func, (name, d.span), (frame, x), ty.deep());
+        }
         Ok(ConstDef {
             init,
             ty,
             written,
             known,
-            held,
+            held: place.filter(|_| held),
+            computed: false,
         })
     }
 
-    fn held_const(&mut self, name: &str, span: Span, fr: Frame<'s>, x: Expr, ret: Ty) -> FuncId {
-        let func = self.reserve(Rc::new(FnSig {
+    pub(crate) fn held_const(
+        &mut self,
+        name: &str,
+        span: Span,
+        fr: Frame<'s>,
+        x: Expr,
+        ret: Ty,
+    ) -> FuncId {
+        let func = self.held_place(&ret);
+        self.fill_held(func, (name, span), (fr, x), ret);
+        func
+    }
+
+    pub(crate) fn held_place(&mut self, ret: &Ty) -> FuncId {
+        self.reserve(Rc::new(FnSig {
             params: vec![],
             ret: ret.clone(),
             asy: false,
-        }));
+        }))
+    }
+
+    pub(crate) fn fill_held(
+        &mut self,
+        func: FuncId,
+        (name, span): (&str, Span),
+        (fr, x): (Frame<'s>, Expr),
+        ret: Ty,
+    ) {
         let kind = StmtKind::Return(Some(self.convert(x, &ret)));
         self.done[func] = Some(Func {
             name: name.to_owned(),
@@ -267,7 +366,6 @@ impl<'s> Check<'s> {
             asy: false,
             body: vec![Stmt { kind, span }],
         });
-        func
     }
 
     pub(crate) fn apart(
@@ -276,7 +374,10 @@ impl<'s> Check<'s> {
         want: Option<&Ty>,
         in_const: bool,
     ) -> C<(Frame<'s>, Expr)> {
-        self.frames.push(Frame::new());
+        self.frames.push(Frame {
+            constant: true,
+            ..Frame::new()
+        });
         let outer = std::mem::replace(&mut self.in_const, in_const);
         let r = loop {
             let m = self.mark();
@@ -395,7 +496,7 @@ impl<'s> Check<'s> {
                 id.span,
                 "constants-above",
                 format!(
-                    "`{n}` is declared further down: a constant uses only the constants above it"
+                    "`{n}` is declared further down: a constant uses only what is declared above it, and functions written with `function`"
                 ),
             );
         }
@@ -403,6 +504,9 @@ impl<'s> Check<'s> {
             return Ok(());
         }
         match self.const_named(n, id.span)? {
+            Some(k) if self.consts[k].as_ref().is_some_and(|def| def.computed) => {
+                not_constant(id.span)
+            }
             Some(_) => Ok(()),
             None if builtin(n) => called_only(n, id.span),
             None => not_constant(id.span),
@@ -436,8 +540,8 @@ impl<'s> Check<'s> {
         let Some(k) = self.const_named(id.name.as_str(), id.span)? else {
             return Ok(None);
         };
-        let Some(def) = self.consts[k].clone() else {
-            return Err(Fail::Told);
+        let Some(def) = self.consts[k].clone().filter(|def| !def.computed) else {
+            return Ok(None);
         };
         let texts = matches!(&def.ty, Ty::Array(own, ..) if matches!(**own, Ty::Str | Ty::Lits(_)));
         if !texts || self.t.assignable(&def.ty.deep(), want) {
@@ -467,12 +571,17 @@ impl<'s> Check<'s> {
         let Some(def) = self.consts[k].clone() else {
             return Err(Fail::Told);
         };
-        if let Some(func) = def.held {
+        if let Some(func) = def.held.filter(|_| def.computed || holds_object(&def.ty)) {
             let ty = if self.in_const { def.ty } else { def.ty.deep() };
             return Ok(Expr::new(Kind::Call(func, vec![]), ty, span).with(def.known));
         }
         let outer = std::mem::replace(&mut self.in_const, true);
-        let r = self.expr_as(def.init, &def.ty);
+        let r = match def.held {
+            Some(func) => {
+                Ok(Expr::new(Kind::Call(func, vec![]), def.ty.clone(), span).with(def.known))
+            }
+            None => self.expr_as(def.init, &def.ty),
+        };
         self.in_const = outer;
         let mut e = r?;
         let (ty, own) = def.ty.deep().opened();
@@ -511,9 +620,5 @@ fn converts(c: &CallExpression<'_>) -> bool {
 }
 
 pub(crate) fn not_constant<T>(span: Span) -> C<T> {
-    fail(
-        span,
-        "constants-from-literals",
-        "a module constant is built from literals and the constants above it: compute other values inside a function",
-    )
+    Err(Fail::Computed(span))
 }

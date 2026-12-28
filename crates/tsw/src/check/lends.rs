@@ -7,18 +7,19 @@ use oxc_span::Span;
 
 use crate::CompileError;
 use crate::ir::{Expr, FuncId, Shape, Target};
-use crate::types::{FnSig, Ty};
+use crate::types::{FnSig, Ro, Ty};
 
 use super::decl::{Job, Work};
 use super::read_here::Now;
 use super::reading::{Gives, Reading, Ways};
 use super::rigid::{ELSEWHERE, holds};
-use super::{C, Check, Defaults, Fail};
+use super::{C, Check, Defaults, Fail, fail};
 
 pub(crate) const READONLY: &str = "readonly-value";
 pub(crate) const KEPT: &str = "kept-reads-only";
 pub(crate) const SHALLOW: &str = "copy-is-shallow";
 pub(crate) const MAX_HERE: usize = 16;
+pub(crate) const THIS: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Runs {
@@ -33,6 +34,7 @@ pub(crate) struct Callee<'c, 's> {
     pub(crate) fills: Option<&'c Defaults<'s>>,
     pub(crate) ps: &'c [Ty],
     pub(crate) runs: Runs,
+    pub(crate) on: Option<&'c Ty>,
 }
 
 impl Runs {
@@ -55,7 +57,13 @@ impl<'c, 's> Callee<'c, 's> {
             fills,
             ps,
             runs: Runs::Unknown,
+            on: None,
         }
+    }
+
+    pub(crate) fn on(self, on: &'c Ty) -> Callee<'c, 's> {
+        let on = Some(on).filter(|t| t.readonly());
+        Callee { on, ..self }
     }
 
     pub(crate) fn of(self, target: Target) -> Callee<'c, 's> {
@@ -140,6 +148,11 @@ impl Readers {
         self.all.get(&f).map(|r| &r.ways)
     }
 
+    pub(crate) fn reads_object(&self, f: FuncId) -> bool {
+        let reader = self.all.get(&f);
+        reader.is_some_and(|r| r.key.2.contains(&THIS))
+    }
+
     pub(crate) fn why(&self) -> Option<&str> {
         self.why.as_deref()
     }
@@ -205,15 +218,17 @@ impl<'s> Check<'s> {
             && match why {
                 Fail::At(e) => readonly(e) && told.iter().all(readonly),
                 Fail::Told => !told.is_empty() && told.iter().all(readonly),
+                Fail::Computed(_) => false,
             }
     }
 
     pub(crate) fn lend(&mut self, to: &Callee<'_, 's>, lent: &[Lent<'s>], span: Span) -> C<Gives> {
-        if lent.is_empty() {
-            return Ok(Gives::Written);
-        }
         let mut which: Vec<usize> = lent.iter().map(|l| l.param).collect();
         which.dedup();
+        which.extend(to.on.map(|_| THIS));
+        if which.is_empty() {
+            return Ok(Gives::Written);
+        }
         let whole = self.read_by(to.runs, &which)?;
         if let Read::Only(gives) = whole {
             return Ok(gives);
@@ -223,32 +238,73 @@ impl<'s> Check<'s> {
         {
             return Ok(gives);
         }
-        let (mut at, mut read) = (&lent[0], whole);
-        for l in lent {
-            let own = self.read_by(to.runs, &[l.param])?;
+        let (mut at, mut read) = (which[0], whole);
+        for i in which {
+            let own = self.read_by(to.runs, &[i])?;
             if !matches!(own, Read::Only(_)) {
-                (at, read) = (l, own);
+                (at, read) = (i, own);
                 break;
             }
         }
         self.refused_as((to.runs, to.shown), read, span, |s| {
-            let refused = s.expr_as(at.value, &at.as_type);
+            let Some(l) = lent.iter().find(|l| l.param == at) else {
+                return s.changes_it(to, span);
+            };
+            let refused = s.expr_as(l.value, &l.as_type);
             Err(refused.err().unwrap_or(Fail::Told))
         })
+    }
+
+    fn changes_it<T>(&self, to: &Callee<'_, 's>, span: Span) -> C<T> {
+        let on = to.on.expect("the object of the call is readonly");
+        fail(
+            span,
+            "readonly-no-change",
+            format!(
+                "{} is readonly, and {} may change it: call it on a value that is not readonly{}",
+                self.name(on),
+                to.shown,
+                self.read_hint()
+            ),
+        )
+    }
+
+    pub(crate) fn read_method(
+        &mut self,
+        (func, shown): (FuncId, &str),
+        on: &Ty,
+        span: Span,
+    ) -> C<Gives> {
+        let to = Callee::value(shown, None, &[]).of(Target::Func(func));
+        self.lend(&to.on(on), &[], span)
     }
 
     fn and_beside(&self, runs: Runs, which: &[usize]) -> Option<Vec<usize>> {
         let params = self.params_of(runs);
         let mut parts = HashSet::new();
         for i in which {
-            self.parts_of(&params[*i], &mut parts);
+            let on = || self.method_on(runs);
+            let t = params.get(*i).cloned().or_else(on);
+            self.parts_of(&t.expect("a parameter or the object"), &mut parts);
         }
         let beside = |i: &usize| {
             let p = &params[*i];
             which.contains(i) || p.deep() != *p && self.holds_parts(p, &parts)
         };
-        let all: Vec<usize> = (0..params.len()).filter(beside).collect();
+        let on = which.iter().copied().filter(|i| *i == THIS);
+        let all: Vec<usize> = (0..params.len()).filter(beside).chain(on).collect();
         (all.len() > which.len()).then_some(all)
+    }
+
+    fn method_on(&self, runs: Runs) -> Option<Ty> {
+        let Runs::Func(f) = runs else {
+            return None;
+        };
+        let job = self.jobs.iter().find(|j| j.func == f)?;
+        match job.work {
+            Work::Body { this: Some(c), .. } => Some(Ty::Struct(self.t.classes[c].st, Ro::Mut)),
+            _ => None,
+        }
     }
 
     fn params_of(&self, runs: Runs) -> &[Ty] {
@@ -296,7 +352,9 @@ impl<'s> Check<'s> {
         let body = job.code_span().expect("a function has a body");
         let key = (body.start, types, which.to_vec());
         let sig = Rc::clone(&self.sigs[of]);
-        let lent: Vec<&Ty> = which.iter().map(|i| &sig.params[*i]).collect();
+        let on = self.method_on(Runs::Func(of));
+        let lent = which.iter().map(|i| sig.params.get(*i).or(on.as_ref()));
+        let lent: Vec<&Ty> = lent.flatten().collect();
         let ways = self.ways_to_read(&lent, &sig.ret, body)?;
         let sig = FnSig {
             params: read_at(&sig.params, which),

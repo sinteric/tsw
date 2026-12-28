@@ -32,6 +32,41 @@ impl Spelling {
     }
 }
 
+pub(crate) struct Texts<'s> {
+    pub(crate) src: &'s str,
+    pub(crate) entry_from: u32,
+    pub(crate) spelling: &'s Spelling,
+}
+
+impl Texts<'_> {
+    fn place(&self, at: Span, from: u32) -> (Option<&str>, usize, usize) {
+        let file = self.spelling.file_at(at.start);
+        let own = if at.start < self.entry_from {
+            0
+        } else {
+            self.entry_from
+        };
+        let start = file.map_or(own, |(start, _)| *start);
+        let (l, c) = crate::line_col(&self.src[start as usize..], at.move_left(start));
+        let path = file.filter(|_| self.spelling.file_at(from) != file);
+        (path.map(|(_, p)| p.as_str()), l, c)
+    }
+
+    pub(crate) fn at(&self, at: Span, from: u32) -> String {
+        match self.place(at, from) {
+            (Some(file), l, c) => format!("{file}:{l}:{c}"),
+            (None, l, c) => format!("{l}:{c}"),
+        }
+    }
+
+    pub(crate) fn line(&self, at: Span, from: u32) -> String {
+        match self.place(at, from) {
+            (Some(file), l, _) => format!("line {l} of {file}"),
+            (None, l, _) => format!("line {l}"),
+        }
+    }
+}
+
 pub(crate) struct Unit {
     file: usize,
     pub(crate) path: String,

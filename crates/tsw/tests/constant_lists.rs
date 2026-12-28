@@ -131,7 +131,7 @@ fn a_constant_uses_the_lists_of_those_above_it() {
     assert_eq!(says(&src(plan, all)), "", "below");
     assert_eq!(
         says(&src(all, plan)),
-        "constants-above: `PLAN` is declared further down: a constant uses only the constants above it"
+        "constants-above: `PLAN` is declared further down: a constant uses only what is declared above it, and functions written with `function`"
     );
 }
 

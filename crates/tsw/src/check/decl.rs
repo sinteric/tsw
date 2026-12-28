@@ -120,7 +120,7 @@ fn export_word(src: &str, at: u32) -> Option<Span> {
     let head = &src[..at as usize];
     let from = head.rfind("export")?;
     let after = &head[from + "export".len()..];
-    let between = |w: &str| matches!(w, "const" | "async" | "function");
+    let between = |w: &str| matches!(w, "const" | "async" | "function" | "function*" | "*");
     let gap = after.len() - after.trim_start().len();
     let end = at as usize - after.len() + gap;
     let alone = gap > 0 && after.split_whitespace().all(between);
@@ -189,6 +189,33 @@ impl<'s> Check<'s> {
         exports
     }
 
+    fn note_starts(&mut self, d: &Decls<'s>) {
+        let generic = self.gtypes.iter().filter_map(|(n, g)| match g.kind {
+            GenKind::Class(c) => Some((*n, c.span.start)),
+            _ => None,
+        });
+        let generic: Vec<(&'s str, u32)> = generic.collect();
+        let plain = d.uclasses.iter().filter_map(|c| {
+            let id = c.id.as_ref()?;
+            Some((id.name.as_str(), c.span.start))
+        });
+        self.tops.class_from.extend(plain.chain(generic));
+        for at in self.tops.class_from.values() {
+            self.tops.top_from.insert(*at, *at);
+        }
+        for f in &d.funcs {
+            let owner = f.name.split_once('.').map(|(owner, _)| owner);
+            let from = match f.code {
+                Code::Fn(_) => owner.and_then(|c| self.tops.class_from.get(c).copied()),
+                _ => Some(f.span.start),
+            };
+            if let Some(from) = from {
+                self.tops.top_from.insert(f.code.span().start, from);
+            }
+            self.fn_from.insert(f.name, from);
+        }
+    }
+
     pub(crate) fn declared(&mut self, p: &'s Program<'s>) -> Option<(Decls<'s>, Vec<Export>)> {
         let mut d = Decls::default();
         for (i, st) in p.body.iter().enumerate() {
@@ -217,11 +244,8 @@ impl<'s> Check<'s> {
         if !self.diags.is_empty() {
             return None;
         }
-        for f in &d.funcs {
-            let from = matches!(f.code, Code::Arrow(..)).then_some(f.span.start);
-            self.fn_from.insert(f.name, from);
-        }
-        self.module_consts(&d.consts, false);
+        self.note_starts(&d);
+        let later = self.module_consts(&d.consts);
         self.keep_widened(false);
         self.flush_classes();
         for f in rest {
@@ -236,7 +260,8 @@ impl<'s> Check<'s> {
             }
         }
         self.fns_known = true;
-        self.module_consts(&d.consts, true);
+        self.later_consts(later);
+        self.tops.consts_known = true;
         self.keep_widened(false);
         Some((d, exports))
     }
@@ -663,6 +688,9 @@ impl<'s> Check<'s> {
             if let Some(r) = &code.params().rest {
                 return host_rest(r.span);
             }
+            if self.given_by(&sig.ret).is_some() {
+                return self.no_generator_export(&sig.ret, span);
+            }
             self.crossing_sig(code, &sig)?;
         }
         let func = self.push_fn(code, name, sig, open, None);
@@ -675,6 +703,18 @@ impl<'s> Check<'s> {
             }));
         }
         Ok(())
+    }
+
+    fn no_generator_export<T>(&self, t: &Ty, span: Span) -> C<T> {
+        fail_fix(
+            span,
+            "stays-in-program",
+            format!(
+                "{} cannot cross to the host: export a function that gives a list of what it gives, `[...x]`, and leave out `export` here",
+                self.name(t)
+            ),
+            export_word(self.src, span.start).map(|at| (at, String::new())),
+        )
     }
 
     fn host_names(&self, name: &str, span: Span) -> Vec<String> {
@@ -739,6 +779,8 @@ impl<'s> Check<'s> {
         let r = self.in_gen(gcx, |s| match work {
             Work::Body { code, name, this } => {
                 let want = (!open).then_some(&sig.ret);
+                let read = s.readers.reads_object(func);
+                let this = this.map(|class| (class, s.object_ty(class, read)));
                 s.function(code, &name, &sig, want, this)
             }
             Work::Ctor { class, c } => {
@@ -765,6 +807,11 @@ impl<'s> Check<'s> {
         });
         self.readers.reading = around;
         self.told(r)
+    }
+
+    fn object_ty(&self, class: usize, read: bool) -> Ty {
+        let own = Ty::Struct(self.t.classes[class].st, Ro::Mut);
+        if read { own.deep() } else { own }
     }
 
     pub(crate) fn bind_param(
@@ -803,13 +850,12 @@ impl<'s> Check<'s> {
         name: &str,
         sig: &FnSig,
         want: Option<&Ty>,
-        this: Option<usize>,
+        this: Option<(usize, Ty)>,
     ) -> C<(Func, Fact)> {
         self.frames.push(Frame::new());
         self.within_itself(code);
         let mut params = vec![];
-        if let Some(ci) = this {
-            let me = Ty::Struct(self.t.classes[ci].st, Ro::Mut);
+        if let Some((ci, me)) = this {
             let id = self.new_local(me);
             let fr = self.f();
             fr.this = Some(id);

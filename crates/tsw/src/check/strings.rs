@@ -129,6 +129,9 @@ impl<'s> Check<'s> {
         if (!form.is_empty() || method_of(method).is_none())
             && let Some(name) = self.library_fn("String", &format!("{method}{form}"))
         {
+            if method == "charCodeAt" {
+                self.assumed_there.insert(span);
+            }
             return self.library_named(name, (on, m), c, args, exp);
         }
         let args = args.counted()?;

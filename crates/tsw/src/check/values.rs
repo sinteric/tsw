@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxc_ast::ast::{ArrowFunctionExpression, BindingIdentifier, Expression, IdentifierReference};
@@ -23,7 +24,7 @@ use super::lends::Runs;
 use super::rest::takes_rest;
 use super::statics::called_only;
 use super::undo::Made;
-use super::{C, Check, Closure, Frame, Goal, Name, Var, fail};
+use super::{C, Check, Closure, Fail, Frame, Goal, Name, Var, fail};
 
 fn asked_early<T>(span: Span) -> C<T> {
     fail(
@@ -39,6 +40,15 @@ pub(crate) fn kept_in_env(t: &Ty) -> bool {
         Ty::Null(x, _) => res(x),
         t => res(t),
     }
+}
+
+type Asked = (u32, FnSig, Option<Ty>);
+
+#[derive(Default)]
+pub(super) struct Leaving {
+    depth: usize,
+    changing: Vec<(Asked, u32)>,
+    pub(super) changes_at: HashMap<FuncId, u32>,
 }
 
 #[derive(Clone)]
@@ -764,26 +774,43 @@ impl<'s> Check<'s> {
 
     fn lift_leaving(&mut self, l: Lift<'s>) -> C<Expr> {
         let key = (l.code.span().start, l.sig.clone(), l.ret.clone());
-        self.leaving += 1;
-        let copies = match self.changing.contains(&key) {
-            true => None,
-            false => self.tried(|s| s.lift_as(l.clone())),
+        self.leaving.depth += 1;
+        let known = self.leaving.changing.iter().find(|(k, _)| *k == key);
+        let copies = match known {
+            Some((_, at)) => Err(*at),
+            None => self.tried_with_copies(&l),
         };
-        let made = match copies {
-            Some(x) => Ok(x),
-            None => {
-                self.changing.push(key);
-                self.lift_as(Lift {
-                    way: Way::Changes,
-                    ..l
-                })
+        let made = copies.or_else(|at| {
+            self.leaving.changing.push((key, at));
+            let made = self.lift_as(Lift {
+                way: Way::Changes,
+                ..l
+            })?;
+            if let Kind::Closure(f) = made.kind {
+                self.leaving.changes_at.insert(f, at);
             }
-        };
-        self.leaving -= 1;
-        if self.leaving == 0 {
-            self.changing.clear();
+            Ok(made)
+        });
+        self.leaving.depth -= 1;
+        if self.leaving.depth == 0 {
+            self.leaving.changing.clear();
         }
         made
+    }
+
+    fn tried_with_copies(&mut self, l: &Lift<'s>) -> Result<Expr, u32> {
+        let mut why = None;
+        let told = self.diags.len();
+        let made = self.tried(|s| {
+            let made = s.lift_as(l.clone());
+            let first = match &made {
+                Err(Fail::At(e)) => Some(&**e),
+                _ => s.diags.get(told),
+            };
+            why = first.and_then(|e| u32::try_from(e.col).ok()?.checked_sub(1));
+            made
+        });
+        made.ok_or(why.unwrap_or(l.code.span().start))
     }
 
     fn lift_as(&mut self, l: Lift<'s>) -> C<Expr> {

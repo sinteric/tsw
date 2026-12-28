@@ -229,6 +229,9 @@ impl<'s> Check<'s> {
             let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
             let failed = self.failed;
             let func = self.jobs[at].func;
+            if !self.tops.consts_known {
+                self.constants_of_job(at);
+            }
             self.t.asked();
             let done = self.run_job(at);
             let mut needs = std::mem::take(&mut self.needs);
@@ -269,8 +272,14 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn forget_told(&mut self, job: usize, before: usize) {
-        let own = self.jobs[job].code_span();
-        let elsewhere = |e: &CompileError| own.is_some_and(|own| !holds(own, e));
+        match self.jobs[job].code_span() {
+            Some(own) => self.forget_within(own, before),
+            None => self.diags.truncate(before),
+        }
+    }
+
+    pub(crate) fn forget_within(&mut self, own: Span, before: usize) {
+        let elsewhere = |e: &CompileError| !holds(own, e);
         let kept: Vec<CompileError> = self.diags.drain(before..).filter(elsewhere).collect();
         self.diags.extend(kept);
     }

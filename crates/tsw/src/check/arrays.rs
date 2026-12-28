@@ -98,7 +98,7 @@ impl<'s> Check<'s> {
         let (args, span) = (all.counted()?, c.span);
         match method {
             "push" => self.push(on, &m.object, args, span),
-            "join" => self.join_array(on, args, span),
+            "join" => self.join_array((on, &m.object), args, span),
             "includes" | "indexOf" => self.array_search(on, method, args, span),
             "slice" => self.array_slice(on, args, span),
             "reverse" | "toReversed" => self.array_reverse(on, m, args, span),
@@ -128,18 +128,25 @@ impl<'s> Check<'s> {
         Ok(Expr::new(Kind::Lib(Lib::Push, vec![on, x]), Ty::I64, span))
     }
 
-    fn join_array(&mut self, on: Expr, args: Counted<'_, 's>, span: Span) -> C<Expr> {
+    fn join_array(
+        &mut self,
+        (on, obj): (Expr, &'s Expression<'s>),
+        args: Counted<'_, 's>,
+        span: Span,
+    ) -> C<Expr> {
         let on = self.as_texts(on, span)?;
         let el = Fact::element(&on.ty).ty;
         if el != Ty::Str {
-            return fail(
-                span,
-                "join-strings",
-                format!(
-                    "join puts text together, and these elements are {}: say with `map` what each one is as text, then join",
-                    self.name(&el)
-                ),
+            let says = format!(
+                "join puts text together, and these elements are {}: say with `map` what each one is as text, then join",
+                self.name(&el)
             );
+            return match mapped_to(obj) {
+                Some(read) if matches!(el, Ty::Null(..)) => {
+                    self.fail_marked((span, "join-strings"), &says, read.span())
+                }
+                _ => fail(span, "join-strings", says),
+            };
         }
         let rest = self.counted_args("join", args, &[Ty::Str], 0, span)?;
         let out = std::iter::once(on).chain(rest).collect();
@@ -620,4 +627,15 @@ fn mapped(list: Expr, params: Vec<LocalId>, made: Expr, ret: &Ty) -> Expr {
         start: None,
     };
     Expr::new(Kind::Each(Box::new(each)), Ty::arr(ret.clone()), span)
+}
+
+fn mapped_to<'s>(list: &'s Expression<'s>) -> Option<&'s Expression<'s>> {
+    let Expression::CallExpression(c) = unparen(list) else {
+        return None;
+    };
+    let by = c.callee.as_member_expression()?.static_property_name()?;
+    match c.arguments.first()?.as_expression().map(unparen)? {
+        Expression::ArrowFunctionExpression(f) if by == "map" => f.get_expression(),
+        _ => None,
+    }
 }

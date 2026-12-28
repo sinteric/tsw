@@ -6,7 +6,7 @@ use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::{SourceType, Span};
 
-use crate::files::Spelling;
+use crate::files::{Spelling, Texts};
 use crate::lower::Statics;
 use crate::sites::TrapSite;
 use crate::widenings::Turn;
@@ -516,7 +516,16 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
         interface,
         sites,
         widenings,
-    } = write::write(&checked, src, text.own as u32, opts.call_stack).map_err(at)?;
+    } = write::write(
+        &mut checked,
+        (text.own as u32, opts.call_stack),
+        &Texts {
+            src,
+            entry_from: text.from as u32,
+            spelling: text.spelling,
+        },
+    )
+    .map_err(at)?;
     let turned: Vec<TurnAt> = widenings
         .into_iter()
         .filter(|w| w.end as usize <= text.own)
@@ -625,6 +634,15 @@ pub(crate) fn semantic_message(text: &str) -> (String, Option<&'static str>) {
     (format!("semantic: {text}"), Some(rule))
 }
 
+pub(crate) fn rule_error(span: Span, rule: &'static str, msg: impl Into<String>) -> CompileError {
+    CompileError {
+        msg: msg.into(),
+        col: span.start as usize + 1,
+        rule: Some(rule),
+        ..CompileError::default()
+    }
+}
+
 pub(crate) fn err_rule_fix<T>(
     span: Span,
     rule: &'static str,
@@ -632,8 +650,6 @@ pub(crate) fn err_rule_fix<T>(
     fix: Option<(Span, String)>,
 ) -> R<T> {
     Err(CompileError {
-        msg: msg.into(),
-        col: span.start as usize + 1,
         fix: fix.map(|(at, text)| {
             Box::new(Fix {
                 start: at.start as usize,
@@ -643,8 +659,7 @@ pub(crate) fn err_rule_fix<T>(
                 text,
             })
         }),
-        rule: Some(rule),
-        ..CompileError::default()
+        ..rule_error(span, rule, msg)
     })
 }
 

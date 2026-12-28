@@ -285,7 +285,7 @@ fn a_constant_holds_the_characters_of_a_literal() {
     };
     assert!(compile(&held("[...\"a나😀\"]")).is_ok());
     assert!(compile(&held("[Infinity, -Math.PI, Number.MAX_SAFE_INTEGER]")).is_ok());
-    refused("constants-from-literals", &held("[...`${A}b`]"), "literals");
+    assert!(compile(&held("[...`${A}b`]")).is_ok());
 }
 
 #[test]
@@ -342,13 +342,10 @@ fn powers_and_the_functions_of_math_say_what_they_take() {
     ] {
         refused(rule, &number(code), says);
     }
-    refused(
-        "constants-from-literals",
-        "const ROOT = 2 ** 0.5;\nexport function run(): number { return ROOT; }",
-        "built from literals",
-    );
-    let held = "const KIB = 2 ** 10;\nexport function run(): number { return KIB; }";
-    assert!(compile(held).is_ok());
+    for held in ["2 ** 10", "2 ** 0.5"] {
+        let src = format!("const HELD = {held};\nexport function run(): number {{ return HELD; }}");
+        assert!(compile(&src).is_ok(), "{held}");
+    }
 }
 
 #[test]

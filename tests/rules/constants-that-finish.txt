@@ -1,0 +1,1 @@
+8:7: `EACH` is worked out while the program compiles, and this throws an error, at 3:5: Error: no parts [constants-that-finish]

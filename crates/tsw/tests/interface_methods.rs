@@ -82,7 +82,7 @@ fn a_method_of_a_type_is_only_called() {
         ("return s.size();", "known-method"),
         ("return JSON.stringify(s).length;", "json-types"),
         (
-            "const r: Readonly<Shape> = { area: () => 1, grow() {} }; return r.area();",
+            "const r: Readonly<Shape> = { area: () => 1, grow() {} }; r.grow(1); return 1;",
             "readonly-no-change",
         ),
         (

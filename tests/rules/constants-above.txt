@@ -1,1 +1,1 @@
-1:15: `BASE` is declared further down: a constant uses only the constants above it [constants-above]
+1:15: `BASE` is declared further down: a constant uses only what is declared above it, and functions written with `function` [constants-above]

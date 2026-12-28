@@ -65,6 +65,17 @@ impl<'s> Check<'s> {
                 span,
             ));
         }
+        if x.ty.readonly() && self.t.assignable(&x.ty.told(), &error) {
+            return fail(
+                e.span(),
+                ERRORS_ONLY,
+                format!(
+                    "an error notes the place that throws it, and this is {}, which does not change: make a new one here, `throw new {}(...);`",
+                    self.name(&x.ty),
+                    self.name(&x.ty.told()),
+                ),
+            );
+        }
         let text = self.text(e.span());
         let fix =
             matches!(x.ty, Ty::Str | Ty::Lits(_)).then(|| (e.span(), format!("new Error({text})")));

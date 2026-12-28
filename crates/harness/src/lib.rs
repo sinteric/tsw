@@ -16,7 +16,7 @@ pub use generator::{
     generate_members, generate_objects, generate_patterns, generate_records, generate_steps,
     generate_texts, generate_together, generate_unknown,
 };
-pub use js::{Export, Scalar, to_js};
+pub use js::{Export, Scalar, exports, to_js};
 pub use node::{Answer, Node};
 pub use order::order_table;
 pub use programs::{

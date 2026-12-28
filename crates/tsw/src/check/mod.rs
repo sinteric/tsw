@@ -8,7 +8,7 @@ use oxc_ast::ast::{
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::Span;
 
-use crate::files::{Spelling, unsealed};
+use crate::files::{Spelling, Texts, unsealed};
 use crate::ir::{self, FuncId, HostId, Lam, LocalId, Stands};
 use crate::known::{Known, Value};
 use crate::leaves::Sharing;
@@ -34,6 +34,7 @@ mod chain;
 mod chosen;
 mod class;
 mod collections;
+pub(crate) mod computed;
 mod cond;
 mod constant;
 mod consts;
@@ -142,6 +143,7 @@ use widen::Origin;
 
 pub(crate) enum Fail {
     Told,
+    Computed(Span),
     At(Box<CompileError>),
 }
 
@@ -313,6 +315,7 @@ pub(crate) struct Frame<'s> {
     pub(crate) ctor: bool,
     pub(crate) value_of: Option<(u32, &'s str)>,
     pub(crate) runs_whole: Vec<&'s str>,
+    pub(crate) constant: bool,
     pub(crate) bare: bool,
     pub(crate) asy: bool,
     pub(crate) inline: usize,
@@ -346,6 +349,7 @@ impl Frame<'_> {
             ctor: false,
             value_of: None,
             runs_whole: vec![],
+            constant: false,
             bare: false,
             asy: false,
             inline: 0,
@@ -400,6 +404,7 @@ pub(crate) struct Check<'s> {
     pub(crate) union_parts: Vec<(usize, Vec<Ty>)>,
     pub(crate) fns: HashMap<&'s str, FuncId>,
     pub(crate) fn_from: HashMap<&'s str, Option<u32>>,
+    tops: computed::Tops<'s>,
     pub(crate) fns_known: bool,
     pub(crate) sigs: Vec<Rc<FnSig>>,
     pub(crate) defaults: HashMap<FuncId, Defaults<'s>>,
@@ -426,8 +431,7 @@ pub(crate) struct Check<'s> {
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<FuncId>,
     pub(crate) stands: HashMap<FuncId, Stands>,
-    pub(crate) leaving: usize,
-    pub(crate) changing: Vec<(u32, FnSig, Option<Ty>)>,
+    leaving: values::Leaving,
     pub(crate) beginners: HashMap<Begins, FuncId>,
     pub(crate) needs: Vec<FuncId>,
     readers: lends::Readers,
@@ -482,6 +486,8 @@ pub(crate) struct Checked {
     pub(crate) together: Option<Together>,
     pub(crate) passes: HashSet<ir::FuncId>,
     pub(crate) stands: HashMap<ir::FuncId, ir::Stands>,
+    pub(crate) starts: HashMap<ir::FuncId, u32>,
+    pub(crate) changes_at: HashMap<ir::FuncId, u32>,
     pub(crate) doubtful: HashSet<ir::FuncId>,
 }
 
@@ -547,6 +553,7 @@ impl<'s> Check<'s> {
             union_parts: vec![],
             fns: HashMap::new(),
             fn_from: HashMap::new(),
+            tops: computed::Tops::default(),
             fns_known: false,
             sigs: vec![],
             defaults: HashMap::new(),
@@ -574,8 +581,7 @@ impl<'s> Check<'s> {
             together: None,
             passes: HashSet::new(),
             stands: HashMap::new(),
-            leaving: 0,
-            changing: vec![],
+            leaving: values::Leaving::default(),
             beginners: HashMap::new(),
             needs: vec![],
             readers: lends::Readers::new(refused),
@@ -625,6 +631,7 @@ impl<'s> Check<'s> {
         let doubtful = self.made_for_readers();
         let mut out = Checked {
             doubtful,
+            starts: self.starts(),
             types: self.t.clone(),
             hosts: std::mem::take(&mut self.hosts),
             funcs: std::mem::take(&mut self.done),
@@ -644,6 +651,7 @@ impl<'s> Check<'s> {
             together: self.together,
             passes: std::mem::take(&mut self.passes),
             stands: std::mem::take(&mut self.stands),
+            changes_at: std::mem::take(&mut self.leaving.changes_at),
         };
         out.named = named::name_types(self, &out).map_err(|e| vec![e])?;
         Ok(out)
@@ -659,15 +667,18 @@ impl<'s> Check<'s> {
 
     pub(crate) fn tell(&mut self, f: Fail) {
         self.failed += 1;
-        if let Fail::At(e) = f {
-            let e = self.labelled(*e);
-            let again = self
-                .diags
-                .iter()
-                .any(|d| d.col == e.col && d.rule == e.rule && d.msg == e.msg);
-            if !again {
-                self.diags.push(e);
-            }
+        let e = match f {
+            Fail::Told => return,
+            Fail::Computed(span) => computed::asked_early(span),
+            Fail::At(e) => *e,
+        };
+        let e = self.labelled(e);
+        let again = self
+            .diags
+            .iter()
+            .any(|d| d.col == e.col && d.rule == e.rule && d.msg == e.msg);
+        if !again {
+            self.diags.push(e);
         }
     }
 
@@ -703,30 +714,19 @@ impl<'s> Check<'s> {
         self.alloc.alloc_str(&format!("{space}.{name}"))
     }
 
-    fn place(&self, at: Span, from: u32) -> (Option<&'s str>, usize, usize) {
-        let file = self.spelling.file_at(at.start);
-        let own = if at.start < self.entry_from {
-            0
-        } else {
-            self.entry_from
-        };
-        let start = file.map_or(own, |(start, _)| *start);
-        let (l, c) = crate::line_col(&self.src[start as usize..], at.move_left(start));
-        let path = file.filter(|_| self.spelling.file_at(from) != file);
-        (path.map(|(_, p)| p.as_str()), l, c)
-    }
-
     pub(crate) fn at(&self, at: Span, from: u32) -> String {
-        match self.place(at, from) {
-            (Some(file), l, c) => format!("{file}:{l}:{c}"),
-            (None, l, c) => format!("{l}:{c}"),
-        }
+        self.texts().at(at, from)
     }
 
     pub(crate) fn line(&self, at: Span, from: u32) -> String {
-        match self.place(at, from) {
-            (Some(file), l, _) => format!("line {l} of {file}"),
-            (None, l, _) => format!("line {l}"),
+        self.texts().line(at, from)
+    }
+
+    fn texts(&self) -> Texts<'s> {
+        Texts {
+            src: self.src,
+            entry_from: self.entry_from,
+            spelling: self.spelling,
         }
     }
 

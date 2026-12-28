@@ -17,17 +17,19 @@ impl Check<'_> {
         let class = self.t.class_of(&x.ty);
         if let Some(func) = class.and_then(|c| Some(self.t.class_method(c, OWN)?.func)) {
             self.private_ok(&x.ty, OWN, at)?;
-            self.method_may_change(&x.ty, at)?;
             self.gives_text(func, at)?;
+            self.read_method((func, "`toString`"), &x.ty, at)?;
             return Ok(own_call(func, x));
         }
         if let Some(k) = self.asked_method(&x.ty, OWN, at) {
-            self.method_may_change(&x.ty, at)?;
             let sig = &self.t.fns[k];
             if !sig.params.is_empty() || sig.asy || sig.ret != Ty::Str {
                 return self.no_words(at);
             }
             let func = self.through(&x.ty, OWN, at)?;
+            if x.ty.readonly() {
+                self.read_through((func, &x.ty), at)?;
+            }
             return Ok(own_call(func, x));
         }
         fail(
@@ -87,6 +89,7 @@ impl Check<'_> {
         let own = self.own_texts(&x.ty);
         for (_, func) in &own {
             self.gives_text(*func, at)?;
+            self.read_method((*func, "`toString`"), &x.ty, at)?;
         }
         if own.is_empty() {
             return Ok(plain_text(x));

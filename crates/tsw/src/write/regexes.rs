@@ -32,6 +32,7 @@ impl<'c> Out<'c> {
         let whole = Fixed::Object(st, parts.into());
         let at = self.word_of(&whole, &Ty::Struct(st, Ro::Deep)) as i32;
         self.regex_at.insert(r, at);
+        self.placed(&Fixed::Regex(r, st), at as u64);
         at
     }
 

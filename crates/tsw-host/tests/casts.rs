@@ -15,9 +15,11 @@ class Tag implements Named {
   readonly name: string = \"tag\";
 }
 const KEPT: { cell: Cell; shape: Shape } = { cell: \"small\", shape: { kind: \"dot\", x: 4 } };
-const NUMBER = KEPT.cell as i64;
-const LINE = KEPT.shape as { kind: \"line\"; to: i64 };
 const WORD = KEPT.cell as Size;
+
+function lineTo(shape: Readonly<Shape>): i64 {
+  return (shape as Readonly<{ kind: \"line\"; to: i64 }>).to;
+}
 
 export function text(n: i64): string {
   const v = [\"a\", n, null][n] ?? null;
@@ -55,10 +57,10 @@ export function error(n: i64): string {
   }
 }
 export function fixed(n: i64): string {
-  return n === 0 ? WORD : `${NUMBER}`;
+  return n === 0 ? WORD : `${KEPT.cell as i64}`;
 }
 export function line(n: i64): string {
-  return n === 0 ? `${KEPT.shape.kind}` : `${LINE.to}`;
+  return n === 0 ? `${KEPT.shape.kind}` : `${lineTo(KEPT.shape)}`;
 }
 ";
 
@@ -82,7 +84,7 @@ fn a_value_of_another_type_than_said_stops_at_the_as() {
         ("named", "tag", "as Tag"),
         ("error", "no", "as NotFound"),
         ("fixed", "small", "KEPT.cell as i64"),
-        ("line", "dot", "KEPT.shape as"),
+        ("line", "dot", "return (shape as"),
     ];
     for e in Engine::ALL {
         let mut p = Host::<()>::new(*e)

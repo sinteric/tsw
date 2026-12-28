@@ -45,6 +45,18 @@ fn an_element_that_a_use_needs_gets_a_mark() {
         ("take(ps[0].f(1));", "take(ps[0]!.f(1));"),
         ("take(fs[0](1));", "take(fs[0]!(1));"),
         ("take(grid[0][1]);", "take(grid[0]![1]!);"),
+        (
+            "take(s.charCodeAt(i) - 48);",
+            "take(s.charCodeAt(i)! - 48);",
+        ),
+        (
+            "s = [2, 1].map((k) => ps[k].name).join();",
+            "s = [2, 1].map((k) => ps[k]!.name).join();",
+        ),
+        (
+            "s = [2, 1].map((k) => xs[k]).join();",
+            "s = [2, 1].map((k) => xs[k]!).join();",
+        ),
         ("grid[0][1] = 2;", "grid[0]![1] = 2;"),
         ("grid[0][1]++;", "grid[0]![1]++;"),
         ("grid[0].push(1);", "grid[0]!.push(1);"),
@@ -167,4 +179,19 @@ fn a_variable_is_never_null_only_where_the_elements_never_are() {
     ] {
         assert_eq!(refused(src).rule, Some("null-with-a-type"), "{src}");
     }
+}
+
+#[test]
+fn a_plus_before_a_value_says_what_to_write() {
+    let given = |code: &str| {
+        format!("export function run(s: string, n: i64, b: boolean): number {{ return {code}; }}")
+    };
+    let told = |code: &str| {
+        let e = refused(&given(code));
+        let fix = e.fix.as_ref().map(|f| f.text.clone());
+        (e.rule.unwrap_or("-"), fix)
+    };
+    assert_eq!(told("+n"), ("known-operator", Some("n".to_owned())));
+    assert_eq!(told("+s"), ("strict-parse", Some("parseF64(s)".to_owned())));
+    assert_eq!(told("+b"), ("known-operator", None));
 }

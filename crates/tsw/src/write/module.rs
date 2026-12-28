@@ -401,7 +401,7 @@ impl Out<'_> {
         c
     }
 
-    fn stale_field(&self, st: usize) -> Option<usize> {
+    pub(crate) fn stale_field(&self, st: usize) -> Option<usize> {
         if !self.t.structs[st].table {
             return None;
         }

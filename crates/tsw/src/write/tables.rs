@@ -92,9 +92,9 @@ impl<'c> Out<'c> {
         }
         let own = self.t.own(ty)?;
         let map = own.family() == "Map";
-        let given = match args {
-            [] => Fixed::List(Rc::new([])),
-            [x] => self.fixed_value(x)?,
+        let given = match (self.library_name(f)?, args) {
+            ("_new", []) => Fixed::List(Rc::new([])),
+            ("_from" | "_copy", [x]) => self.fixed_value(x)?,
             _ => return None,
         };
         let Fixed::List(all) = self.whole(&given) else {
@@ -202,11 +202,15 @@ impl<'c> Out<'c> {
         }
     }
 
+    fn library_name(&self, f: FuncId) -> Option<&'c str> {
+        let f = self.func(f);
+        let name = f.name.split('<').next()?.rsplit('$').next()?;
+        (f.span.start >= self.library).then_some(name)
+    }
+
     fn fixed_pairs(&self, f: FuncId, args: &'c [Expr]) -> Option<Vec<(Fixed, Fixed)>> {
-        let name = self.func(f).name.as_str();
-        let name = name.split_once('<').map_or(name, |(name, _)| name);
-        let (on, more) = match (name.rsplit('$').next()?, args) {
-            (_, []) => return Some(vec![]),
+        let (on, more) = match (self.library_name(f)?, args) {
+            ("_new", []) => return Some(vec![]),
             ("_copy", [x]) => return self.pairs_at(x),
             ("_from", [all]) => {
                 let all = self.fixed_items(all)?;

@@ -9,6 +9,7 @@ use crate::syntax::{ident_of, unparen};
 use crate::types::Ty;
 
 use super::calls::{is_fn, no_type_args, plain_call};
+use super::computed::NO_HOST;
 use super::flow::Fact;
 use super::lends::Callee;
 use super::rest::Args;
@@ -36,6 +37,14 @@ pub(crate) fn write_async<T>(span: Span, why: &str) -> C<T> {
     )
 }
 
+fn no_wait<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        NO_HOST,
+        "a constant is worked out while the program compiles, where nothing can be waited for: await this inside an async function",
+    )
+}
+
 impl<'s> Check<'s> {
     fn can_wait(&self) -> bool {
         self.fr().asy && self.fr().inline == 0
@@ -48,6 +57,9 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn unawaited<T>(&self, span: Span, shown: &str, method: bool) -> C<T> {
+        if self.fr().constant {
+            return no_wait(span);
+        }
         if !self.can_wait() && self.fr().asy {
             return fail(
                 span,
@@ -116,6 +128,9 @@ impl<'s> Check<'s> {
         if self.fr().asy {
             return Ok(());
         }
+        if self.fr().constant {
+            return no_wait(a.span);
+        }
         fail(
             a.span,
             AWAIT_IN_ASYNC,
@@ -173,6 +188,14 @@ impl<'s> Check<'s> {
             Expression::Identifier(id) => {
                 let n = id.name.as_str();
                 let what = match self.lookup(id)? {
+                    None if self.const_at(n).is_some() => {
+                        plain_call(c, n)?;
+                        let x = self.expr(callee, None)?;
+                        if is_fn(&x.ty) {
+                            return self.wait_value(x, callee, c, args, vec![]);
+                        }
+                        format!("value of type {}", self.name(&x.ty))
+                    }
                     None => return self.wait_named(by, c, n, args),
                     Some(Name::Bad) => return Err(Fail::Told),
                     Some(Name::Lam(_)) => "local function".to_owned(),
@@ -299,6 +322,7 @@ impl<'s> Check<'s> {
         let shown = format!("`{method}`");
         let ps = &sig.params;
         let to = Callee::value(&shown, fills.as_ref(), ps).of(target);
+        let to = to.on(&on.ty);
         let rest = self.arguments(&to, args, called.early, c.span)?;
         let ty = self.lent_result(&rest.gives, gives.ty);
         let out = std::iter::once(on).chain(rest.values).collect();
@@ -334,6 +358,7 @@ impl<'s> Check<'s> {
             fills: fills.as_ref(),
             ps,
             runs: self.runs_named(callee),
+            on: None,
         };
         let out = self.arguments(&to, args, early, c.span)?;
         let ret = self.lent_result(&out.gives, sig.ret.clone());

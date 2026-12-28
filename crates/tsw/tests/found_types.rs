@@ -153,16 +153,12 @@ export function run(n: i64): i64 { return OPS[\"twice\"]!(n); }",
         "const ALL = { f: (n: i64) => g(n), at: 2 };
 const g = (n: i64): i64 => n + ALL.at;
 export function run(n: i64): i64 { return ALL.f(n); }",
+        "const T = { v: ((n: i64) => n)(2) };\nexport function run(n: i64): i64 { return T.v; }",
     ]);
     refused(&[
         (
             "const T = { f: (n: i64) => n };\nexport function run(n: i64): i64 { T.f = (x) => x; return n; }",
             "constants-do-not-change",
-            "",
-        ),
-        (
-            "const T = { v: ((n: i64) => n)(2) };\nexport function run(n: i64): i64 { return T.v; }",
-            "constants-from-literals",
             "",
         ),
         (

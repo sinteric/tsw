@@ -143,6 +143,7 @@ impl<'s> Check<'s> {
             fills,
             ps,
             runs,
+            ..
         } = *to;
         let rest = takes_rest(fills);
         let fixed = ps.len() - usize::from(rest);
