@@ -166,7 +166,11 @@ fn a_new_list_has_a_value_in_every_place() {
         fixed(&made("new Array()"), "new-array", "is `[]`"),
         made("[]")
     );
-    refused("new-array", &made("new Array(n)"), "`new Array(n).fill(0)`");
+    refused(
+        "new-array",
+        &made("new Array(n)"),
+        "`new Array(n).fill(...)`",
+    );
     refused("new-array", &made("Array.from({ length: n })"), "(_, i)");
     refused(
         "new-array",

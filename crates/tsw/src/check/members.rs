@@ -541,7 +541,7 @@ impl<'s> Check<'s> {
                 );
             }
             if self.is_array(id)? {
-                return self.unfilled(x);
+                return self.unfilled(x, exp);
             }
             return no_class(name, name, x.span);
         };

@@ -114,6 +114,7 @@ fn type_instead(name: &str) -> Option<&'static str> {
         _ if LIKE.contains(&name) => {
             "take a list, `readonly T[]`, which `[...x]` makes of anything a loop goes over, or a `Generator<T>`"
         }
+        "Array" => "a list says what it holds, `Array<string>` or `string[]`",
         "ArrayLike" => "take a list, `readonly T[]`",
         "PromiseLike" => "write `Promise<T>`",
         "Function" => "write what it takes and gives, `(x: string) => void`",

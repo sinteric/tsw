@@ -1068,7 +1068,7 @@ impl Reader<'_> {
             if self.is_word("Readonly") {
                 return self.inside();
             }
-            if self.is_word("ReadonlyArray") {
+            if self.is_word("Array") || self.is_word("ReadonlyArray") {
                 return Ok(Wit::List(Box::new(self.inside()?)));
             }
             if let Some(w) = self.own()? {

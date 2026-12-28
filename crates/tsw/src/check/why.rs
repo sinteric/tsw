@@ -13,6 +13,17 @@ pub(crate) fn unread(name: &str) -> String {
 }
 
 impl Check<'_> {
+    fn another_form(&self, from: &Ty, to: &Ty) -> Option<String> {
+        let how = if self.t.assignable(from, to) {
+            "its elements are kept in another form there: copy it, `[...xs]`"
+        } else if from.nil().is_some() && self.t.assignable(from.there(), to) {
+            "a place of it may be `null`: `xs.filter((x) => x !== null)` is a list of those that are set"
+        } else {
+            return None;
+        };
+        Some(format!(" ({how})"))
+    }
+
     pub(crate) fn why_not(&self, from: &Ty, to: &Ty) -> Option<String> {
         match (from, to) {
             (Ty::Null(a, _), Ty::Null(b, _)) => self.why_not(a, b),
@@ -28,12 +39,11 @@ impl Check<'_> {
                         " (other elements could be put in the list there: take `{read}`)"
                     ));
                 }
-                self.why_not(a, b)
+                self.another_form(a, b).or_else(|| self.why_not(a, b))
             }
-            (Ty::Array(a, ..), Ty::Array(b, ..)) if self.t.assignable(a, b) => Some(
-                " (its elements are kept in another form there: copy it, `[...xs]`)".to_owned(),
-            ),
-            (Ty::Array(a, ..), Ty::Array(b, ..)) => self.why_not(a, b),
+            (Ty::Array(a, ..), Ty::Array(b, ..)) => {
+                self.another_form(a, b).or_else(|| self.why_not(a, b))
+            }
             (Ty::Struct(a, _), Ty::Struct(b, _))
                 if [a, b].iter().any(|st| self.t.structs[**st].own.is_some()) =>
             {

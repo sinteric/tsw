@@ -164,7 +164,9 @@ below the code's `###` heading, and their errors carry the code above.
   `rows.flatMap((r) => r.note ?? [])`; one written `(x): T => ...` gives a list.
   A list that holds lists beside single values, `(string | string[])[]`, is
   opened with `xs.flatMap((x) => x)`.
-- `new Array(n).fill(x)` is a list of `n` places that each hold `x`, and
+- `new Array<T>(n)` is a list of `n` places that are `null` until they are
+  set, a `(T | null)[]`. `new Array(n).fill(x)` is a list of `n` places that
+  each hold `x`, a `T[]`, and
   `Array.from({ length: n }, (_, i) => ...)` calls the function for each place,
   an arrow or the name of a function,
   see [`new-array`](#new-array) and
@@ -2424,14 +2426,24 @@ export function second(n: i64): i64 {
 
 ### `new-array`
 
-In JavaScript `new Array(n)` has `n` places that hold nothing, and reading one
-gives `undefined`. Here every place holds a value: fill the new list at once,
-make each value from its place, or start empty and `push`. `Array(n)` without
-`new` is the same list, written `new Array(n)`.
+`new Array<T>(n)` has `n` places that hold nothing yet, so it is a
+`(T | null)[]`: a place is `null` until it is set, and each one that is read is
+checked. Every loop and every method sees all of them. JavaScript calls such a
+place a hole, which `map`, `forEach`, `filter` and `reduce` pass over and
+which reads as `undefined`.
+
+Where every place must hold a value, a `T[]`, fill the new list at once, make
+each value from its place, or start empty and `push`. `xs.filter((x) => x !==
+null)` gives the values that are set as a `T[]`.
+
+`new Array(n)` takes `T` from the place that it goes to, and is refused where
+nothing says it. The count is a whole number from 0 up, and another one stops
+the program. `new Array(1, 2)` is written `[1, 2]`, and `Array(n)` without
+`new` is written `new Array(n)`.
 
 ```ts reject new-array
 export function squares(n: i64): i64[] {
-  const out = new Array<i64>(n);
+  const out: i64[] = new Array(n);
   for (let i = 0; i < n; i++) {
     out[i] = i * i;
   }
@@ -2442,6 +2454,17 @@ export function squares(n: i64): i64[] {
 ```ts fix new-array
 export function squares(n: i64): i64[] {
   return Array.from({ length: n }, (_, i) => i * i);
+}
+
+export function seats(n: i64, names: string[]): string {
+  const taken = new Array<string>(n);
+  for (const name of names) {
+    const free = taken.findIndex((x) => x === null);
+    if (free >= 0) {
+      taken[free] = name;
+    }
+  }
+  return taken.map((x) => x ?? "-").join();
 }
 
 export function zeros(n: i64): i64[] {
@@ -5293,6 +5316,7 @@ export function run(n: i64): i64 {
 }
 ```
 
+- `Array<T>` is another way to write `T[]`.
 - `readonly T[]`, or `ReadonlyArray<T>`, is an array that is only read. Its
   elements are `T`.
 - `Readonly<T>` is `T` with everything in it readonly: its fields, and the

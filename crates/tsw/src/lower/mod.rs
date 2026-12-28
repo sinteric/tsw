@@ -4,6 +4,7 @@ use oxc_ast::ast::Program;
 use crate::compiler::R;
 
 mod indexed;
+mod lists;
 mod methods;
 mod names;
 mod privates;
@@ -15,6 +16,7 @@ mod walks;
 mod yields;
 
 pub(crate) use indexed::as_records;
+pub(crate) use lists::as_lists;
 pub(crate) use methods::as_arrows;
 pub(crate) use names::spelled;
 pub(crate) use properties::{as_fields, makes_field};

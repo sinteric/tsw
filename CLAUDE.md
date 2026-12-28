@@ -217,7 +217,7 @@ ready and throws in its `[result]` import.
     another `Row` (`Links::shown`), and a place inside a message counts from
     its own file (`Check::at`).
     `lower/indexed.rs` makes an `interface` that has only an index signature a
-    type alias of it.
+    type alias of it, and `lower/lists.rs` writes `Array<T>` as `T[]`.
     `lower/` changes the parsed text of a class before the names in it are
     looked up, for a program that has a `#` or a `static`: `lower/privates.rs`
     makes `#name` a private member named `#name`, and `lower/statics.rs` moves
@@ -1038,9 +1038,10 @@ that `crates/harness/package-lock.json` pins.
   `REFUSED` names each program tsw accepts and `tsc` refuses, with the error,
   and `REFUSED_GENERATED` the errors allowed in generated programs; an entry
   that no longer fails must be dropped.
-  Six programs outside the tests differ on purpose: `tsc` calls a `const`,
+  Seven programs outside the tests differ on purpose: `tsc` calls a `const`,
   or a local function without a written result, "implicitly any" when a loop's
-  narrowing depends on it, it takes `a` for
+  narrowing depends on it, it gives `xs.fill(0)` of an `(i64 | null)[]` the
+  type `i64[]`, so a `let` made from it takes no list with a `null`, it takes `a` for
   `null` after `!(a ?? b)`, which is not so for an `a` of `0`, it gives
   `xs[i]` a type without `null`, so it refuses to compare
   `xs[0] ?? "other"` with `"other"` when the elements cannot be that, it
@@ -1080,6 +1081,13 @@ that `crates/harness/package-lock.json` pins.
   against Node, and generated programs use them too
   (`crates/harness/src/generator/lists.rs` and
   `crates/harness/src/generator/texts.rs`).
+- `crates/tsw/tests/list_places.rs`: a list made with `new Array(n)` and set
+  later, where its empty places are refused, what says the type it holds, and
+  `Array<T>` as a type. `crates/tsw-host/tests/list_places.rs`: on wasmi and on
+  wasmtime, such lists in a kept function, around an `await` with a compaction,
+  to and from the host, the memory of a loop and the place of a stop for a count
+  that is none. `tests/corpus/list_places.ts` runs them against Node, and
+  generated programs with lists make them too.
 - `crates/tsw/tests/grown_texts.rs`: only a text that a loop adds to brings the
   code that grows one. `crates/tsw-host/tests/grown_texts.rs`: on wasmi and on
   wasmtime, the memory of a text built in 30,000 rounds that also look at it, one

@@ -238,7 +238,7 @@ impl<'s> Check<'s> {
                         return fail_fix(
                             c.span,
                             "new-array",
-                            "a list with places is made with `new`: `new Array(n).fill(value)`",
+                            "a list with places is made with `new`: `new Array(n)`",
                             Some((Span::empty(c.span.start), "new ".into())),
                         );
                     }

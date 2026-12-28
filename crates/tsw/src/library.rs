@@ -80,6 +80,7 @@ pub(crate) const LIST_TEXT: &str = "tsw$listText";
 pub(crate) const LIST_TOLD: &str = "tsw$listTold";
 pub(crate) const LIST_SURE: &str = "tsw$listSure";
 const OF_UNKNOWN: [&str; 3] = [LIST_TEXT, LIST_TOLD, LIST_SURE];
+pub(crate) const NEW_LIST: [&str; 2] = ["tsw$Array$fill$new", "tsw$Array$fill$count"];
 const PATTERN: &str = "tsw$RegExp";
 const PARSE: &str = "parseRegExp";
 const PARSE_JSON: &str = "parseJson";
@@ -284,6 +285,9 @@ impl Library {
         }
         if !w.member && PATTERN_WORDS.contains(&w.text) {
             return vec![whole(self.by_name[PATTERN])];
+        }
+        if !w.member && w.text == "Array" {
+            return NEW_LIST.map(|n| whole(self.by_name[n])).to_vec();
         }
         if !w.member && w.text == YIELD {
             return vec![whole(self.by_name["tsw$Generator"])];
