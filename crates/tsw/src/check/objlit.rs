@@ -321,6 +321,9 @@ impl<'s> Check<'s> {
     fn picked(&mut self, u: usize, items: &[Item<'s>], span: Span) -> C<(usize, Read)> {
         let mut read = None;
         let tag = self.t.unions[u].tag.clone();
+        if !self.t.unions[u].told.is_empty() {
+            return self.told_member(u, items, span).map(|st| (st, None));
+        }
         if tag.is_empty() {
             return self.only_plain(u, span).map(|st| (st, None));
         }
@@ -361,6 +364,61 @@ impl<'s> Check<'s> {
                 "{} is told apart by `{tag}`: write it here with one of its values, {}",
                 self.t.unions[u].name,
                 kinds.join(", ")
+            ),
+        )
+    }
+
+    fn told_member(&self, u: usize, items: &[Item<'s>], span: Span) -> C<usize> {
+        let def = &self.t.unions[u];
+        let mut given = vec![];
+        for name in &def.told {
+            if !items.iter().any(|i| self.gives(i, name)) {
+                continue;
+            }
+            if !self.givers(items, name).1 {
+                return fail(
+                    span,
+                    TAG_RULE,
+                    format!(
+                        "{} is told apart by its fields, and `{name}` may be missing here: write one object for each member",
+                        def.name
+                    ),
+                );
+            }
+            given.push(name.as_str());
+        }
+        let told = |st: &&usize| self.t.told_fields(**st, &def.told);
+        if let Some(st) = def.variants.iter().find(|st| told(st) == given) {
+            return Ok(*st);
+        }
+        let mut near = def.variants.iter().filter(|st| {
+            let own = told(st);
+            given.iter().all(|n| own.contains(n))
+        });
+        match (near.next(), near.next()) {
+            (Some(st), None) => return Ok(*st),
+            (Some(_), Some(_)) => {}
+            (None, _) => {
+                let given: Vec<String> = given.iter().map(|n| format!("`{n}`")).collect();
+                return fail(
+                    span,
+                    TAG_RULE,
+                    format!(
+                        "no one member of {} has {}: an object is one of its members",
+                        def.name,
+                        given.join(" and ")
+                    ),
+                );
+            }
+        }
+        let all = def.variants.iter().map(|st| &self.t.structs[*st].name[..]);
+        fail(
+            span,
+            TAG_RULE,
+            format!(
+                "{} is told apart by its fields: write all of one member, {}",
+                def.name,
+                all.collect::<Vec<_>>().join(" or ")
             ),
         )
     }

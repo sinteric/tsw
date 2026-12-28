@@ -469,6 +469,16 @@ impl StructDef {
         self.known = f.known;
     }
 
+    pub(crate) fn fields_there(&self) -> Fields {
+        Fields {
+            shape: self.shape,
+            all: self.fields.clone(),
+            ro: self.ro.clone(),
+            opt: self.opt.clone(),
+            known: self.known.clone(),
+        }
+    }
+
     pub(crate) fn set_type(&mut self, i: usize, ty: Ty, known: Option<Known>) {
         self.fields[i].1 = ty;
         if known.is_some() {
@@ -536,6 +546,7 @@ pub(crate) struct LitSet {
 pub(crate) struct UnionDef {
     pub(crate) name: String,
     pub(crate) tag: String,
+    pub(crate) told: Vec<String>,
     pub(crate) in_place: bool,
     pub(crate) variants: Vec<usize>,
 }

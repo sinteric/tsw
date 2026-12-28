@@ -168,7 +168,7 @@ fn walk_back<'a>(v: &mut impl Visit<'a>, back: &'a Back) {
 fn walk_parts<'a>(v: &mut impl Visit<'a>, parts: &'a [Part]) {
     for p in parts {
         match p {
-            Part::Field(_, x) | Part::All(x) | Part::Some(x, _) => v.expr(x),
+            Part::Field(_, x) | Part::All(x) | Part::Some(x, _) | Part::Rest(x, _) => v.expr(x),
         }
     }
 }

@@ -338,6 +338,10 @@ impl Types {
         }
     }
 
+    pub(crate) fn told_by_class(&self, u: usize) -> bool {
+        self.unions[u].tag.is_empty() && self.unions[u].told.is_empty()
+    }
+
     pub(crate) fn plain_struct(&self, st: usize) -> bool {
         let def = &self.structs[st];
         def.cls.is_none() && def.shape == Shape::Object && def.own.is_none()

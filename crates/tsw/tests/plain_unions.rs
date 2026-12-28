@@ -114,7 +114,7 @@ fn only_kinds_that_a_test_tells_apart_make_a_union() {
             "parts-told-apart",
         ),
         (
-            "{ a: i64 } | { b: i64 } | string",
+            "{ a: i64 } | { a: i64; b?: i64 } | string",
             "the members of a union share one field that tells them apart",
             "tag-in-unions",
         ),

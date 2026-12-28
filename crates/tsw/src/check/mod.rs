@@ -13,8 +13,10 @@ use crate::ir::{self, FuncId, HostId, Lam, LocalId, Stands};
 use crate::known::{Known, Value};
 use crate::leaves::Sharing;
 use crate::regex::Regex;
+use crate::telling::{Comes, Flows};
 use crate::types::{FnSig, Num, Ty};
 use crate::typetab::Types;
+use crate::visit::each_expr;
 use crate::widenings::Widenings;
 use crate::world::{World, WorldType};
 use crate::{CompileError, TextAt};
@@ -59,6 +61,7 @@ mod generic;
 mod generic_local;
 mod given;
 mod guards;
+mod has_field;
 mod held;
 mod holes;
 mod infer;
@@ -503,6 +506,7 @@ pub(crate) struct Checked {
     pub(crate) starts: HashMap<ir::FuncId, u32>,
     pub(crate) changes_at: HashMap<ir::FuncId, u32>,
     pub(crate) doubtful: HashSet<ir::FuncId>,
+    pub(crate) comes: Comes,
 }
 
 pub(crate) struct Input<'s> {
@@ -641,9 +645,14 @@ impl<'s> Check<'s> {
             self.drop_echoes();
             return Err(self.diags);
         }
+        let comes = self.comes();
+        if !self.diags.is_empty() {
+            return Err(self.diags);
+        }
         let doubtful = self.made_for_readers();
         let mut out = Checked {
             doubtful,
+            comes,
             starts: self.starts(),
             types: self.t.clone(),
             hosts: std::mem::take(&mut self.hosts),
@@ -668,6 +677,27 @@ impl<'s> Check<'s> {
         };
         out.named = named::name_types(self, &out).map_err(|e| vec![e])?;
         Ok(out)
+    }
+
+    fn comes(&mut self) -> Comes {
+        let Some(mut flows) = Flows::of(&self.t, || {
+            let own = |f: &ir::Func| f.span;
+            self.done.iter().map(|f| f.as_ref().map(own)).collect()
+        }) else {
+            return Comes::new();
+        };
+        for f in self.done.iter().flatten() {
+            each_expr(f, |x| flows.note(x));
+        }
+        match flows.settled() {
+            Ok(comes) => comes,
+            Err(doubled) => {
+                for d in &doubled {
+                    self.doubled(d);
+                }
+                Comes::new()
+            }
+        }
     }
 
     pub(crate) fn text(&self, span: Span) -> &'s str {

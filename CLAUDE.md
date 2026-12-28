@@ -243,7 +243,16 @@ ready and throws in its `[result]` import.
     A member of a union whose tag has several literals, `kind: "add" | "sub"`,
     is one member for the types and one struct for each literal in
     `UnionDef::variants` (`check/split.rs`, `StructDef::part_of`), which the
-    kinds, the host and JSON use. `check/by_kind.rs` reads a field that all
+    kinds, the host and JSON use. A union without a tag is told apart by the
+    fields its members have, `UnionDef::told`: `telling.rs` finds those fields,
+    `check/has_field.rs` checks `"and" in x`, which asks the type of the block
+    in the wasm, and `check/objlit.rs` finds the member of a literal. An object
+    may have more fields than its type, so once the program is checked
+    `telling::Flows` follows every object from the type it was made with through
+    each place that takes it (`Kind::Fit`, spreads and patterns), refuses one
+    with the fields of two members, and gives the types that may come as each
+    member (`Checked::comes`), which `write/mixes.rs` tests for.
+    `check/by_kind.rs` reads a field that all
     members have and store differently, as a `Kind::Keyed` on the tag, a text or
     a boolean. `check/destructure.rs` checks patterns: an array pattern over
     anything but a list first makes a list of as many values as it names
@@ -1242,6 +1251,14 @@ that `crates/harness/package-lock.json` pins.
   as one case for each kind, and alone as a record with an enum.
   `tests/corpus/tag_sets*.ts` and `tests/corpus/field_by_kind*.ts` run them
   against Node.
+- `crates/tsw/tests/told_by_field.rs`: unions told apart by the fields their
+  members have, what `in` asks and refuses, its fixes, and an object with the
+  fields of two members on every way into such a union.
+  `crates/tsw-host/tests/told_by_field.rs`: on wasmi and on wasmtime, such
+  objects in a kept function, after an `await` and a compaction, the place of a
+  stop, the memory of a loop and the errors of JSON. `tests/corpus/told_by_field*.ts`
+  run them against Node, and so do the generated object types
+  (`crates/harness/src/generator/objects/told.rs`).
 - `crates/tsw/tests/small_forms.rs`: arrows that pass an async call on, parts of
   an `as const` that keep their type, spreads that are there only sometimes,
   `this` as a type, a field whose type differs by kind, and the fixes of a

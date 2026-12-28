@@ -114,6 +114,11 @@ impl Body {
         Expr::new(Kind::Str(s.into()), Ty::Str, self.span)
     }
 
+    fn texts(&self, all: impl IntoIterator<Item = String>) -> Expr {
+        let all = all.into_iter().map(|s| Piece::One(self.text(s)));
+        Expr::new(Kind::Array(all.collect()), Ty::arr(Ty::Str), self.span)
+    }
+
     pub(super) fn whole(&self, v: usize) -> Expr {
         Expr::new(Kind::Int(v as i128), Ty::I64, self.span)
     }
@@ -401,7 +406,7 @@ impl<'s> Check<'s> {
                 }
                 Ok(())
             }
-            Ty::Union(u, _) | Ty::Cases(u, ..) if self.t.unions[*u].tag.is_empty() => {
+            Ty::Union(u, _) | Ty::Cases(u, ..) if self.t.told_by_class(*u) => {
                 no("give each member a field that tells them apart")
             }
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
@@ -679,9 +684,17 @@ impl<'s> Check<'s> {
             (Way::Read, Ty::Mix(parts)) => self.kind_reader(&coder.ty, parts, &to),
             (Way::Write, Ty::Mix(parts)) => self.kind_writer(&coder.ty, parts, &to, params[1]),
             (Way::Read, Ty::Is(b)) => self.flag_reader(*b, &to),
+            (Way::Read, Ty::Union(u, _)) if !self.t.unions[*u].told.is_empty() => {
+                self.told_reader(*u, &to)
+            }
             (Way::Read, Ty::Union(u, _)) => self.union_reader(*u, &to),
             (Way::Read, t) if tuple => self.tuple_reader(own(t), &to),
             (Way::Read, t) => self.object_reader(own(t), &to),
+            (Way::Write, Ty::Union(u, _)) if !self.t.unions[*u].told.is_empty() => {
+                let all = self.t.unions[*u].variants.iter();
+                let all: Vec<Ty> = all.map(|st| Ty::Struct(*st, Ro::Mut)).collect();
+                self.kind_writer(&coder.ty, &all, &to, params[1])
+            }
             (Way::Write, Ty::Union(u, _)) => Ok(self.union_writer(*u, &to, params[1])),
             (Way::Write, t) => self.object_writer(own(t), tuple, &to, params[1]),
         }
@@ -790,6 +803,44 @@ impl<'s> Check<'s> {
         }
         let args = vec![again(r), self.json_field(r, "from"), b.text(what)];
         b.add(StmtKind::Throw(self.json_part("tsw$unlike", args)?));
+        Ok(b.out)
+    }
+
+    fn told_reader(&mut self, u: usize, r: &Expr) -> C<Vec<Stmt>> {
+        let mut b = Body::new(r.span);
+        let def = Rc::clone(&self.t.unions[u]);
+        let own: Vec<Vec<&str>> = def
+            .variants
+            .iter()
+            .map(|st| self.t.told_fields(*st, &def.told))
+            .collect();
+        let shown = own.iter().filter(|own| !own.is_empty()).map(|own| {
+            let all: Vec<String> = own.iter().map(|n| json_text(n)).collect();
+            all.join(" and ")
+        });
+        let shown = shown.collect::<Vec<_>>().join(", or ");
+        let marks = own.iter().map(|own| {
+            let mark = |n: &String| if own.contains(&n.as_str()) { '1' } else { '0' };
+            def.told.iter().map(mark).collect()
+        });
+        let args = vec![
+            again(r),
+            b.texts(def.told.iter().cloned()),
+            b.texts(marks),
+            b.text(shown),
+        ];
+        let at = self.new_local(Ty::I64);
+        let read = self.json_part("tsw$readMember", args)?;
+        b.add(StmtKind::Let(at, read));
+        let whole = Ty::Union(u, Ro::Mut);
+        let (last, first) = def.variants.split_last().expect("a union has members");
+        for (k, st) in first.iter().enumerate() {
+            let test = same(b.local(at, &Ty::I64), b.whole(k));
+            let one = self.coded(Way::Read, &Ty::Struct(*st, Ro::Mut), vec![again(r)]);
+            b.when_return(test, self.convert(one, &whole));
+        }
+        let one = self.coded(Way::Read, &Ty::Struct(*last, Ro::Mut), vec![again(r)]);
+        b.add(StmtKind::Return(Some(self.convert(one, &whole))));
         Ok(b.out)
     }
 

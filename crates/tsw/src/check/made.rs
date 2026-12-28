@@ -22,7 +22,7 @@ impl Types {
     pub(crate) fn told_by_maker(&self, t: &Ty) -> bool {
         match t.there() {
             Ty::Mix(..) => true,
-            Ty::Union(u, _) | Ty::Cases(u, ..) => self.unions[*u].tag.is_empty(),
+            Ty::Union(u, _) | Ty::Cases(u, ..) => self.told_by_class(*u),
             Ty::Struct(st, _) => self.structs[*st].cls.is_none() && self.made_name(*st).is_some(),
             Ty::Res(_) => true,
             _ => false,
@@ -81,7 +81,7 @@ impl Types {
         }
     }
 
-    fn members_of(&self, t: &Ty, left: &[usize], ro: Ro) -> Ty {
+    pub(crate) fn members_of(&self, t: &Ty, left: &[usize], ro: Ro) -> Ty {
         match t {
             Ty::Union(u, _) | Ty::Cases(u, ..) => {
                 let kept = self.cases_of(*u, |st| left.contains(&st));

@@ -526,7 +526,7 @@ trait Inside {
 impl Inside for Part {
     fn value(&mut self) -> &mut Expr {
         match self {
-            Part::Field(_, x) | Part::All(x) | Part::Some(x, _) => x,
+            Part::Field(_, x) | Part::All(x) | Part::Some(x, _) | Part::Rest(x, _) => x,
         }
     }
 

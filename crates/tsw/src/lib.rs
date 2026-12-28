@@ -74,6 +74,8 @@ mod strops;
 #[cfg(feature = "compile")]
 mod syntax;
 #[cfg(feature = "compile")]
+mod telling;
+#[cfg(feature = "compile")]
 mod text;
 #[cfg(feature = "compile")]
 mod to_wit;

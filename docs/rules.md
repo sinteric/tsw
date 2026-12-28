@@ -919,7 +919,10 @@ export function run(n: i64): i64 {
 ### `tag-in-unions`
 
 The members of a union of object types share one field that tells them apart,
-and a literal of the union says which one it is. The field has any name, and
+and a literal of the union says which one it is, or each member has a field that
+the others lack, `{ and: Rule[] } | { or: Rule[] }`, and `"and" in rule` says
+which one it is. No member may leave such a field out, `and?: Rule[]`, since an
+object without it would be none of them. The shared field has any name, and
 in each member a string literal, `true` or `false` of its own. A member may
 have several strings, `{ kind: "add" | "sub"; left: Node; right: Node }`, that
 no other member has; it stays one member, so `=== "add"` tells which kind it is
@@ -928,7 +931,7 @@ need no such field, since `x instanceof Box` tells them apart, and one object
 type may stand beside them.
 
 ```ts reject tag-in-unions
-type Shape = { kind: "dot" } | { side: i64 };
+type Shape = { side: i64 } | { side: i64; height?: i64 };
 
 export function run(n: i64): i64 {
   return n;
@@ -936,10 +939,10 @@ export function run(n: i64): i64 {
 ```
 
 ```ts fix tag-in-unions
-type Shape = { kind: "dot" } | { kind: "box"; side: i64 };
+type Shape = { kind: "square"; side: i64 } | { kind: "box"; side: i64; height: i64 };
 
 export function run(n: i64): i64 {
-  const s: Shape = { kind: "box", side: n };
+  const s: Shape = { kind: "square", side: n };
   return s.side;
 }
 ```
@@ -1261,8 +1264,10 @@ export function top(): u8 {
 
 ### `known-operator`
 
-An operator works on the types it is for, and `in` and `>>>` are not part of
-the language.
+An operator works on the types it is for, and `>>>` is not part of the
+language. `"name" in x` asks which member of a union `x` is, see
+[`in-asks-a-member`](#in-asks-a-member), and `Object.hasOwn(record, key)` asks a
+`Record`.
 
 ```ts reject known-operator
 export function both(a: boolean, b: boolean): boolean {
@@ -2920,7 +2925,12 @@ export function hex(text: string): boolean {
   members. One field tells them apart, with a string literal, `true` or
   `false` of its own in each member: `kind`, `type`, `ok` or any other name.
   Members are written in place, named, or unions themselves.
-- A test of that field says which member it is, in `if`, `? :`, `&&` and
+- The members may also have no such field, when each has a field that the
+  others lack: `type Rule = Test | { and: Rule[] } | { or: Rule[] }`. Then
+  `"and" in rule` says which member it is. An object belongs to one of them, so
+  one with the fields of two is refused, see
+  [`one-member-at-a-time`](#one-member-at-a-time).
+- A test of that field, or with `in`, says which member it is, in `if`, `? :`, `&&` and
   `switch`, as in TypeScript. Before a test, a field that every member has can
   be read: with another type in each, `string` in one and `i64` in another, it
   is a `string | i64`. It can be set when it has the same type in all of them.
@@ -3002,6 +3012,86 @@ export function grown(size: Size, by: i64): i64 {
     box[side] += by;
   }
   return PIXELS[size] + box.left * box.right;
+}
+```
+
+```ts example
+type Test = { field: string; min: i64 };
+type Rule = Test | { and: Rule[] } | { or: Rule[] } | { not: Rule };
+
+function shown(rule: Rule): string {
+  if ("and" in rule) return `(${rule.and.map(shown).join(" and ")})`;
+  if ("or" in rule) return `(${rule.or.map(shown).join(" or ")})`;
+  if ("not" in rule) return `not ${shown(rule.not)}`;
+  return `${rule.field} >= ${rule.min}`;
+}
+
+export function run(min: i64): string {
+  const old: Rule = { field: "age", min };
+  return shown({ or: [old, { not: { and: [old, { field: "size", min: 2 }] } }] });
+}
+```
+
+### `in-asks-a-member`
+
+`"and" in rule` asks which member of a union an object is, so it stands where
+some members always have the field and the others never do. Where all have it, or
+none, the answer is always the same. A field that may be left out, `due?:
+string`, is asked for its value, `x.due != null`: in JavaScript an object may
+have such a field and `undefined` in it. A union with a field like `kind` is told
+apart by it, and a value that may be `null` is asked for that first.
+
+```ts reject in-asks-a-member
+type Note = { text: string; due?: string };
+
+export function late(note: Note): boolean {
+  return "due" in note;
+}
+```
+
+```ts fix in-asks-a-member
+type Note = { text: string; due?: string };
+
+export function late(note: Note): boolean {
+  return note.due != null;
+}
+```
+
+### `one-member-at-a-time`
+
+An object with more fields goes where fewer are asked, and it keeps them all. So
+an object that goes into a union like `{ user: string } | { team: string }` could
+have both `user` and `team`, a test with `in` would be right for both, and the
+one that comes first in the program would win. The compiler follows each object
+from the place that makes it to such a union, through variables, lists and
+functions, and refuses one with the fields of two members. Make a new object
+there with the fields of the one that is meant.
+
+```ts reject one-member-at-a-time
+type Owner = { user: string } | { team: string };
+type Member = { user: string; team: string };
+
+function shown(owner: Owner): string {
+  return "user" in owner ? owner.user : `team ${owner.team}`;
+}
+
+export function run(): string {
+  const ann: Member = { user: "ann", team: "red" };
+  return shown(ann);
+}
+```
+
+```ts fix one-member-at-a-time
+type Owner = { user: string } | { team: string };
+type Member = { user: string; team: string };
+
+function shown(owner: Owner): string {
+  return "user" in owner ? owner.user : `team ${owner.team}`;
+}
+
+export function run(): string {
+  const ann: Member = { user: "ann", team: "red" };
+  return shown({ user: ann.user });
 }
 ```
 
@@ -3989,8 +4079,8 @@ export function next(n: i64): string {
 A program tells the kinds of a union apart by `typeof`, `Array.isArray` and
 `instanceof`. Two lists, two functions, two number types or two classes of the
 host look the same to those tests, so a union has one of each: a list whose
-elements are a union, `(A | B)[]`, one number type, or an object type for each
-with a field that tells them apart.
+elements are a union, `(A | B)[]`, one number type, or an object type for each,
+see [`tag-in-unions`](#tag-in-unions).
 
 ```ts reject parts-told-apart
 function count(rows: string[] | i64[]): i64 {
@@ -6645,8 +6735,9 @@ export function heavyItems(text: string): string {
   an element that is `unknown`, see [Unknown values](#unknown-values).
 - A field that `T` does not have is passed over, and one that is missing is an
   error unless it is written with `?`. `null` fits only `| null`, not a field
-  that may be left out. The field that tells the types of a union apart may
-  stand anywhere in the object.
+  that may be left out. Where a union is told apart by the fields that its
+  members have, a text with the fields of two members, or of none, is an error.
+  A field that tells the types of a union apart may stand anywhere in the object.
 - A whole number is read exactly, up to the largest `u64`, and `14.0` and
   `1.4e1` are whole numbers too. A `number` is the nearest one to the text, but
   a whole number with more digits than a `number` keeps is an error, since an
@@ -7087,7 +7178,8 @@ stay in the program. Give the host the pattern's text, `x.source`, or a list of
 what was found, `[...x]`. An object type with a method stays there too: give
 the host one with a function in a field, `area: () => f64`. So does a `Map` or
 a `Set` that finds objects or functions, since the host gets copies: give it a
-list, `[...s]`.
+list, `[...s]`. And so does a union whose members are told apart by the fields
+they have: give each member a `kind`.
 
 ```ts reject stays-in-program
 export function words(text: string): RegExpExecArray | null {

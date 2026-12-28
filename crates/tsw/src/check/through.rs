@@ -4,7 +4,7 @@ use std::rc::Rc;
 use oxc_ast::ast::{CallExpression, Class, Expression, StaticMemberExpression, TSTypeName};
 use oxc_span::Span;
 
-use crate::ir::{Expr, Func, FuncId, Kind, Local, Shape, Stmt, StmtKind, Wait};
+use crate::ir::{Expr, Func, FuncId, Kind, Local, NOWHERE, Shape, Stmt, StmtKind, Wait};
 use crate::syntax::unparen;
 use crate::types::{FnSig, Ro, Ty};
 
@@ -15,7 +15,6 @@ use super::rest::Args;
 use super::{C, Check, fail, fail_fix};
 
 pub(crate) const IMPLEMENTS: &str = "implements-fits";
-const NOWHERE: Span = Span::new(u32::MAX, u32::MAX);
 const ON: usize = 0;
 
 pub(crate) struct Through {

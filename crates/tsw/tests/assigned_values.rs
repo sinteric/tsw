@@ -278,4 +278,6 @@ fn a_test_that_fails_brings_no_errors_of_its_own_after_it() {
     let outside =
         format!("{x}if (n > 1) {{\n  if (x !== null && nope(n)) n = x.length;\n}}\nn = x.length;");
     assert_eq!(lines(&outside), [4, 6], "past the block of the test");
+    let written = format!("{x}if (x !== undefined) console.log(`${{x}}`);");
+    assert_eq!(lines(&written), [3], "written as text");
 }

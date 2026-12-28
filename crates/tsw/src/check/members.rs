@@ -120,11 +120,11 @@ impl<'s> Check<'s> {
         } else {
             format!("only some members of {whole} have `{name}`")
         };
-        fail(
-            span,
-            "check-kind-first",
-            format!("{why}: {} first", self.t.how_to_tell(*u)),
-        )
+        let how = match def.told.iter().any(|told| told == name) {
+            true => format!("test which it is with `\"{name}\" in x`"),
+            false => self.t.how_to_tell(*u),
+        };
+        fail(span, "check-kind-first", format!("{why}: {how} first"))
     }
 
     fn not_in_record<T>(&self, ot: &Ty, name: &str, span: Span) -> C<T> {
