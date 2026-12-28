@@ -468,7 +468,9 @@ ready and throws in its `[result]` import.
     parentheses of its own. `Change::sure` is the `!` of `xs[0]! += 1`.
     `check/written.rs` finds the value that a name or `ROWS.a` was written as, so
     that rows of constants with whole numbers in one and fractions in another get
-    one type.
+    one type. `check/listed.rs` writes `Object.keys`, `values` and `entries` of a
+    module constant as a list of its fields, which it takes from the text of the
+    constant (`Check::constant_value`).
     `match_loops.rs` finds the loops over the matches of a pattern with `g` that
     `tsw fix` writes with `matchAll`. `check/echoes.rs` drops an error about a
     value that may be `null` where an earlier test of it has an error of its own.
@@ -1161,6 +1163,15 @@ that `crates/harness/package-lock.json` pins.
   `await` and a compaction, the place of a stop and the memory of a loop.
   `tests/corpus/constant_tables.ts` runs them against Node, and generated programs
   have them too (`crates/harness/src/generator/objects/keyed.rs`).
+- `crates/tsw/tests/constant_lists.rs`: `Object.keys`, `values` and `entries` of
+  a constant object, their types, the objects that are refused, a constant of
+  another file, and a field after a spread that has a type of its own.
+  `crates/tsw-host/tests/constant_lists.rs`: on wasmi and on wasmtime, such lists
+  to the host, in a kept function, after an `await` and a compaction, the place
+  of a stop and the memory of a loop. `tests/corpus/constant_lists.ts`,
+  `tests/corpus/constant_entries.ts` and `tests/corpus/spread_over.ts` run them
+  against Node, and generated programs have them too
+  (`crates/harness/src/generator/objects/keyed.rs`).
 - `crates/tsw/tests/same_meaning.rs`: the fixes of number tests, of a condition
   on `x?.trim()` and of a method that may be left out keep what the program
   means, what `{ ...doc, [key]: value }` and an empty record refuse in a generic,

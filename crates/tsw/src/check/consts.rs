@@ -366,6 +366,9 @@ impl<'s> Check<'s> {
             Expression::NewExpression(n) if self.collection_made(n) => {
                 self.const_args(&n.arguments, me)
             }
+            Expression::CallExpression(c) if let Some(on) = self.lists_constant(c) => {
+                self.const_shape(on, me)
+            }
             Expression::CallExpression(c) if converts(c) => self.const_args(&c.arguments, me),
             other => not_constant(other.span()),
         }

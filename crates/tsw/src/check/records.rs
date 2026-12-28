@@ -742,6 +742,9 @@ impl<'s> Check<'s> {
                 let x = self.expr(on, None)?;
                 self.keys_only(&x.ty, name, c.span)?;
                 let x = self.apparent(x);
+                if let Some(all) = self.constant_listed((name, &x.ty), on, c, exp)? {
+                    return Ok(all);
+                }
                 let Some(own) = self.t.record(&x.ty) else {
                     return self.not_a_record(&x.ty, name, on, c.span);
                 };
@@ -849,11 +852,16 @@ impl<'s> Check<'s> {
                 fix,
             );
         }
+        let constant = if name == "hasOwn" {
+            ""
+        } else {
+            " or a module constant"
+        };
         fail(
             span,
             KEYS_RULE,
             format!(
-                "`Object.{name}` takes a `Record`, whose keys come while the program runs, and {} is not one: the fields of an object type are known when it is written, so name them",
+                "`Object.{name}` takes a `Record`{constant}, and this is {}: an object may hold more than its type says, so name the fields, or write it as a `Record`",
                 self.name(t)
             ),
         )

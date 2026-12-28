@@ -3379,6 +3379,11 @@ export async function run(n: i64): Promise<i64> {
   `for (const [key, v] of Object.entries(r))` goes through them. The order is
   that of TypeScript: keys that are whole numbers come first, from the
   smallest, then the others as they were put in.
+- The three also list the fields of a constant object, `const PLAN = { free: 0,
+  pro: 12 } as const` at the top of a file or one inside it, `PLANS.team`: its
+  fields are known when the program compiles. `Object.keys(PLAN)` is a
+  `("free" | "pro")[]`, `Object.values(PLAN)` a list of what the fields hold, and
+  `const ALL = Object.values(PLAN)` is a constant too.
 - `Object.fromEntries(pairs)` makes a `Record<string, V>` of a list or a
   `Map`, and `Object.groupBy(rows, (r) => r.kind)` a `Partial<Record<K, T[]>>`.
 - `Readonly<Record<string, i64>>` does not change. A module constant can be a
@@ -3409,12 +3414,36 @@ export function run(n: i64): string {
 }
 ```
 
+```ts example
+const PLANS = {
+  free: { price: 0, seats: 1 },
+  pro: { price: 9.5, seats: 5 },
+} as const;
+type Plan = keyof typeof PLANS;
+
+const NAMES = Object.keys(PLANS);
+
+export function cheapest(seats: i64): string {
+  let best: Plan | null = null;
+  for (const [plan, row] of Object.entries(PLANS)) {
+    if (row.seats >= seats && (best === null || row.price < PLANS[best].price)) {
+      best = plan;
+    }
+  }
+  const total = Object.values(PLANS).reduce((sum, row) => sum + row.price, 0);
+  return `${best ?? "none"} of ${NAMES.join("/")}, ${total} together`;
+}
+```
+
 ### `record-keys`
 
 The keys of a `Record` are strings, a string union or a union of whole numbers.
-For other keys use a `Map`, which keeps them as they are. `Object.keys` and the others take a
-record only: the fields of an object type are known when it is written, so
-name them.
+For other keys use a `Map`, which keeps them as they are.
+
+`Object.keys`, `values` and `entries` take a record or a module constant. Any
+other object may hold more fields than its type says, and so may a constant
+that is another one under a narrower type. There the list would not be what the
+type tells, so name the fields, or write the object as a `Record`.
 
 ```ts reject record-keys
 export function run(ids: i64[]): i64 {

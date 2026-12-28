@@ -116,7 +116,7 @@ impl<'s> Check<'s> {
         Ok(own.then_some(name))
     }
 
-    fn named_here(&self, name: &str) -> bool {
+    pub(super) fn named_here(&self, name: &str) -> bool {
         self.class_named(name).is_some() || self.value_here(name)
     }
 

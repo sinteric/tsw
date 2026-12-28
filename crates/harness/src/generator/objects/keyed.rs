@@ -27,6 +27,13 @@ fn set_by_key(at: &str, t: Ty) -> Option<String> {
     })
 }
 
+#[derive(Clone)]
+pub(super) struct Listed {
+    name: String,
+    rows: bool,
+    fixed: bool,
+}
+
 impl Gen<'_> {
     fn some_names(&mut self, from: &[Field]) -> Vec<&'static str> {
         let mut names: Vec<_> = from.iter().map(|f| f.name).collect();
@@ -142,5 +149,91 @@ impl Gen<'_> {
                 self.line(&read(&r));
             }
         }
+    }
+
+    pub(super) fn constant(&mut self) {
+        let name = self.name("LISTED");
+        let rows = self.chance(40);
+        let mut parts = vec![];
+        for key in ["b", "\"10\"", "k2", "\"2\"", "a", "\"x y\""] {
+            if self.chance(50) {
+                let value = match self.pick(5) {
+                    _ if rows => self.row(),
+                    0 => format!("{}.5", self.pick(9)),
+                    1 => "\"t\"".to_owned(),
+                    2 => self.chance(50).to_string(),
+                    _ => self.pick(9).to_string(),
+                };
+                parts.push(format!("{key}: {value}"));
+            }
+        }
+        if parts.is_empty() {
+            return;
+        }
+        let first = self.pick(parts.len());
+        parts.rotate_left(first);
+        let fixed = self.chance(50);
+        let mut from = self.lists.iter().rev();
+        let from = from.find(|t| t.rows == rows && (!rows || t.fixed == fixed));
+        if let Some(from) = from.cloned().filter(|_| self.chance(40)) {
+            parts.insert(0, format!("...{}", from.name));
+        }
+        self.line(&format!(
+            "const {name} = {{ {} }}{};",
+            parts.join(", "),
+            if fixed { " as const" } else { "" }
+        ));
+        if self.chance(40) {
+            self.line(&format!("const OF_{name} = Object.values({name});"));
+            self.lists.push(Listed {
+                name: name.clone(),
+                rows,
+                fixed,
+            });
+            self.line(&format!(
+                "function of_{name}(): string {{ let out = \"\"; for (const v of OF_{name}) {{ out += `${{{}}}`; }} return out; }}",
+                if rows { "v.p / 2" } else { "v" }
+            ));
+        } else {
+            self.lists.push(Listed {
+                name: name.clone(),
+                rows,
+                fixed,
+            });
+            self.line(&format!(
+                "function of_{name}(): string {{ return Object.keys({name}).join(); }}"
+            ));
+        }
+    }
+
+    pub(super) fn listed(&mut self) {
+        let at = self.pick(self.lists.len());
+        let Some(Listed { name, rows, .. }) = self.lists.get(at).cloned() else {
+            return;
+        };
+        let shown = if rows {
+            "${v.p / 2}${v.q}${v.at.v}"
+        } else {
+            "${typeof v}${v}"
+        };
+        let line = match self.pick(4) {
+            0 => format!("out.push(of_{name}());"),
+            1 => {
+                format!(
+                    "for (const k of Object.keys({name})) {{ const v = {name}[k]; out.push(`${{k}}{shown}`); }}"
+                )
+            }
+            2 => {
+                format!(
+                    "out.push(Object.values({name}).toReversed().map((v) => `{shown}`).join());"
+                )
+            }
+            _ => {
+                format!(
+                    "for (const [k, v] of Object.entries({name})) {{ if (k.length > n) {{ out.push(`${{k}}{shown}`); }} }}"
+                )
+            }
+        };
+        self.line(&line);
     }
 }

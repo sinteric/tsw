@@ -389,6 +389,7 @@ type Record<K extends string | number, V> = { [P in K]: V };
 interface ObjectConstructor {
   keys<K extends string>(record: Readonly<Partial<Record<K, unknown>>>): K[];
   values<V>(record: Readonly<Partial<Record<string, V>>>): V[];
+  values<K extends string, V>(record: Readonly<Partial<Record<K, V>>>): V[];
   entries<K extends string, V>(record: Readonly<Partial<Record<K, V>>>): [K, V][];
   hasOwn(record: object, key: string | number): boolean;
   fromEntries<K extends string | number, V>(

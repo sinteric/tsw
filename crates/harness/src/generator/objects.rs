@@ -83,6 +83,7 @@ struct Gen<'b> {
     records: Vec<Record>,
     unions: Vec<Union>,
     vars: Vec<Var>,
+    lists: Vec<keyed::Listed>,
     fresh: usize,
 }
 
@@ -94,6 +95,7 @@ pub fn generate_objects(bytes: &[u8]) -> String {
         records: vec![],
         unions: vec![],
         vars: vec![],
+        lists: vec![],
         fresh: 0,
     };
     g.program();
@@ -317,6 +319,9 @@ impl Gen<'_> {
             "function turned<K, V>(all: readonly (readonly [K, V])[]): [V, K][] { return all.map(([k, v]) => [v, k]); }",
         );
         self.line(generics::HEAD);
+        for _ in 0..1 + self.pick(3) {
+            self.constant();
+        }
         self.line("export function run(n: i64): string {");
         self.line("const out: string[] = [];");
         for _ in 0..6 + self.pick(14) {
@@ -620,7 +625,7 @@ impl Gen<'_> {
 
     fn stmt(&mut self) {
         let (i, r) = self.some_record();
-        match self.pick(17) {
+        match self.pick(21) {
             0 => {
                 let value = self.literal(&r, None);
                 self.declare(&value, &r, true, true);
@@ -669,6 +674,7 @@ impl Gen<'_> {
             11 | 12 => self.keyed(),
             13 => self.table(),
             14..=16 => self.generic(),
+            17 | 18 => self.listed(),
             _ => self.tagged(),
         }
     }

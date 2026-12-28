@@ -43,7 +43,7 @@ export function run(k: \"a\" | \"b\"): number { return t[k].p; }";
     };
     assert_eq!(
         (e.rule, e.line, e.col),
-        (Some("tag-in-unions"), 3, 52),
+        (Some("key-of-object"), 3, 52),
         "{e}"
     );
 }
