@@ -28,9 +28,11 @@ impl Check<'_> {
 
     pub(crate) fn drop_echoes(&mut self) {
         self.diags.sort_by_key(|e| e.col);
+        let faulty = |e: &CompileError| self.lent_to_faulty(e);
+        let causes = !self.diags.iter().all(faulty);
         let mut kept = vec![];
         for e in std::mem::take(&mut self.diags) {
-            if !self.is_echo(&e, &kept) {
+            if !self.is_echo(&e, &kept) && !(causes && self.lent_to_faulty(&e)) {
                 kept.push(e);
             }
         }

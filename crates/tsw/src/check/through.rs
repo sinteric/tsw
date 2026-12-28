@@ -8,6 +8,7 @@ use crate::syntax::unparen;
 use crate::types::{FnSig, Ro, Ty};
 
 use super::generators::LIKE;
+use super::lends::Callee;
 use super::rest::Args;
 use super::{C, Check, fail, fail_fix};
 
@@ -62,8 +63,9 @@ impl<'s> Check<'s> {
         let sig = Rc::clone(&self.t.fns[k]);
         let func = self.through(&on.ty, name, m.span)?;
         let shown = format!("`{name}`");
-        let rest = self.arguments(&shown, None, &sig.params, args, vec![], c.span)?;
-        let out = std::iter::once(on).chain(rest).collect();
+        let to = Callee::value(&shown, None, &sig.params);
+        let rest = self.arguments(&to, args, vec![], c.span)?;
+        let out = std::iter::once(on).chain(rest.values).collect();
         Ok((func, out, sig))
     }
 

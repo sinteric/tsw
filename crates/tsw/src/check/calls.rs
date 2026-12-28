@@ -10,6 +10,7 @@ use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
 use super::generic::GenKind;
+use super::lends::Callee;
 use super::members::not_null;
 use super::regex::{PARSE, PATTERN};
 use super::rest::Args;
@@ -154,11 +155,18 @@ impl<'s> Check<'s> {
         if sig.asy {
             return self.unawaited(span, self.text(callee.span()), false);
         }
-        let shown = self.name(&Ty::Fn(k));
+        let shown = self.shown_callee(callee, k);
         let fills = self.fills_named(callee);
-        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, span)?;
-        let kind = Kind::CallValue(Box::new(f), out);
-        Ok(Expr::new(kind, sig.ret.clone(), span))
+        let to = Callee {
+            shown: &shown,
+            fills: fills.as_ref(),
+            ps: &sig.params,
+            runs: self.runs_named(callee),
+        };
+        let out = self.arguments(&to, args, early, span)?;
+        let ty = self.lent_result(&out.gives, sig.ret.clone());
+        let kind = Kind::CallValue(Box::new(f), out.values);
+        Ok(Expr::new(kind, ty, span))
     }
 
     pub(crate) fn top_call(
@@ -229,15 +237,17 @@ impl<'s> Check<'s> {
         }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{name}`"), self.fills_of(target));
-        let out = self.arguments(&shown, fills.as_ref(), &sig.params, args, early, c.span)?;
+        let to = Callee::value(&shown, fills.as_ref(), &sig.params).of(target);
+        let out = self.arguments(&to, args, early, c.span)?;
+        let ty = self.lent_result(&out.gives, gives.ty);
         let kind = match target {
-            Target::Func(f) => Kind::Call(f, out),
+            Target::Func(f) => Kind::Call(f, out.values),
             Target::Host(h) => {
                 self.note_texts(h, args);
-                Kind::Host(h, out)
+                Kind::Host(h, out.values)
             }
         };
-        Ok(Expr::new(kind, gives.ty, c.span).with(gives.known))
+        Ok(Expr::new(kind, ty, c.span).with(gives.known))
     }
 
     fn builtin_call(
@@ -507,9 +517,11 @@ impl<'s> Check<'s> {
         let gives = self.result_of(Target::Func(func))?;
         let shown = format!("`{method}`");
         let ps = &sig.params;
-        let rest = self.arguments(&shown, fills.as_ref(), ps, args, called.early, c.span)?;
-        let out = std::iter::once(on).chain(rest).collect();
-        Ok(Expr::new(Kind::Call(func, out), gives.ty, c.span).with(gives.known))
+        let to = Callee::value(&shown, fills.as_ref(), ps).of(called.target);
+        let rest = self.arguments(&to, args, called.early, c.span)?;
+        let ty = self.lent_result(&rest.gives, gives.ty);
+        let out = std::iter::once(on).chain(rest.values).collect();
+        Ok(Expr::new(Kind::Call(func, out), ty, c.span).with(gives.known))
     }
 
     fn res_method(
@@ -530,8 +542,9 @@ impl<'s> Check<'s> {
             return self.unawaited(c.span, &shown, true);
         }
         let shown = format!("`{method}`");
-        let rest = self.arguments(&shown, fills.as_ref(), &sig.params, args, vec![], c.span)?;
-        let out = std::iter::once(on).chain(rest).collect();
+        let to = Callee::value(&shown, fills.as_ref(), &sig.params);
+        let rest = self.arguments(&to, args, vec![], c.span)?;
+        let out = std::iter::once(on).chain(rest.values).collect();
         self.note_texts(h, args);
         Ok(Expr::new(Kind::Host(h, out), sig.ret.clone(), c.span))
     }

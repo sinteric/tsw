@@ -137,6 +137,11 @@ impl Types {
             Ty::Struct(i, r) => {
                 let st = &self.structs[*i];
                 match &st.own {
+                    Some(own) if *r == Ro::Parts && !own.keyed() => {
+                        let args: Vec<String> =
+                            own.args.iter().map(|t| self.name(&t.deep())).collect();
+                        format!("{}<{}>", own.kind, args.join(", "))
+                    }
                     Some(own) if *r != Ro::Mut && matches!(own.kind, "Map" | "Set") => {
                         format!("Readonly{}", st.name)
                     }
@@ -350,7 +355,11 @@ impl Types {
         Some(Own {
             kind: own.kind,
             args: own.args.iter().map(Ty::deep).collect(),
-            seal: own.seal.held(),
+            seal: if r == Ro::Parts {
+                own.seal
+            } else {
+                own.seal.held()
+            },
         })
     }
 

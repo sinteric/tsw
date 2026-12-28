@@ -4929,8 +4929,11 @@ export function run(n: i64): i64 {
 - As in TypeScript, a type written `readonly T[]` goes only to a type written
   so, also inside a readonly object, whose fields keep the types they are
   written with ([`readonly-written`](#readonly-written)).
-- Unlike TypeScript, a readonly value does not go to a place that is not
-  readonly: `Readonly<Point>` does not go to `Point`, and `readonly i64[]`
+- A function that only reads a parameter takes a readonly value there though
+  its type does not say `readonly`: `light(WHITE)` works for
+  `function light(c: Color)` ([below](#functions-that-only-read)).
+- Unlike TypeScript, a readonly value does not go to any other place that is
+  not readonly: `Readonly<Point>` does not go to `Point`, and `readonly i64[]`
   does not go to `i64[]`. An array whose elements can change does not go to
   an array of readonly elements that can itself change, `Point[]` to
   `Readonly<Point>[]`, because a readonly point put in through the second
@@ -4948,6 +4951,88 @@ export function run(n: i64): i64 {
 When the fix is a copy, the error says which, and `CompileError.fix` holds it
 for a tool to apply: the text that replaces a span of the program, such as
 `[...STEPS]` in place of `STEPS`.
+
+### Functions that only read
+
+A parameter written `Color` takes a readonly value when the function only
+reads it. The compiler looks at the whole body, and at the functions that the
+body passes the value on to:
+
+```ts example
+type Color = { r: i64; g: i64; b: i64 };
+
+const WHITE: Color = { r: 255, g: 255, b: 255 };
+const BLACK: Color = { r: 0, g: 0, b: 0 };
+const ALL: Color[] = [WHITE, BLACK];
+
+function light(c: Color): i64 {
+  return c.r + c.g + c.b;
+}
+
+function lighter(a: Color, b: Color): Color {
+  return light(a) > light(b) ? a : b;
+}
+
+function total(colors: Color[]): i64 {
+  return colors.map(light).reduce((a, b) => a + b, 0);
+}
+
+export function run(n: i64): i64 {
+  const mine: Color = { r: n, g: n, b: n };
+  mine.r = 1;
+  return lighter(mine, WHITE).g + total(ALL) + ALL.map(light).length;
+}
+```
+
+- This holds for functions, methods, constructors, functions inside others, and
+  a function given by its name or written in place, as in `ALL.map(light)` and
+  `ALL.map((c: Color) => c.r)`.
+- The function may collect what it reads in a variable, a list or a map of its
+  own, and give that back:
+
+```ts example
+type Row = { id: i64; team: string };
+
+const ROWS: Row[] = [
+  { id: 1, team: "a" },
+  { id: 2, team: "b" },
+  { id: 3, team: "a" },
+];
+
+function byTeam(rows: Row[]): Map<string, Row[]> {
+  const out = new Map<string, Row[]>();
+  for (const r of rows) {
+    const same = out.get(r.team) ?? [];
+    same.push(r);
+    out.set(r.team, same);
+  }
+  return out;
+}
+
+export function run(n: i64): i64 {
+  const teams = byTeam(ROWS);
+  teams.set("c", [{ id: n, team: "c" }]);
+  return teams.size + (teams.get("a")?.length ?? 0);
+}
+```
+
+- What a call gives back of a constant stays readonly: `lighter(mine, WHITE)`
+  above is a `Readonly<Color>`, and `teams` a map that changes while its rows
+  do not. A call with values that can change gives a `Color`.
+- A function that changes the value, or puts it where it could be changed
+  later, in a field, or in a list or a map that came from somewhere else, does
+  not take it. The error stands at the call and names the line in the function
+  ([`readonly-parameter`](#readonly-parameter)).
+- A `Readonly<Color>` also keeps a constraint that asks for a `Color`:
+  `function first<T extends Color>(xs: readonly T[])` takes `ALL`.
+- The body has to be known at the call. A function value in a parameter or a
+  field, a method called through an `interface`, `super(..)` and a function of
+  the host take a readonly value only where their type says
+  `Readonly<Color>`. Functions inside others that pass the value on to each
+  other are followed 16 deep.
+- A parameter written `T[]` does not take a value written `readonly T[]`,
+  since TypeScript refuses that ([`readonly-written`](#readonly-written)). A
+  constant `ALL: Color[]` is not written so.
 
 ### `readonly-no-change`
 
@@ -5008,19 +5093,22 @@ export function collect(n: i64): i64 {
 
 ### `readonly-value`
 
-A readonly value cannot go where it could be changed: a parameter, a
-variable, a field, a return value, an array or object literal. Copy it, or
-declare that place readonly. The examples below show each place.
+A readonly value cannot go where it could be changed: a parameter of a
+function that does more than read it, a variable, a field, a return value, an
+array or object literal. Copy it, or declare that place readonly. The examples below show each place.
 
 #### `readonly-parameter`
 
-A function that only reads an argument says so with a readonly parameter, and
-then takes constants as they are. Otherwise pass a copy.
+A function that changes its argument, or keeps it where it could be changed,
+does not take a constant: pass a copy. One that only reads it does
+([Functions that only read](#functions-that-only-read)), and the error names
+the line that does more.
 
 ```ts reject readonly-parameter
 const STEPS: i64[] = [1, 2, 3];
 
 function total(xs: i64[]): i64 {
+  xs.push(10);
   return xs.reduce((a, b) => a + b, 0);
 }
 
@@ -5032,12 +5120,13 @@ export function run(n: i64): i64 {
 ```ts fix readonly-parameter
 const STEPS: i64[] = [1, 2, 3];
 
-function total(xs: readonly i64[]): i64 {
+function total(xs: i64[]): i64 {
+  xs.push(10);
   return xs.reduce((a, b) => a + b, 0);
 }
 
 export function run(n: i64): i64 {
-  return total(STEPS) + n;
+  return total([...STEPS]) + n;
 }
 ```
 

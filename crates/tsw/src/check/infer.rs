@@ -227,6 +227,7 @@ impl<'s> Check<'s> {
             }
             *begun = true;
             let (told, numbers, made) = (self.diags.len(), self.numbers.len(), self.done.len());
+            let failed = self.failed;
             let func = self.jobs[at].func;
             self.t.asked();
             let done = self.run_job(at);
@@ -237,6 +238,14 @@ impl<'s> Check<'s> {
                 needs.is_empty() && self.keep_widened(!self.jobs[at].gcx.subst.is_empty());
             self.widened.clear();
             if needs.is_empty() && !widened {
+                if self.readers.has(func) {
+                    self.numbers.truncate(numbers);
+                    self.drop_values(made);
+                    let passed = done.is_some() && self.failed == failed;
+                    let over = self.reader_done(at, passed, told);
+                    stack.truncate(stack.len() - usize::from(over));
+                    continue;
+                }
                 self.jobs[at].ran = true;
                 stack.pop();
                 self.finish(func, done);
@@ -259,7 +268,7 @@ impl<'s> Check<'s> {
         }
     }
 
-    fn forget_told(&mut self, job: usize, before: usize) {
+    pub(crate) fn forget_told(&mut self, job: usize, before: usize) {
         let own = self.jobs[job].code_span();
         let elsewhere = |e: &CompileError| own.is_some_and(|own| !holds(own, e));
         let kept: Vec<CompileError> = self.diags.drain(before..).filter(elsewhere).collect();
@@ -302,6 +311,9 @@ impl<'s> Check<'s> {
     }
 
     fn goes_round(&mut self, f: FuncId) {
+        if self.readers.has(f) {
+            return self.assume_reads(f);
+        }
         let job = self.open.remove(&f).expect("only an open function waits");
         let (name, span) = self.jobs[job].named();
         let inside = self.jobs[job].gcx.clone();

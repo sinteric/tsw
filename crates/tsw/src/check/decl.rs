@@ -729,9 +729,13 @@ impl<'s> Check<'s> {
         let job = &self.jobs[at];
         let (func, gcx, work) = (job.func, job.gcx.clone(), job.work.clone());
         self.heads.clear();
+        self.held.clear();
         self.refused_loops.clear();
         let sig = Rc::clone(&self.sigs[func]);
-        let open = self.open.contains_key(&func) || self.t.unknown.contains(&func);
+        let open = !self.readers.has(func)
+            && (self.open.contains_key(&func) || self.t.unknown.contains(&func));
+        let reading = self.reading_of(func, job.code_span());
+        let around = std::mem::replace(&mut self.readers.reading, reading);
         let r = self.in_gen(gcx, |s| match work {
             Work::Body { code, name, this } => {
                 let want = (!open).then_some(&sig.ret);
@@ -759,6 +763,7 @@ impl<'s> Check<'s> {
                 Ok((made, Fact::bare(sig.ret.clone())))
             }
         });
+        self.readers.reading = around;
         self.told(r)
     }
 

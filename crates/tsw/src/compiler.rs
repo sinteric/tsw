@@ -496,6 +496,7 @@ fn compile_here(text: &Text<'_>, opts: &Options<'_>) -> Result<Output, CompileEr
     let mut checked =
         check::check(&ret.program, &input).map_err(|all| CompileError::first_of(all).each(at))?;
     waits::as_statements(&mut checked.funcs);
+    write::reach::drop_unused(&mut checked);
     let numbers: Vec<NumberAt> = checked
         .numbers
         .iter()

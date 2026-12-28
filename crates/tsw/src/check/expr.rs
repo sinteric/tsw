@@ -774,8 +774,9 @@ impl<'s> Check<'s> {
                     Some(x) => x,
                     None => self.expr(e, None)?,
                 };
+                let walked = !matches!(at.ty, Ty::Array(..));
                 let at = self.listed(at)?;
-                let at = self.spread(a, e, at, &el.ty)?;
+                let at = self.spread(a, (e, walked), at, &el.ty)?;
                 held.add(self, Fact::element(&at.ty));
                 pieces.push(Piece::Spread(at));
                 continue;
@@ -911,7 +912,7 @@ impl<'s> Check<'s> {
     fn spread(
         &mut self,
         a: &'s ArrayExpression<'s>,
-        e: &'s Expression<'s>,
+        (e, walked): (&'s Expression<'s>, bool),
         at: Expr,
         el: &Ty,
     ) -> C<Expr> {
@@ -927,7 +928,7 @@ impl<'s> Check<'s> {
             if self.widen_before(a, e, el, &se) {
                 return Ok(self.assumed(&Ty::arr(el.clone()), e.span()));
             }
-            self.shallow_copy(a, e, &at.ty, el, a.elements.len() == 1)?;
+            self.shallow_copy(a, (e, walked), &at.ty, el)?;
         }
         Ok(self.elements_as(at, el))
     }

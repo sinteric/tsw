@@ -138,6 +138,7 @@ impl Check<'_> {
         self.beginners.retain(|_, f| *f < m.funcs);
         self.together = self.together.filter(|t| t.made_before(m.funcs));
         self.open_methods.retain(|f, _| *f < m.funcs);
+        self.readers.forget_from(m.funcs);
         self.done.truncate(m.funcs);
         self.sigs.truncate(m.funcs);
         self.t.structs.truncate(m.structs);
@@ -169,6 +170,7 @@ impl Check<'_> {
             f.locals.truncate(at.locals);
             f.lams.truncate(at.lams);
             f.fns.truncate(at.fns);
+            f.read_here.retain(|r| r.made_before(at.fns));
             f.made.retain(|m| m.before(at.fns, funcs));
             f.sets.truncate(at.sets);
             if let Some(c) = &mut f.closure {

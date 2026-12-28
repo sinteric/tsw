@@ -19,6 +19,7 @@ use super::flow::{Path, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::Code;
+use super::lends::Runs;
 use super::rest::takes_rest;
 use super::statics::called_only;
 use super::undo::Made;
@@ -44,13 +45,20 @@ pub(crate) fn kept_in_env(t: &Ty) -> bool {
 pub(crate) struct Lift<'s> {
     pub(crate) code: Code<'s>,
     me: Option<SymbolId>,
-    sig: FnSig,
+    pub(crate) sig: FnSig,
     ret: Option<Ty>,
     way: Way,
     named: Option<Span>,
     at: Span,
     goal: Goal,
     mark: Option<LocalId>,
+}
+
+impl<'s> Lift<'s> {
+    pub(crate) fn typed(self, sig: FnSig) -> Lift<'s> {
+        let ret = Some(sig.ret.clone());
+        Lift { sig, ret, ..self }
+    }
 }
 
 impl<'s> Check<'s> {
@@ -241,7 +249,7 @@ impl<'s> Check<'s> {
             }));
         };
         let ft = Rc::clone(&self.t.fns[k]);
-        let own = self.t.fn_index(FnSig {
+        let own = FnSig {
             params: def.params,
             ret: if def.written_ret {
                 def.ret.ty
@@ -249,14 +257,19 @@ impl<'s> Check<'s> {
                 ft.ret.clone()
             },
             asy: false,
-        });
-        let sig = Rc::clone(&self.t.fns[own]);
+        };
+        let not = |s: &Self| {
+            let (want, hint) = (s.name(&Ty::Fn(k)), s.read_hint());
+            format!("`{name}` is not {want}{hint}")
+        };
+        let shown = format!("`{name}`");
+        let to = (self.runs_here(j), &shown[..]);
+        let sig = self.as_reader(to, &own, &ft.params, at, |s| {
+            fail(at, "type-mismatch", not(s))
+        })?;
+        let own = self.t.fn_index(sig.clone());
         if !self.t.read_as(&Ty::Fn(own), &Ty::Fn(k)) && !self.goes_through(&sig, &ft) {
-            return fail(
-                at,
-                "type-mismatch",
-                format!("`{name}` is not {}", self.name(&Ty::Fn(k))),
-            );
+            return fail(at, "type-mismatch", not(self));
         }
         Ok(own)
     }
@@ -319,6 +332,20 @@ impl<'s> Check<'s> {
                 Ok(Some(self.adapted(x, &Ty::Fn(k))))
             }
             Some(Name::Gen(_)) => generic_value(n, id.span),
+            Some(Name::Var(v)) => {
+                let x = self.var_value(&v, id.span);
+                let params = self.t.fns[k].params.clone();
+                let want = self.name(&Ty::Fn(k));
+                let not = |s: &mut Self, shown: &str, _: &FnSig| {
+                    let hint = s.read_hint();
+                    fail(
+                        id.span,
+                        "type-mismatch",
+                        format!("{shown} is not {want}{hint}"),
+                    )
+                };
+                self.held_as_reader(id, x, &params, not).map(Some)
+            }
             Some(_) => Ok(None),
             None if self.const_names.contains_key(n) => Ok(None),
             None => self.named_value(n, id.span, k).map(Some),
@@ -375,17 +402,29 @@ impl<'s> Check<'s> {
         if let (true, true, Some(b)) = (again, open, me) {
             return Self::needs_result(&b.name, b.span);
         }
-        self.lift(Lift {
+        let ret = (!open).then(|| sig.ret.clone());
+        self.lift(self.named_lift(code, me, sig, ret))
+    }
+
+    pub(crate) fn named_lift(
+        &self,
+        code: Code<'s>,
+        me: Option<&'s BindingIdentifier<'s>>,
+        sig: FnSig,
+        ret: Option<Ty>,
+    ) -> Lift<'s> {
+        let again = self.sharing.recursive.contains(&code.span().start);
+        Lift {
             code,
             me: me.and_then(|b| b.symbol_id.get()),
-            ret: (!open).then(|| sig.ret.clone()),
             sig,
+            ret,
             way: self.way_at(code.span()),
             named: me.filter(|_| again).map(|b| b.span),
             at: code.span(),
             goal: Goal::Value,
             mark: None,
-        })
+        }
     }
 
     fn written_result(&mut self, code: Code<'s>) -> C<Option<Ty>> {
@@ -472,17 +511,26 @@ impl<'s> Check<'s> {
         if takes_rest(self.fills_of(target).as_ref()) {
             return self.no_rest_value(n, at);
         }
-        let sig = self.target_sig(target);
+        let own = self.target_sig(target);
         let want = self.name(&Ty::Fn(k));
+        let not = |s: &Self| {
+            let hint = s.read_hint();
+            format!("`{n}` is not {want}{hint}")
+        };
+        let shown = format!("`{n}`");
+        let to = (Runs::of(target), &shown[..]);
+        let sig = self.as_reader(to, &own, &ft.params, at, |s| {
+            fail(at, "type-mismatch", not(s))
+        })?;
         let (host, asy) = (matches!(target, Target::Host(_)), sig.asy);
         let takes_fn = sig.params.iter().any(|p| matches!(p, Ty::Fn(_)));
         let own = self.t.fn_index(FnSig {
             asy: ft.asy,
-            ..(*sig).clone()
+            ..sig.clone()
         });
         let as_it_is = self.t.read_as(&Ty::Fn(own), &Ty::Fn(k));
         if !as_it_is && !self.goes_through(&sig, &ft) {
-            return fail(at, "type-mismatch", format!("`{n}` is not {want}"));
+            return fail(at, "type-mismatch", not(self));
         }
         if asy != ft.asy {
             return fail(
@@ -635,6 +683,10 @@ impl<'s> Check<'s> {
                 continue;
             };
             let pt = self.resolve(&ta.type_annotation)?;
+            if let Some(read) = self.only_read_as(t, &pt) {
+                *own = read;
+                continue;
+            }
             if !fits(&self.t, t, &pt) {
                 return fail(
                     p.span,
@@ -675,6 +727,22 @@ impl<'s> Check<'s> {
     }
 
     fn lift(&mut self, l: Lift<'s>) -> C<Expr> {
+        let Some(sym) = l.me.filter(|_| !self.in_const) else {
+            return self.lift_in_place(l);
+        };
+        let held = l.clone();
+        self.note_held(sym, l.clone());
+        let x = self.lift_in_place(l)?;
+        if held.ret.is_none()
+            && let Ty::Fn(k) = x.ty
+        {
+            let sig = (*self.t.fns[k]).clone();
+            self.note_held(sym, held.typed(sig));
+        }
+        Ok(x)
+    }
+
+    pub(crate) fn lift_in_place(&mut self, l: Lift<'s>) -> C<Expr> {
         let at = l.at;
         if self.in_const && l.ret.as_ref().is_some_and(|t| !self.t.open(t)) {
             let func = self.reserve(Rc::new(l.sig.clone()));

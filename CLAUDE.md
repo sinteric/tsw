@@ -443,6 +443,15 @@ ready and throws in its `[result]` import.
     shape the host sees. An array's `Seal` (`types.rs`) says whether it can
     change, is held readonly by tsw alone or is written `readonly`, which
     `tsc` counts too; `fits.rs` says which type goes where.
+    `check/lends.rs` lets a readonly value go to a parameter that is not written
+    readonly when the function only reads it: its body is checked once more with
+    that parameter readonly, as a job of its own (`Reader`) for a function of the
+    program and at once (`check/read_here.rs`) for one inside a function, and the
+    call still goes to the function as it was written. `check/reading.rs` says in
+    which ways a body is tried (`Way`): as it is written, and with the types that
+    the lent value reaches read as readonly wherever the body writes them, so that
+    a list of its own may collect them; `Gives` is what the call then gives.
+    `write::reach::drop_unused` leaves out what only the second check made.
     `check/widen.rs`
     makes a number that nobody gave a type a `number` when one is put into
     it: it follows a variable, a list or an object back to the numbers it
@@ -1589,6 +1598,16 @@ that `crates/harness/package-lock.json` pins.
   host answers later, and the errors for a `let` used by a function that
   goes to the host and a nullable value called unchecked; an async value held in a
   variable is handed to the host, kept, started and completed.
+- `crates/tsw/tests/lent_values.rs`: a constant given to a function that only
+  reads it, in every form of a function, what changes or keeps it with the line
+  that the error names, what the call gives back, circles, and that the module
+  holds each function once. `crates/tsw-host/tests/lent_values.rs`: on wasmi and
+  on wasmtime, the same in a kept function, after an `await` and a compaction,
+  the memory of a loop and the place of a stop. `tests/corpus/lent_*.ts` run them
+  against Node, and so do the generated object types
+  (`crates/harness/src/generator/objects/lent.rs`).
+  `tests/corpus/wider_callbacks.ts` gives objects with more fields to the
+  callbacks of array methods.
 - `crates/tsw/tests/readonly_values.rs`: where a list written `readonly` goes,
   an object literal made for a readonly place, and functions whose types
   differ in what is readonly. `crates/tsw-host/tests/readonly_values.rs`: on

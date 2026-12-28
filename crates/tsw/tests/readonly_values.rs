@@ -73,13 +73,15 @@ fn a_function_fits_when_it_reads_no_more_and_gives_no_less() {
         "function base(): Readonly<Row> { return BASE; }\nexport function f(): i64 { return read(base); }",
         "export function f(): i64 { const g: (r: Readonly<Row>) => i64 = (r) => r.id; return given(g) + shown(g); }",
         "export function f(): i64 { return given((r: Readonly<Row>) => r.id); }",
+        "export function f(): i64 { return shown((r: Row) => r.id); }",
+        "function first(r: Row): i64 { return r.id; }\nexport function f(): i64 { return shown(first); }",
     ] {
         compiled(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     for body in [
         "function base(): Readonly<Row> { return BASE; }\nexport function f(): i64 { return made(base); }",
-        "export function f(): i64 { return shown((r: Row) => r.id); }",
-        "function first(r: Row): i64 { return r.id; }\nexport function f(): i64 { return shown(first); }",
+        "export function f(): i64 { return shown((r: Row) => { r.id = 2; return r.id; }); }",
+        "function first(r: Row): i64 { r.id = 2; return r.id; }\nexport function f(): i64 { return shown(first); }",
         "export function f(): i64 { const g: () => Readonly<Row> = () => BASE; return made(g); }",
         "export function f(): i64 { return shown((r) => { r.id = 2; return 1; }); }",
     ] {

@@ -86,7 +86,7 @@ impl Check<'_> {
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
     }
 
-    pub(crate) fn through_numbers(
+    pub(crate) fn through_types(
         &mut self,
         back: Back,
         (own, ret): (&[Ty], &Ty),
@@ -94,7 +94,7 @@ impl Check<'_> {
         span: Span,
     ) -> Back {
         let mut pairs = given.iter().zip(own);
-        if pairs.all(|(given, own)| self.t.taken_as(given, own)) {
+        if pairs.all(|(given, own)| self.t.bare(given) == self.t.bare(own)) {
             return back;
         }
         if let Back::Value(f) = back {
