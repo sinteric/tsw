@@ -214,9 +214,16 @@ impl Types {
 
     fn signature_shown(&self, k: usize, then: &str, to: Reader) -> String {
         let f = &self.fns[k];
-        let one = |(i, t)| match to {
-            Reader::Host => format!("{}: {}", param_name(i), self.shown(t, to)),
-            Reader::Program => self.shown(t, to),
+        let one = |(i, t)| {
+            let more = if f.rest && i + 1 == f.params.len() {
+                "..."
+            } else {
+                ""
+            };
+            match to {
+                Reader::Host => format!("{more}{}: {}", param_name(i), self.shown(t, to)),
+                Reader::Program => format!("{more}{}", self.shown(t, to)),
+            }
         };
         let params: Vec<String> = f.params.iter().enumerate().map(one).collect();
         let (params, ret) = (params.join(", "), self.shown(&f.ret, to));
@@ -241,6 +248,7 @@ impl Types {
         let f = Rc::new(f);
         let bare = FnSig {
             params: f.params.iter().map(|t| self.bare(t)).collect(),
+            rest: f.rest,
             ret: self.bare(&f.ret),
             asy: f.asy,
         };

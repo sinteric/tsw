@@ -9,6 +9,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
+use super::elsewhere::unknown_function;
 use super::generic::GenKind;
 use super::lends::Callee;
 use super::members::not_null;
@@ -48,6 +49,7 @@ impl<'s> Check<'s> {
                 let h = &self.hosts[h];
                 Rc::new(FnSig {
                     params: h.params.clone(),
+                    rest: false,
                     ret: h.ret.clone(),
                     asy: h.asy,
                 })
@@ -169,7 +171,7 @@ impl<'s> Check<'s> {
             return self.unawaited(span, self.text(callee.span()), false);
         }
         let shown = self.shown_callee(callee, k);
-        let fills = self.fills_named(callee);
+        let fills = self.fills_named(callee).or_else(|| sig.fills());
         let to = Callee {
             shown: &shown,
             fills: fills.as_ref(),
@@ -240,12 +242,15 @@ impl<'s> Check<'s> {
                             Some((Span::empty(c.span.start), "new ".into())),
                         );
                     }
-                    return fail(c.span, "known-name", format!("unknown function `{name}`"));
+                    return unknown_function(name, c.span);
                 }
             }
         };
         let sig = self.target_sig(target);
         let name = shown(name);
+        if let Some(f) = self.called_by_type(target, c, args)? {
+            return self.call_value(f, &c.callee, args, vec![], c.span);
+        }
         if sig.asy {
             return self.unawaited(c.span, name, false);
         }

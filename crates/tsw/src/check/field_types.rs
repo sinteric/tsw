@@ -70,6 +70,7 @@ impl<'s> Check<'s> {
     fn type_job(&mut self, work: Work<'s>) -> FuncId {
         let func = self.reserve(Rc::new(FnSig {
             params: vec![],
+            rest: false,
             ret: Ty::Void,
             asy: false,
         }));

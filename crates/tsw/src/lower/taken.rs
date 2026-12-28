@@ -57,6 +57,9 @@ fn by_name(name: &str) -> Option<&'static str> {
 }
 
 fn of_numbers(space: &str, name: &str) -> Option<String> {
+    if let ("Math", "max" | "min" | "hypot") = (space, name) {
+        return Some(format!("(...xs) => Math.{name}(...xs)"));
+    }
     let params = match (space, name) {
         ("Math", "atan2" | "pow") => "a: number, b: number",
         (

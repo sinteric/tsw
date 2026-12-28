@@ -111,7 +111,7 @@ fn the_methods_a_type_may_have() {
         ("m?(): i64", "plain-fields"),
         ("get m(): i64", "plain-fields"),
         ("m<T>(a: T): i64", "no-generic-methods"),
-        ("m(...a: i64[]): i64", "known-type-form"),
+        ("m(...a: i64): i64", "rest-parameters"),
         ("m()", "write-types"),
         ("m(): i64; m(a: i64): i64", "one-definition"),
     ];

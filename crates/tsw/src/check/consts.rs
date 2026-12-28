@@ -342,6 +342,7 @@ impl<'s> Check<'s> {
     pub(crate) fn held_place(&mut self, ret: &Ty) -> FuncId {
         self.reserve(Rc::new(FnSig {
             params: vec![],
+            rest: false,
             ret: ret.clone(),
             asy: false,
         }))

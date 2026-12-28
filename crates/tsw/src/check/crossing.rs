@@ -4,6 +4,7 @@ use crate::library::DATES;
 use crate::types::{Own, Ro, Ty};
 
 use super::regex::{MATCH, PATTERN};
+use super::sigs::host_rest;
 use super::{C, Check, fail};
 
 impl Check<'_> {
@@ -39,6 +40,9 @@ impl Check<'_> {
             Ty::Union(u, _) | Ty::Cases(u, _, _) => self.crossing_union(*u, span, seen),
             Ty::Fn(k) => {
                 let ft = &self.t.fns[*k];
+                if ft.rest {
+                    return host_rest(span);
+                }
                 for p in &ft.params {
                     self.crossing_in(p, span, seen)?;
                 }

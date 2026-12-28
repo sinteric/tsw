@@ -631,6 +631,7 @@ impl<'s> Check<'s> {
         }
         let own = FnSig {
             params,
+            rest: false,
             ret: Ty::Str,
             asy: false,
         };

@@ -442,6 +442,7 @@ impl<'s> Check<'s> {
                 let host = &self.hosts[h];
                 FnSig {
                     params: host.params.clone(),
+                    rest: false,
                     ret: host.ret.clone(),
                     asy: true,
                 }
@@ -451,6 +452,7 @@ impl<'s> Check<'s> {
                 let params = std::iter::once(Ty::Fn(k)).chain(own.params.iter().cloned());
                 FnSig {
                     params: params.collect(),
+                    rest: own.rest,
                     ret: own.ret.clone(),
                     asy: true,
                 }

@@ -6,11 +6,13 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::{Back, Expr, Kind, Lam, LamBody, LocalId, Stmt, StmtKind, Target};
+use crate::leaves::fills_its_own;
 use crate::syntax::{builtin, unparen};
 use crate::types::{Fields, FnSig, Ro, Ty};
 
 use super::awaits::ALL_OR_EACH;
 use super::cond::Test;
+use super::elsewhere::unknown_name;
 use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
@@ -65,17 +67,12 @@ impl<'s> Given<'s> {
 }
 
 impl<'s> Check<'s> {
-    pub(crate) fn arrow_form(&self, code: Code<'s>) -> C<()> {
+    pub(crate) fn arrow_form(&self, code: Code<'s>, want: Option<&FnSig>) -> C<()> {
         self.plain_form(code)?;
-        if let Some(r) = &code.params().rest {
-            return fail(
-                r.span,
-                "rest-parameters",
-                "a function value takes a fixed number of values, so it has no `...rest`: name each parameter, or take a list",
-            );
-        }
-        for p in &code.params().items {
-            if p.optional || p.initializer.is_some() {
+        let more = want.filter(|w| w.rest).map(|w| w.fixed().len());
+        for (i, p) in code.params().items.iter().enumerate() {
+            let left_out = p.optional || p.initializer.is_some();
+            if left_out && more.is_none_or(|fixed| i < fixed) {
                 return fail(
                     p.span,
                     "plain-parameters",
@@ -282,7 +279,10 @@ impl<'s> Check<'s> {
             });
         }
         if let Some(r) = &code.params().rest {
-            params.push(self.rest_type(r)?);
+            params.push(match ft {
+                Some(ft) if r.type_annotation.is_none() => ft.params[params.len()].clone(),
+                _ => self.rest_type(r)?,
+            });
         }
         if let Some(ft) = ft {
             params.extend(ft.params[params.len()..].iter().cloned());
@@ -303,7 +303,8 @@ impl<'s> Check<'s> {
             return self.define_generic(b, code);
         }
         let again = self.sharing.recursive.contains(&code.span().start);
-        if again || code.asy() || code.generator() {
+        let by_type = typed.is_some() && fills_its_own(code.params());
+        if again || by_type || code.asy() || code.generator() {
             return self.define_value(b, code, typed, out);
         }
         if let Some(k) = typed {
@@ -316,7 +317,7 @@ impl<'s> Check<'s> {
         let fr = self.f();
         let defaults = Rc::clone(&fr.fns[k].defaults);
         fr.names.insert(sym, Name::Lam(k));
-        self.local_defaults.insert(sym, defaults);
+        self.fills.local.insert(sym, defaults);
         Ok(())
     }
 
@@ -333,15 +334,24 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn local_fn(&mut self, code: Code<'s>, typed: Option<usize>) -> C<usize> {
-        let ft = typed.map(|k| Rc::clone(&self.t.fns[k]));
-        if let Some(ft) = &ft {
-            self.arrow_form(code)?;
-            self.arrow_fits(code, ft, |_, a, b| a == b)?;
-        } else {
-            code.plain()?;
-        }
-        let params = self.local_params(code, ft.as_deref())?;
-        let defaults = self.fn_defaults(code, &params)?;
+        let ft = match typed {
+            Some(k) => {
+                let ft = Rc::clone(&self.t.fns[k]);
+                self.arrow_form(code, Some(&ft))?;
+                let own = self.any_count_of(code, &ft)?;
+                self.arrow_fits(code, &own, |_, a, b| a == b)?;
+                Some(own)
+            }
+            None => {
+                code.plain()?;
+                None
+            }
+        };
+        let params = self.local_params(code, ft.as_ref())?;
+        let rest = ft
+            .as_ref()
+            .map_or(code.params().rest.is_some(), |ft| ft.rest);
+        let defaults = self.fn_defaults(code, (&params, rest))?;
         let want = match (code.ret(), &ft) {
             (Some(rt), _) => Some(self.told_type(rt)?),
             (None, Some(ft)) => Some(ft.ret.clone()),
@@ -470,6 +480,7 @@ impl<'s> Check<'s> {
                     let def = self.ready_local(k);
                     let own = FnSig {
                         params: def.params.clone(),
+                        rest: takes_rest(Some(&def.defaults)),
                         ret: def.ret.ty.clone(),
                         asy: false,
                     };
@@ -484,7 +495,8 @@ impl<'s> Check<'s> {
                     let lam = Rc::clone(&self.fr().lams[def.lam]);
                     keeps = self.guard_keeps(def.guard.as_ref(), &given[0].fact);
                     let own = (&read.params[..], &read.ret);
-                    let back = self.through_types(Back::Inline(lam), own, &gets(given), e.span());
+                    let back =
+                        self.through_types(Back::Inline(lam), own, &gets(given), e.span())?;
                     let known = def.ret.known;
                     (
                         back,
@@ -524,6 +536,7 @@ impl<'s> Check<'s> {
             other => {
                 let place = self.t.fn_index(FnSig {
                     params: given.iter().map(|g| g.fact.ty.clone()).collect(),
+                    rest: false,
                     ret: want.cloned().unwrap_or(Ty::Open),
                     asy: false,
                 });
@@ -558,7 +571,14 @@ impl<'s> Check<'s> {
         if f.r#async {
             return no_async_back(f.span);
         }
-        self.arrow_form(code)?;
+        if let Some(r) = &f.params.rest {
+            let shown = self.text(r.span);
+            return match shown.starts_with("...") {
+                true => no_rest_back(r.span),
+                false => called_only(shown, r.span),
+            };
+        }
+        self.arrow_form(code, None)?;
         let ps = self.given_params(f, given)?;
         let rt = match &f.return_type {
             Some(rt) => Some(self.told_type(rt)?),
@@ -576,7 +596,7 @@ impl<'s> Check<'s> {
         }
         let told = self.guard_keeps(guard.as_ref(), &ps[0].fact);
         let own = (&types[..], &made.gives.ty);
-        let back = self.through_types(Back::Inline(made.lam), own, &gets(given), f.span);
+        let back = self.through_types(Back::Inline(made.lam), own, &gets(given), f.span)?;
         Ok(Handed {
             back,
             gives: made.gives,
@@ -601,6 +621,9 @@ impl<'s> Check<'s> {
         let k = self.callable(&x, unparen(e))?;
         let ft = Rc::clone(&self.t.fns[k]);
         let shown = self.name(&x.ty);
+        if ft.rest {
+            return self.no_rest_value(self.text(e.span()), e.span());
+        }
         if ft.asy {
             return fail(
                 span,
@@ -616,7 +639,7 @@ impl<'s> Check<'s> {
             (&ft.params, &ft.ret),
             &gets(given),
             e.span(),
-        );
+        )?;
         Ok((back, Fact::bare(ft.ret.clone())))
     }
 
@@ -628,7 +651,7 @@ impl<'s> Check<'s> {
             if builtin(n) {
                 return called_only(n, at);
             }
-            return fail(at, "known-name", format!("unknown `{n}`"));
+            return unknown_name(n, at);
         };
         let sig = self.target_sig(target);
         if sig.asy {
@@ -653,7 +676,7 @@ impl<'s> Check<'s> {
         })?;
         self.passes(&read.params, given, (&shown, but), span)?;
         let own = (&read.params[..], &read.ret);
-        let back = self.through_types(Back::Named(target), own, &gets(given), at);
+        let back = self.through_types(Back::Named(target), own, &gets(given), at)?;
         let ty = if read.ret == sig.ret {
             gives.ty
         } else {
@@ -780,5 +803,13 @@ fn no_async_back<T>(span: Span) -> C<T> {
         span,
         "no-async-callback",
         format!("an array method does not wait for its callback: {ALL_OR_EACH}"),
+    )
+}
+
+fn no_rest_back<T>(span: Span) -> C<T> {
+    fail(
+        span,
+        "rest-parameters",
+        "an array method gives its callback the element, its place and the list, so there is no `...rest` here: name each parameter",
     )
 }

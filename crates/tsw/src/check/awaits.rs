@@ -10,6 +10,7 @@ use crate::types::Ty;
 
 use super::calls::{is_fn, no_type_args, plain_call};
 use super::computed::NO_HOST;
+use super::elsewhere::unknown_function;
 use super::flow::Fact;
 use super::lends::Callee;
 use super::rest::Args;
@@ -118,7 +119,7 @@ impl<'s> Check<'s> {
             m.property.span,
             "no-then",
             format!(
-                "a promise has no `.{}`: write `const v = await {name}(...);` as its own statement, then use `v`",
+                "a promise has no `.{}`: write `const v = await {name}(...);` and use `v`",
                 m.property.name
             ),
         )
@@ -257,11 +258,7 @@ impl<'s> Check<'s> {
                 return no_type_args(c.span, &format!("`{n}`"));
             }
             let Some(t) = self.named_target(n) else {
-                return fail(
-                    c.callee.span(),
-                    "known-name",
-                    format!("unknown function `{n}`"),
-                );
+                return unknown_function(n, c.callee.span());
             };
             (t, vec![])
         };
@@ -269,6 +266,9 @@ impl<'s> Check<'s> {
         let n = shown(n);
         if !sig.asy {
             return self.not_async(by, c, n);
+        }
+        if let Some(f) = self.called_by_type(target, c, args)? {
+            return self.wait_value(f, &c.callee, c, args, vec![]);
         }
         let gives = self.result_of(target)?;
         let (shown, fills) = (format!("`{n}`"), self.fills_of(target));
@@ -350,7 +350,7 @@ impl<'s> Check<'s> {
                 ),
             );
         }
-        let fills = self.fills_named(callee);
+        let fills = self.fills_named(callee).or_else(|| sig.fills());
         let ps = &sig.params;
         let shown = self.shown_callee(callee, k);
         let to = Callee {

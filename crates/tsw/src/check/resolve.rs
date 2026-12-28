@@ -11,7 +11,7 @@ use crate::known::Value;
 use crate::syntax::float_text;
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
-use super::generators::unknown_type;
+use super::elsewhere::unknown_type;
 use super::objects::{bare, parts_of};
 use super::records::sole_index;
 use super::{C, Check, fail, fail_fix};
@@ -395,13 +395,6 @@ impl<'s> Check<'s> {
         ps: &'s FormalParameters<'s>,
         ret: &'s TSTypeAnnotation<'s>,
     ) -> C<usize> {
-        if let Some(rest) = &ps.rest {
-            return fail(
-                rest.span,
-                "known-type-form",
-                "a function type has no `...rest`: write a list, `xs: T[]`",
-            );
-        }
         let mut params = vec![];
         for p in &ps.items {
             if p.optional || p.initializer.is_some() {
@@ -412,11 +405,19 @@ impl<'s> Check<'s> {
             };
             params.push(self.result_type(&ta.type_annotation)?);
         }
+        if let Some(r) = &ps.rest {
+            params.push(self.rest_type(r)?);
+        }
         let (ret, asy) = match self.promise_of(&ret.type_annotation)? {
             Some(t) => (t, true),
             None => (self.result_type(&ret.type_annotation)?, false),
         };
-        Ok(self.t.fn_index(FnSig { params, ret, asy }))
+        Ok(self.t.fn_index(FnSig {
+            params,
+            rest: ps.rest.is_some(),
+            ret,
+            asy,
+        }))
     }
 
     pub(crate) fn promise_of(&mut self, t: &'s TSType<'s>) -> C<Option<Ty>> {

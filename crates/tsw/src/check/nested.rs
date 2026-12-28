@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use oxc_ast::ast::{
     BindingIdentifier, Expression, Function, Statement, VariableDeclarationKind, VariableDeclarator,
@@ -310,8 +311,9 @@ impl<'s> Check<'s> {
         };
         if let Some(k) = typed {
             self.async_fits(m.code, k)?;
-            self.arrow_form(m.code)?;
-            let want = FnSig::clone(&self.t.fns[k]);
+            let want = Rc::clone(&self.t.fns[k]);
+            self.arrow_form(m.code, Some(&want))?;
+            let want = self.any_count_of(m.code, &want)?;
             self.arrow_fits(m.code, &want, Types::read_as)?;
             return Ok((Ty::Fn(k), typed));
         }

@@ -740,8 +740,15 @@ impl<'s> Check<'s> {
     ) -> FuncId {
         let guard = self.guard_of(code, &sig.params);
         let guard = self.told(guard).flatten();
+        let form = (sig.params.len(), sig.rest);
         let func = self.reserve(Rc::new(sig));
-        self.note_defaults(func, self.fills_in(code));
+        self.note_defaults(func, self.fills_in(code, form));
+        if let Code::Arrow(_, Some(t)) = code
+            && let Ok(Ty::Fn(k)) = self.resolve(t)
+            && self.names_more(code, k)
+        {
+            self.fills.typed.insert(func, k);
+        }
         self.guards.extend(guard.map(|g| (func, g)));
         if open {
             self.open.insert(func, self.jobs.len());

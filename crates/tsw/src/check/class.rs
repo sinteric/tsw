@@ -275,6 +275,7 @@ impl<'s> Check<'s> {
         let (ctor_params, ctor_defaults) = own.unwrap_or_default();
         let func = self.reserve(Rc::new(FnSig {
             params: ctor_params.clone(),
+            rest: false,
             ret: Ty::Struct(st, Ro::Mut),
             asy: false,
         }));

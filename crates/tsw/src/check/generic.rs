@@ -12,8 +12,8 @@ use crate::types::{ClassDef, Num, ResDef, Ro, Ty};
 use crate::library::{ALL, PREFIX, call_name, shown};
 
 use super::collections::walks;
+use super::elsewhere::unknown_type;
 use super::equal::MISSING;
-use super::generators::unknown_type;
 use super::infer::Code;
 use super::objects::Body;
 use super::params::Params;

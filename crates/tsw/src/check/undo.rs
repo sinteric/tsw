@@ -124,7 +124,8 @@ impl Check<'_> {
         }
         self.jobs.truncate(m.jobs);
         for f in m.funcs..self.done.len() {
-            self.defaults.remove(&f);
+            self.fills.of.remove(&f);
+            self.fills.typed.remove(&f);
             self.guards.remove(&f);
             self.open.remove(&f);
         }

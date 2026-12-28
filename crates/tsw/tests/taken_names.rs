@@ -41,7 +41,11 @@ export function f(x: number): number { return root(x); }",
 fn one_that_takes_any_count_is_written_with_its_values() {
     let src = "const F = { max: Math.max } as const;
 export function f(x: number): number { return F.max(x, 2); }";
-    let e = bad(src, "no-detached-method", "`(a, b) => Math.max(a, b)`");
+    let e = bad(
+        src,
+        "function-value-type",
+        "`(...xs: number[]) => Math.max(...xs)`",
+    );
     let fix = e.fix.as_ref().expect("the values are named");
     good(&fix.apply(src).expect("the fix fits"));
     for (value, says) in [

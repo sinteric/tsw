@@ -15,6 +15,7 @@ use super::cond::Test;
 use super::destructure::Holds;
 use super::flow::{Fact, Path, Root};
 use super::infer::Code;
+use super::left_out::no_statement;
 use super::resolve::is_never;
 use super::unknown::is_unknown;
 use super::widen::Origin;
@@ -143,7 +144,7 @@ impl<'s> Check<'s> {
             Statement::LabeledStatement(l) => self.labelled_stmt(l)?,
             Statement::ThrowStatement(t) => self.throw_stmt(t)?,
             Statement::TryStatement(t) => self.try_stmt(t)?,
-            other => return refused(other),
+            other => return no_statement(other),
         };
         out.push(Stmt { kind, span });
         Ok(())
@@ -541,17 +542,5 @@ impl<'s> Check<'s> {
                 def.name
             ),
         )
-    }
-}
-
-fn refused(s: &Statement<'_>) -> C<()> {
-    let span = s.span();
-    match s {
-        Statement::ForInStatement(_) => fail(
-            span,
-            "known-statement",
-            "`for ... in` is not part of the language: go through the values with `for (const x of xs)`, and through the keys of a `Record` with `for (const k of Object.keys(r))`",
-        ),
-        _ => fail(span, "known-statement", "statement not supported"),
     }
 }

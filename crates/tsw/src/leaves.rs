@@ -198,7 +198,8 @@ pub(crate) fn share(sem: &Semantic<'_>) -> Sharing {
                     && let Some(s) = b.symbol_id.get()
                 {
                     let again = w.recursive(s, a.span) || out.circles.holds(b.span.start);
-                    let once = a.r#async || again;
+                    let own = d.type_annotation.is_some() && fills_its_own(&a.params);
+                    let once = a.r#async || again || own;
                     if again {
                         out.recursive.insert(a.span.start);
                     }
@@ -341,6 +342,11 @@ enum Judged {
     Leaves(Span),
     ToHost(Span),
     Neither,
+}
+
+pub(crate) fn fills_its_own(params: &FormalParameters<'_>) -> bool {
+    let mut items = params.items.iter();
+    items.any(|p| p.optional || p.initializer.is_some())
 }
 
 impl<'s> Walk<'_, 's> {

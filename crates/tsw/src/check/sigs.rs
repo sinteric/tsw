@@ -23,16 +23,22 @@ impl<'s> Check<'s> {
             self.param_default(prm, &t)?;
             params.push(t);
         }
+        let rest = code.params().rest.is_some();
         if let Some(r) = &code.params().rest {
             params.push(self.rest_type(r)?);
         }
+        let sig = |ret, asy| FnSig {
+            params,
+            rest,
+            ret,
+            asy,
+        };
         let Some(rt) = code.ret() else {
-            let ret = Ty::Void;
-            return Ok((FnSig { params, ret, asy }, !code.gives_nothing()));
+            return Ok((sig(Ty::Void, asy), !code.gives_nothing()));
         };
         if code.generator() {
             let ret = self.generator_type(&rt.type_annotation)?;
-            return Ok((FnSig { params, ret, asy }, false));
+            return Ok((sig(ret, asy), false));
         }
         let p = self.promise_of(&rt.type_annotation)?;
         let ret = match (asy, p) {
@@ -41,7 +47,7 @@ impl<'s> Check<'s> {
             (false, Some(_)) => return self.needs_async(rt.span, code),
             (false, None) => self.told_type(rt)?,
         };
-        Ok((FnSig { params, ret, asy }, false))
+        Ok((sig(ret, asy), false))
     }
 
     fn typed_arrow(&mut self, code: Code<'s>, t: &'s TSType<'s>) -> C<FnSig> {
@@ -56,10 +62,11 @@ impl<'s> Check<'s> {
             }
         };
         let ft = (*self.t.fns[k]).clone();
-        self.arrow_form(code)?;
-        self.arrow_fits(code, &ft, |_, a, b| a == b)?;
+        self.arrow_form(code, Some(&ft))?;
+        let own = self.any_count_of(code, &ft)?;
+        self.arrow_fits(code, &own, |_, a, b| a == b)?;
         self.async_fits(code, k)?;
-        Ok(ft)
+        Ok(own)
     }
 
     pub(crate) fn param_type(&mut self, prm: &'s FormalParameter<'s>) -> C<Ty> {
@@ -112,6 +119,7 @@ impl<'s> Check<'s> {
         if let Some(t) = self.promise_of(&rt.type_annotation)? {
             return Ok(FnSig {
                 params,
+                rest: false,
                 ret: t,
                 asy: true,
             });
@@ -119,6 +127,7 @@ impl<'s> Check<'s> {
         let ret = self.result_type(&rt.type_annotation)?;
         Ok(FnSig {
             params,
+            rest: false,
             ret,
             asy: false,
         })
@@ -186,22 +195,24 @@ impl<'s> Check<'s> {
 
     pub(crate) fn note_defaults(&mut self, func: FuncId, ds: Vec<Fill<'s>>) {
         if !ds.iter().all(|d| matches!(d, Fill::Must)) {
-            self.defaults.insert(func, ds.into());
+            self.fills.of.insert(func, ds.into());
         }
     }
 
-    pub(crate) fn fn_defaults(&mut self, code: Code<'s>, ps: &[Ty]) -> C<Defaults<'s>> {
-        let mut out = vec![];
+    pub(crate) fn fn_defaults(
+        &mut self,
+        code: Code<'s>,
+        (ps, rest): (&[Ty], bool),
+    ) -> C<Defaults<'s>> {
         for (p, t) in code.params().items.iter().zip(ps) {
-            out.push(self.param_default(p, t)?);
+            self.param_default(p, t)?;
         }
-        out.extend(code.params().rest.iter().map(|_| Fill::Rest));
-        Ok(out.into())
+        Ok(self.fills_in(code, (ps.len(), rest)).into())
     }
 
     pub(crate) fn fills_of(&self, target: Target) -> Option<Defaults<'s>> {
         match target {
-            Target::Func(f) => self.defaults.get(&f).cloned(),
+            Target::Func(f) => self.fills.of.get(&f).cloned(),
             Target::Host(h) => {
                 let names = &self.hosts[h].names;
                 let fill = |p: &ParamName| {
@@ -223,7 +234,7 @@ impl<'s> Check<'s> {
         let Expression::Identifier(id) = callee else {
             return None;
         };
-        self.local_defaults.get(&self.symbol(id)?).cloned()
+        self.fills.local.get(&self.symbol(id)?).cloned()
     }
 
     pub(crate) fn filled(&mut self, d: Fill<'s>, t: &Ty, span: Span) -> C<Expr> {

@@ -229,13 +229,10 @@ fn a_rest_parameter_takes_what_fits_its_list() {
 }
 
 #[test]
-fn a_function_with_a_rest_parameter_is_not_a_value() {
+fn a_function_with_a_rest_parameter_is_no_callback() {
     for src in [
         "function f(...xs: i64[]): i64 {\n  return xs.length;\n}\nexport function run(): i64 {\n  return [1].map(f).length;\n}\n",
-        "function f(...xs: i64[]): i64 {\n  return xs.length;\n}\nexport function run(): i64 {\n  const g: (x: i64) => i64 = f;\n  return g(1);\n}\n",
         "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  return [1].map(f).length;\n}\n",
-        "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  const g = f;\n  return g(1);\n}\n",
-        "export function run(): i64 {\n  const f: (x: i64) => i64 = (...xs) => 1;\n  return f(1);\n}\n",
         "export function run(): i64 {\n  const f = (...xs: i64[]): i64 => xs.length;\n  const g = (k: i64): i64 => (k <= 0 ? [1].map(f).length : g(k - 1));\n  return g(1);\n}\n",
     ] {
         let got = errors(src);

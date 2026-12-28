@@ -623,7 +623,7 @@ impl<'s> Check<'s> {
     ) -> C<Option<Expr>> {
         let unbound = |binds: &Binds| open(takes.names(), binds, |_| false);
         let own = &code.params().items;
-        if own.len() > f.params.items.len() {
+        if f.params.rest.is_none() && own.len() > f.params.items.len() {
             return Ok(None);
         }
         for (p, own) in f.params.items.iter().zip(own) {
@@ -633,6 +633,12 @@ impl<'s> Check<'s> {
                 let t = Fact::bare(self.resolve(&ta.type_annotation)?);
                 self.unify(&pat.type_annotation, &t, takes.names(), binds, own.span)?;
             }
+        }
+        if let (Some(pat), Some(own)) = (&f.params.rest, &code.params().rest)
+            && let (Some(pat), Some(ta)) = (&pat.type_annotation, &own.type_annotation)
+        {
+            let t = Fact::bare(self.resolve(&ta.type_annotation)?);
+            self.unify(&pat.type_annotation, &t, takes.names(), binds, own.span)?;
         }
         let gives = &f.return_type.type_annotation;
         let gives = match promised(gives) {
@@ -647,7 +653,7 @@ impl<'s> Check<'s> {
             return Ok(None);
         };
         let hint = self.pattern_hint(gives, &env(takes.names(), binds, near));
-        let x = self.inferred_value(code, params, hint)?;
+        let x = self.inferred_value(code, (params, f.params.rest.is_some()), hint)?;
         let ret = self.gives_of(&x);
         if ret == Ty::Never {
             return always_throws(code.span());
@@ -665,7 +671,9 @@ impl<'s> Check<'s> {
         binds: &Binds,
     ) -> C<Option<Vec<Ty>>> {
         let left = open(takes.names(), binds, |_| false);
-        let pats = f.params.items.iter().map(|p| p.type_annotation.as_ref());
+        let named = f.params.items.iter().map(|p| p.type_annotation.as_ref());
+        let rest = f.params.rest.iter().map(|r| r.type_annotation.as_ref());
+        let pats = named.chain(rest);
         let pats: Option<Vec<_>> = pats.collect();
         let Some(pats) = pats.filter(|ps| ps.iter().all(|p| !mentions(&p.type_annotation, &left)))
         else {
@@ -705,7 +713,7 @@ impl<'s> Check<'s> {
             return None;
         }
         let params = self.tried(|s| s.arrow_params(takes, f, binds))??;
-        let x = self.tried(|s| s.inferred_value(code, params, None))?;
+        let x = self.tried(|s| s.inferred_value(code, (params, f.params.rest.is_some()), None))?;
         let ret = self.gives_of(&x);
         let first = usize::from(takes.around.on.is_some());
         for (i, (a, spread)) in args.after(0).enumerate() {
@@ -877,11 +885,17 @@ impl<'s> Check<'s> {
             return Ok(());
         };
         let sig = Rc::clone(&self.t.fns[*k]);
-        for (p, t) in f.params.items.iter().zip(&sig.params) {
+        for (p, t) in f.params.items.iter().zip(sig.fixed()) {
             if let Some(ta) = &p.type_annotation {
                 let t = Fact::bare(t.clone());
                 self.unify(&ta.type_annotation, &t, params, binds, span)?;
             }
+        }
+        if let (Some(r), true) = (&f.params.rest, sig.rest)
+            && let (Some(ta), Some(t)) = (&r.type_annotation, sig.params.last())
+        {
+            let t = Fact::bare(t.clone());
+            self.unify(&ta.type_annotation, &t, params, binds, span)?;
         }
         let gives = &f.return_type.type_annotation;
         let gives = promised(gives).filter(|_| sig.asy).unwrap_or(gives);

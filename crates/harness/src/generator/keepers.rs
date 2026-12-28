@@ -8,6 +8,7 @@ struct Scope {
     fns: Vec<String>,
     waits: Vec<String>,
     held: Vec<String>,
+    many: Vec<String>,
     asy: bool,
     depth: usize,
     loops: usize,
@@ -24,6 +25,7 @@ struct Gen<'a> {
 const HEAD: &str = "declare function loadNum(k: i64): Promise<i64>;
 declare function later(f: () => i64): void;
 type F = (x: i64) => i64;
+type Many = (...all: i64[]) => i64;
 type Row = { f: F; read: () => i64; n: i64 };
 
 class Keep {
@@ -230,7 +232,7 @@ impl Gen<'_> {
 
     fn step(&mut self, s: &mut Scope) {
         let deep = s.depth > 2;
-        match self.pick(15) {
+        match self.pick(17) {
             0 | 1 => {
                 let v = self.name("v");
                 let from = self.number(s, 1);
@@ -276,6 +278,8 @@ impl Gen<'_> {
             11 if s.asy => self.wait(s),
             13 if !deep => self.circle(s),
             14 if !deep => self.before(s),
+            15 if !deep => self.any_count(s),
+            16 if s.loops == 0 && !s.many.is_empty() => self.call_many(s),
             _ => self.change(s),
         }
     }
@@ -329,6 +333,54 @@ impl Gen<'_> {
             s.lets.push(v);
         }
         s.fns.push(f);
+    }
+
+    fn any_count(&mut self, s: &mut Scope) {
+        let (f, first, rest) = (self.name("m"), self.name("x"), self.name("r"));
+        let from = self.pick(9);
+        let mut own = s.inside(false);
+        let head = match self.pick(5) {
+            0 => format!("const {f}: Many = (...{rest}) => {{"),
+            1 => format!("const {f}: Many = ({first} = {from}, ...{rest}) => {{"),
+            2 => format!("const {f}: Many = ({first} = {from}) => {{"),
+            3 => format!("const {f} = ({first} = {from}, ...{rest}: i64[]) => {{"),
+            _ => format!("function {f}({first}: i64 = {from}, ...{rest}: i64[]): i64 {{"),
+        };
+        if head.contains(&first) {
+            own.nums.push(first.clone());
+            own.lets.push(first);
+        }
+        if head.contains(&rest) {
+            own.lists.push(rest);
+        }
+        self.line(&head);
+        let n = self.pick(3);
+        self.steps(&mut own, n);
+        let value = self.number(&own, 1);
+        self.line(&format!("return {value};"));
+        self.line(if head.starts_with("function") {
+            "}"
+        } else {
+            "};"
+        });
+        if self.pick(3) == 0 {
+            let g = self.name("m");
+            self.line(&format!("const {g}: Many = {f};"));
+            s.many.push(g);
+        }
+        s.many.push(f.clone());
+        s.fns.push(f);
+    }
+
+    fn call_many(&mut self, s: &Scope) {
+        let f = self.one_of(&s.many).unwrap_or_default();
+        let given: Vec<String> = (0..self.pick(4)).map(|_| self.number(s, 1)).collect();
+        let v = self.one_of(&s.lets).unwrap_or_default();
+        let test = self.number(s, 0);
+        let list = self.one_of(&s.lists).filter(|_| !given.is_empty());
+        let list = list.map(|xs| format!("...{xs}"));
+        let given = given.into_iter().chain(list).collect::<Vec<_>>().join(", ");
+        self.line(&format!("{v} = ({f}({given}) + ({test}) % 2) % 1000;"));
     }
 
     fn round(&mut self, s: &Scope) {

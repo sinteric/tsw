@@ -325,8 +325,8 @@ fn powers_and_the_functions_of_math_say_what_they_take() {
         ("return Math.sine(x);", "known-name", "sinh"),
         (
             "const f = Math.hypot; return f(x, x);",
-            "no-detached-method",
-            "(a, b) => Math.hypot(a, b)",
+            "function-value-type",
+            "(...xs: number[]) => Math.hypot(...xs)",
         ),
         (
             "let m: i64 = n; m **= 2; return m;",
