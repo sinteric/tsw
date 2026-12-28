@@ -130,3 +130,13 @@ export async function awaited(id: i64): Promise<string> {
   xs.splice(1, 1, n, n);
   return xs.concat([n]).join();
 }
+function said(n: i64): i64 {
+  console.log(`said ${n}`);
+  return n;
+}
+export function lengthBeforeValue(n: i64): i64 {
+  return new Array(said(n) - 2).fill(said(1)).length;
+}
+export function lengthAsNumber(n: number): i64 {
+  return new Array<string>(n * 2).fill("a").length;
+}

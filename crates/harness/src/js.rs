@@ -76,7 +76,7 @@ fn print(
             .iter()
             .map(|n| ((n.start, n.end), tag(&n.wit)))
             .collect(),
-        turned: turned.iter().map(|w| ((w.start, w.end), w)).collect(),
+        turned: by_place(turned),
         out: String::new(),
         fresh: 0,
         global: false,
@@ -197,10 +197,25 @@ fn private(p: &PrivateFieldExpression) -> String {
     format!("#{}", p.field.name)
 }
 
+type Turned<'s> = HashMap<(u32, u32), Vec<&'s TurnAt>>;
+
+fn by_place(turned: &[TurnAt]) -> Turned<'_> {
+    let mut out = Turned::new();
+    for w in turned {
+        out.entry((w.start, w.end)).or_default().push(w);
+    }
+    out
+}
+
+fn passes(turns: &[&TurnAt]) -> bool {
+    let passed = |w: &&TurnAt| matches!(w.turn, Turn::Passed(_) | Turn::Gives);
+    turns.iter().any(passed)
+}
+
 struct Printer<'s> {
     src: &'s str,
     numbers: HashMap<(u32, u32), &'static str>,
-    turned: HashMap<(u32, u32), &'s TurnAt>,
+    turned: Turned<'s>,
     out: String,
     fresh: u32,
     global: bool,
@@ -912,16 +927,20 @@ impl Printer<'_> {
 
     fn expr(&mut self, e: &Expression) -> R {
         let at = e.span();
-        let Some(w) = self.turned.get(&(at.start, at.end)).copied() else {
+        let Some(w) = self.turned.get(&(at.start, at.end)).cloned() else {
             return self.plain(e);
         };
-        self.w(match &w.turn {
+        if passes(&w) {
+            return self.passed(e, &w);
+        }
+        let turn = &w[w.len() - 1].turn;
+        self.w(match turn {
             Turn::Whole => "__place(",
             Turn::Part => "__loose(",
             _ => "__wide(",
         });
         self.plain(e)?;
-        let fields = match &w.turn {
+        let fields = match turn {
             Turn::Fields(fields) => &fields[..],
             _ => &[],
         };
@@ -930,6 +949,18 @@ impl Printer<'_> {
             self.w(&json_string(f));
         }
         self.w(")");
+        Ok(())
+    }
+
+    fn passed(&mut self, e: &Expression, turns: &[&TurnAt]) -> R {
+        self.w("__pass(");
+        self.plain(e)?;
+        let at = turns.iter().find_map(|w| match &w.turn {
+            Turn::Passed(at) => Some(&at[..]),
+            _ => None,
+        });
+        let gives = turns.iter().any(|w| w.turn == Turn::Gives);
+        self.w(&format!(", {:?}, {gives})", at.unwrap_or(&[])));
         Ok(())
     }
 

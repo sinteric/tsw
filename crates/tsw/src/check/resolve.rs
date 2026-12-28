@@ -1,7 +1,8 @@
 use oxc_ast::ast::{
     Expression, FormalParameters, NumericLiteral, PropertyKey, TSFunctionType, TSLiteral,
-    TSLiteralType, TSMethodSignature, TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation,
-    TSTypeName, TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
+    TSLiteralType, TSMappedType, TSMappedTypeModifierOperator, TSMethodSignature,
+    TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
+    TSTypeOperatorOperator, TSTypeParameterInstantiation, TSTypeReference, TSUnionType,
     UnaryOperator,
 };
 use oxc_span::{GetSpan, Span};
@@ -298,7 +299,7 @@ impl<'s> Check<'s> {
             TSType::TSTypeQuery(q) => self.type_query(q)?,
             TSType::TSThisType(_) => match self.class_here() {
                 Some(class) => class,
-                None => return bad_form(t),
+                None => return self.bad_form(t),
             },
             TSType::TSTupleType(l) => self.tuple_type(l)?,
             TSType::TSUnionType(u) => self.resolve_union(u, t)?,
@@ -309,14 +310,14 @@ impl<'s> Check<'s> {
             TSType::TSLiteralType(l) => self.single_lit(l)?,
             TSType::TSTypeReference(r) => self.resolve_ref(r)?,
             TSType::TSFunctionType(f) => self.fn_type(f)?,
-            other => return bad_form(other),
+            other => return self.bad_form(other),
         })
     }
 
     pub(crate) fn result_type(&mut self, t: &'s TSType<'s>) -> C<Ty> {
-        match bare(t) {
-            TSType::TSNeverKeyword(_) => Ok(Ty::Never),
-            _ => self.resolve(t),
+        match is_never(t) {
+            true => Ok(Ty::Never),
+            false => self.resolve(t),
         }
     }
 
@@ -564,6 +565,10 @@ impl<'s> Check<'s> {
     }
 }
 
+pub(crate) fn is_never(t: &TSType<'_>) -> bool {
+    matches!(bare(t), TSType::TSNeverKeyword(_))
+}
+
 pub(crate) fn array_of(el: Ty, span: Span) -> C<Ty> {
     if matches!(el, Ty::NullLit | Ty::Void) {
         return fail(
@@ -579,19 +584,50 @@ pub(crate) fn array_of(el: Ty, span: Span) -> C<Ty> {
     Ok(t)
 }
 
-fn bad_form(t: &TSType<'_>) -> C<Ty> {
-    match t {
-        TSType::TSConditionalType(c) => fail(
-            c.span,
-            "no-conditional-types",
-            "conditional types (`A extends B ? X : Y`) are not supported: name each type you need",
-        ),
-        TSType::TSMappedType(m) => fail(
+impl Check<'_> {
+    fn bad_form(&self, t: &TSType<'_>) -> C<Ty> {
+        match t {
+            TSType::TSConditionalType(c) => fail(
+                c.span,
+                "no-conditional-types",
+                "conditional types (`A extends B ? X : Y`) are not supported: name each type you need",
+            ),
+            TSType::TSMappedType(m) => self.no_mapped(m),
+            other => fail(other.span(), "known-type-form", instead_of(other)),
+        }
+    }
+
+    fn no_mapped(&self, m: &TSMappedType<'_>) -> C<Ty> {
+        const RULE: &str = "no-mapped-types";
+        let added = |by: Option<TSMappedTypeModifierOperator>| {
+            by.map(|by| by != TSMappedTypeModifierOperator::Minus)
+        };
+        let value = m.type_annotation.as_ref().map(|t| self.text(t.span()));
+        let key = m.key.name.as_str();
+        let mut words = value
+            .into_iter()
+            .flat_map(|v| v.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'))));
+        let (optional, readonly) = (added(m.optional), added(m.readonly));
+        let plain = m.name_type.is_none() && optional != Some(false) && readonly != Some(false);
+        let Some(value) = value.filter(|_| plain && !words.any(|w| w == key)) else {
+            return fail(
+                m.span,
+                RULE,
+                "mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out",
+            );
+        };
+        let mut record = format!("Record<{}, {value}>", self.text(m.constraint.span()));
+        for (name, asked) in [("Partial", optional), ("Readonly", readonly)] {
+            if asked.is_some() {
+                record = format!("{name}<{record}>");
+            }
+        }
+        fail_fix(
             m.span,
-            "no-mapped-types",
-            "mapped types (`{ [K in ...]: ... }`) are not supported: write the object type out",
-        ),
-        other => fail(other.span(), "known-type-form", instead_of(other)),
+            RULE,
+            format!("every key has the same type here: `{record}`"),
+            Some((m.span, record)),
+        )
     }
 }
 

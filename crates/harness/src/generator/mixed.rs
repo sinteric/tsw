@@ -59,10 +59,34 @@ impl Gen<'_> {
         self.pick(20)
     }
 
+    fn whole_numbers_given(&mut self, name: &str) {
+        let (f, list) = (self.name("f"), self.name("n"));
+        let word = ["const", "let"][self.pick(2)];
+        let ty = if word == "let" {
+            ": (x: i64) => number"
+        } else {
+            ""
+        };
+        let _ = write!(self.out, "{word} {f}{ty} = (x: number) => x / 2 + ");
+        self.expr_at_once(Ty::F64, 1);
+        let first = self.whole();
+        let _ = write!(self.out, ";\nconst {list}: i64[] = [{first}, ");
+        self.expr(Ty::I64, 1);
+        let _ = write!(self.out, "];\nlet {name} = ");
+        let made = match self.pick(5) {
+            0 => format!("{list}.map({f}).reduce((a, b) => a + b, 0)"),
+            1 => format!("{list}.map((x: number, i: number) => {f}(toI64(x)) + i / 2)[1]!"),
+            2 => format!("{list}.reduce((sum: number, x: number) => sum + x / 4, 0)"),
+            3 => format!("{list}.toSorted((a: number, b: number) => b - a)[0]! / 2"),
+            _ => format!("([{f}] as ((x: i64) => number)[]).map((g) => g({list}.length))[0]!"),
+        };
+        let _ = writeln!(self.out, "{made};");
+    }
+
     pub(super) fn untyped_number(&mut self) {
         let name = self.name("v");
         let (a, b) = (self.whole(), self.whole());
-        match self.pick(3) {
+        match self.pick(4) {
             0 => {
                 let _ = write!(self.out, "let {name} = {a};\n{name} += ");
                 self.expr(Ty::F64, 1);
@@ -77,6 +101,7 @@ impl Gen<'_> {
                     ");\nlet {name} = {list}.reduce((a, b) => a + b, 0) / {list}.length;\n"
                 );
             }
+            2 => self.whole_numbers_given(&name),
             _ => {
                 let o = self.name("n");
                 let _ = write!(

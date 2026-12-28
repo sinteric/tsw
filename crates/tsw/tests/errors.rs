@@ -233,7 +233,7 @@ fn never_is_what_a_function_returns() {
                 "type T = { a: never };\nexport function f(): void {}",
                 "`never` is only",
             ),
-            (&body("const x: never = n; return \"\";"), "`never` is only"),
+            (&body("let x: never = n; return \"\";"), "`never` is only"),
             (
                 "export function f(): never { throw new Error(); }",
                 "cannot cross to the host",

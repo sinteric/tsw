@@ -235,10 +235,12 @@ impl<'s> Check<'s> {
             }
             _ => ("type-mismatch", self.why_not(t, want).unwrap_or_default()),
         };
+        let left = got.known.as_ref().filter(|_| *want == Ty::Never);
+        let own = left.map_or_else(|| self.name(t), |k| k.shown(" or "));
         fail_fix(
             span,
             rule,
-            format!("expected {}, got {}{hint}", self.name(want), self.name(t)),
+            format!("expected {}, got {own}{hint}", self.name(want)),
             (rule == MAY_BE_NULL)
                 .then(|| self.say_there(span))
                 .flatten(),

@@ -475,6 +475,8 @@ impl Gen<'_> {
         if by_switch {
             self.line(&format!("switch (u.{}) {{", u.tag));
         }
+        let named = by_switch || !u.kinds[last].contains('|');
+        let checked = named && self.chance(40);
         for (k, (kind, of)) in u.kinds.iter().zip(&u.cases).enumerate() {
             let shown: String = of.fields.iter().map(|f| read("u", f)).collect();
             let change = of.fields.first().and_then(|f| change("u", f));
@@ -486,15 +488,21 @@ impl Gen<'_> {
             );
             if by_switch {
                 self.line(&format!("case {}: {body}", kind.replace(" | ", ": case ")));
-            } else if k == last {
+            } else if k == last && !checked {
                 self.line(&body);
             } else if u.tag == "ok" && self.chance(50) {
-                self.line(&format!("if (u.ok) {{ {body} }}"));
+                let not = if *kind == "false" { "!" } else { "" };
+                self.line(&format!("if ({not}u.ok) {{ {body} }}"));
             } else {
                 self.line(&format!("if (u.{} === {kind}) {{ {body} }}", u.tag));
             }
         }
-        self.line(if by_switch { "}\n}" } else { "}" });
+        self.line(match (checked, by_switch) {
+            (true, true) => "default: { const left: never = u; return left; }\n}\n}",
+            (true, false) => "return u satisfies never;\n}",
+            (false, true) => "}\n}",
+            (false, false) => "}",
+        });
     }
 
     fn class(&mut self) {

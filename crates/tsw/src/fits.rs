@@ -65,7 +65,7 @@ pub(crate) fn narrowed(from: &Ty, known: Option<&Known>, to: &Ty) -> Ty {
     }
 }
 
-fn is_object(t: &Ty) -> bool {
+pub(crate) fn is_object(t: &Ty) -> bool {
     matches!(t, Ty::Struct(..) | Ty::Union(..) | Ty::Cases(..))
 }
 

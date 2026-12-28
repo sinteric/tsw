@@ -3,8 +3,8 @@ use std::rc::Rc;
 use oxc_span::Span;
 
 use crate::ir::{
-    Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src, Stands,
-    Stmt, StmtKind, Target, Wait,
+    Back, Capture, Expr, Func, FuncId, HostId, Kind, Lam, LamBody, Local, LocalId, Shape, Src,
+    Stands, Stmt, StmtKind, Target, Wait,
 };
 use crate::types::{FnSig, Ty};
 use crate::waits::waits;
@@ -16,8 +16,8 @@ impl Check<'_> {
         let mut params = own.params.iter().zip(&want.params);
         own.params.len() <= want.params.len()
             && own.asy == want.asy
-            && params.all(|(own, given)| self.t.taken_as(given, own))
-            && self.t.taken_as(&own.ret, &want.ret)
+            && params.all(|(own, given)| self.t.passed_as(given, own))
+            && self.t.passed_as(&own.ret, &want.ret)
     }
 
     pub(crate) fn adapted(&mut self, f: Expr, want: &Ty) -> Expr {
@@ -84,6 +84,57 @@ impl Check<'_> {
         self.passes.insert(func);
         self.stands.insert(func, Stands::Wraps);
         Expr::new(Kind::Closure(func), Ty::Fn(k), span)
+    }
+
+    pub(crate) fn through_numbers(
+        &mut self,
+        back: Back,
+        (own, ret): (&[Ty], &Ty),
+        given: &[Ty],
+        span: Span,
+    ) -> Back {
+        let mut pairs = given.iter().zip(own);
+        if pairs.all(|(given, own)| self.t.taken_as(given, own)) {
+            return back;
+        }
+        if let Back::Value(f) = back {
+            let k = self.t.fn_index(FnSig {
+                params: given.to_vec(),
+                ret: ret.clone(),
+                asy: false,
+            });
+            return Back::Value(self.passed_through(f, k));
+        }
+        let params: Vec<LocalId> = given.iter().map(|t| self.new_local(t.clone())).collect();
+        let args = params.iter().zip(given).zip(own);
+        let args = args.map(|((id, t), own)| {
+            let x = Expr::new(Kind::Local(*id), t.clone(), span);
+            self.convert(x, own)
+        });
+        let args: Vec<Expr> = args.collect();
+        let kind = match back {
+            Back::Named(Target::Func(f)) => Kind::Call(f, args),
+            Back::Named(Target::Host(h)) => Kind::Host(h, args),
+            Back::Inline(lam) => {
+                let lams = &mut self.f().lams;
+                lams.push(lam);
+                Kind::Inline(lams.len() - 1, args)
+            }
+            Back::Value(_) => unreachable!("a value is passed through above"),
+        };
+        let x = Expr::new(kind, ret.clone(), span);
+        let body = match ret {
+            Ty::Void => LamBody::Block(vec![Stmt {
+                kind: StmtKind::Expr(x),
+                span,
+            }]),
+            _ => LamBody::Value(x),
+        };
+        Back::Inline(Rc::new(Lam {
+            params,
+            ret: ret.clone(),
+            body,
+        }))
     }
 
     pub(crate) fn asked_as(&mut self, n: &str, h: HostId, k: usize, span: Span) -> FuncId {
