@@ -164,7 +164,8 @@ ready and throws in its `[result]` import.
     variables it sets (`check/loops.rs`); `check/cond.rs`
     reads conditions, `||`, `&&` and what each side of a test says, and
     `check/unclear.rs` refuses one that would take a `0` or empty text as
-    missing; every
+    missing, and `check/number_tests.rs` a `Number.isNaN` or `Number.isInteger`
+    of a number that may be missing; every
     refusal is a `fail` or `fail_fix` with its rule's id. A value that may be
     missing (`?.`, `?:`) has a type of its own there, `Nil::Missing` beside
     `Nil::Null` (`types.rs`), because `tsc` calls it `undefined`; in the wasm and
@@ -342,7 +343,10 @@ ready and throws in its `[result]` import.
     default and at last its constraint. `check/holes.rs` goes over an argument
     written as a list or an object that holds `[]` or `null` beside the
     parameter's type, so that its other parts tell the type arguments
-    (`Check::type_only` keeps the types of such a first look and undoes the rest). `check/params.rs` holds a generic's
+    (`Check::type_only` keeps the types of such a first look and undoes the rest).
+    A list or an object written as an argument is tried with the type that the
+    place asks for (`Check::placed_literal`), once for all the calls inside each
+    other (`Check::asking`). `check/params.rs` holds a generic's
     parameters (`Params`) with what each one `extends` and its default, and
     refuses a type argument that does not keep a constraint; one asked for while
     the declarations are still being read waits in `asks`. A generic body is
@@ -464,7 +468,9 @@ ready and throws in its `[result]` import.
     parentheses of its own. `Change::sure` is the `!` of `xs[0]! += 1`.
     `check/written.rs` finds the value that a name or `ROWS.a` was written as, so
     that rows of constants with whole numbers in one and fractions in another get
-    one type.
+    one type. `check/listed.rs` writes `Object.keys`, `values` and `entries` of a
+    module constant as a list of its fields, which it takes from the text of the
+    constant (`Check::constant_value`).
     `match_loops.rs` finds the loops over the matches of a pattern with `g` that
     `tsw fix` writes with `matchAll`. `check/echoes.rs` drops an error about a
     value that may be `null` where an earlier test of it has an error of its own.
@@ -1157,6 +1163,23 @@ that `crates/harness/package-lock.json` pins.
   `await` and a compaction, the place of a stop and the memory of a loop.
   `tests/corpus/constant_tables.ts` runs them against Node, and generated programs
   have them too (`crates/harness/src/generator/objects/keyed.rs`).
+- `crates/tsw/tests/constant_lists.rs`: `Object.keys`, `values` and `entries` of
+  a constant object, their types, the objects that are refused, a constant of
+  another file, and a field after a spread that has a type of its own.
+  `crates/tsw-host/tests/constant_lists.rs`: on wasmi and on wasmtime, such lists
+  to the host, in a kept function, after an `await` and a compaction, the place
+  of a stop and the memory of a loop. `tests/corpus/constant_lists.ts`,
+  `tests/corpus/constant_entries.ts` and `tests/corpus/spread_over.ts` run them
+  against Node, and generated programs have them too
+  (`crates/harness/src/generator/objects/keyed.rs`).
+- `crates/tsw/tests/same_meaning.rs`: the fixes of number tests, of a condition
+  on `x?.trim()` and of a method that may be left out keep what the program
+  means, what `{ ...doc, [key]: value }` and an empty record refuse in a generic,
+  and calls inside each other that do not fit. `crates/tsw-host/tests/field_updates.rs`:
+  on wasmi and on wasmtime, such updates in a kept function and sets of a union
+  after an `await` and a compaction, groups, the place of a stop and the memory
+  of a loop. `tests/corpus/placed_literals.ts` and
+  `tests/corpus/generic_updates.ts` run them against Node.
 - `crates/tsw/tests/generics.rs`: the errors of a generic that nothing uses, of
   a type argument outside its constraint and of defaults, the use that an error
   names, generic methods and generic functions inside others, what a part of a
@@ -1170,7 +1193,7 @@ that `crates/harness/package-lock.json` pins.
   object types (`crates/harness/src/generator/objects/generics.rs`).
 - `crates/tsw/tests/tuples.rs`: the errors of tuples, what a generic call
   finds from them, a list checked twice leaving no function behind, `as
-  const`, and no tuple at the host. `tests/corpus/tuples.ts` runs them against
+  const`, and one that crosses to the host. `tests/corpus/tuples.ts` runs them against
   Node, and generated object types have tuple fields.
 - `crates/tsw/tests/collections.rs`: the errors and fixes of `Map` and `Set`,
   what a key may be, constant ones and the size of a module that reads one.

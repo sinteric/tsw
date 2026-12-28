@@ -64,12 +64,14 @@ mod keyed;
 mod labels;
 mod left_out;
 mod library;
+mod listed;
 mod literal;
 mod loops;
 mod made;
 mod members;
 mod named;
 mod nested;
+mod number_tests;
 mod numbers;
 mod objects;
 mod objlit;
@@ -420,6 +422,7 @@ pub(crate) struct Check<'s> {
     pub(crate) field_values: HashMap<(usize, &'s str), &'s Expression<'s>>,
     pub(crate) read_from: HashMap<Span, &'s Expression<'s>>,
     pub(crate) trials: usize,
+    pub(crate) asking: bool,
     pub(crate) local_defaults: HashMap<SymbolId, Defaults<'s>>,
     pub(crate) gives: HashMap<FuncId, Fact>,
     pub(crate) done: Vec<Option<ir::Func>>,
@@ -561,6 +564,7 @@ impl<'s> Check<'s> {
             field_values: HashMap::new(),
             read_from: HashMap::new(),
             trials: 0,
+            asking: false,
             local_defaults: HashMap::new(),
             gives: HashMap::new(),
             done: vec![],

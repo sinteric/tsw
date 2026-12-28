@@ -10,9 +10,9 @@ use super::objlit::key_name;
 use super::widen::Origin;
 use super::{C, Check, fail};
 
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 
-fn value_in<'s>(e: &'s Expression<'s>) -> &'s Expression<'s> {
+pub(super) fn value_in<'s>(e: &'s Expression<'s>) -> &'s Expression<'s> {
     match unparen(e) {
         Expression::TSAsExpression(a) => const_inner(a).map_or(e, value_in),
         Expression::TSSatisfiesExpression(s) => value_in(&s.expression),
@@ -20,30 +20,47 @@ fn value_in<'s>(e: &'s Expression<'s>) -> &'s Expression<'s> {
     }
 }
 
-fn literal<'s>(e: &'s Expression<'s>) -> Option<&'s ObjectExpression<'s>> {
+pub(super) fn literal<'s>(e: &'s Expression<'s>) -> Option<&'s ObjectExpression<'s>> {
     match value_in(e) {
         Expression::ObjectExpression(o) => Some(o),
         _ => None,
     }
 }
 
-fn field_value<'s>(o: &'s ObjectExpression<'s>, name: &str) -> Option<&'s Expression<'s>> {
-    let mut values = o.properties.iter().rev().map_while(|p| match p {
-        ObjectPropertyKind::ObjectProperty(p) if !p.key.is_computed() => Some(p),
-        _ => None,
-    });
-    let own = values.find(|p| key_name(&p.key) == Some(name))?;
-    Some(&own.value)
-}
-
 impl<'s> Check<'s> {
-    fn value_written(&self, e: &'s Expression<'s>) -> &'s Expression<'s> {
+    pub(super) fn field_written(
+        &self,
+        o: &'s ObjectExpression<'s>,
+        name: &str,
+        depth: usize,
+    ) -> Option<&'s Expression<'s>> {
+        for p in o.properties.iter().rev() {
+            match p {
+                ObjectPropertyKind::ObjectProperty(p) if !p.key.is_computed() => {
+                    if key_name(&p.key) == Some(name) {
+                        return Some(&p.value);
+                    }
+                }
+                ObjectPropertyKind::SpreadProperty(s) if depth < MAX_DEPTH => {
+                    let from = literal(self.value_written(&s.argument))?;
+                    let value = self.field_written(from, name, depth + 1);
+                    if value.is_some() {
+                        return value;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    pub(crate) fn value_written(&self, e: &'s Expression<'s>) -> &'s Expression<'s> {
         let mut at = value_in(e);
         for _ in 0..MAX_DEPTH {
             let next = match at {
                 Expression::StaticMemberExpression(m) => {
                     let on = literal(self.value_written(&m.object));
-                    on.and_then(|on| field_value(on, m.property.name.as_str()))
+                    on.and_then(|on| self.field_written(on, m.property.name.as_str(), 0))
                 }
                 e => self
                     .named_origin(e)
@@ -77,7 +94,7 @@ impl<'s> Check<'s> {
 
     fn written_field(&self, e: &'s Expression<'s>, name: &str) -> Vec<Origin<'s>> {
         let whole = literal(self.value_written(e));
-        match whole.and_then(|o| field_value(o, name)) {
+        match whole.and_then(|o| self.field_written(o, name, 0)) {
             Some(value) => self.written_at(value),
             None => vec![Origin::of(e).field(name)],
         }
@@ -86,6 +103,15 @@ impl<'s> Check<'s> {
     pub(crate) fn widen_all(&mut self, from: &[Origin<'s>], have: &Ty, need: &Ty) -> bool {
         from.iter()
             .fold(false, |any, from| self.widen(from, have, need) | any)
+    }
+
+    fn same_fields(&self, a: &Ty, b: &Ty) -> bool {
+        let (Ty::Struct(a, _), Ty::Struct(b, _)) = (a.there(), b.there()) else {
+            return false;
+        };
+        let (from, to) = (self.t.fields(*a), self.t.fields(*b));
+        let there = |(name, _): &(String, Ty)| to.iter().any(|(n, _)| n == name);
+        self.t.plain_struct(*a) && from.len() == to.len() && from.iter().all(there)
     }
 
     pub(crate) fn one_type_for(
@@ -115,13 +141,22 @@ impl<'s> Check<'s> {
                 let all = all.iter().map(|x| self.assumed(&ty, x.span)).collect();
                 return Ok((all, ty));
             }
-            let parts = all.iter().map(|x| (x.ty.clone(), span)).collect();
-            self.one_type_of(parts, span)?;
+            let same = self.same_fields(&ty, &own);
+            if !same {
+                let parts = all.iter().map(|x| (x.ty.clone(), span)).collect();
+                self.one_type_of(parts, span)?;
+            }
+            let literals = [&ty, &own].map(|t| self.t.holds_literals(t));
+            let or = if same && literals[0] != literals[1] {
+                ", or write all of them in one way, with `as const` or without"
+            } else {
+                ""
+            };
             return fail(
                 span,
                 "key-of-object",
                 format!(
-                    "this may be {} or {}, which are not told apart: read each field by its name",
+                    "this may be {} or {}, which are not told apart: read each field by its name{or}",
                     self.name(&ty),
                     self.name(&x.ty)
                 ),

@@ -171,6 +171,10 @@ impl<'s> Check<'s> {
                 unreachable!("a key in brackets has a value")
             };
             let name = p.key.as_expression().expect("a key in brackets");
+            if let Some(want) = self.rigid_at(&ty, name, p.span)? {
+                self.expr_as(&p.value, &want)?;
+                continue;
+            }
             let Keys { key, names } = self.keys(&ty, name)?;
             let mut to: Option<Fact> = None;
             let mut fields = vec![];

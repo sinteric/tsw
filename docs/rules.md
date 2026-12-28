@@ -873,7 +873,8 @@ export function run(n: i64): i64 {
 
 An object type lists fields, each `name: Type`, and methods, each
 `name(a: T): Type`. A method is always there, has one signature and says its
-result. Keys that come while the program runs are a [record](#records), which
+result: a function that may be left out is a field, `merge?: (a: T) => Type`,
+and the fix writes `merge?(a: T): Type` so. Keys that come while the program runs are a [record](#records), which
 has no other fields.
 
 ```ts reject plain-fields
@@ -1388,7 +1389,9 @@ export function label(name: string, count: i64): string {
 A condition takes `0` and empty text as false, and `null` too. So a number or
 text that may be missing is compared with `null`, or given a value with `??`,
 and a `0` that is there counts as there. The fix does this. To take `0` or
-empty text as missing as well, write it: `(n ?? 0) !== 0`.
+empty text as missing as well, write it: `(n ?? 0) !== 0`. A condition on
+`name?.trim()` asks for text that is not empty, and the fix writes that:
+`(name != null && name.trim() !== "")`.
 
 ```ts reject zero-is-not-missing
 type Item = { stock: i64 | null; note?: string };
@@ -2345,6 +2348,13 @@ program at that place when it is not. `tsw fix` writes the `!` where the code
 needs the element, also behind a variable that holds one:
 `const [r, g] = parts;` and then `r! + g!`.
 
+`Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` test a number, so
+one that may be missing is tested first, and the fix keeps what the program
+means. Text that is no number gives `null` from `parseF64` and `parseI64`, not
+`NaN`: after `const v = parseF64(text)` the test `Number.isNaN(v)` is
+`v === null`, and `!Number.isInteger(v)` is
+`(v === null || !Number.isInteger(v))`.
+
 ```ts reject index-is-nullable
 export function second(n: i64): i64 {
   const xs: i64[] = [n, n + 1];
@@ -2988,8 +2998,9 @@ export function pixels(size: keyof typeof PIXELS): i64 {
   what an arrow gives: for `function find<V>(all: [string, V][], key:
   string)`, `find([["a", 1], ["b", 2]], "b")` and `find(rows.map((r) =>
   [r.id, r]), "x")` need no types written.
-- A tuple is not a list: it has no `map`, `for...of` or `...t`. It does not
-  cross to the host.
+- A tuple is not a list: it has no `map`, `for...of` or `...t`. It crosses to
+  the host as a tuple, see
+  [Values that cross to the host](#values-that-cross-to-the-host).
 
 ```ts example
 type Row = { id: string; count: i64 };
@@ -3368,6 +3379,11 @@ export async function run(n: i64): Promise<i64> {
   `for (const [key, v] of Object.entries(r))` goes through them. The order is
   that of TypeScript: keys that are whole numbers come first, from the
   smallest, then the others as they were put in.
+- The three also list the fields of a constant object, `const PLAN = { free: 0,
+  pro: 12 } as const` at the top of a file or one inside it, `PLANS.team`: its
+  fields are known when the program compiles. `Object.keys(PLAN)` is a
+  `("free" | "pro")[]`, `Object.values(PLAN)` a list of what the fields hold, and
+  `const ALL = Object.values(PLAN)` is a constant too.
 - `Object.fromEntries(pairs)` makes a `Record<string, V>` of a list or a
   `Map`, and `Object.groupBy(rows, (r) => r.kind)` a `Partial<Record<K, T[]>>`.
 - `Readonly<Record<string, i64>>` does not change. A module constant can be a
@@ -3398,12 +3414,36 @@ export function run(n: i64): string {
 }
 ```
 
+```ts example
+const PLANS = {
+  free: { price: 0, seats: 1 },
+  pro: { price: 9.5, seats: 5 },
+} as const;
+type Plan = keyof typeof PLANS;
+
+const NAMES = Object.keys(PLANS);
+
+export function cheapest(seats: i64): string {
+  let best: Plan | null = null;
+  for (const [plan, row] of Object.entries(PLANS)) {
+    if (row.seats >= seats && (best === null || row.price < PLANS[best].price)) {
+      best = plan;
+    }
+  }
+  const total = Object.values(PLANS).reduce((sum, row) => sum + row.price, 0);
+  return `${best ?? "none"} of ${NAMES.join("/")}, ${total} together`;
+}
+```
+
 ### `record-keys`
 
 The keys of a `Record` are strings, a string union or a union of whole numbers.
-For other keys use a `Map`, which keeps them as they are. `Object.keys` and the others take a
-record only: the fields of an object type are known when it is written, so
-name them.
+For other keys use a `Map`, which keeps them as they are.
+
+`Object.keys`, `values` and `entries` take a record or a module constant. Any
+other object may hold more fields than its type says, and so may a constant
+that is another one under a narrower type. There the list would not be what the
+type tells, so name the fields, or write the object as a `Record`.
 
 ```ts reject record-keys
 export function run(ids: i64[]): i64 {
@@ -7723,14 +7763,18 @@ export function f(): i64 {
   `first(xs)`. They come from the arguments first, then from the type that the
   result is given to, then from what an arrow function returns, then from the
   default, and at last from the constraint. `new` works the same way,
-  `new Stack<i64>()` or `new Node(x, null)`.
+  `new Stack<i64>()` or `new Node(x, null)`. A list or an object written as an
+  argument may also take the type of that place, so `new Set(["read"])` is a
+  `Set<Action>` where one is asked for, with `type Action = "read" | "edit"`.
 - A parameter that extends strings, numbers, booleans or `keyof T` takes a
   literal as its own type: with `K extends string`, `tag("a")` has `K` as
   `"a"`, and with `K extends keyof T`, `pick(row, "id")` gives a `T["id"]`.
 - With `x: T` and `k: K`, where `K extends keyof T`, `x[k]` reads a `T[K]` and
   `x[k] = v` sets one. `{ ...x, name: "b" }` of an `x: T` is a `T` again when
-  the constraint has a field `name` of that type, and so is
-  `{ ...x, ...changes }` with `changes: Partial<T>`.
+  the constraint has a field `name` of that type, and so are
+  `{ ...x, ...changes }` with `changes: Partial<T>` and `{ ...x, [k]: v }` with
+  `v: T[K]`. `{}` is a `Partial<T>`, and `{} as Record<K, V>` starts a record
+  whose keys, a `K extends string`, come while the program runs.
 - A type argument can be readonly, `Box<Readonly<Point>>`, and a parameter
   can be read through `Readonly<Box<T>>`, `readonly T[]` or
   `ReadonlyArray<T>`. A `T` taken from a readonly argument stays readonly:

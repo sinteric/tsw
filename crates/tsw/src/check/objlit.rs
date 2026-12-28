@@ -13,7 +13,7 @@ use super::flow::Fact;
 use super::generators::NAME_RULE;
 use super::objects::TAG_RULE;
 use super::why::unread;
-use super::{C, Check, fail};
+use super::{C, Check, Fail, fail};
 
 const SPREAD_RULE: &str = "object-spread";
 
@@ -217,7 +217,7 @@ impl<'s> Check<'s> {
         if let Some(t) = record {
             return self.record_literal(o, &t);
         }
-        if let Some(x) = self.rigid_object(o)? {
+        if let Some(x) = self.rigid_object(o, want)? {
             return Ok(x);
         }
         let given = o.properties.iter().rposition(|p| !worked_out(p));
@@ -791,12 +791,17 @@ impl<'s> Check<'s> {
 
     fn field_value(&mut self, f: &Prop<'s>, like: Option<&Ty>) -> C<Expr> {
         let hint = like.filter(|t| !self.t.holds_literals(t));
-        let x = self.expr(f.value, hint)?;
-        if let Some(t) = hint
-            && self.t.assignable(&x.ty, t)
-        {
-            return Ok(self.convert(x, t));
+        let as_before = hint.and_then(|t| {
+            self.tried(|s| {
+                let x = s.expr(f.value, hint)?;
+                let goes = s.t.assignable(&x.ty, t);
+                goes.then(|| s.convert(x, t)).ok_or(Fail::Told)
+            })
+        });
+        if let Some(x) = as_before {
+            return Ok(x);
         }
+        let x = self.expr(f.value, None)?;
         let x = self.own_type(x)?;
         Ok(match like {
             Some(t) if self.t.assignable(&x.ty, t) => self.convert(x, t),

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ir::{Expr, Kind, Lib, Moved, Part, Wait};
+use crate::ir::{Expr, Kind, Lib, Moved, Part, Piece, Wait};
 use crate::mixes::unfolded;
 use crate::types::Ty;
 use crate::typetab::Types;
@@ -83,6 +83,29 @@ fn whole_part(from: &Ty, to: &Ty) -> bool {
     }
 }
 
+fn listed(p: &Piece) -> Option<&Expr> {
+    let Piece::One(x) = p else {
+        return None;
+    };
+    match &x.kind {
+        Kind::Object(parts) => parts.iter().find_map(|p| match p {
+            Part::Field(_, x) => turned(x),
+            _ => None,
+        }),
+        _ => turned(x),
+    }
+}
+
+fn field_read(t: &Types, x: &Expr) -> Option<String> {
+    match &x.kind {
+        Kind::Field(on, i) if on.span == x.span => {
+            Some(t.fields(t.members(&on.ty)[0])[*i].0.clone())
+        }
+        Kind::Narrow(from, _) => field_read(t, from),
+        _ => None,
+    }
+}
+
 fn copied(t: &Types, from: &Ty, to: &Ty, pairs: &[Moved]) -> Vec<String> {
     let (a, b) = (t.fields(t.members(from)[0]), t.fields(t.members(to)[0]));
     let wider = pairs
@@ -110,6 +133,15 @@ pub(crate) fn note(t: &Types, x: &Expr, out: &mut Widenings) {
         Kind::Keyed(k) => {
             if let Some(from) = k.arms.iter().find_map(|(_, x)| turned(x)) {
                 add(from, Turn::Part);
+            }
+        }
+        Kind::Array(pieces) => {
+            for from in pieces.iter().filter_map(listed) {
+                if from.span != x.span
+                    && let Some(name) = field_read(t, from)
+                {
+                    add(from, Turn::Fields(vec![name]));
+                }
             }
         }
         Kind::Lib(Lib::Whole, from) => add(&from[0], Turn::Whole),

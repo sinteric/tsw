@@ -329,6 +329,28 @@ impl<'s> Check<'s> {
         Ok(Ty::Fn(k))
     }
 
+    fn optional_method<T>(&self, m: &'s TSMethodSignature<'s>, name: &str) -> C<T> {
+        let ret = m.return_type.as_ref();
+        let field = ret.filter(|_| m.type_parameters.is_none()).map(|ret| {
+            let takes = self.text(m.params.span);
+            let gives = self.text(ret.type_annotation.span());
+            let at = Span::new(m.span.start, ret.span.end);
+            (at, format!("{name}?: {takes} => {gives}"))
+        });
+        let write = match &field {
+            Some((_, field)) => field.clone(),
+            None => format!("{name}?: () => T"),
+        };
+        fail_fix(
+            m.span,
+            "plain-fields",
+            format!(
+                "a method is always there: for a function that may be left out write a field, `{write}`"
+            ),
+            field,
+        )
+    }
+
     fn method_type(&mut self, m: &'s TSMethodSignature<'s>) -> C<(&'s str, usize)> {
         let PropertyKey::StaticIdentifier(key) = &m.key else {
             return fail(
@@ -346,13 +368,7 @@ impl<'s> Check<'s> {
             );
         }
         if m.optional {
-            return fail(
-                m.span,
-                "plain-fields",
-                format!(
-                    "a method is always there: for a function that may be left out write a field, `{name}?: () => T`"
-                ),
-            );
+            return self.optional_method(m, name);
         }
         if m.type_parameters.is_some() {
             return fail(

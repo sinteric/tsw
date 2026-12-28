@@ -43,6 +43,9 @@ impl<'s> Check<'s> {
         if let Some(x) = self.whole_record(&a.expression, &want, a.span)? {
             return Ok(x);
         }
+        if self.any_record(&a.expression, &want) {
+            return Ok(Expr::new(Kind::Null, want, a.span));
+        }
         let hint = takes_hint(&a.expression).then_some(&want);
         let x = self.expr(&a.expression, hint)?;
         let (own, known) = want.clone().opened();

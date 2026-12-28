@@ -940,11 +940,11 @@ impl Printer<'_> {
             _ => "__wide(",
         });
         self.plain(e)?;
-        let fields = match turn {
-            Turn::Fields(fields) => &fields[..],
-            _ => &[],
-        };
-        for f in fields {
+        let fields = w.iter().filter_map(|w| match (&w.turn, turn) {
+            (Turn::Fields(fields), Turn::Fields(_)) => Some(fields),
+            _ => None,
+        });
+        for f in fields.flatten() {
             self.w(", ");
             self.w(&json_string(f));
         }
