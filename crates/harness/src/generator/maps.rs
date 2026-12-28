@@ -301,6 +301,7 @@ impl Gen<'_> {
                 let on = ["m", "s"][self.pick(2)];
                 self.line(d, &format!("{on}.clear();"));
             }
+            6 if self.pick(2) == 0 => self.firsts(d),
             6 | 7 => self.made(n, d),
             8 | 9 => self.repeat(d),
             _ => self.walk(n, d),
@@ -374,6 +375,39 @@ impl Gen<'_> {
         let k = self.key_of(n);
         self.line(d, &format!("{v}.delete({k});"));
         self.line(d, &format!("for (const k of {v}) out += ` ${{K}}`;"));
+    }
+
+    fn firsts(&mut self, d: usize) {
+        let (a, b) = (self.name("a"), self.name("b"));
+        let (map, set) = (self.some(true), self.some(false));
+        let (line, shown) = match self.pick(5) {
+            0 => (
+                format!("const [{a}, , {b}] = {map};"),
+                format!("${{{a}?.[1] ?? -1}} ${{{b}?.[1] ?? -1}}"),
+            ),
+            1 => (
+                format!("const [{a} = -1, ...{b}] = {map}.values();"),
+                format!("${{{a}}} ${{{b}.join()}}"),
+            ),
+            2 => (
+                format!("const {a} = {map}.values().next().value;"),
+                format!("${{{a} ?? -1}}"),
+            ),
+            3 => (
+                format!(
+                    "const {b} = {set}.entries();\n{}const [{a}] = {b};",
+                    "  ".repeat(d)
+                ),
+                format!("${{{a} == null}} ${{[...{b}].length}}"),
+            ),
+            _ => {
+                self.line(d, &format!("const [, ...{b}] = {set};"));
+                self.line(d, &format!("for (const k of {b}) out += ` ${{K}}`;"));
+                return;
+            }
+        };
+        self.line(d, &line);
+        self.line(d, &format!("out += ` {shown}`;"));
     }
 
     fn repeat(&mut self, d: usize) {

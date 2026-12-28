@@ -102,10 +102,20 @@ impl<'s> Check<'s> {
     }
 
     fn number_text(&mut self, name: &str, args: Vec<Expr>, span: Span) -> C<Expr> {
+        self.number_part(name, args, Ty::Str, span)
+    }
+
+    pub(crate) fn number_part(
+        &mut self,
+        name: &str,
+        args: Vec<Expr>,
+        gives: Ty,
+        span: Span,
+    ) -> C<Expr> {
         let name = self.library_fn("Number", name).expect("the text names it");
         let Target::Func(func) = self.inst_fn(name, vec![], span)? else {
             unreachable!("the library is part of the program")
         };
-        Ok(Expr::new(Kind::Call(func, args), Ty::Str, span))
+        Ok(Expr::new(Kind::Call(func, args), gives, span))
     }
 }

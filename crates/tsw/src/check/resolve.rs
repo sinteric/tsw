@@ -550,6 +550,9 @@ impl<'s> Check<'s> {
                     format!("duplicate field `{name}`"),
                 );
             }
+            if p.optional && self.in_library(p.span) && matches!(t, Ty::Null(..)) {
+                continue;
+            }
             let t = if p.optional {
                 self.left_out(t, name, p.span)?
             } else {

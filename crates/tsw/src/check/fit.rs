@@ -186,6 +186,9 @@ impl<'s> Check<'s> {
                 );
             }
             (t, w) if is_unknown(t) => (super::parts::RULE, self.unknown_as(w, self.text(span))),
+            (Ty::Null(_, _), Ty::Places) => {
+                (MAY_BE_NULL, format!(" ({})", self.how_to_check(t, span)))
+            }
             (Ty::Null(inner, _), w) if self.t.assignable(inner, w) => (
                 MAY_BE_NULL,
                 format!(

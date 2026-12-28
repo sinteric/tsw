@@ -299,6 +299,21 @@ impl<'s> Check<'s> {
         })
     }
 
+    fn source_list(
+        &mut self,
+        from: From<'s>,
+        most: Option<usize>,
+        out: &mut Vec<Stmt>,
+    ) -> C<Source<'s>> {
+        let x = self.apparent(from.x);
+        let text = matches!(x.ty, Ty::Str | Ty::Lits(_));
+        if !text && !self.walkable(&x.ty) && !self.has_walk(&x.ty) {
+            return self.source(From { x, ..from }, out);
+        }
+        let x = self.first_listed(x, most)?;
+        self.source(From::value(x, None), out)
+    }
+
     fn bind_fields(
         &mut self,
         op: &'s ObjectPattern<'s>,
@@ -326,7 +341,8 @@ impl<'s> Check<'s> {
         holds: Holds,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out)?;
+        let most = ap.rest.is_none().then_some(ap.elements.len());
+        let src = self.source_list(from, most, out)?;
         self.is_list(&src.ty, ap.rest.as_ref().map(|r| r.span), ap.span)?;
         for (i, el) in ap.elements.iter().enumerate() {
             let (p, or) = match el {
@@ -360,13 +376,10 @@ impl<'s> Check<'s> {
             Ty::Array(..) => Ok(()),
             t if self.patterned(t) == Some(MATCH) => Ok(()),
             t => {
-                let mut say = format!(
+                let say = format!(
                     "`[ ... ]` takes elements from an array, not {}",
                     self.name(t)
                 );
-                if self.walkable(t) || self.has_walk(t) {
-                    say += ": take them from a list of it, `[...x]`";
-                }
                 fail(span, RULE, say)
             }
         }
@@ -615,7 +628,8 @@ impl<'s> Check<'s> {
         from: From<'s>,
         out: &mut Vec<Stmt>,
     ) -> C<()> {
-        let src = self.source(from, out)?;
+        let most = t.rest.is_none().then_some(t.elements.len());
+        let src = self.source_list(from, most, out)?;
         self.is_list(&src.ty, t.rest.as_ref().map(|r| r.span), t.span)?;
         for (i, el) in t.elements.iter().enumerate() {
             if let Some((to, or)) = target_of(el) {

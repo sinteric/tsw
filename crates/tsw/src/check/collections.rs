@@ -244,11 +244,13 @@ impl<'s> Check<'s> {
         )
     }
 
-    pub(crate) fn walked_list(&mut self, x: Expr) -> C<Expr> {
+    pub(crate) fn walked_list(&mut self, x: Expr, most: Option<usize>) -> C<Expr> {
         let span = x.span;
         let walk = self.walked(x)?.expect("a collection or its iterator");
         let own = self.t.own(&walk.ty).expect("an iterator");
-        self.part_of(&own, "_list", vec![walk], span)
+        let most = Kind::Int(most.map_or(-1, |n| n as i128));
+        let most = Expr::new(most, Ty::I64, span);
+        self.part_of(&own, "_list", vec![walk, most], span)
     }
 
     pub(crate) fn own_size(&mut self, on: Expr, span: Span) -> C<Expr> {

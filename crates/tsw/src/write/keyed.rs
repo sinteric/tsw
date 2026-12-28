@@ -37,6 +37,9 @@ impl<'c> Out<'c> {
     }
 
     fn key_ids(&self, key: &Expr) -> Vec<i32> {
+        if key.ty == Ty::Bool {
+            return vec![0, 1];
+        }
         let set = key.ty.plain_lits().expect("a key names a field");
         self.set_ids(set)
     }

@@ -189,13 +189,12 @@ export function run(): void {
 }
 
 #[test]
-fn it_is_made_with_new_and_not_taken_apart() {
+fn it_is_made_with_new_and_not_spread_into_an_object() {
     let src = body(
         "  const a: Map<string, i64> = {};
   const b: Set<i64> = { size: 1 };
   const m = new Map<string, i64>();
-  const c = { ...m };
-  const [d] = m;",
+  const c = { ...m };",
     );
     assert_eq!(
         errors(&src),
@@ -203,7 +202,6 @@ fn it_is_made_with_new_and_not_taken_apart() {
             "2:31 new-for-classes",
             "3:23 new-for-classes",
             "5:18 object-spread",
-            "6:9 destructure-names",
         ]
     );
 }

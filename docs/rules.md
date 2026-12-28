@@ -127,9 +127,8 @@ below the code's `###` heading, and their errors carry the code above.
   JavaScript does: it rounds the exact value of `x` half up, so
   `(1.005).toFixed(2)` gives `"1.00"`, because `1.005` is stored a little
   below it.
-  `n` is a number from 0 to 28 written in the code, or a `Places` (see
-  [`to-fixed-literal`](#to-fixed-literal)), and every digit is exact:
-  `(0.1).toFixed(20)` is `"0.10000000000000000555"`. A value of `1e21` or
+  `n` is from 0 to 28 (see [`to-fixed-digits`](#to-fixed-digits)), and every
+  digit is exact: `(0.1).toFixed(20)` is `"0.10000000000000000555"`. A value of `1e21` or
   more is written as `${x}` would write it.
 - Arrays: `T[]`. `a.push(x)`, `a.length`, `a[i]` gives `T | null`, so write
   `a[i] ?? 0`. An array of a number type keeps each element at its own size,
@@ -445,7 +444,10 @@ export function label(x: f32): string {
 ### `to-fixed-digits`
 
 `toFixed` takes one count of digits, from 0 to 28 on an `f64` and on a
-`decimal`: as many as a decimal holds.
+`decimal`: as many as a decimal holds. One written in the code outside that
+range is an error. One that the program works out, `x.toFixed(digits)`, stops
+the program when it is outside. To go on instead, check it with `places(n)`,
+which gives `Places | null`: `toFixed` with a `Places` never stops.
 
 ```ts reject to-fixed-digits
 export function long(x: f64): string {
@@ -493,33 +495,6 @@ export function price(x: number): string {
 ```ts fix number-text-without-locale
 export function price(x: number): string {
   return x.toFixed(2);
-}
-```
-
-### `to-fixed-literal`
-
-`toFixed` takes its count of digits as a number from 0 to 28 written in the
-code, or as a `Places`, on an `f64` and on a `decimal` alike, so the compiler
-checks it and the program never stops on it. To pick the count while running,
-check it once with `places(n)`, which gives `Places | null`, and handle
-`null`.
-
-```ts reject to-fixed-literal
-export function price(cents: i64, whole: boolean): string {
-  const d = toDecimal(cents).div(decimal("100"));
-  const n = whole ? 0 : 2;
-  return d.toFixed(n);
-}
-```
-
-```ts fix to-fixed-literal
-export function price(cents: i64, whole: boolean): string {
-  const d = toDecimal(cents).div(decimal("100"));
-  const p = places(whole ? 0 : 2);
-  if (p === null) {
-    return "";
-  }
-  return d.toFixed(p);
 }
 ```
 
@@ -2004,8 +1979,8 @@ the point. It gives the same results as Rust's `rust_decimal`, except that
 - `a.toFixed(n)` writes the decimal as a string with exactly `n` digits after
   the point: it rounds half to even as `round(n)` does, then adds zeros.
   `decimal("2").toFixed(2)` is `"2.00"`, `decimal("2.345").toFixed(2)` is
-  `"2.34"` and `decimal("-0.001").toFixed(2)` is `"0.00"`. `n` is a number
-  from 0 to 28 written in the code, or a `Places`, as for an `f64`.
+  `"2.34"` and `decimal("-0.001").toFixed(2)` is `"0.00"`. `n` is
+  from 0 to 28, as for an `f64`.
   Show money with `toFixed(2)`; `toString` shows the digits the number has.
   In `rust_decimal` the same text is `round_dp(n)` followed by `rescale(n)`;
   `format!("{:.2}", d)` cuts digits instead of rounding them.
@@ -2889,7 +2864,8 @@ export function hex(text: string): boolean {
   Members are written in place, named, or unions themselves.
 - A test of that field says which member it is, in `if`, `? :`, `&&` and
   `switch`, as in TypeScript. Before a test, a field that every member has can
-  be read. It can be set when it has the same type in all of them.
+  be read: with another type in each, `string` in one and `i64` in another, it
+  is a `string | i64`. It can be set when it has the same type in all of them.
 - A member goes where the union is asked, and so does a union with fewer
   members.
 - `{ ...a, x: 1 }` is a new object with the fields of `a` and `x`, and
@@ -3097,6 +3073,10 @@ export function pick(i: i64): i64 {
   What is put in during a loop is seen by it, and what is taken out is not.
   `m.values()` gives an iterator, whose `next()` is `{ done: false; value }`
   or `{ done: true }`: it has no `map`, so make a list first.
+- `const [oldest] = m` takes the first entry of a map, `const [first] = s` the
+  first value of a set and `m.keys().next().value` the first key, each `null`
+  when there is none. None of them goes over the rest. Where the values may be
+  `null` themselves, test `done` before `value` is read.
 - `ReadonlyMap<K, V>` and `ReadonlySet<T>` have only what reads, and take a
   `Map` and a `Set` too.
 - A module constant can be one: `const STOP = new Set(["the", "a"])`. It is
@@ -3173,7 +3153,9 @@ export function count(days: string[]): i64 {
   every generator around the one that gave it, so over a deep tree with many
   values a plain function that fills a list is faster.
 - `for (const x of g)`, `[...g]`, `Array.from(g)` and `new Set(g)` go over
-  one, and `g.next()` gives `{ done: false; value }` or `{ done: true }`.
+  one, `const [first] = g` takes its first value, and `g.next()` gives
+  `{ done: false; value }` or `{ done: true }`, whose `value` is `T | null`
+  before a test.
   Each goes on from where the last one stopped. For a method of a list, make
   a list first, `[...g].map(...)`.
 - Nothing in a generator runs until the first value is asked for, and a
@@ -3732,6 +3714,9 @@ export function shown(n: i64): string {
   `"string"`, `"number"` for every number type, `"boolean"`, `"function"` and
   `"object"` for the rest and for `null`, and `"undefined"` for what is
   missing. A `switch (typeof v)` has a case for each kind that `v` may be.
+- In a generic, `typeof next === "function"` tells a function from a `T` that
+  extends an object type, and from a `Partial<T>` of any `T`:
+  `typeof next === "function" ? next(state) : next`.
 - `Array.isArray(v)` tells a list from the rest, and `v instanceof Box` what
   `new Box(...)` made, a `Map`, a `Set`, a date or an object of the host.
 - `===` works between a union and one of its kinds: `size === "auto"`, after
@@ -4318,6 +4303,10 @@ export function widen(n: i64): i64 {
   array. On a list written in place, `const [a, b] = [n, "x"]`, each name
   takes its own value and type, and so do the names of a
   [tuple](#tuples), `const [key, count] = pair`.
+- `const [a, b] = x` takes the first values of anything that a loop goes over:
+  a text gives its characters, a map its entries, and a set, an iterator, a
+  generator and the matches of a pattern what they hold. It asks for as many
+  as it names and no more, and a generator ends there, as in JavaScript.
 - Patterns nest, `const { from: { x }, tags: [tag] } = line`, and also stand
   in a parameter, `function area({ w, h }: Size)`, in an arrow,
   `ps.map(({ x }) => x)`, and in a loop, `for (const { x, y } of ps)`.
@@ -4380,7 +4369,8 @@ export function run(n: i64): i64 {
 
 ### `destructure-names`
 
-A pattern names fields of an object, or elements of an array from its start.
+A pattern names fields of an object, or the first values of a list or of
+anything else that a loop goes over.
 A field takes a default when it may be left out, `limit?: i64`. A field that
 is always there takes none, and one that may be `null` is read with `??`,
 because a default does not stand in for `null`.

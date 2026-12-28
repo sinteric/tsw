@@ -188,19 +188,12 @@ impl<'s> Check<'s> {
                 "`toFixed` keeps 0 to 28 digits after the point",
             );
         }
-        let x = self.expr(a, None)?;
-        if x.ty == Ty::Places {
-            return Ok(x);
+        let given = self.tried(|s| s.expr(a, None));
+        if given.is_some_and(|x| x.ty == Ty::Places || x.ty == Ty::Places.or_null()) {
+            return self.expr_as(a, &Ty::Places);
         }
-        let msg = if x.ty == Ty::Places.or_null() {
-            format!(
-                "{} may be null: check it with `=== null` first, then pass the `Places`",
-                self.name(&x.ty)
-            )
-        } else {
-            "`toFixed` needs its count of digits as a number from 0 to 28, like `x.toFixed(2)`, or as a `Places`: check a computed count once with `places(n)`, which gives `Places | null`".to_owned()
-        };
-        fail(a.span(), "to-fixed-literal", msg)
+        let count = self.place_as(a)?;
+        self.number_part("toFixed$count", vec![count], Ty::Places, span)
     }
 
     pub(crate) fn places_call(

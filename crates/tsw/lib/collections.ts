@@ -36,7 +36,7 @@ type tsw$Numbered<T> = { list: readonly T[]; at: i64 };
 
 type tsw$Generator<T> = { at: i64; code: i64; held: T; closing: boolean };
 
-type tsw$Next<T> = { done: false; value: T } | { done: true };
+type tsw$Next<T> = { done: false; value: T } | { done: true; value?: T };
 
 function tsw$table<K>(walked: boolean): tsw$Table<K> {
   return {
@@ -240,9 +240,9 @@ function tsw$Keys$_item<K>(c: tsw$Keys<K>): K {
   return tsw$at(c.table.keys, c.at - 1);
 }
 
-function tsw$Keys$_list<K>(c: tsw$Keys<K>): K[] {
+function tsw$Keys$_list<K>(c: tsw$Keys<K>, most: i64): K[] {
   const out: K[] = [];
-  while (tsw$step<K>(c)) {
+  while (out.length !== most && tsw$step<K>(c)) {
     out.push(tsw$Keys$_item(c));
   }
   return out;
@@ -256,9 +256,9 @@ function tsw$Values$_item<K, V>(c: tsw$Values<K, V>): V {
   return tsw$at(c.from.held, c.at - 1);
 }
 
-function tsw$Values$_list<K, V>(c: tsw$Values<K, V>): V[] {
+function tsw$Values$_list<K, V>(c: tsw$Values<K, V>, most: i64): V[] {
   const out: V[] = [];
-  while (tsw$step<K>(c)) {
+  while (out.length !== most && tsw$step<K>(c)) {
     out.push(tsw$Values$_item(c));
   }
   return out;
@@ -280,9 +280,9 @@ function tsw$Entries$_item<K, V>(c: tsw$Entries<K, V>): [K, V] {
   return [tsw$Entries$_first(c), tsw$Entries$_second(c)];
 }
 
-function tsw$Entries$_list<K, V>(c: tsw$Entries<K, V>): [K, V][] {
+function tsw$Entries$_list<K, V>(c: tsw$Entries<K, V>, most: i64): [K, V][] {
   const out: [K, V][] = [];
-  while (tsw$step<K>(c)) {
+  while (out.length !== most && tsw$step<K>(c)) {
     out.push(tsw$Entries$_item(c));
   }
   return out;
@@ -305,9 +305,9 @@ function tsw$Twice$_item<K>(c: tsw$Twice<K>): [K, K] {
   return [k, k];
 }
 
-function tsw$Twice$_list<K>(c: tsw$Twice<K>): [K, K][] {
+function tsw$Twice$_list<K>(c: tsw$Twice<K>, most: i64): [K, K][] {
   const out: [K, K][] = [];
-  while (tsw$step<K>(c)) {
+  while (out.length !== most && tsw$step<K>(c)) {
     out.push(tsw$Twice$_item(c));
   }
   return out;
@@ -330,10 +330,13 @@ function tsw$Generator$_item<T>(c: tsw$Generator<T>): T {
   return c.held;
 }
 
-function tsw$Generator$_list<T>(c: tsw$Generator<T>): T[] {
+function tsw$Generator$_list<T>(c: tsw$Generator<T>, most: i64): T[] {
   const out: T[] = [];
-  while (tsw$Generator$_step(c)) {
+  while (out.length !== most && tsw$Generator$_step(c)) {
     out.push(c.held);
+  }
+  if (most >= 0) {
+    tsw$Generator$_close(c);
   }
   return out;
 }
@@ -361,9 +364,9 @@ function tsw$Items$_item<T>(c: tsw$Items<T>): T {
   return tsw$at(c.list, c.at - 1);
 }
 
-function tsw$Items$_list<T>(c: tsw$Items<T>): T[] {
+function tsw$Items$_list<T>(c: tsw$Items<T>, most: i64): T[] {
   const out: T[] = [];
-  while (tsw$Items$_step(c)) {
+  while (out.length !== most && tsw$Items$_step(c)) {
     out.push(tsw$Items$_item(c));
   }
   return out;
@@ -383,9 +386,9 @@ function tsw$Places$_item<T>(c: tsw$Places<T>): i64 {
   return c.at - 1;
 }
 
-function tsw$Places$_list<T>(c: tsw$Places<T>): i64[] {
+function tsw$Places$_list<T>(c: tsw$Places<T>, most: i64): i64[] {
   const out: i64[] = [];
-  while (tsw$Places$_step(c)) {
+  while (out.length !== most && tsw$Places$_step(c)) {
     out.push(tsw$Places$_item(c));
   }
   return out;
@@ -413,9 +416,9 @@ function tsw$Numbered$_item<T>(c: tsw$Numbered<T>): [i64, T] {
   return [c.at - 1, tsw$at(c.list, c.at - 1)];
 }
 
-function tsw$Numbered$_list<T>(c: tsw$Numbered<T>): [i64, T][] {
+function tsw$Numbered$_list<T>(c: tsw$Numbered<T>, most: i64): [i64, T][] {
   const out: [i64, T][] = [];
-  while (tsw$Numbered$_step(c)) {
+  while (out.length !== most && tsw$Numbered$_step(c)) {
     out.push(tsw$Numbered$_item(c));
   }
   return out;

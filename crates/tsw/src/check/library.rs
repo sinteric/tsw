@@ -280,10 +280,14 @@ impl<'s> Check<'s> {
     }
 
     pub(crate) fn listed(&mut self, x: Expr) -> C<Expr> {
+        self.first_listed(x, None)
+    }
+
+    pub(crate) fn first_listed(&mut self, x: Expr, most: Option<usize>) -> C<Expr> {
         let x = self.own_walk(x)?;
         match x.ty {
             Ty::Str | Ty::Lits(_) => self.characters_of(x),
-            _ if self.walkable(&x.ty) => self.walked_list(x),
+            _ if self.walkable(&x.ty) => self.walked_list(x, most),
             _ if self.t.record(&x.ty).is_some() => self.no_list(&x, "entries"),
             _ => Ok(x),
         }

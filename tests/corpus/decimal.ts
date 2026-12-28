@@ -55,6 +55,11 @@ export function fixed(n: i64): string {
   return `${x.toFixed(0)} ${x.toFixed(2)} ${x.neg().toFixed(3)} ${x.toFixed(28)} ${toDecimal(n).toFixed(2)} ${toDecimal(n).add(pad).toFixed(0)}`;
 }
 
+export function fixedTo(n: i64, k: i64): string {
+  const x = toDecimal(n).div(decimal("8"));
+  return `${x.toFixed(k % 2 === 0 ? 0 : 2)} ${x.toFixed(k)}`;
+}
+
 export function fixedAt(n: i64, k: i64): string {
   const x = toDecimal(n).div(decimal("8"));
   const p = places(k);

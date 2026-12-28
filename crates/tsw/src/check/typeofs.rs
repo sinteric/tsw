@@ -56,6 +56,9 @@ impl Types {
         let t = &unfolded(t);
         let none = t.nil().map(none_word);
         self.only(t, &|part| match part {
+            Some(t @ Ty::Param(p)) if self.made_object(*p) => {
+                (words.contains(&"object") == kept).then(|| t.clone())
+            }
             Some(t @ Ty::Param(_)) => Some(match words {
                 [word] if kept => typeof_part(word).unwrap_or_else(|| t.clone()),
                 _ => t.clone(),
@@ -73,8 +76,9 @@ impl Types {
             .iter()
             .any(|t| self.sort(t) == Some(Sort::List));
         self.only(t, &|part| {
-            if let Some(t @ Ty::Param(_)) = part {
-                return (!kept || !listed).then(|| t.clone());
+            if let Some(t @ Ty::Param(p)) = part {
+                let may = !listed && !self.made_object(*p);
+                return (!kept || may).then(|| t.clone());
             }
             let list = part.is_some_and(|t| self.sort(t) == Some(Sort::List));
             (list == kept).then(|| part.cloned().unwrap_or(Ty::NullLit))

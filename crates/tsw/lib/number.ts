@@ -291,6 +291,12 @@ function tsw$Number$toExponential$short(text: string): string {
   return minus ? "-" + shown : shown;
 }
 
+function tsw$Number$toFixed$count(n: i64): Places {
+  const count = places(n);
+  assert(count !== null);
+  return count;
+}
+
 function tsw$Number$toPrecision(x: number, count: i64): string {
   assert(count >= 1 && count <= 100);
   if (x - x !== 0) {
