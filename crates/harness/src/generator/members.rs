@@ -14,6 +14,7 @@ struct Class {
     name: String,
     closed: bool,
     walks: bool,
+    says: bool,
     fields: Vec<String>,
     gets: Vec<String>,
     sets: Vec<String>,
@@ -129,6 +130,7 @@ impl Gen<'_> {
             name: format!("C{k}"),
             closed: self.pick(3) == 0,
             walks: self.pick(2) == 0,
+            says: self.pick(2) == 0,
             ..Class::default()
         };
         self.set.clear();
@@ -185,6 +187,14 @@ impl Gen<'_> {
         self.asked();
         if self.class.walks {
             self.walk();
+        }
+        if self.class.says {
+            let reads = self.inside();
+            let gives = self.number(&reads, 2);
+            let _ = write!(
+                self.out,
+                "\n  toString(): string {{\n    return `<${{{gives}}}>`;\n  }}\n"
+            );
         }
         self.out.push_str("}\n\n");
     }
@@ -367,13 +377,16 @@ impl Gen<'_> {
 
     fn method(&mut self, i: usize) {
         let shared = self.pick(3) == 0;
+        let held = !shared && self.pick(3) == 0;
         let hidden = if self.pick(4) == 0 { "#" } else { "" };
         let name = format!("{hidden}m{i}");
         let class = self.class.name.clone();
-        let (on, first) = if shared {
-            ("on", format!("static {name}(on: {class}, n: i64)"))
+        let (on, first, last) = if shared {
+            ("on", format!("static {name}(on: {class}, n: i64): i64"), "")
+        } else if held {
+            ("this", format!("{name} = (n: i64): i64 =>"), ";")
         } else {
-            ("this", format!("{name}(n: i64)"))
+            ("this", format!("{name}(n: i64): i64"), "")
         };
         let mut reads: Vec<String> = self.inside();
         for r in &mut reads {
@@ -391,7 +404,7 @@ impl Gen<'_> {
         let gives = self.number(&reads, 2);
         let _ = write!(
             self.out,
-            "\n  {first}: i64 {{\n{changed}{block}    return {gives};\n  }}\n"
+            "\n  {first} {{\n{changed}{block}    return {gives};\n  }}{last}\n"
         );
         self.class.methods.push(if shared {
             format!("{class}.{name}(@, 3)")
@@ -433,6 +446,10 @@ impl Gen<'_> {
             let _ = writeln!(self.out, "{block}  out += `${{{shown}}} `;");
             if self.class.walks && self.pick(2) == 0 {
                 self.walked(on, &to, &reads);
+            }
+            if self.class.says && self.pick(2) == 0 {
+                let shown = ["`${a} `", "[a, b].join()", "`${i % 2 === 0 ? b : 0}`"][self.pick(3)];
+                let _ = writeln!(self.out, "  out += {shown};");
             }
         }
         self.out.push_str("  return out;\n}\n\n");

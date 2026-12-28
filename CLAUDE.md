@@ -207,7 +207,10 @@ ready and throws in its `[result]` import.
     an arrow function, for every program. `lower/properties.rs` makes a
     constructor's parameter with `readonly`, `private` or `public` a field of the
     class and a statement that sets it. `check/field_types.rs` finds the type of
-    a field that writes none from the value it starts with. A getter or a setter is a method named `get area` or
+    a field that writes none from the value it starts with. A field that holds an
+    arrow is a function value made in the constructor, which holds the object
+    (`find_this` in `check/values.rs`); one without a written result is in
+    `Types::untyped_arrows` until its body is checked. A getter or a setter is a method named `get area` or
     `set area`, which `check/accessors.rs` calls where the name is read or set.
     A method that an object type asks for is a field of type `Ty::Method`, a
     function value in an object made by a literal and nothing in a class
@@ -223,6 +226,11 @@ ready and throws in its `[result]` import.
     a boolean. `check/destructure.rs` checks patterns: an array pattern over
     anything but a list first makes a list of as many values as it names
     (`Check::source_list`).
+    `check/words.rs` writes a value as text, an object with the method
+    `toString(): string` by a call of it, and `check/flats.rs` checks what the
+    function of `flatMap` gives, a list or one value (`Flat`), in each part of a
+    conditional by itself. `lower/taken.rs` writes a function of the language that
+    is used as a value, `xs.map(Math.round)`, as an arrow that calls it.
     `check/spreads.rs` checks a spread that gives its fields only sometimes,
     `...(note && { note })`. `Check::this_type` is the class that `this` names
     as a type.
@@ -447,7 +455,7 @@ ready and throws in its `[result]` import.
     label is `StmtKind::Leave`, which leaves a `StmtKind::Part`, the whole of the
     labelled statement or one round of its loop.
     `Promise.all` is `Wait::All`: `check/together.rs` checks the list or the
-    `map` of calls and makes each one a `Kind::Begin`, which starts an async
+    `map` or `Array.from` of calls and makes each one a `Kind::Begin`, which starts an async
     function and gives its frame as a `tsw$Call`; `lib/together.ts` holds the
     calls of a group, the answers asked for and the queue of the calls that go
     on next, in the order in which JavaScript runs them, and
@@ -456,7 +464,7 @@ ready and throws in its `[result]` import.
     frame of such a program starts with the fields of a `tsw$Call`; a program
     without `Promise.all` has none of this. A function that only passes a call
     on (`Check::passes`) takes no turn in the queue. `lower/together.rs`
-    makes `(x) => load(x)` in the `map` an async arrow and puts a `Promise.all`
+    makes `(x) => load(x)` in the `map` or the `Array.from` an async arrow and puts a `Promise.all`
     inside another one into an async function of its own.
     An arrow that only passes an async call on, `() => load(1)`, is a
     `Code::Passed` where an async function is wanted (`check/infer.rs`).
@@ -1037,7 +1045,7 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/assigned_values*.ts` and `tests/corpus/changes_in_a_row.ts` run them against Node, and generated
   programs have them in every kind of expression.
 - `crates/tsw/tests/always_there.rs`: the `!` that `tsw fix` writes after a list
-  element and after a variable that holds one, for each kind of use, and where it
+  element, a value read from a `Record` and after a variable that holds one, for each kind of use, and where it
   writes none. `crates/tsw-host/tests/always_there.rs`: on wasmi and on wasmtime,
   a program with these marks and the place where a missing element stops it.
 - `crates/tsw/tests/type_operators.rs`: values against a type made from another
@@ -1125,6 +1133,18 @@ that `crates/harness/package-lock.json` pins.
   `tests/corpus/passed_calls.ts`, `tests/corpus/as_const_parts.ts`,
   `tests/corpus/spread_when.ts` and `tests/corpus/this_type.ts` run them against
   Node.
+- `crates/tsw/tests/field_arrows.rs`: class fields that hold arrow functions, with
+  and without a written type, a field read before it is set, and what a function
+  for the host refuses. `crates/tsw-host/tests/field_arrows.rs`: on wasmi and on
+  wasmtime, such objects after an `await` and a compaction, the stop when one goes
+  to the host, the memory of a loop and the place of a stop in one.
+  `crates/tsw/tests/own_text.rs`: which objects are written as text, in a template
+  and by `join`. `crates/tsw/tests/taken_names.rs`: the functions of the language
+  that may be used as a value and those that may not. `tests/corpus/field_arrows.ts`,
+  `tests/corpus/own_texts.ts`, `tests/corpus/flat_values.ts`,
+  `tests/corpus/math_values.ts`, `tests/corpus/list_from.ts` and
+  `tests/corpus/together_from.ts` run them against Node, and generated programs
+  use them too.
 - `crates/tsw/tests/found_types.rs`: type arguments found beside an empty list or
   a `null` and in calls inside each other, `void`, `never` and `object` as type
   arguments, constants that hold functions, lists of texts that sort by

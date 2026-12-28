@@ -1118,7 +1118,7 @@ impl<'s> Check<'s> {
                 && let Some(ta) = &p.type_annotation
                 && let Some(i) = self.t.field_named(*st, k.name.as_str())
             {
-                let field = Fact::bare(self.t.fields(*st)[i].1.clone());
+                let field = Fact::bare(self.t.field(*st, i).1.clone());
                 self.unify(&ta.type_annotation, &field, params, binds, span)?;
             }
         }

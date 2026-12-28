@@ -58,7 +58,7 @@ impl<'s> Check<'s> {
         }
         let mut ty = None;
         for (i, p) in ids.iter().zip(&at) {
-            let own = p.map(|p| self.t.fields(*i)[p].1.clone());
+            let own = p.map(|p| self.t.field(*i, p).1.clone());
             ty = match (own, ty) {
                 (None, _) => return self.not_in_all(ot, name, span),
                 (own, None) => own,
@@ -248,7 +248,10 @@ impl<'s> Check<'s> {
         }
         let name = m.property.name.as_str();
         let me = self.this_value(t.span)?;
-        if self.has_method(&me.ty, name) || self.has_accessor(&me.ty, name) {
+        if self.has_method(&me.ty, name)
+            || self.has_accessor(&me.ty, name)
+            || self.fr().runs_whole.contains(&name)
+        {
             self.this_ready(t.span)?;
         }
         if self.fr().flow.is_unset(name) {

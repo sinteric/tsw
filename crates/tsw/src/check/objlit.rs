@@ -416,7 +416,7 @@ impl<'s> Check<'s> {
                     if self.t.left_out(st, p) {
                         self.not_undefined(f)?;
                     }
-                    let want = match &self.t.fields(st)[p].1 {
+                    let want = match &self.t.field(st, p).1 {
                         Ty::Method(k) => Ty::Fn(*k),
                         t => part(t, ro),
                     };
@@ -642,7 +642,7 @@ impl<'s> Check<'s> {
 
     fn given_type(&self, c: &Copied, name: &str) -> Ty {
         let p = self.t.field_named(c.st, name).expect("the spread has it");
-        let ty = &self.t.fields(c.st)[p].1;
+        let ty = &self.t.field(c.st, p).1;
         part(ty, c.ro)
     }
 
@@ -678,7 +678,7 @@ impl<'s> Check<'s> {
             let Fact { ty, known } = self.united(&items, &values, &from, &n)?;
             if let Some(b) = base {
                 let p = self.t.field_named(b, &n).expect("the base has every name");
-                let own = &self.t.fields(b)[p].1;
+                let own = &self.t.field(b, p).1;
                 let spread = matches!(items[from[0]], Item::Spread(_));
                 keeps &= ty == *own || spread && ty == own.deep();
                 keeps &= self.t.field_known(b, p) == known.as_ref();

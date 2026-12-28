@@ -66,7 +66,7 @@ impl Check<'_> {
     }
 
     fn field_apart(&self, from: (usize, Ro), to: (usize, Ro), j: usize) -> Option<String> {
-        let (name, want) = &self.t.fields(to.0)[j];
+        let (name, want) = &self.t.field(to.0, j);
         let shown = |(st, r): (usize, Ro)| self.name(&Ty::Struct(st, r));
         if let Ty::Method(k) = want {
             return self.method_apart(from, name, *k);
@@ -93,7 +93,7 @@ impl Check<'_> {
                 ),
             });
         };
-        let own = &self.t.fields(from.0)[i].1;
+        let own = &self.t.field(from.0, i).1;
         let tuple = self.t.structs[to.0].shape == Shape::Tuple;
         let read = to.1 == Ro::Deep || self.t.field_kept(to.0, j);
         if self.t.stored_alike(own, want) && (read || self.t.same(own, want)) {
@@ -149,7 +149,7 @@ impl Check<'_> {
         let of = self.name(&of_class);
         let Some(class) = self.t.structs[from.0].cls else {
             let i = self.t.public_field(from.0, name);
-            let own = i.map(|i| &self.t.fields(from.0)[i].1);
+            let own = i.map(|i| &self.t.field(from.0, i).1);
             return match own {
                 None => Some(format!(" (it has no method `{name}`)")),
                 Some(Ty::Fn(k) | Ty::Method(k)) => (!self.t.may_be_called_as(*k, want))

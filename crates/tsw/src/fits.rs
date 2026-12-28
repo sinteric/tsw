@@ -371,7 +371,7 @@ impl Types {
     }
 
     fn field_fits(&self, a: Obj, b: Obj, j: usize, by: &mut Trust) -> bool {
-        let (name, to) = &self.fields(b.st)[j];
+        let (name, to) = &self.field(b.st, j);
         if let (Ty::Method(k), Some(class)) = (to, self.structs[a.st].cls) {
             return a.ro <= b.ro && self.method_fits(class, name, *k, by);
         }
@@ -384,7 +384,7 @@ impl Types {
         if self.left_out(a.st, i) && !self.left_out(b.st, j) {
             return false;
         }
-        let from = part(&self.fields(a.st)[i].1, a.ro);
+        let from = part(&self.field(a.st, i).1, a.ro);
         let to = part(to, b.ro);
         let from = narrowed(&from, self.field_known(a.st, i), &to);
         let only_read = b.ro == Ro::Deep || self.structs[b.st].ro.get(j) == Some(&true);

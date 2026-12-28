@@ -21,6 +21,7 @@ const COMPILE: &[&str] = &[
 const COMPILE_ONCE_FIXED: &[&str] = &[
     "approval-flow",
     "cart",
+    "contact-merge",
     "event-emitter",
     "form-check",
     "inbox-screen",

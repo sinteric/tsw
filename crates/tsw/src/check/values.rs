@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{
     Capture, Expr, Func, FuncId, Kind, Local, LocalId, Shape, Src, Stands, Target, Way,
 };
-use crate::syntax::unparen;
+use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Ty};
 use crate::typetab::Types;
 
@@ -20,6 +20,7 @@ use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::infer::Code;
 use super::rest::takes_rest;
+use super::statics::called_only;
 use super::undo::Made;
 use super::{C, Check, Closure, Frame, Goal, Name, Var, fail};
 
@@ -187,7 +188,12 @@ impl<'s> Check<'s> {
                     .to_owned(),
             );
         }
-        self.frames[at - 1].this_ready(span)?;
+        let start = self.frames[at].closure.as_ref().map(|c| c.start);
+        let outer_frame = &mut self.frames[at - 1];
+        match outer_frame.value_of {
+            Some((own, name)) if start == Some(own) => outer_frame.runs_whole.push(name),
+            _ => outer_frame.this_ready(span)?,
+        }
         let ty = self.frames[at - 1].locals[outer].ty.clone();
         let x = Expr::new(Kind::Local(outer), ty.clone(), span);
         let id = self.captured(at, ty, Src::Value(x));
@@ -456,6 +462,9 @@ impl<'s> Check<'s> {
                         "a type above asks for the type of this constant before `{n}` is known: write the type of the constant"
                     ),
                 );
+            }
+            if builtin(n) {
+                return called_only(n, at);
             }
             return fail(at, "known-name", format!("unknown `{n}`"));
         };

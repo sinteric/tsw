@@ -348,7 +348,7 @@ impl<'s> Check<'s> {
             let Some(i) = self.t.public_field(st, name).filter(|_| !hidden) else {
                 return self.no_member(on, name, span);
             };
-            let ty = part(&self.t.fields(st)[i].1, ro);
+            let ty = part(&self.t.field(st, i).1, ro);
             if let Ty::Method(_) = ty {
                 return method_type(name, span);
             }

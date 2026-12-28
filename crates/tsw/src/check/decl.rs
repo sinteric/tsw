@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, Class, Declaration, Expression, Function, Program,
-    Statement, StringLiteral, TSInterfaceDeclaration, TSNamespaceDeclaration,
+    PropertyDefinition, Statement, StringLiteral, TSInterfaceDeclaration, TSNamespaceDeclaration,
     TSNamespaceDeclarationBody, TSNamespaceDeclarationKind, TSType, VariableDeclaration,
     VariableDeclarationKind, VariableDeclarator,
 };
@@ -66,6 +66,7 @@ impl Job<'_> {
             Work::Body { code, name, .. } => (Rc::clone(name), code.named_at()),
             Work::Ctor { c, .. } | Work::Init { c, .. } => ("constructor".into(), c.span),
             Work::Fields { c, .. } => ("a field".into(), c.span),
+            Work::Field { p, .. } => ("a field".into(), p.span),
             Work::Json(coder) => ("JSON".into(), coder.span),
             Work::Value(l) => ("function value".into(), l.code.span()),
         }
@@ -76,6 +77,7 @@ impl Job<'_> {
             Work::Body { code, .. } => Some(code.span()),
             Work::Value(l) => Some(l.code.span()),
             Work::Ctor { c, .. } | Work::Init { c, .. } | Work::Fields { c, .. } => Some(c.span),
+            Work::Field { p, .. } => Some(p.span),
             Work::Json(_) => None,
         }
     }
@@ -104,6 +106,11 @@ pub(crate) enum Work<'s> {
     Fields {
         class: usize,
         c: &'s Class<'s>,
+    },
+    Field {
+        class: usize,
+        at: usize,
+        p: &'s PropertyDefinition<'s>,
     },
     Json(Coder),
     Value(Box<Lift<'s>>),
@@ -737,6 +744,10 @@ impl<'s> Check<'s> {
             Work::Init { class, c } => Ok((s.init(class, c, &sig), Fact::bare(Ty::Void))),
             Work::Fields { class, c } => {
                 s.field_types(func, class, c);
+                Err(Fail::Told)
+            }
+            Work::Field { class, at, p } => {
+                s.arrow_type(func, (class, at), p);
                 Err(Fail::Told)
             }
             Work::Json(coder) => {

@@ -864,7 +864,7 @@ impl<'s> Check<'s> {
     fn one_field(&self, on: &Ty, name: &str, ty: &Ty, span: Span) -> C<()> {
         for st in self.t.members(on) {
             let p = self.t.field_named(st, name);
-            let own = p.is_some_and(|p| self.t.same(&self.t.fields(st)[p].1, ty));
+            let own = p.is_some_and(|p| self.t.same(&self.t.field(st, p).1, ty));
             if !own {
                 return self.not_in_all(on, name, span);
             }

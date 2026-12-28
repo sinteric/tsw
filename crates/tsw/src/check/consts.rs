@@ -16,6 +16,7 @@ use crate::widenings;
 use super::decl::{const_fn, taken_name};
 use super::frozen::const_inner;
 use super::resolve::Alias;
+use super::statics::called_only;
 use super::widen::Origin;
 use super::{C, Check, Fail, Frame, fail};
 
@@ -324,7 +325,10 @@ impl<'s> Check<'s> {
                 self.const_shape(&c.alternate, me)
             }
             e if self.own_constant(e) => Ok(()),
-            Expression::StaticMemberExpression(m) => self.const_shape(&m.object, me),
+            Expression::StaticMemberExpression(m) => {
+                self.only_called(m)?;
+                self.const_shape(&m.object, me)
+            }
             Expression::ComputedMemberExpression(c) => {
                 self.const_shape(&c.object, me)?;
                 self.const_shape(&c.expression, me)
@@ -400,6 +404,7 @@ impl<'s> Check<'s> {
         }
         match self.const_named(n, id.span)? {
             Some(_) => Ok(()),
+            None if builtin(n) => called_only(n, id.span),
             None => not_constant(id.span),
         }
     }

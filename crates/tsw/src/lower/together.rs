@@ -40,9 +40,12 @@ fn back_of<'e, 'a>(c: &'e mut CallExpression<'a>) -> Option<&'e mut ArrowFunctio
     let [Argument::CallExpression(each)] = &mut c.arguments[..] else {
         return None;
     };
-    member(each, "map")?;
+    let from =
+        matches!(member(each, "from"), Some(Expression::Identifier(id)) if id.name == "Array");
+    let map = member(each, "map").is_some();
     match &mut each.arguments[..] {
-        [Argument::ArrowFunctionExpression(f)] => Some(f),
+        [Argument::ArrowFunctionExpression(f)] if map => Some(f),
+        [_, Argument::ArrowFunctionExpression(f)] if from => Some(f),
         _ => None,
     }
 }

@@ -193,7 +193,7 @@ impl Check<'_> {
                 }
                 t if self.dated(t).is_some() => self.own_text(one)?,
                 t if self.t.error_class(t).is_some() => {
-                    Expr::new(Kind::ErrorText(Box::new(one)), Ty::Str, span)
+                    self.text_by_class(&self.own_texts(t), &|| b.found(x, &kind))
                 }
                 t => match self.text_method(t) {
                     Some(func) => Expr::new(Kind::Call(func, vec![one]), Ty::Str, span),

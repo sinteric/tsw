@@ -1,17 +1,19 @@
 use std::rc::Rc;
 
 use oxc_ast::ast::{
-    Class, ClassElement, Expression, FormalParameter, PropertyDefinition, PropertyKey,
+    ArrowFunctionExpression, Class, ClassElement, Expression, FormalParameter, PropertyDefinition,
+    PropertyKey,
 };
 use oxc_span::{GetSpan, Span};
 
 use crate::ir::FuncId;
+use crate::syntax::unparen;
 use crate::types::{FnSig, Ty};
 
 use super::class::constructor;
-use super::decl::{Job, Work};
+use super::decl::Work;
 use super::flow::Fact;
-use super::infer::no_element;
+use super::infer::{Code, no_element};
 use super::{C, Check, Fail, Frame, fail};
 
 const TYPE_RULE: &str = "write-types";
@@ -34,25 +36,46 @@ fn untyped<'s>(c: &'s Class<'s>) -> impl Iterator<Item = (&'s PropertyDefinition
     })
 }
 
+pub(crate) fn own_arrow<'s>(v: &'s Expression<'s>) -> Option<&'s ArrowFunctionExpression<'s>> {
+    match unparen(v) {
+        Expression::ArrowFunctionExpression(f) => Some(f),
+        _ => None,
+    }
+}
+
+fn by_its_body(p: &PropertyDefinition<'_>) -> bool {
+    let Some(Expression::ArrowFunctionExpression(f)) = p.value.as_ref().map(unparen) else {
+        return false;
+    };
+    let code = Code::Arrow(f, None);
+    code.ret().is_none() && !code.gives_nothing()
+}
+
 impl<'s> Check<'s> {
     pub(crate) fn types_later(&mut self, ci: usize, c: &'s Class<'s>) {
         let st = self.t.classes[ci].st;
         if !self.t.fields(st).iter().any(|(_, t)| *t == Ty::Void) {
             return;
         }
+        let func = self.type_job(Work::Fields { class: ci, c });
+        self.t.untyped.insert(st, func);
+        for (p, name) in untyped(c).filter(|(p, _)| by_its_body(p)) {
+            let at = self.t.field_named(st, name);
+            let at = at.expect("the class has its fields");
+            let func = self.type_job(Work::Field { class: ci, at, p });
+            self.t.untyped_arrows.insert((st, at), func);
+        }
+    }
+
+    fn type_job(&mut self, work: Work<'s>) -> FuncId {
         let func = self.reserve(Rc::new(FnSig {
             params: vec![],
             ret: Ty::Void,
             asy: false,
         }));
         self.open.insert(func, self.jobs.len());
-        self.t.untyped.insert(st, func);
-        self.jobs.push(Job {
-            func,
-            gcx: self.gcx.clone(),
-            work: Work::Fields { class: ci, c },
-            ran: false,
-        });
+        self.push_job(func, work);
+        func
     }
 
     pub(crate) fn field_types(&mut self, func: FuncId, ci: usize, c: &'s Class<'s>) {
@@ -63,12 +86,7 @@ impl<'s> Check<'s> {
         let func = self.t.untyped.remove(&st);
         self.typing = Some(st);
         self.types_of_base(ci);
-        let mut fr = Frame::new();
-        fr.class = Some(ci);
-        fr.ctor = true;
-        self.frames.push(fr);
-        let this = self.new_local(self.class_ty(ci));
-        self.f().this = Some(this);
+        self.frame_of_class(ci);
         self.nothing_set(ci);
         for el in &c.body.body {
             let ClassElement::PropertyDefinition(p) = el else {
@@ -80,8 +98,11 @@ impl<'s> Check<'s> {
             let name = k.name.as_str();
             let i = self.t.field_named(st, name);
             let i = i.expect("the class has its fields");
-            if self.t.fields(st)[i].1 == Ty::Void {
-                let r = self.type_of_value(p, v);
+            if !by_its_body(p) && self.t.field(st, i).1 == Ty::Void {
+                let r = match own_arrow(v) {
+                    Some(f) => self.type_as_written(f),
+                    None => self.type_of_value(p, v),
+                };
                 if let Some(made) = self.told(r) {
                     let def = Rc::make_mut(&mut self.t.structs[st]);
                     def.set_type(i, made.ty, made.known);
@@ -97,11 +118,50 @@ impl<'s> Check<'s> {
         self.t.untyped.extend(func.map(|f| (st, f)));
     }
 
+    fn frame_of_class(&mut self, ci: usize) {
+        let mut fr = Frame::new();
+        fr.class = Some(ci);
+        fr.ctor = true;
+        self.frames.push(fr);
+        let this = self.new_local(self.class_ty(ci));
+        self.f().this = Some(this);
+    }
+
+    fn type_as_written(&mut self, f: &'s ArrowFunctionExpression<'s>) -> C<Fact> {
+        let sig = self.untyped_sig(Code::Arrow(f, None), None)?;
+        Ok(Fact::bare(Ty::Fn(self.t.fn_index(sig))))
+    }
+
+    pub(crate) fn arrow_type(
+        &mut self,
+        func: FuncId,
+        (ci, at): (usize, usize),
+        p: &'s PropertyDefinition<'s>,
+    ) {
+        if self.t.unknown.contains(&func) {
+            return;
+        }
+        let st = self.t.classes[ci].st;
+        let own = self.t.untyped_arrows.remove(&(st, at));
+        self.typing = Some(st);
+        self.frame_of_class(ci);
+        let v = p.value.as_ref().expect("its value is an arrow function");
+        let r = self.type_of_value(p, v);
+        if let Some(made) = self.told(r) {
+            let def = Rc::make_mut(&mut self.t.structs[st]);
+            def.set_type(at, made.ty, made.known);
+        }
+        self.frames.pop();
+        self.typing = None;
+        self.t.untyped_arrows.extend(own.map(|f| ((st, at), f)));
+    }
+
     fn types_of_base(&mut self, ci: usize) {
         let Some(base) = self.t.classes[ci].base else {
             return;
         };
         let (st, from) = (self.t.classes[ci].st, self.t.classes[base].st);
+        self.t.fields(from);
         let from = Rc::clone(&self.t.structs[from]);
         let own = Rc::make_mut(&mut self.t.structs[st]);
         for (i, (_, ty)) in from.fields.iter().enumerate() {
@@ -158,11 +218,16 @@ impl<'s> Check<'s> {
         let st = self.t.classes[ci].st;
         let open = |name: &str| {
             let i = self.t.field_named(st, name);
-            i.is_some_and(|i| self.t.fields(st)[i].1 == Ty::Void)
+            i.is_some_and(|i| self.t.field(st, i).1 == Ty::Void)
         };
-        let Some((p, name)) = untyped(c).find(|(_, name)| open(name)) else {
+        let Some((p, _)) = untyped(c).find(|(p, name)| !by_its_body(p) && open(name)) else {
             return Err(Fail::Told);
         };
+        self.type_goes_round(p)
+    }
+
+    pub(crate) fn type_goes_round<T>(&self, p: &PropertyDefinition<'s>) -> C<T> {
+        let name = self.text(p.key.span());
         fail(
             p.span,
             TYPE_RULE,

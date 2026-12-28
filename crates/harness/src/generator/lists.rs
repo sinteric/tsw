@@ -98,7 +98,7 @@ impl Gen<'_> {
 
     fn list_from_list(&mut self) {
         let a = self.some_array();
-        match self.pick(5) {
+        match self.pick(6) {
             0 => {
                 let b = self.some_array();
                 let _ = write!(self.out, "{a}.concat({b}, [");
@@ -122,6 +122,15 @@ impl Gen<'_> {
                 let x = self.name("x");
                 let _ = write!(self.out, "{a}.flatMap(({x}, i) => [{x}, i, ...{b}])");
             }
+            4 => {
+                let x = self.name("x");
+                let _ = write!(
+                    self.out,
+                    "{a}.flatMap(({x}, i) => ({x} % 3 === 0 ? [{x}, i] : "
+                );
+                self.leaf(Ty::I64);
+                self.w("))");
+            }
             _ => {
                 let b = self.some_array();
                 let _ = write!(self.out, "[{a}, {b}].flat()");
@@ -131,7 +140,14 @@ impl Gen<'_> {
 
     pub(super) fn list_read(&mut self, d: u32) {
         let a = self.some_array();
-        match self.pick(5) {
+        match self.pick(6) {
+            5 => {
+                let f = ["abs", "round", "sign", "ceil", "trunc"][self.pick(5)];
+                let _ = write!(
+                    self.out,
+                    "toI64({a}.map((x) => (x % 100) / 4).map(Math.{f}).reduce((s, x) => s + x, 0))"
+                );
+            }
             0 => {
                 let _ = write!(self.out, "({a}.at(");
                 self.small_index();

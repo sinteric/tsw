@@ -398,6 +398,10 @@ impl<'s> Check<'s> {
 
     pub(crate) fn no_method<T>(&self, ot: &Ty, method: &str, span: Span) -> C<T> {
         self.whole_class(ot)?;
+        let untyped = |st: &usize| self.t.type_of_field(*st, method) == Some(&Ty::Void);
+        if self.t.members(ot).iter().any(untyped) {
+            return Err(Fail::Told);
+        }
         fail(
             span,
             "known-method",
