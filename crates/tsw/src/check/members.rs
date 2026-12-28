@@ -4,10 +4,11 @@ use oxc_span::{GetSpan, Span};
 use crate::ir::{Expr, Kind, Lib, StrOp, Target};
 use crate::known::{Known, Value};
 use crate::library::shown;
-use crate::syntax::unparen;
+use crate::syntax::{ident_of, unparen};
 use crate::types::{Nil, Ro, Ty};
 
 use super::accessors::plain;
+use super::elsewhere::no_class;
 use super::flow::Fact;
 use super::inherit::{ERROR, JS_ERRORS};
 use super::lends::Callee;
@@ -489,7 +490,14 @@ impl<'s> Check<'s> {
         }
         self.js_bytes_made(x)?;
         let Expression::Identifier(id) = &x.callee else {
-            return fail(x.span, "no-new-resource", "`new` needs a class name");
+            return match unparen(&x.callee) {
+                Expression::StaticMemberExpression(m) if ident_of(&m.object).is_some() => no_class(
+                    self.text(m.span),
+                    ident_of(&m.object).unwrap_or_default(),
+                    x.span,
+                ),
+                _ => fail(x.span, "no-new-resource", "`new` needs a class name"),
+            };
         };
         let name = id.name.as_str();
         if self.hidden(id)? {
@@ -526,11 +534,7 @@ impl<'s> Check<'s> {
             if self.is_array(id)? {
                 return self.unfilled(x);
             }
-            return fail(
-                x.span,
-                "no-new-resource",
-                format!("`{name}` is not a class"),
-            );
+            return no_class(name, name, x.span);
         };
         if types.is_some() && !self.gtypes.contains_key(name) {
             return fail(

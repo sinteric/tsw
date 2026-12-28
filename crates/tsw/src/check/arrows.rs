@@ -11,6 +11,7 @@ use crate::types::{Fields, FnSig, Ro, Ty};
 
 use super::awaits::ALL_OR_EACH;
 use super::cond::Test;
+use super::elsewhere::unknown_name;
 use super::flow::{Fact, Root};
 use super::generators::no_function_here;
 use super::generic_local::generic_value;
@@ -628,7 +629,7 @@ impl<'s> Check<'s> {
             if builtin(n) {
                 return called_only(n, at);
             }
-            return fail(at, "known-name", format!("unknown `{n}`"));
+            return unknown_name(n, at);
         };
         let sig = self.target_sig(target);
         if sig.asy {

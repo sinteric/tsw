@@ -12,6 +12,7 @@ use crate::waits::waits;
 
 use super::accessors::set_call;
 use super::assign_when::When;
+use super::elsewhere::unknown_name;
 use super::flow::{Fact, Path, Root};
 use super::keyed::{changing, written_key};
 use super::widen::Origin;
@@ -264,9 +265,7 @@ impl<'s> Check<'s> {
         match self.named(id)? {
             Some(Name::Bad) => Err(Fail::Told),
             Some(Name::Var(v)) if v.mutable => Ok(v),
-            None if !self.const_names.contains_key(n) => {
-                fail(id.span, "known-name", format!("unknown `{n}`"))
-            }
+            None if !self.const_names.contains_key(n) => unknown_name(n, id.span),
             _ => fail(
                 id.span,
                 "only-let-changes",

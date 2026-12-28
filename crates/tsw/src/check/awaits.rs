@@ -10,6 +10,7 @@ use crate::types::Ty;
 
 use super::calls::{is_fn, no_type_args, plain_call};
 use super::computed::NO_HOST;
+use super::elsewhere::unknown_function;
 use super::flow::Fact;
 use super::lends::Callee;
 use super::rest::Args;
@@ -118,7 +119,7 @@ impl<'s> Check<'s> {
             m.property.span,
             "no-then",
             format!(
-                "a promise has no `.{}`: write `const v = await {name}(...);` as its own statement, then use `v`",
+                "a promise has no `.{}`: write `const v = await {name}(...);` and use `v`",
                 m.property.name
             ),
         )
@@ -257,11 +258,7 @@ impl<'s> Check<'s> {
                 return no_type_args(c.span, &format!("`{n}`"));
             }
             let Some(t) = self.named_target(n) else {
-                return fail(
-                    c.callee.span(),
-                    "known-name",
-                    format!("unknown function `{n}`"),
-                );
+                return unknown_function(n, c.callee.span());
             };
             (t, vec![])
         };

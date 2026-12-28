@@ -15,10 +15,10 @@ use crate::types::{Nil, Ty};
 use super::cond::Test;
 use super::flow::{Fact, Path, Root};
 use super::frozen::const_inner;
-use super::generators::no_function_here;
 use super::generic_local::generic_value;
 use super::held::Held;
 use super::infer::Code;
+use super::left_out::{no_expression, no_unary};
 use super::members::nothing;
 use super::regex::PATTERN;
 use super::resolve::too_deep_msg;
@@ -160,7 +160,7 @@ impl<'s> Check<'s> {
             Expression::TSAsExpression(a) => self.assertion(a, exp),
             Expression::TSSatisfiesExpression(s) => self.satisfies(s),
             Expression::TSTypeAssertion(a) => self.old_assertion(a),
-            other => refused(other),
+            other => no_expression(other),
         }
     }
 
@@ -439,11 +439,7 @@ impl<'s> Check<'s> {
             }
             UnaryOperator::Typeof => self.typeof_value(u),
             UnaryOperator::UnaryPlus => self.no_plus(u),
-            _ => fail(
-                u.span,
-                "known-operator",
-                "this unary operator is not allowed",
-            ),
+            _ => no_unary(u),
         }
     }
 
@@ -1040,17 +1036,6 @@ pub(crate) fn hole<T>(span: Span) -> C<T> {
         "known-syntax",
         "holes are not supported: write every element",
     )
-}
-
-fn refused<T>(e: &Expression<'_>) -> C<T> {
-    let span = e.span();
-    match e {
-        Expression::FunctionExpression(f) => no_function_here(
-            f,
-            "function expressions are not supported: write an arrow function, `(x: T) => ...`",
-        ),
-        _ => fail(span, "known-syntax", "expression not supported"),
-    }
 }
 
 pub(crate) fn read_early<T>(name: &str, span: Span, unset: Unset) -> C<T> {

@@ -11,7 +11,7 @@ use crate::known::Value;
 use crate::syntax::float_text;
 use crate::types::{Fields, FnSig, MAX_TYPE_DEPTH, Num, Seal, Ty};
 
-use super::generators::unknown_type;
+use super::elsewhere::unknown_type;
 use super::objects::{bare, parts_of};
 use super::records::sole_index;
 use super::{C, Check, fail, fail_fix};

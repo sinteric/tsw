@@ -15,6 +15,7 @@ use crate::typetab::Types;
 use super::arrows::Given;
 use super::awaits::write_async;
 use super::decl::Work;
+use super::elsewhere::unknown_name;
 use super::expr::{read_early, root_ident};
 use super::flow::{Path, Root};
 use super::generators::no_function_here;
@@ -515,7 +516,7 @@ impl<'s> Check<'s> {
             if builtin(n) {
                 return called_only(n, at);
             }
-            return fail(at, "known-name", format!("unknown `{n}`"));
+            return unknown_name(n, at);
         };
         self.settled(target)?;
         if takes_rest(self.fills_of(target).as_ref()) {

@@ -43,6 +43,7 @@ mod decimal;
 mod decl;
 mod destructure;
 mod echoes;
+mod elsewhere;
 mod equal;
 mod expr;
 mod field_types;

@@ -34,14 +34,6 @@ pub(crate) fn no_function_here<T>(f: &Function<'_>, say: &'static str) -> C<T> {
     fail(f.span, "arrow-functions", say)
 }
 
-pub(crate) fn unknown_type<T>(name: &str, span: Span) -> C<T> {
-    let mut say = format!("unknown type `{name}`");
-    if LIKE.contains(&name) {
-        say += ": take a list, `readonly T[]`, which `[...x]` makes of anything a loop goes over, or a `Generator<T>`";
-    }
-    fail(span, "known-name", say)
-}
-
 pub(crate) fn method_name(m: &MethodDefinition<'_>) -> &'static str {
     if is_walk(&m.key) {
         "what a loop over the object goes through is a generator without parameters: write `*[Symbol.iterator]() { ... }`, with a `yield` for each value"

@@ -9,6 +9,7 @@ use crate::syntax::{builtin, unparen};
 use crate::types::{FnSig, Num, Ty};
 
 use super::cond::Test;
+use super::elsewhere::unknown_function;
 use super::generic::GenKind;
 use super::lends::Callee;
 use super::members::not_null;
@@ -240,7 +241,7 @@ impl<'s> Check<'s> {
                             Some((Span::empty(c.span.start), "new ".into())),
                         );
                     }
-                    return fail(c.span, "known-name", format!("unknown function `{name}`"));
+                    return unknown_function(name, c.span);
                 }
             }
         };

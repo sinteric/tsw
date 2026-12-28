@@ -405,7 +405,8 @@ ready and throws in its `[result]` import.
     x` in a type, `check/reshape.rs` makes the types of `Partial`, `Required`,
     `Pick`, `Omit`, `Exclude`, `Extract` and `NonNullable` and puts a union of
     literals together, and `check/left_out.rs` refuses the parts of TypeScript
-    that tsw leaves out and says what to write. A union of numbers,
+    that tsw leaves out and says what to write, and `check/elsewhere.rs` says it for
+    the names that a browser or Node has and a program has not. A union of numbers,
     `1 | 2 | 3`, is `Ty::Nums` (`types.rs`), the type of a place only: a value
     read from it is a plain number with the numbers it may be as its `known`,
     so it calculates as one.
@@ -1121,6 +1122,9 @@ that `crates/harness/package-lock.json` pins.
   `crates/tsw/tests/left_out.rs`: what the error says for `enum`, overloads,
   `abstract`, a class that extends another, mapped and conditional types and
   `for ... in`. `tests/corpus/type_operators.ts` runs such types against Node.
+- `crates/tsw/tests/elsewhere.rs`: what the error says for `setTimeout`, `fetch`,
+  `Intl` and other names from browsers and Node, for `3n`, `void 0` and a class or
+  a type inside a function, and that such a name of the program's own is used.
 - `crates/tsw/tests/number_unions.rs`: which numbers a union of numbers takes,
   where a list or an object of them goes and a `switch` on all of them.
   `crates/tsw-host/tests/number_unions.rs`: on wasmi and on wasmtime, kept
