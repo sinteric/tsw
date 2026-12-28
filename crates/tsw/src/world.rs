@@ -330,6 +330,14 @@ fn moved_ts(w: &Wit, way: Way, named: Names<'_>) -> String {
         }
         (Wit::Option(t), _) => format!("{} | null", member_ts(t, way, named)),
         (Wit::Tree(t), _) => tree_ts(t, way, named),
+        (Wit::Union(kinds), _) if kinds.only_objects(&[]) => {
+            let name = named.own(w).or_else(|| named.fitted(w));
+            let text = name.unwrap_or_else(|| union_ts(kinds, Way::Neither, named));
+            match way {
+                Way::ToHost => format!("Readonly<{text}>"),
+                Way::ToProgram | Way::Neither => text,
+            }
+        }
         (Wit::Union(kinds), _) => {
             let own = if kinds.members().iter().all(|w| w.parts().is_empty()) || way != Way::ToHost
             {
@@ -373,7 +381,8 @@ fn union_ts(kinds: &Kinds, way: Way, named: Names<'_>) -> String {
 }
 
 fn tree_ts(t: &Tree, way: Way, named: Names<'_>) -> String {
-    let through = matches!(t.def(), Wit::Union(_)) && way == Way::ToHost;
+    let mixed = matches!(t.def(), Wit::Union(kinds) if !kinds.only_objects(t.defs()));
+    let through = mixed && way == Way::ToHost;
     let name = if through { None } else { named.tree(t) };
     if let Some(name) = name {
         return match way {

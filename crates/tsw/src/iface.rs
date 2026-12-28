@@ -11,7 +11,7 @@ use crate::wit::{
 };
 use crate::world::WorldType;
 
-pub const INTERFACE_FORMAT: u32 = 10;
+pub const INTERFACE_FORMAT: u32 = 11;
 
 pub(crate) const SECTION: &str = "tsw.interface";
 

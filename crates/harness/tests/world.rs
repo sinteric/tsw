@@ -420,7 +420,7 @@ fn reading_declarations_names_the_line() {
         ),
         (
             "declare function f(a: i64[] | string[]): i64;\n",
-            "line 1: nothing tells the kinds of `i64[] | string[]` apart: a union takes one kind of each, text, number, boolean, list, object, .., or cases that one field tells apart",
+            "line 1: nothing tells the kinds of `i64[] | string[]` apart: a union takes one kind of each, text, number, boolean, list, object, .., or objects that each have a field that the others lack, or cases that one field tells apart",
         ),
         (
             "declare function f(a: { kind: \"x\" } | { kind: \"x\"; n: i64 }): i64;\n",

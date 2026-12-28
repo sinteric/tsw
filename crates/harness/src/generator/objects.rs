@@ -6,6 +6,8 @@ mod lent;
 mod pairs;
 mod told;
 
+use super::CELL;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
     Int,
@@ -96,7 +98,7 @@ pub fn generate_objects(bytes: &[u8]) -> String {
     let mut g = Gen {
         bytes,
         at: 0,
-        out: String::new(),
+        out: CELL.to_owned(),
         records: vec![],
         unions: vec![],
         vars: vec![],

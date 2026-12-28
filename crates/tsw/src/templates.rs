@@ -1,4 +1,4 @@
-use crate::kinds::{Class, Kinds};
+use crate::kinds::Kinds;
 use crate::trees::Pairs;
 use crate::typenames::{fill_name, words};
 use crate::wit::{Field, Wit};
@@ -142,8 +142,7 @@ impl Fitting<'_> {
                 open.push(x);
                 continue;
             }
-            let class = Class::of(x, &[]);
-            let Some(at) = left.iter().position(|y| Class::of(y, &[]) == class) else {
+            let Some(at) = x.kind_among(&left) else {
                 return false;
             };
             if !self.bind(x, left.remove(at)) {

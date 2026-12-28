@@ -1,4 +1,5 @@
-use crate::wit::{DateKind, MapKind, Wit};
+use crate::apart::{Has, telling};
+use crate::wit::{DateKind, Field, MapKind, Wit};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Kinds(Vec<Wit>);
@@ -18,12 +19,82 @@ pub enum Class {
     Handle,
 }
 
-impl Class {
-    pub fn of(w: &Wit, defs: &[Wit]) -> Option<Class> {
-        Class::within(w, defs, defs.len())
+#[derive(Clone, Copy, Debug)]
+pub struct Kind<'w> {
+    class: Class,
+    fields: Option<&'w [Field]>,
+}
+
+impl<'w> Kind<'w> {
+    pub fn of(w: &'w Wit, defs: &'w [Wit]) -> Option<Kind<'w>> {
+        let w = resolved(w, defs)?;
+        let fields = match w {
+            Wit::Record(fs) => Some(&fs[..]),
+            _ => None,
+        };
+        Class::plain(w).map(|class| Kind { class, fields })
     }
 
-    fn within(w: &Wit, defs: &[Wit], left: usize) -> Option<Class> {
+    pub fn class(&self) -> Class {
+        self.class
+    }
+
+    pub fn fields(&self) -> Option<&'w [Field]> {
+        self.fields
+    }
+
+    pub fn is_record(&self, names: &[&str]) -> bool {
+        self.fields.is_some_and(|fs| {
+            fs.len() == names.len() && fs.iter().all(|f| names.contains(&f.name.as_str()))
+        })
+    }
+
+    pub fn same(&self, other: &Kind<'_>) -> bool {
+        self.class == other.class && self.names() == other.names()
+    }
+
+    fn names(&self) -> Vec<&'w str> {
+        let fields = self.fields.unwrap_or_default().iter();
+        let mut names: Vec<&str> = fields.map(|f| f.name.as_str()).collect();
+        names.sort_unstable();
+        names
+    }
+
+    pub(crate) fn place(self) -> (Class, Vec<String>) {
+        let names = self.names().into_iter().map(str::to_owned);
+        (self.class, names.collect())
+    }
+
+    fn has(&self, name: &str) -> Has {
+        let mut fields = self.fields.unwrap_or_default().iter();
+        match fields.find(|f| f.name == name) {
+            Some(f) if f.is_optional() => Has::Maybe,
+            Some(_) => Has::Always,
+            None => Has::Never,
+        }
+    }
+}
+
+fn resolved<'w>(mut w: &'w Wit, mut defs: &'w [Wit]) -> Option<&'w Wit> {
+    let mut left = defs.len();
+    loop {
+        w = match w {
+            Wit::Tree(t) => {
+                defs = t.defs();
+                left = defs.len();
+                t.def()
+            }
+            Wit::Node(i) => {
+                left = left.checked_sub(1)?;
+                defs.get(*i as usize)?
+            }
+            w => return Some(w),
+        }
+    }
+}
+
+impl Class {
+    fn plain(w: &Wit) -> Option<Class> {
         Some(match w {
             Wit::String | Wit::Enum(..) | Wit::Form(_) => Class::Text,
             Wit::S8
@@ -46,22 +117,32 @@ impl Class {
             Wit::Set(_) => Class::Set,
             Wit::Date(kind) => Class::Date(*kind),
             Wit::Handle(_) => Class::Handle,
-            Wit::Tree(t) => return Class::of(t.def(), t.defs()),
-            Wit::Node(i) => {
-                let def = defs.get(*i as usize)?;
-                return Class::within(def, defs, left.checked_sub(1)?);
-            }
-            Wit::Option(_) | Wit::Places | Wit::Union(_) | Wit::Never => return None,
+            Wit::Option(_)
+            | Wit::Places
+            | Wit::Union(_)
+            | Wit::Never
+            | Wit::Tree(_)
+            | Wit::Node(_) => return None,
         })
     }
 }
 
-fn unnamed(w: &Wit, defs: &[Wit]) -> bool {
-    match Class::of(w, defs) {
-        Some(Class::Decimal | Class::Shape) => true,
-        Some(Class::Map) => !matches!(w, Wit::Map(MapKind::Map, ..)),
+fn unnamed(w: &Wit, defs: &[Wit]) -> Option<Class> {
+    let class = Kind::of(w, defs)?.class;
+    let has_no_name = match class {
+        Class::Decimal | Class::Shape => true,
+        Class::Map => !matches!(w, Wit::Map(MapKind::Map, ..)),
         _ => false,
-    }
+    };
+    has_no_name.then_some(class)
+}
+
+fn told_by_fields(objects: &[Kind<'_>]) -> bool {
+    let all = objects.iter().flat_map(|k| k.fields.unwrap_or_default());
+    let names = all.map(|f| f.name.as_str());
+    objects.len() < 2
+        || objects.iter().all(|k| k.fields.is_some())
+            && telling(objects.len(), names, |i, name| objects[i].has(name)).is_some()
 }
 
 fn flat(members: &[Wit], defs: &[Wit], left: usize, out: &mut Vec<Wit>) {
@@ -95,9 +176,9 @@ impl Kinds {
     pub(crate) fn with_defs(members: &[Wit], defs: &[Wit]) -> Kinds {
         let mut all = vec![];
         flat(members, defs, defs.len(), &mut all);
-        all.sort_by_key(|w| {
-            let class = Class::of(w, defs);
-            (class.is_none(), class)
+        all.sort_by_cached_key(|w| {
+            let place = Kind::of(w, defs).map(Kind::place);
+            (place.is_none(), place)
         });
         Kinds(all)
     }
@@ -110,14 +191,37 @@ impl Kinds {
         &self.0
     }
 
+    pub(crate) fn only_objects(&self, defs: &[Wit]) -> bool {
+        let object = |w: &Wit| Kind::of(w, defs).is_some_and(|k| k.class == Class::Shape);
+        self.0.iter().all(object)
+    }
+
     pub fn told_apart(&self, defs: &[Wit]) -> bool {
-        let classes: Option<Vec<Class>> = self.0.iter().map(|w| Class::of(w, defs)).collect();
-        classes.is_some_and(|all| all.len() > 1 && all.windows(2).all(|two| two[0] < two[1]))
-            && self.0.iter().filter(|w| unnamed(w, defs)).count() < 2
+        let kinds: Option<Vec<Kind<'_>>> = self.0.iter().map(|w| Kind::of(w, defs)).collect();
+        let Some(kinds) = kinds else {
+            return false;
+        };
+        let (objects, rest): (Vec<Kind<'_>>, Vec<Kind<'_>>) =
+            kinds.iter().partition(|k| k.class == Class::Shape);
+        let mut own: Vec<Class> = rest.iter().map(|k| k.class).collect();
+        own.sort_unstable();
+        let mut nameless: Vec<Class> = self.0.iter().filter_map(|w| unnamed(w, defs)).collect();
+        nameless.sort_unstable();
+        nameless.dedup();
+        kinds.len() > 1
+            && own.windows(2).all(|two| two[0] < two[1])
+            && nameless.len() < 2
+            && told_by_fields(&objects)
     }
 }
 
 impl Wit {
+    pub fn kind_among(&self, all: &[&Wit]) -> Option<usize> {
+        let own = Kind::of(self, &[])?;
+        let same = |w: &&Wit| Kind::of(w, &[]).is_some_and(|k| k.same(&own));
+        all.iter().position(same)
+    }
+
     pub(crate) fn either(members: impl IntoIterator<Item = Wit>) -> Wit {
         let mut missing = false;
         let there = members.into_iter().map(|w| match w {

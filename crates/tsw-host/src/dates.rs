@@ -1,7 +1,7 @@
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Span, SpanFieldwise, Timestamp, ZonedDateTime};
-use tsw::{Class, DateKind, Wit};
+use tsw::{Class, DateKind, Kind, Wit};
 
 use crate::abi::{Reader, Writer, not_wit};
 use crate::error::Error;
@@ -263,8 +263,8 @@ macro_rules! date {
                 Wit::Date(DateKind::$kind)
             }
 
-            fn takes(class: Class) -> bool {
-                class == Class::Date(DateKind::$kind)
+            fn takes(kind: &Kind<'_>) -> bool {
+                kind.class() == Class::Date(DateKind::$kind)
             }
 
             fn lift(r: &mut Reader<'_, '_>, w: &Wit) -> Result<Self, Error> {

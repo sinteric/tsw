@@ -3,7 +3,7 @@ use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
 use indexmap::{IndexMap, IndexSet};
-use tsw::{Class, MapKind, Wit, World};
+use tsw::{Class, Kind, MapKind, Wit, World};
 
 use crate::abi::{Reader, Writer, layout, not_wit};
 use crate::error::Error;
@@ -265,8 +265,8 @@ macro_rules! map {
                 map_wit::<Self>(MapKind::Map)
             }
 
-            fn takes(class: Class) -> bool {
-                class == Class::Map
+            fn takes(kind: &Kind<'_>) -> bool {
+                kind.class() == Class::Map
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {
@@ -311,8 +311,8 @@ macro_rules! record {
                 map_wit::<M>(MapKind::$kind)
             }
 
-            fn takes(class: Class) -> bool {
-                class == Class::Map
+            fn takes(kind: &Kind<'_>) -> bool {
+                kind.class() == Class::Map
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {
@@ -340,8 +340,8 @@ macro_rules! set {
                 Wit::Set(Box::new(K::wit()))
             }
 
-            fn takes(class: Class) -> bool {
-                class == Class::Set
+            fn takes(kind: &Kind<'_>) -> bool {
+                kind.class() == Class::Set
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {
@@ -372,8 +372,8 @@ macro_rules! tuple {
                 Wit::Tuple(vec![$($t::wit()),*])
             }
 
-            fn takes(class: Class) -> bool {
-                class == Class::List
+            fn takes(kind: &Kind<'_>) -> bool {
+                kind.class() == Class::List
             }
 
             fn named(out: &mut Vec<(String, Wit)>) {

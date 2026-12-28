@@ -453,7 +453,7 @@ fn fits_world(w: &Wit) -> Result<(), Error> {
     }
     match w.unclear_union() {
         Some(kinds) => Err(Error::World(format!(
-            "the host gives `{}`, and a program tells the kinds of a union apart only when each is another kind: text, a number, a boolean, a list, an object",
+            "the host gives `{}`, and a program tells the kinds of a union apart only when each is another kind: text, a number, a boolean, a list, an object, or an object with a field that the others lack",
             World::default().ts_type(&Wit::Union(kinds.clone()))
         ))),
         None => keys_fit(w),

@@ -1,3 +1,4 @@
+mod apart;
 mod decls;
 mod iface;
 mod kinds;
@@ -95,7 +96,7 @@ mod worldcheck;
 mod write;
 
 pub use iface::{INTERFACE_FORMAT, read_interface, write_interface};
-pub use kinds::{Class, Kinds};
+pub use kinds::{Class, Kind, Kinds};
 pub use sites::{
     ANSWER_GLOBAL, BUDGET_GLOBAL, DEPTH_GLOBAL, NEW_ERROR, SITE_GLOBAL, STACK_GLOBAL, STACK_SLOTS,
     THROW, THROWN_GLOBAL, Thrown, TrapKind, TrapSite, call_stack, lookup_site, site_kind,
